@@ -15,9 +15,9 @@ namespace CoreAI.Tests.EditMode
         private static AiPromptComposer NewComposer()
         {
             return new AiPromptComposer(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
         }
 
         [Test]
@@ -26,16 +26,17 @@ namespace CoreAI.Tests.EditMode
             AiPromptComposer composer = NewComposer();
             GameSessionSnapshot snap = new(); // game published no telemetry
 
-            string u = composer.BuildUserPayload(snap, new AiTaskRequest
+            string u = composer.BuildUserPayload(snap: snap, task: new AiTaskRequest
             {
                 RoleId = BuiltInAgentRoleIds.PlainChat,
                 Hint = "привет",
                 SourceTag = "Chat"
             });
 
-            Assert.AreEqual("привет", u, "Plain chat must send the raw hint, not a JSON envelope.");
-            StringAssert.DoesNotContain("telemetry", u);
-            StringAssert.DoesNotContain("ai_task_source", u);
+            Assert.AreEqual(expected: "привет", actual: u,
+                message: "Plain chat must send the raw hint, not a JSON envelope.");
+            StringAssert.DoesNotContain(expected: "telemetry", actual: u);
+            StringAssert.DoesNotContain(expected: "ai_task_source", actual: u);
         }
 
         [Test]
@@ -43,19 +44,19 @@ namespace CoreAI.Tests.EditMode
         {
             AiPromptComposer composer = NewComposer();
             GameSessionSnapshot snap = new();
-            snap.Telemetry["wave"] = "3";
+            snap.Telemetry[key: "wave"] = "3";
 
-            string u = composer.BuildUserPayload(snap, new AiTaskRequest
+            string u = composer.BuildUserPayload(snap: snap, task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint = "plan the next wave",
                 SourceTag = "Arena"
             });
 
-            StringAssert.Contains("\"telemetry\":", u);
-            StringAssert.Contains("\"wave\":\"3\"", u);
-            StringAssert.Contains("\"hint\":\"plan the next wave\"", u);
-            StringAssert.Contains("\"ai_task_source\":\"Arena\"", u);
+            StringAssert.Contains(expected: "\"telemetry\":", actual: u);
+            StringAssert.Contains(expected: "\"wave\":\"3\"", actual: u);
+            StringAssert.Contains(expected: "\"hint\":\"plan the next wave\"", actual: u);
+            StringAssert.Contains(expected: "\"ai_task_source\":\"Arena\"", actual: u);
         }
     }
 }

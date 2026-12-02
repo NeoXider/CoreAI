@@ -38,47 +38,53 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteStreamedTurnAsync_ToolReleasedByExternalSignalDuringDrain_Returns()
         {
             PolicyStubSettings settings = new() { MaxParallelToolCalls = 4, DefaultToolTimeoutMsValue = 150000 };
-            ToolExecutionPolicy policy = new(new PolicyStubLogger(), settings,
-                new List<ILlmTool> { new PolicyStubTool { Name = "spawn_quiz" } }, false, "test", 3);
+            ToolExecutionPolicy policy = new(logger: new PolicyStubLogger(), settings: settings,
+                originalTools: new List<ILlmTool> { new PolicyStubTool { Name = "spawn_quiz" } },
+                allowDuplicateToolCalls: false, roleId: "test", maxConsecutiveErrors: 3);
 
             TaskCompletionSource<string> release = new();
             Func<CancellationToken, Task<string>> body = _ => release.Task;
             MEAI.ChatOptions opts = new() { Tools = new List<MEAI.AITool>() };
-            opts.Tools.Add(MEAI.AIFunctionFactory.Create(body,
-                new MEAI.AIFunctionFactoryOptions { Name = "spawn_quiz", Description = "blocks" }));
+            opts.Tools.Add(item: MEAI.AIFunctionFactory.Create(method: body,
+                options: new MEAI.AIFunctionFactoryOptions { Name = "spawn_quiz", Description = "blocks" }));
 
             MEAI.FunctionCallContent call =
-                new("call-quiz", "spawn_quiz", new Dictionary<string, object> { { "q", 1 } });
+                new(callId: "call-quiz", name: "spawn_quiz", arguments: new Dictionary<string, object> { { "q", 1 } });
 
             using CancellationTokenSource requestCts = new();
             ToolExecutionPolicy.StreamedTurn turn = policy.BeginStreamedTurn();
             ToolExecutionPolicy.ToolCallResult? scheduled =
-                await policy.ExecuteStreamedAsync(turn, call, opts, requestCts.Token);
-            Assert.IsFalse(scheduled.HasValue, "Parallel mode must schedule the call, not run it inline.");
+                await policy.ExecuteStreamedAsync(turn: turn, fc: call, chatOptions: opts,
+                    cancellationToken: requestCts.Token);
+            Assert.IsFalse(condition: scheduled.HasValue,
+                message: "Parallel mode must schedule the call, not run it inline.");
 
             // Start the drain FIRST, release only afterwards (production order: the SSE stream ends
             // while the student is still looking at the card).
             Task<ToolExecutionPolicy.BatchToolCallResult> completion =
-                policy.CompleteStreamedTurnAsync(turn, requestCts.Token);
-            Assert.IsFalse(completion.IsCompleted, "The drain must still be waiting for the blocked tool.");
+                policy.CompleteStreamedTurnAsync(turn: turn, cancellationToken: requestCts.Token);
+            Assert.IsFalse(condition: completion.IsCompleted,
+                message: "The drain must still be waiting for the blocked tool.");
 
             // Kept and awaited below: a fire-and-forget Task.Run swallows its own failure and can then
             // resurface as an UnobservedTaskException inside an unrelated fixture.
             Task releaser = Task.Run(async () =>
             {
-                await Task.Delay(150);
-                release.TrySetResult("{\"Success\":true,\"answer\":\"correct\"}");
+                await Task.Delay(millisecondsDelay: 150);
+                release.TrySetResult(result: "{\"Success\":true,\"answer\":\"correct\"}");
             });
 
-            Task finished = await Task.WhenAny(completion, Task.Delay(10000));
-            Assert.AreSame(completion, finished,
-                "CompleteStreamedTurnAsync never returned after the tool was released externally.");
+            Task finished = await Task.WhenAny(completion, Task.Delay(millisecondsDelay: 10000));
+            Assert.AreSame(expected: completion, actual: finished,
+                message: "CompleteStreamedTurnAsync never returned after the tool was released externally.");
 
             await releaser;
             ToolExecutionPolicy.BatchToolCallResult batch = await completion;
-            Assert.AreEqual(1, batch.Results.Count);
-            Assert.IsFalse(batch.AnyFailed, "The released tool must collate as a success, not a drain failure.");
-            StringAssert.Contains("correct", ((MEAI.FunctionResultContent)batch.Results[0]).Result.ToString());
+            Assert.AreEqual(expected: 1, actual: batch.Results.Count);
+            Assert.IsFalse(condition: batch.AnyFailed,
+                message: "The released tool must collate as a success, not a drain failure.");
+            StringAssert.Contains(expected: "correct",
+                actual: ((MEAI.FunctionResultContent)batch.Results[index: 0]).Result.ToString());
         }
 
         [Test]
@@ -90,43 +96,46 @@ namespace CoreAI.Tests.EditMode
             // collate as "did not complete" and the model would be told the quiz failed while the student
             // was answering it.
             PolicyStubSettings settings = new() { MaxParallelToolCalls = 4, DefaultToolTimeoutMsValue = 200 };
-            ToolExecutionPolicy policy = new(new PolicyStubLogger(), settings,
-                new List<ILlmTool>
+            ToolExecutionPolicy policy = new(logger: new PolicyStubLogger(), settings: settings,
+                originalTools: new List<ILlmTool>
                 {
                     new PolicyStubTool { Name = "spawn_quiz", ToolTimeoutMsOverride = 30000 }
                 },
-                false, "test", 3);
+                allowDuplicateToolCalls: false, roleId: "test", maxConsecutiveErrors: 3);
 
             TaskCompletionSource<string> release = new();
             Func<CancellationToken, Task<string>> body = _ => release.Task;
             MEAI.ChatOptions opts = new() { Tools = new List<MEAI.AITool>() };
-            opts.Tools.Add(MEAI.AIFunctionFactory.Create(body,
-                new MEAI.AIFunctionFactoryOptions { Name = "spawn_quiz", Description = "blocks" }));
+            opts.Tools.Add(item: MEAI.AIFunctionFactory.Create(method: body,
+                options: new MEAI.AIFunctionFactoryOptions { Name = "spawn_quiz", Description = "blocks" }));
 
             MEAI.FunctionCallContent call =
-                new("call-quiz", "spawn_quiz", new Dictionary<string, object> { { "q", 1 } });
+                new(callId: "call-quiz", name: "spawn_quiz", arguments: new Dictionary<string, object> { { "q", 1 } });
 
             using CancellationTokenSource requestCts = new();
             ToolExecutionPolicy.StreamedTurn turn = policy.BeginStreamedTurn();
-            await policy.ExecuteStreamedAsync(turn, call, opts, requestCts.Token);
+            await policy.ExecuteStreamedAsync(turn: turn, fc: call, chatOptions: opts,
+                cancellationToken: requestCts.Token);
 
             Task<ToolExecutionPolicy.BatchToolCallResult> completion =
-                policy.CompleteStreamedTurnAsync(turn, requestCts.Token);
+                policy.CompleteStreamedTurnAsync(turn: turn, cancellationToken: requestCts.Token);
 
             Task releaser = Task.Run(async () =>
             {
-                await Task.Delay(1500);
-                release.TrySetResult("{\"Success\":true,\"answer\":\"correct\"}");
+                await Task.Delay(millisecondsDelay: 1500);
+                release.TrySetResult(result: "{\"Success\":true,\"answer\":\"correct\"}");
             });
 
-            Task finished = await Task.WhenAny(completion, Task.Delay(20000));
-            Assert.AreSame(completion, finished, "CompleteStreamedTurnAsync never returned.");
+            Task finished = await Task.WhenAny(completion, Task.Delay(millisecondsDelay: 20000));
+            Assert.AreSame(expected: completion, actual: finished,
+                message: "CompleteStreamedTurnAsync never returned.");
 
             await releaser;
             ToolExecutionPolicy.BatchToolCallResult batch = await completion;
-            Assert.IsFalse(batch.AnyFailed,
-                "The drain abandoned a tool that declared a longer budget than the global default.");
-            StringAssert.Contains("correct", ((MEAI.FunctionResultContent)batch.Results[0]).Result.ToString());
+            Assert.IsFalse(condition: batch.AnyFailed,
+                message: "The drain abandoned a tool that declared a longer budget than the global default.");
+            StringAssert.Contains(expected: "correct",
+                actual: ((MEAI.FunctionResultContent)batch.Results[index: 0]).Result.ToString());
         }
 
         [Test]
@@ -136,42 +145,46 @@ namespace CoreAI.Tests.EditMode
             // deadline switched off per tool this is the branch that waits for natural completion, and it
             // is the one place where "no timeout" really does mean "nothing above will end this call".
             PolicyStubSettings settings = new() { MaxParallelToolCalls = 4, DefaultToolTimeoutMsValue = 200 };
-            ToolExecutionPolicy policy = new(new PolicyStubLogger(), settings,
-                new List<ILlmTool>
+            ToolExecutionPolicy policy = new(logger: new PolicyStubLogger(), settings: settings,
+                originalTools: new List<ILlmTool>
                 {
                     new PolicyStubTool { Name = "spawn_drag_and_drop", ToolTimeoutMsOverride = 0 }
                 },
-                false, "test", 3);
+                allowDuplicateToolCalls: false, roleId: "test", maxConsecutiveErrors: 3);
 
             TaskCompletionSource<string> release = new();
             Func<CancellationToken, Task<string>> body = _ => release.Task;
             MEAI.ChatOptions opts = new() { Tools = new List<MEAI.AITool>() };
-            opts.Tools.Add(MEAI.AIFunctionFactory.Create(body,
-                new MEAI.AIFunctionFactoryOptions { Name = "spawn_drag_and_drop", Description = "blocks" }));
+            opts.Tools.Add(item: MEAI.AIFunctionFactory.Create(method: body,
+                options: new MEAI.AIFunctionFactoryOptions { Name = "spawn_drag_and_drop", Description = "blocks" }));
 
             MEAI.FunctionCallContent call =
-                new("call-dnd", "spawn_drag_and_drop", new Dictionary<string, object> { { "z", 1 } });
+                new(callId: "call-dnd", name: "spawn_drag_and_drop",
+                    arguments: new Dictionary<string, object> { { "z", 1 } });
 
             ToolExecutionPolicy.StreamedTurn turn = policy.BeginStreamedTurn();
-            await policy.ExecuteStreamedAsync(turn, call, opts, CancellationToken.None);
+            await policy.ExecuteStreamedAsync(turn: turn, fc: call, chatOptions: opts,
+                cancellationToken: CancellationToken.None);
 
             Task<ToolExecutionPolicy.BatchToolCallResult> completion =
-                policy.CompleteStreamedTurnAsync(turn, CancellationToken.None);
+                policy.CompleteStreamedTurnAsync(turn: turn, cancellationToken: CancellationToken.None);
 
             Task releaser = Task.Run(async () =>
             {
-                await Task.Delay(600);
-                release.TrySetResult("{\"Success\":true,\"placed\":\"all\"}");
+                await Task.Delay(millisecondsDelay: 600);
+                release.TrySetResult(result: "{\"Success\":true,\"placed\":\"all\"}");
             });
 
-            Task finished = await Task.WhenAny(completion, Task.Delay(20000));
-            Assert.AreSame(completion, finished, "CompleteStreamedTurnAsync never returned.");
+            Task finished = await Task.WhenAny(completion, Task.Delay(millisecondsDelay: 20000));
+            Assert.AreSame(expected: completion, actual: finished,
+                message: "CompleteStreamedTurnAsync never returned.");
 
             await releaser;
             ToolExecutionPolicy.BatchToolCallResult batch = await completion;
-            Assert.IsFalse(batch.AnyFailed,
-                "A tool whose deadline is disabled must be drained to its natural completion.");
-            StringAssert.Contains("placed", ((MEAI.FunctionResultContent)batch.Results[0]).Result.ToString());
+            Assert.IsFalse(condition: batch.AnyFailed,
+                message: "A tool whose deadline is disabled must be drained to its natural completion.");
+            StringAssert.Contains(expected: "placed",
+                actual: ((MEAI.FunctionResultContent)batch.Results[index: 0]).Result.ToString());
         }
 
         // ============ client-loop level: does a SECOND request happen? ============
@@ -179,45 +192,45 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task StreamingLoop_BlockingToolReleasedExternally_IssuesSecondModelRequest()
         {
-            BlockingTool tool = new("spawn_quiz");
+            BlockingTool tool = new(name: "spawn_quiz");
             CountingNativeToolClient inner = new();
             ClientStubSettings settings = new();
-            MeaiLlmClient client = new(inner, new SilentLogger(), settings, supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new SilentLogger(), settings: settings,
+                supportsNativeToolCalling: true, memoryStore: null);
 
             // Kept and awaited below, for the same reason as in the policy-level test above.
             Task releaser = Task.Run(async () =>
             {
                 await tool.StartedTask;
-                await Task.Delay(150);
-                tool.Release("{\"Success\":true,\"answer\":\"correct\"}");
+                await Task.Delay(millisecondsDelay: 150);
+                tool.Release(result: "{\"Success\":true,\"answer\":\"correct\"}");
             });
 
             List<LlmStreamChunk> chunks = new();
-            Task consume = ConsumeAsync(client, tool, chunks);
-            Task finished = await Task.WhenAny(consume, Task.Delay(15000));
-            Assert.AreSame(consume, finished,
-                "The streaming tool loop never finished after the blocking tool was released.");
+            Task consume = ConsumeAsync(client: client, tool: tool, sink: chunks);
+            Task finished = await Task.WhenAny(consume, Task.Delay(millisecondsDelay: 15000));
+            Assert.AreSame(expected: consume, actual: finished,
+                message: "The streaming tool loop never finished after the blocking tool was released.");
             await consume;
             await releaser;
 
-            Assert.AreEqual(2, inner.StreamCalls,
-                "After a blocking tool is released, the loop MUST issue a second model request.");
-            Assert.That(string.Concat(chunks.Select(c => c.Text)), Does.Contain("Done."));
+            Assert.AreEqual(expected: 2, actual: inner.StreamCalls,
+                message: "After a blocking tool is released, the loop MUST issue a second model request.");
+            Assert.That(actual: string.Concat(values: chunks.Select(c => c.Text)),
+                expression: Does.Contain(expected: "Done."));
         }
 
         private static async Task ConsumeAsync(
             MeaiLlmClient client, ILlmTool tool, List<LlmStreamChunk> sink)
         {
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { tool }
-                           }, CancellationToken.None))
-            {
-                sink.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                sink.Add(item: chunk);
         }
 
         // ============ stubs ============
@@ -240,18 +253,18 @@ namespace CoreAI.Tests.EditMode
 
             public void Release(string result)
             {
-                _release.TrySetResult(result);
+                _release.TrySetResult(result: result);
             }
 
             public MEAI.AIFunction CreateAIFunction()
             {
                 Func<CancellationToken, Task<string>> func = _ =>
                 {
-                    _started.TrySetResult(true);
+                    _started.TrySetResult(result: true);
                     return _release.Task;
                 };
-                return MEAI.AIFunctionFactory.Create(func,
-                    new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
+                return MEAI.AIFunctionFactory.Create(method: func,
+                    options: new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
             }
         }
 
@@ -262,7 +275,9 @@ namespace CoreAI.Tests.EditMode
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -275,17 +290,17 @@ namespace CoreAI.Tests.EditMode
                 if (StreamCalls == 1)
                 {
                     yield return new MEAI.ChatResponseUpdate(
-                        MEAI.ChatRole.Assistant,
-                        new List<MEAI.AIContent>
+                        role: MEAI.ChatRole.Assistant,
+                        contents: new List<MEAI.AIContent>
                         {
                             new MEAI.FunctionCallContent(
-                                "call-quiz", "spawn_quiz", new Dictionary<string, object>())
+                                callId: "call-quiz", name: "spawn_quiz", arguments: new Dictionary<string, object>())
                         });
                     await Task.Yield();
                 }
                 else
                 {
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, "Done.");
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "Done.");
                     await Task.Yield();
                 }
             }

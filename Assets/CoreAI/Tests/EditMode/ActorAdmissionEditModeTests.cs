@@ -26,15 +26,16 @@ namespace CoreAI.Core.Tests.EditMode
         {
             ActorContext context = RestrictedContext();
 
-            ActorAdmissionResult result = ActorAdmissionResult.Admit(context, 7331L, "neo", "Neo");
+            ActorAdmissionResult result =
+                ActorAdmissionResult.Admit(context: context, userId: 7331L, name: "neo", displayName: "Neo");
 
-            Assert.IsTrue(result.Admitted);
-            Assert.AreEqual(context.ActorId, result.Context.ActorId);
-            Assert.IsTrue(result.Context.IsTrusted);
-            Assert.AreEqual(7331L, result.UserId);
-            Assert.AreEqual("neo", result.Name);
-            Assert.AreEqual("Neo", result.DisplayName);
-            Assert.AreEqual("", result.Reason, "an admission has nothing to explain");
+            Assert.IsTrue(condition: result.Admitted);
+            Assert.AreEqual(expected: context.ActorId, actual: result.Context.ActorId);
+            Assert.IsTrue(condition: result.Context.IsTrusted);
+            Assert.AreEqual(expected: 7331L, actual: result.UserId);
+            Assert.AreEqual(expected: "neo", actual: result.Name);
+            Assert.AreEqual(expected: "Neo", actual: result.DisplayName);
+            Assert.AreEqual(expected: "", actual: result.Reason, message: "an admission has nothing to explain");
         }
 
         [Test]
@@ -43,9 +44,10 @@ namespace CoreAI.Core.Tests.EditMode
             // Roblox shows DisplayName where it has one and the username otherwise; a blank string
             // reaching Lua as Player.DisplayName renders as an empty label in every UI built on it.
             ActorAdmissionResult result =
-                ActorAdmissionResult.Admit(RestrictedContext(), 12L, "builder", "   ");
+                ActorAdmissionResult.Admit(context: RestrictedContext(), userId: 12L, name: "builder",
+                    displayName: "   ");
 
-            Assert.AreEqual("builder", result.DisplayName);
+            Assert.AreEqual(expected: "builder", actual: result.DisplayName);
         }
 
         [Test]
@@ -55,11 +57,13 @@ namespace CoreAI.Core.Tests.EditMode
             // hands one to a connecting client has given away the world, and from the outside it
             // would look exactly like an ordinary successful join.
             ActorContext hostContext = HostContext();
-            Assert.IsTrue(hostContext.Grants.IsUnrestricted, "the fixture must really be unrestricted");
+            Assert.IsTrue(condition: hostContext.Grants.IsUnrestricted,
+                message: "the fixture must really be unrestricted");
 
-            ArgumentException error = Assert.Throws<ArgumentException>(
-                () => ActorAdmissionResult.Admit(hostContext, 1L, "host", "Host"));
-            StringAssert.Contains("unrestricted", error.Message);
+            ArgumentException error =
+                Assert.Throws<ArgumentException>(() =>
+                    ActorAdmissionResult.Admit(context: hostContext, userId: 1L, name: "host", displayName: "Host"));
+            StringAssert.Contains(expected: "unrestricted", actual: error.Message);
         }
 
         [Test]
@@ -67,9 +71,10 @@ namespace CoreAI.Core.Tests.EditMode
         {
             // A default-constructed context is not "an actor with no grants" — it is no actor at all,
             // and the authorization paths downstream assert IsTrusted rather than inspecting grants.
-            ArgumentException error = Assert.Throws<ArgumentException>(
-                () => ActorAdmissionResult.Admit(default, 5L, "ghost", "Ghost"));
-            StringAssert.Contains("IActorIdentityProvider", error.Message);
+            ArgumentException error =
+                Assert.Throws<ArgumentException>(() =>
+                    ActorAdmissionResult.Admit(context: default, userId: 5L, name: "ghost", displayName: "Ghost"));
+            StringAssert.Contains(expected: "IActorIdentityProvider", actual: error.Message);
         }
 
         [Test]
@@ -78,25 +83,25 @@ namespace CoreAI.Core.Tests.EditMode
             ActorContext context = RestrictedContext();
 
             Assert.Throws<ArgumentOutOfRangeException>(
-                () => ActorAdmissionResult.Admit(context, 0L, "n", "N"),
-                "UserId 0 is the absent-identity value; admitting it would give every anonymous "
-                + "connection one shared Player identity");
-            Assert.Throws<ArgumentOutOfRangeException>(
-                () => ActorAdmissionResult.Admit(context, -1L, "n", "N"));
-            Assert.Throws<ArgumentException>(
-                () => ActorAdmissionResult.Admit(context, 5L, "  ", "N"));
+                () => ActorAdmissionResult.Admit(context: context, userId: 0L, name: "n", displayName: "N"),
+                message: "UserId 0 is the absent-identity value; admitting it would give every anonymous "
+                         + "connection one shared Player identity");
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                ActorAdmissionResult.Admit(context: context, userId: -1L, name: "n", displayName: "N"));
+            Assert.Throws<ArgumentException>(() =>
+                ActorAdmissionResult.Admit(context: context, userId: 5L, name: "  ", displayName: "N"));
         }
 
         [Test]
         public void Reject_StatesWhy()
         {
-            ActorAdmissionResult result = ActorAdmissionResult.Reject("signature mismatch");
+            ActorAdmissionResult result = ActorAdmissionResult.Reject(reason: "signature mismatch");
 
-            Assert.IsFalse(result.Admitted);
-            Assert.AreEqual("signature mismatch", result.Reason);
-            Assert.IsFalse(result.Context.IsTrusted,
-                "a rejected connection carries no actor that could authorize anything");
-            Assert.AreEqual(0L, result.UserId);
+            Assert.IsFalse(condition: result.Admitted);
+            Assert.AreEqual(expected: "signature mismatch", actual: result.Reason);
+            Assert.IsFalse(condition: result.Context.IsTrusted,
+                message: "a rejected connection carries no actor that could authorize anything");
+            Assert.AreEqual(expected: 0L, actual: result.UserId);
         }
 
         [Test]
@@ -104,22 +109,22 @@ namespace CoreAI.Core.Tests.EditMode
         {
             // A silent rejection is indistinguishable from a transport fault in a log, and admission
             // failures are precisely what an operator has to diagnose from a log.
-            Assert.Throws<ArgumentException>(() => ActorAdmissionResult.Reject(""));
-            Assert.Throws<ArgumentException>(() => ActorAdmissionResult.Reject("   "));
-            Assert.Throws<ArgumentException>(() => ActorAdmissionResult.Reject(null));
+            Assert.Throws<ArgumentException>(() => ActorAdmissionResult.Reject(reason: ""));
+            Assert.Throws<ArgumentException>(() => ActorAdmissionResult.Reject(reason: "   "));
+            Assert.Throws<ArgumentException>(() => ActorAdmissionResult.Reject(reason: null));
         }
 
         [Test]
         public void Credential_KeepsTheBytesOpaqueAndNeverNull()
         {
             ActorCredential unset = default;
-            Assert.IsNotNull(unset.Opaque, "an unset credential reads as empty, it does not throw");
-            Assert.AreEqual(0, unset.Opaque.Length);
-            Assert.AreEqual("", unset.TransportAddress);
+            Assert.IsNotNull(anObject: unset.Opaque, message: "an unset credential reads as empty, it does not throw");
+            Assert.AreEqual(expected: 0, actual: unset.Opaque.Length);
+            Assert.AreEqual(expected: "", actual: unset.TransportAddress);
 
-            ActorCredential credential = new(new byte[] { 1, 2, 3 }, "127.0.0.1:7777");
-            Assert.AreEqual(3, credential.Opaque.Length);
-            Assert.AreEqual("127.0.0.1:7777", credential.TransportAddress);
+            ActorCredential credential = new(opaque: new byte[] { 1, 2, 3 }, transportAddress: "127.0.0.1:7777");
+            Assert.AreEqual(expected: 3, actual: credential.Opaque.Length);
+            Assert.AreEqual(expected: "127.0.0.1:7777", actual: credential.TransportAddress);
         }
 
         [Test]
@@ -130,28 +135,30 @@ namespace CoreAI.Core.Tests.EditMode
             // with, which is the open door this port exists to close. Hosts implement it; CoreAI does
             // not. Test doubles live in test assemblies, which this scan excludes by name.
             List<string> shipped = AppDomain.CurrentDomain.GetAssemblies()
-                .Where(assembly => assembly.GetName().Name.StartsWith("CoreAI", StringComparison.Ordinal)
-                                   && assembly.GetName().Name.IndexOf("Test", StringComparison.Ordinal) < 0)
-                .SelectMany(SafeTypes)
+                .Where(assembly =>
+                    assembly.GetName().Name.StartsWith(value: "CoreAI", comparisonType: StringComparison.Ordinal)
+                    && assembly.GetName().Name.IndexOf(value: "Test", comparisonType: StringComparison.Ordinal) < 0)
+                .SelectMany(selector: SafeTypes)
                 .Where(type => !type.IsInterface
                                && !type.IsAbstract
-                               && typeof(IActorAdmissionProvider).IsAssignableFrom(type))
+                               && typeof(IActorAdmissionProvider).IsAssignableFrom(c: type))
                 .Select(type => type.FullName)
                 .ToList();
 
-            Assert.IsEmpty(shipped,
-                "CoreAI must ship no IActorAdmissionProvider; found: " + string.Join(", ", shipped));
+            Assert.IsEmpty(collection: shipped,
+                message: "CoreAI must ship no IActorAdmissionProvider; found: " +
+                         string.Join(separator: ", ", values: shipped));
         }
 
         private static ActorContext RestrictedContext(string actorId = "remote-1")
         {
             return new LocalActorIdentityProvider(
-                    actorId,
-                    "session-" + actorId,
-                    "world-a",
-                    ActorGrantSet.Create(new[] { "read" }),
-                    AgentMemoryScope.Empty)
-                .GetActorContext(BuiltInAgentRoleIds.SmartChat);
+                    actorId: actorId,
+                    sessionId: "session-" + actorId,
+                    worldId: "world-a",
+                    grants: ActorGrantSet.Create(grants: new[] { "read" }),
+                    memoryScope: AgentMemoryScope.Empty)
+                .GetActorContext(roleId: BuiltInAgentRoleIds.SmartChat);
         }
 
         private static ActorContext HostContext()
@@ -161,19 +168,19 @@ namespace CoreAI.Core.Tests.EditMode
             // is what makes the fixture the REAL host context and not a lookalike, which is the only
             // version worth asserting against.
             Type composition = typeof(ActorContext).Assembly
-                .GetType("CoreAI.Authority.ActorIdentityComposition", throwOnError: true);
+                .GetType(name: "CoreAI.Authority.ActorIdentityComposition", throwOnError: true);
             FieldInfo capabilityField = composition.GetField(
-                "IssuanceCapability", BindingFlags.Static | BindingFlags.NonPublic);
-            Assert.IsNotNull(capabilityField,
-                "ActorIdentityComposition.IssuanceCapability moved; this fixture asserts against a "
-                + "shape that no longer exists");
+                name: "IssuanceCapability", bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: capabilityField,
+                message: "ActorIdentityComposition.IssuanceCapability moved; this fixture asserts against a "
+                         + "shape that no longer exists");
 
             MethodInfo issue = typeof(ActorContext).GetMethod(
-                "IssueForComposition", BindingFlags.Static | BindingFlags.NonPublic);
-            Assert.IsNotNull(issue);
-            return (ActorContext)issue.Invoke(null, new[]
+                name: "IssueForComposition", bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: issue);
+            return (ActorContext)issue.Invoke(obj: null, parameters: new[]
             {
-                capabilityField.GetValue(null), "host", "session-host",
+                capabilityField.GetValue(obj: null), "host", "session-host",
                 BuiltInAgentRoleIds.SmartChat, "world-a", (object)AgentMemoryScope.Empty
             });
         }

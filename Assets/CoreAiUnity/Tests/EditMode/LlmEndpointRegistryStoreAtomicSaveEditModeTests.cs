@@ -21,9 +21,10 @@ namespace CoreAI.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _directory = Path.Combine(Path.GetTempPath(), "CoreAiRegistryStore_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_directory);
-            _path = Path.Combine(_directory, "llm-endpoints.json");
+            _directory = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAiRegistryStore_" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: _directory);
+            _path = Path.Combine(path1: _directory, path2: "llm-endpoints.json");
         }
 
         [TearDown]
@@ -31,10 +32,7 @@ namespace CoreAI.Tests.EditMode
         {
             try
             {
-                if (Directory.Exists(_directory))
-                {
-                    Directory.Delete(_directory, true);
-                }
+                if (Directory.Exists(path: _directory)) Directory.Delete(path: _directory, recursive: true);
             }
             catch (IOException)
             {
@@ -42,47 +40,61 @@ namespace CoreAI.Tests.EditMode
         }
 
         [Test]
+        public void Save_WhenWebGlPersistenceIsDisabled_ReportsFailureInsteadOfSuccess()
+        {
+            FileLlmEndpointRegistryStore store = new(path: _path, () => false);
+            IOException failure = Assert.Throws<IOException>(() => store.Save(state: StateWith(endpointId: "cloud")));
+            StringAssert.Contains(expected: "automatic persistence", actual: failure.Message);
+        }
+
+        [Test]
         public void Save_Twice_ReplacesContentAndLeavesNoTempFile()
         {
-            FileLlmEndpointRegistryStore store = new(_path);
-            store.Save(StateWith("first"));
-            store.Save(StateWith("second"));
+            FileLlmEndpointRegistryStore store = new(path: _path);
+            store.Save(state: StateWith(endpointId: "first"));
+            store.Save(state: StateWith(endpointId: "second"));
 
-            Assert.AreEqual("second", store.Load().Endpoints.Single().EndpointId);
-            Assert.IsEmpty(Directory.GetFiles(_directory, "*.tmp"), "The temp file must not survive a successful save.");
+            Assert.AreEqual(expected: "second", actual: store.Load().Endpoints.Single().EndpointId);
+            Assert.IsEmpty(collection: Directory.GetFiles(path: _directory, searchPattern: "*.tmp"),
+                message: "The temp file must not survive a successful save.");
         }
 
         [Test]
         public void Save_WhenTheSwapFails_KeepsThePreviouslyPersistedStateAndCleansUp()
         {
-            FileLlmEndpointRegistryStore store = new(_path);
-            store.Save(StateWith("first"));
+            FileLlmEndpointRegistryStore store = new(path: _path);
+            store.Save(state: StateWith(endpointId: "first"));
 
-            using (new FileStream(_path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            using (new FileStream(path: _path, mode: FileMode.Open, access: FileAccess.ReadWrite,
+                       share: FileShare.None))
             {
-                Assert.Catch(() => store.Save(StateWith("second")));
+                Assert.Catch(() => store.Save(state: StateWith(endpointId: "second")));
             }
 
-            Assert.IsTrue(File.Exists(_path), "A failed save must not delete the existing registry file.");
-            Assert.AreEqual("first", store.Load().Endpoints.Single().EndpointId);
-            Assert.IsEmpty(Directory.GetFiles(_directory, "*.tmp"), "A failed save must clean up its temp file.");
+            Assert.IsTrue(condition: File.Exists(path: _path),
+                message: "A failed save must not delete the existing registry file.");
+            Assert.AreEqual(expected: "first", actual: store.Load().Endpoints.Single().EndpointId);
+            Assert.IsEmpty(collection: Directory.GetFiles(path: _directory, searchPattern: "*.tmp"),
+                message: "A failed save must clean up its temp file.");
         }
 
         [Test]
         public void Save_ConcurrentInstancesUsingEquivalentPaths_CommitCompleteSnapshots()
         {
-            FileLlmEndpointRegistryStore first = new(_path);
-            FileLlmEndpointRegistryStore second = new(Path.Combine(_directory, ".", "llm-endpoints.json"));
+            FileLlmEndpointRegistryStore first = new(path: _path);
+            FileLlmEndpointRegistryStore second =
+                new(path: Path.Combine(path1: _directory, path2: ".", path3: "llm-endpoints.json"));
 
-            Assert.DoesNotThrow(() => Parallel.For(0, 64, index =>
+            Assert.DoesNotThrow(() => Parallel.For(fromInclusive: 0, toExclusive: 64, index =>
             {
                 FileLlmEndpointRegistryStore writer = index % 2 == 0 ? first : second;
-                writer.Save(StateWith("endpoint-" + index));
-                Assert.That(writer.Load().Endpoints.Single().EndpointId, Does.StartWith("endpoint-"));
+                writer.Save(state: StateWith(endpointId: "endpoint-" + index));
+                Assert.That(actual: writer.Load().Endpoints.Single().EndpointId,
+                    expression: Does.StartWith(expected: "endpoint-"));
             }));
 
-            Assert.AreEqual(1, new FileLlmEndpointRegistryStore(_path).Load().Endpoints.Count);
-            Assert.IsEmpty(Directory.GetFiles(_directory, "*.tmp"));
+            Assert.AreEqual(expected: 1, actual: new FileLlmEndpointRegistryStore(path: _path).Load().Endpoints.Count);
+            Assert.IsEmpty(collection: Directory.GetFiles(path: _directory, searchPattern: "*.tmp"));
         }
 
         private static LlmEndpointRegistryState StateWith(string endpointId)

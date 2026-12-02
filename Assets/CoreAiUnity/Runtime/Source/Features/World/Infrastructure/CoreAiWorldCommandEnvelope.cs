@@ -71,7 +71,8 @@ namespace CoreAI.Infrastructure.World
         public static CoreAiWorldCommandEnvelope Spawn(
             string prefabKeyOrName, string targetName, Vector3 pos, Vector3 eulerAngles, float uniformScale)
         {
-            return Spawn(prefabKeyOrName, targetName, pos, eulerAngles, uniformScale, Vector3.zero);
+            return Spawn(prefabKeyOrName: prefabKeyOrName, targetName: targetName, pos: pos, eulerAngles: eulerAngles,
+                uniformScale: uniformScale, nonUniformScale: Vector3.zero);
         }
 
         public static CoreAiWorldCommandEnvelope Spawn(
@@ -129,7 +130,8 @@ namespace CoreAI.Infrastructure.World
             Vector3 eulerAngles,
             float uniformScale)
         {
-            return SetTransform(targetName, pos, eulerAngles, uniformScale, Vector3.zero);
+            return SetTransform(targetName: targetName, pos: pos, eulerAngles: eulerAngles, uniformScale: uniformScale,
+                nonUniformScale: Vector3.zero);
         }
 
         public static CoreAiWorldCommandEnvelope SetTransform(
@@ -140,15 +142,15 @@ namespace CoreAI.Infrastructure.World
             Vector3 nonUniformScale)
         {
             CoreAiWorldCommandEnvelope env = Change(
-                targetName,
-                pos,
-                true,
-                eulerAngles,
-                true,
-                uniformScale,
-                nonUniformScale,
-                true,
-                null);
+                targetName: targetName,
+                pos: pos,
+                hasPosition: true,
+                eulerAngles: eulerAngles,
+                hasRotation: true,
+                uniformScale: uniformScale,
+                nonUniformScale: nonUniformScale,
+                hasScale: true,
+                parentName: null);
             env.action = "set_transform";
             return env;
         }
@@ -166,22 +168,22 @@ namespace CoreAI.Infrastructure.World
             bool worldPositionStays = false)
         {
             return Change(
-                targetName,
-                pos,
-                hasPosition,
-                hasPosition,
-                hasPosition,
-                hasPosition,
-                eulerAngles,
-                hasRotation,
-                hasRotation,
-                hasRotation,
-                hasRotation,
-                uniformScale,
-                nonUniformScale,
-                hasScale,
-                parentName,
-                worldPositionStays);
+                targetName: targetName,
+                pos: pos,
+                hasPosition: hasPosition,
+                hasX: hasPosition,
+                hasY: hasPosition,
+                hasZ: hasPosition,
+                eulerAngles: eulerAngles,
+                hasRotation: hasRotation,
+                hasFx: hasRotation,
+                hasFy: hasRotation,
+                hasFz: hasRotation,
+                uniformScale: uniformScale,
+                nonUniformScale: nonUniformScale,
+                hasScale: hasScale,
+                parentName: parentName,
+                worldPositionStays: worldPositionStays);
         }
 
         public static CoreAiWorldCommandEnvelope Change(
@@ -278,7 +280,7 @@ namespace CoreAI.Infrastructure.World
 
         public static CoreAiWorldCommandEnvelope SetScale(string targetName, float uniformScale)
         {
-            return SetScale(targetName, uniformScale, Vector3.zero);
+            return SetScale(targetName: targetName, uniformScale: uniformScale, nonUniformScale: Vector3.zero);
         }
 
         public static CoreAiWorldCommandEnvelope SetScale(string targetName, float uniformScale,

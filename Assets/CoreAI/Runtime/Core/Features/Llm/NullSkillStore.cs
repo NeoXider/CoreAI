@@ -13,12 +13,30 @@ namespace CoreAI.Ai
     public sealed class NullSkillStore : ISkillStore, IAsyncSkillStore
     {
         private readonly InlineAsyncSkillStoreAdapter _async;
-        public NullSkillStore() { _async = new InlineAsyncSkillStoreAdapter(this); }
-        public Task<SkillRecord> LoadAsync(string id, CancellationToken cancellationToken = default) => _async.LoadAsync(id, cancellationToken);
-        public Task<IReadOnlyList<SkillRecord>> ListAsync(CancellationToken cancellationToken = default) => _async.ListAsync(cancellationToken);
-        public Task<TResult> MutateAndPublishAsync<TResult>(string id, Func<SkillRecord, SkillStoreMutation<TResult>> prepare,
-            Func<TResult, CancellationToken, Task> publish, ILlmAsyncMarshaler callbackContext, CancellationToken cancellationToken = default)
-            => _async.MutateAndPublishAsync(id, prepare, publish, callbackContext, cancellationToken);
+
+        public NullSkillStore()
+        {
+            _async = new InlineAsyncSkillStoreAdapter(store: this);
+        }
+
+        public Task<SkillRecord> LoadAsync(string id, CancellationToken cancellationToken = default)
+        {
+            return _async.LoadAsync(id: id, cancellationToken: cancellationToken);
+        }
+
+        public Task<IReadOnlyList<SkillRecord>> ListAsync(CancellationToken cancellationToken = default)
+        {
+            return _async.ListAsync(cancellationToken: cancellationToken);
+        }
+
+        public Task<TResult> MutateAndPublishAsync<TResult>(string id,
+            Func<SkillRecord, SkillStoreMutation<TResult>> prepare,
+            Func<TResult, CancellationToken, Task> publish, ILlmAsyncMarshaler callbackContext,
+            CancellationToken cancellationToken = default)
+        {
+            return _async.MutateAndPublishAsync(id: id, prepare: prepare, publish: publish,
+                callbackContext: callbackContext, cancellationToken: cancellationToken);
+        }
 
         /// <inheritdoc />
         public void Save(SkillRecord record)

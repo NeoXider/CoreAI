@@ -29,19 +29,25 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static bool IsCameraToolName(string name)
         {
-            return string.Equals(name, "camera_capture", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(name, "screenshot", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(a: name, b: "camera_capture", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(a: name, b: "screenshot", comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
         /// True for the tools whose typed images are delivered as a camera frame: the camera prompt, and each new
-        /// frame replacing the previous one. <see cref="IsCameraToolName"/> plus the scene tool <c>capture_camera</c>
-        /// (<c>CoreAi.RegisterCameraVisionTool</c>). Every other tool's images keep their own feedback message.
+        /// frame replacing the previous one. The names of <see cref="IsCameraToolName"/>; the removed scene tool
+        /// <c>capture_camera</c> is no longer one of them. Every other tool's images keep their own feedback message.
         /// </summary>
         internal static bool IsCameraFrameToolName(string name)
         {
-            return IsCameraToolName(name) ||
-                   string.Equals(name, "capture_camera", StringComparison.OrdinalIgnoreCase);
+            return IsCameraToolName(name: name);
+        }
+
+        internal static bool UsesCameraFeedback(string toolName, LlmToolImageResult result)
+        {
+            // WHY: the camera summary still identifies the frame if its call was pruned.
+            return IsCameraFrameToolName(name: toolName) || result.IsLegacyCameraResult ||
+                   (toolName == null && result.Text.Contains(value: "\"camera\""));
         }
 
         /// <summary>
@@ -61,24 +67,20 @@ namespace CoreAI.Infrastructure.Llm
         {
             payload = null;
             image = null;
-            if (string.IsNullOrEmpty(resultText))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: resultText)) return false;
 
             try
             {
-                JObject parsed = JObject.Parse(resultText);
-                if (parsed["ok"] is not JValue { Type: JTokenType.Boolean } ok || !(bool)ok ||
-                    parsed["dataUrl"] is not JValue { Type: JTokenType.String } dataUrl ||
-                    !AiAttachment.TryDecodeDataUrl((string)dataUrl, MaxCameraImageBytes, true,
-                        out ReadOnlyMemory<byte> bytes, out string mediaType))
-                {
+                JObject parsed = JObject.Parse(json: resultText);
+                if (parsed[propertyName: "ok"] is not JValue { Type: JTokenType.Boolean } ok || !(bool)ok ||
+                    parsed[propertyName: "dataUrl"] is not JValue { Type: JTokenType.String } dataUrl ||
+                    !AiAttachment.TryDecodeDataUrl(dataUrl: (string)dataUrl, maxDecodedBytes: MaxCameraImageBytes,
+                        imagesOnly: true,
+                        bytes: out ReadOnlyMemory<byte> bytes, mediaType: out string mediaType))
                     return false;
-                }
 
                 payload = parsed;
-                image = AiAttachment.Image(bytes, mediaType);
+                image = AiAttachment.Image(data: bytes, mediaType: mediaType);
                 return true;
             }
             catch (Exception ex) when (ex is JsonException or InvalidCastException)
@@ -99,143 +101,120 @@ namespace CoreAI.Infrastructure.Llm
         /// through the policy: parsed and decoded here.</description></item>
         /// </list>
         /// Camera frames (<see cref="IsCameraFrameToolName"/>) go into ONE message with
-        /// <see cref="ToolCallHistoryTrimmer.CameraFeedbackPrompt"/> that replaces the previous camera frame. Images
-        /// of any other tool get one message per tool call, prompted with the tool's name
-        /// (<see cref="ToolCallHistoryTrimmer.ToolImageFeedbackPrompt"/>); earlier ones stay, so a model can compare
-        /// two renders, up to the latest <see cref="ToolCallHistoryTrimmer.MaxToolImageFeedbackMessages"/>.
+        /// <see cref="ToolCallHistoryTrimmer.CameraFeedbackPrompt"/>. Other images use the tool-labelled prompt.
+        /// Feedback stays in append order until a compaction replaces its exchange.
         /// </summary>
         public static void LiftCameraImages(List<MEAI.ChatMessage> messages, ref HashSet<string> liftedCallIds)
         {
             HashSet<string> cameraCallIds = null;
             for (int m = 0; m < messages.Count; m++)
             {
-                MEAI.ChatMessage message = messages[m];
+                MEAI.ChatMessage message = messages[index: m];
                 for (int i = 0; i < message.Contents.Count; i++)
-                {
-                    if (message.Contents[i] is MEAI.FunctionCallContent call &&
-                        IsCameraToolName(call.Name) &&
-                        !string.IsNullOrEmpty(call.CallId) &&
-                        (liftedCallIds == null || !liftedCallIds.Contains(call.CallId)))
+                    if (message.Contents[index: i] is MEAI.FunctionCallContent call &&
+                        IsCameraToolName(name: call.Name) &&
+                        !string.IsNullOrEmpty(value: call.CallId) &&
+                        (liftedCallIds == null || !liftedCallIds.Contains(item: call.CallId)))
                     {
-                        cameraCallIds ??= new HashSet<string>(StringComparer.Ordinal);
-                        cameraCallIds.Add(call.CallId);
+                        cameraCallIds ??= new HashSet<string>(comparer: StringComparer.Ordinal);
+                        cameraCallIds.Add(item: call.CallId);
                     }
-                }
             }
 
             List<MEAI.AIContent> images = null;
             List<MEAI.ChatMessage> toolImageFeedback = null;
             for (int m = 0; m < messages.Count; m++)
             {
-                MEAI.ChatMessage message = messages[m];
+                MEAI.ChatMessage message = messages[index: m];
                 for (int i = 0; i < message.Contents.Count; i++)
                 {
-                    if (message.Contents[i] is not MEAI.FunctionResultContent result ||
-                        (liftedCallIds != null && liftedCallIds.Contains(result.CallId ?? "")))
-                    {
+                    if (message.Contents[index: i] is not MEAI.FunctionResultContent result ||
+                        (liftedCallIds != null && liftedCallIds.Contains(item: result.CallId ?? "")))
                         continue;
-                    }
 
                     if (result.Result is LlmToolImageResult typed)
                     {
                         typed = typed.KeepDeliverable();
-                        string toolName = FindCallName(messages, result.CallId);
-                        // WHY: a result whose call message was pruned is still recognised as a camera frame by the camera field of its summary, exactly as the legacy lift below recognises it.
-                        if (IsCameraFrameToolName(toolName) || typed.IsLegacyCameraResult ||
-                            (toolName == null && typed.Text.Contains("\"camera\"")))
+                        string toolName = FindCallName(messages: messages, callId: result.CallId);
+                        if (UsesCameraFeedback(toolName: toolName, result: typed))
                         {
                             for (int k = 0; k < typed.Images.Count; k++)
-                            {
                                 (images ??= new List<MEAI.AIContent>()).Add(
-                                    AiUserMessageBuilder.BuildImageContent(typed.Images[k]));
-                            }
+                                    item: AiUserMessageBuilder.BuildImageContent(attachment: typed.Images[index: k]));
                         }
                         else if (typed.Images.Count > 0)
                         {
-                            List<MEAI.AIContent> contents = new(typed.Images.Count + 1)
+                            List<MEAI.AIContent> contents = new(capacity: typed.Images.Count + 1)
                             {
                                 new MEAI.TextContent(
-                                    ToolCallHistoryTrimmer.ToolImageFeedbackPrompt(toolName, typed.Images.Count))
+                                    text: ToolCallHistoryTrimmer.ToolImageFeedbackPrompt(toolName: toolName,
+                                        imageCount: typed.Images.Count))
                             };
                             for (int k = 0; k < typed.Images.Count; k++)
-                            {
-                                contents.Add(AiUserMessageBuilder.BuildImageContent(typed.Images[k]));
-                            }
+                                contents.Add(
+                                    item: AiUserMessageBuilder.BuildImageContent(attachment: typed.Images[index: k]));
 
-                            MEAI.ChatMessage toolFeedback = new(MEAI.ChatRole.User, contents);
-                            ToolCallHistoryTrimmer.MarkToolImageFeedback(toolFeedback);
-                            (toolImageFeedback ??= new List<MEAI.ChatMessage>()).Add(toolFeedback);
+                            MEAI.ChatMessage toolFeedback = new(role: MEAI.ChatRole.User, contents: contents);
+                            ToolCallHistoryTrimmer.MarkToolImageFeedback(message: toolFeedback);
+                            (toolImageFeedback ??= new List<MEAI.ChatMessage>()).Add(item: toolFeedback);
                         }
 
-                        message.Contents[i] = new MEAI.FunctionResultContent(result.CallId, typed.Text);
-                        (liftedCallIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(result.CallId);
+                        message.Contents[index: i] =
+                            new MEAI.FunctionResultContent(callId: result.CallId, result: typed.Text);
+                        (liftedCallIds ??= new HashSet<string>(comparer: StringComparer.Ordinal)).Add(
+                            item: result.CallId);
                         continue;
                     }
 
                     string resultText = result.Result?.ToString() ?? "";
                     // WHY: Some providers retain the tool result after pruning its call message.
                     // WHY: The camera JSON still identifies the frame and must reach the image channel.
-                    if ((cameraCallIds == null || !cameraCallIds.Contains(result.CallId ?? "")) &&
-                        (!resultText.Contains("\"dataUrl\"") || !resultText.Contains("\"camera\"")))
-                    {
+                    if ((cameraCallIds == null || !cameraCallIds.Contains(item: result.CallId ?? "")) &&
+                        (!resultText.Contains(value: "\"dataUrl\"") || !resultText.Contains(value: "\"camera\"")))
                         continue;
-                    }
 
                     // WHY: A malformed camera response remains ordinary tool feedback.
-                    if (!TryReadLiftableCameraImage(resultText, out JObject payload, out AiAttachment image))
-                    {
-                        continue;
-                    }
+                    if (!TryReadLiftableCameraImage(resultText: resultText, payload: out JObject payload,
+                            image: out AiAttachment image)) continue;
 
-                    (images ??= new List<MEAI.AIContent>()).Add(AiUserMessageBuilder.BuildImageContent(image));
-                    payload.Remove("dataUrl");
-                    payload["imageAttached"] = true;
-                    message.Contents[i] = new MEAI.FunctionResultContent(result.CallId,
-                        payload.ToString(Formatting.None));
-                    (liftedCallIds ??= new HashSet<string>(StringComparer.Ordinal)).Add(result.CallId);
+                    (images ??= new List<MEAI.AIContent>()).Add(
+                        item: AiUserMessageBuilder.BuildImageContent(attachment: image));
+                    payload.Remove(propertyName: "dataUrl");
+                    payload[propertyName: "imageAttached"] = true;
+                    message.Contents[index: i] = new MEAI.FunctionResultContent(callId: result.CallId,
+                        result: payload.ToString(formatting: Formatting.None));
+                    (liftedCallIds ??= new HashSet<string>(comparer: StringComparer.Ordinal)).Add(item: result.CallId);
                 }
             }
 
             if (images is { Count: > 0 })
             {
-                List<MEAI.AIContent> contents = new(images.Count + 1)
+                List<MEAI.AIContent> contents = new(capacity: images.Count + 1)
                 {
-                    new MEAI.TextContent(ToolCallHistoryTrimmer.CameraFeedbackPrompt)
+                    new MEAI.TextContent(text: ToolCallHistoryTrimmer.CameraFeedbackPrompt)
                 };
-                contents.AddRange(images);
-                ToolCallHistoryTrimmer.RemovePriorCameraFeedback(messages);
-                MEAI.ChatMessage feedback = new(MEAI.ChatRole.User, contents);
-                ToolCallHistoryTrimmer.MarkCameraFeedback(feedback);
-                messages.Add(feedback);
+                contents.AddRange(collection: images);
+                MEAI.ChatMessage feedback = new(role: MEAI.ChatRole.User, contents: contents);
+                ToolCallHistoryTrimmer.MarkCameraFeedback(message: feedback);
+                messages.Add(item: feedback);
             }
 
             if (toolImageFeedback != null)
-            {
-                messages.AddRange(toolImageFeedback);
-                ToolCallHistoryTrimmer.RemoveExcessToolImageFeedback(messages,
-                    ToolCallHistoryTrimmer.MaxToolImageFeedbackMessages);
-            }
+                messages.AddRange(collection: toolImageFeedback);
         }
 
         /// <summary>The name of the function call with <paramref name="callId"/>, or null when its call message is gone.</summary>
         private static string FindCallName(List<MEAI.ChatMessage> messages, string callId)
         {
-            if (string.IsNullOrEmpty(callId))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: callId)) return null;
 
             for (int m = messages.Count - 1; m >= 0; m--)
             {
-                IList<MEAI.AIContent> contents = messages[m].Contents;
+                IList<MEAI.AIContent> contents = messages[index: m].Contents;
                 for (int i = 0; i < contents.Count; i++)
-                {
-                    if (contents[i] is MEAI.FunctionCallContent call &&
-                        string.Equals(call.CallId, callId, StringComparison.Ordinal))
-                    {
+                    if (contents[index: i] is MEAI.FunctionCallContent call &&
+                        string.Equals(a: call.CallId, b: callId, comparisonType: StringComparison.Ordinal))
                         return call.Name;
-                    }
-                }
             }
 
             return null;
@@ -278,9 +257,9 @@ namespace CoreAI.Infrastructure.Llm
             bool allowTextShapedToolCalls = false)
         {
             _allowTextShapedToolCalls = allowTextShapedToolCalls;
-            _innerClient = innerClient ?? throw new ArgumentNullException(nameof(innerClient));
+            _innerClient = innerClient ?? throw new ArgumentNullException(paramName: nameof(innerClient));
             _logger = logger ?? NullLog.Instance;
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _settings = settings ?? throw new ArgumentNullException(paramName: nameof(settings));
             _allowDuplicateToolCalls = allowDuplicateToolCalls;
             _originalTools = tools ?? new List<ILlmTool>();
             _actorId = actorId ?? "";
@@ -312,19 +291,212 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>Whether a successful tool intentionally completed this request without another model turn.</summary>
         public bool LastTurnEndedByTool { get; private set; }
 
+        /// <summary>
+        /// Lines the player sends while this client's request runs (<see cref="LlmCompletionRequest.Inbox"/>); null takes
+        /// none. Before every model request the loop appends the waiting lines as user messages, so a line sent during
+        /// a tool call reaches the model together with the tool's result; a line waiting when the model answers without
+        /// a tool call makes the loop run one more round, and the answers of both rounds form the turn's text.
+        /// </summary>
+        public LlmTurnInbox Inbox { get; set; }
+
+        internal CoreAI.Ai.SubAgents.LeadModVerification ModVerification { get; set; }
+        internal bool ReviewModErrors { get; set; }
+
+        /// <summary>The registry background tool jobs of this request go to (<see cref="LlmCompletionRequest.ToolJobs"/>).</summary>
+        public ToolJobRegistry ToolJobs { get; set; }
+
+        /// <summary>The agent those jobs belong to (<see cref="LlmCompletionRequest.ToolJobOwner"/>).</summary>
+        public AgentSessionMember ToolJobOwner { get; set; }
+
+        /// <summary>What this agent may call (<see cref="LlmCompletionRequest.ToolCallGate"/>); null lets every tool run.</summary>
+        public ILlmToolCallGate ToolCallGate { get; set; }
+
+        /// <summary>The agent whose calls these are (<see cref="LlmCompletionRequest.AgentMember"/>), for per-agent budgets.</summary>
+        public AgentSessionMember ToolCaller { get; set; }
+
+        /// <summary>
+        /// The loop's compaction rules (<see cref="ToolLoopCompaction"/>): when a roundtrip would reach the threshold the
+        /// older tool exchanges of the turn become one frozen summary, and the loop otherwise only appends. Null
+        /// compacts only after the provider refuses a roundtrip as too long (it then drops the oldest exchanges).
+        /// </summary>
+        public ToolLoopCompactionOptions LoopCompaction { get; set; }
+
+        /// <summary>
+        /// Compacts the loop part of <paramref name="messages"/> (from <paramref name="loopStart"/>) when it is due, or
+        /// trims it when <paramref name="force"/> is set after an overflow; tells the policy when results left the list.
+        /// </summary>
+        private async Task<int> CompactLoopAsync(List<MEAI.ChatMessage> messages, int loopStart,
+            MEAI.ChatOptions options, ToolExecutionPolicy policy, bool force,
+            Func<List<MEAI.ChatMessage>, MEAI.ChatOptions, CancellationToken, Task<MEAI.ChatResponse>> summarize,
+            CancellationToken cancellationToken)
+        {
+            // WHY: compression can send an extra prompt before the budgeted player reply reaches the model.
+            if (!force && policy?.HasPendingPlayerDelivery == true) return 0;
+
+            ToolLoopCompactionOptions rules = LoopCompaction ?? new ToolLoopCompactionOptions { AutoCompaction = false };
+            (ToolLoopCompaction.Outcome _, int removed) = await ToolLoopCompaction.CompactIfDueAsync(
+                messages: messages, loopStart: loopStart, options: rules, chatOptions: options, summarize: summarize,
+                log: _logger, roleId: _roleId, force: force, cancellationToken: cancellationToken);
+            policy?.OnToolHistoryTrimmed(removedMessages: removed);
+            return removed;
+        }
+
+        /// <summary>
+        /// True when <paramref name="error"/> is the provider refusing a roundtrip as too long; the window it names, if
+        /// any, becomes the loop's threshold window so the next roundtrips compact before they reach it.
+        /// </summary>
+        private bool IsOverflowAndLearnWindow(Exception error)
+        {
+            if (error is not LlmClientException typed || typed.ErrorCode != LlmErrorCode.ContextLengthExceeded)
+                return false;
+
+            int reported = AiOrchestrator.TryParseReportedContextTokens(typed.Message, typed.ProviderErrorBody);
+            if (reported > 0)
+            {
+                LoopCompaction ??= new ToolLoopCompactionOptions { AutoCompaction = false };
+                LoopCompaction.ContextWindowTokens = LoopCompaction.ContextWindowTokens > 0
+                    ? Math.Min(val1: LoopCompaction.ContextWindowTokens, val2: reported)
+                    : reported;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// Puts a roundtrip's reasoning at the head of the assistant message a loop rebuilds for the next request of
+        /// the same turn, as one <see cref="MEAI.TextReasoningContent"/>: a provider that wants it back inside the turn
+        /// (DeepSeek's <c>reasoning_content</c> next to tool calls) finds it there, the transport decides whether it
+        /// is sent, and it never outlives the turn (the history stores the final answer only, without reasoning).
+        /// Returns <paramref name="contents"/>.
+        /// </summary>
+        public static List<MEAI.AIContent> WithRoundtripReasoning(List<MEAI.AIContent> contents, string reasoning)
+        {
+            if (contents != null && !string.IsNullOrWhiteSpace(value: reasoning) &&
+                !contents.Exists(match: content => content is MEAI.TextReasoningContent))
+                contents.Insert(index: 0, item: new MEAI.TextReasoningContent(text: reasoning));
+
+            return contents;
+        }
+
+        /// <summary>The reasoning <paramref name="contents"/> carry, joined; empty when none.</summary>
+        public static string ReasoningOf(IEnumerable<MEAI.AIContent> contents)
+        {
+            if (contents == null) return "";
+
+            System.Text.StringBuilder text = new();
+            foreach (MEAI.AIContent content in contents)
+                if (content is MEAI.TextReasoningContent reasoning && !string.IsNullOrEmpty(value: reasoning.Text))
+                    text.Append(value: reasoning.Text);
+
+            return text.ToString();
+        }
+
+        /// <summary>
+        /// Appends the lines waiting in <paramref name="inbox"/> to <paramref name="messages"/> as user messages, in
+        /// order, and returns how many; 0 for a null inbox. The streaming loop calls it at the same boundary as this
+        /// client's own loops, so both paths deliver alike.
+        /// </summary>
+        public static int DeliverInboxLines(LlmTurnInbox inbox, IList<MEAI.ChatMessage> messages)
+        {
+            if (inbox == null || messages == null) return 0;
+
+            IReadOnlyList<string> lines = inbox.TakeForDelivery();
+            foreach (string line in lines)
+                messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: line));
+
+            return lines.Count;
+        }
+
+        /// <summary>Delivers queued lines and appends any overdue reminder to the outgoing request.</summary>
+        public static List<MEAI.ChatMessage> PrepareInboxRequest(LlmTurnInbox inbox, List<MEAI.ChatMessage> messages,
+            bool canDelegate = true)
+        {
+            if (inbox == null) return messages;
+
+            IReadOnlyList<string> lines = inbox.TakeForLeadRequest(reminder: out string reminder, canDelegate: canDelegate);
+            foreach (string line in lines)
+                messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: line));
+
+            if (reminder.Length == 0) return messages;
+
+            List<MEAI.ChatMessage> outgoing = new(capacity: messages.Count + 1);
+            outgoing.AddRange(collection: messages);
+            outgoing.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: reminder));
+            return outgoing;
+        }
+
+        /// <summary>
+        /// True when the model just answered without a tool call while a line of the player waits: the loop records
+        /// that answer and asks the model once more, so the line is answered within the same turn.
+        /// </summary>
+        internal static bool HasWaitingInboxLine(LlmTurnInbox inbox)
+        {
+            return inbox?.HasDeliveryDue == true;
+        }
+
+        /// <summary>
+        /// Puts the answers given before an inbox round in front of the final answer's text, so the turn's text holds
+        /// everything the model said to the player (<see cref="MEAI.ChatMessage.Text"/> of the last assistant message).
+        /// </summary>
+        internal static void PrependEarlierAnswers(MEAI.ChatResponse response, List<string> earlierAnswers)
+        {
+            if (response == null || earlierAnswers == null || earlierAnswers.Count == 0) return;
+
+            string earlier = string.Join(separator: "\n\n",
+                values: earlierAnswers.Where(answer => !string.IsNullOrWhiteSpace(value: answer)));
+            if (earlier.Length == 0) return;
+
+            response.Messages ??= new List<MEAI.ChatMessage>();
+            for (int index = response.Messages.Count - 1; index >= 0; index--)
+            {
+                MEAI.ChatMessage message = response.Messages[index: index];
+                if (message.Role == MEAI.ChatRole.Assistant)
+                {
+                    bool hasText = !string.IsNullOrWhiteSpace(value: message.Text);
+                    message.Contents.Insert(index: 0,
+                        item: new MEAI.TextContent(text: hasText ? earlier + "\n\n" : earlier));
+                    return;
+                }
+            }
+
+            response.Messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, content: earlier));
+        }
+
+        private const string KeepToolDefinitionsKey = "coreai.keep_tool_definitions";
+
+        /// <summary>
+        /// Marks a tools-off request (<see cref="MEAI.ChatToolMode.None"/>) to send its tool definitions anyway, with the
+        /// provider's "no tool calls" choice (<see cref="LlmCompletionRequest.KeepToolDefinitions"/>). Nothing is ever
+        /// executed on that path; the definitions only keep the prompt's start the same as the conversation's.
+        /// </summary>
+        public static void MarkKeepToolDefinitions(MEAI.ChatOptions options)
+        {
+            if (options == null) return;
+
+            options.AdditionalProperties ??= new MEAI.AdditionalPropertiesDictionary();
+            options.AdditionalProperties[key: KeepToolDefinitionsKey] = true;
+        }
+
+        private static bool KeepsToolDefinitions(MEAI.ChatOptions options)
+        {
+            return options?.AdditionalProperties != null &&
+                   options.AdditionalProperties.TryGetValue(key: KeepToolDefinitionsKey, value: out object keep) &&
+                   keep is bool flag && flag;
+        }
+
         public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
             MEAI.ChatOptions? options = null, CancellationToken cancellationToken = default)
         {
             if (options?.ToolMode is MEAI.NoneChatToolMode)
-            {
-                return GetToolsDisabledResponseAsync(chatMessages, options, cancellationToken);
-            }
+                return GetToolsDisabledResponseAsync(messages: chatMessages, options: options,
+                    cancellationToken: cancellationToken);
 #if UNITY_WEBGL && !UNITY_EDITOR
             // WHY: MEAI's function processor resumes with ConfigureAwait(false). Keep the proven
             // host-context loop on threadless WebGL until asynchronous browser execution is verified.
             return GetWebGlResponseAsync(chatMessages, options, cancellationToken);
 #else
-            return GetMeaiResponseAsync(chatMessages, options, cancellationToken);
+            return GetMeaiResponseAsync(chatMessages: chatMessages, options: options,
+                cancellationToken: cancellationToken);
 #endif
         }
 
@@ -335,11 +507,29 @@ namespace CoreAI.Infrastructure.Llm
             LastTurnEndedByTool = false;
             LastExecutedToolCalls = Array.Empty<LlmToolCallTrace>();
             MEAI.ChatOptions providerOptions = options.Clone();
-            providerOptions.Tools = null;
+            // WHY: A replayed schema supplies declaration-only tools. They keep the prompt prefix identical while
+            // no invocable function crosses the disabled-tool boundary; main's marked invocable definitions stay
+            // untouched when no declaration-only tool is present.
+            List<MEAI.AITool> declarations = options.Tools?
+                .Where(tool => tool is MEAI.AIFunctionDeclaration && tool is not MEAI.AIFunction)
+                .ToList();
+            bool hasDeclarations = declarations != null && declarations.Count > 0;
+            if (!KeepsToolDefinitions(options: options) && !hasDeclarations) providerOptions.Tools = null;
+            else if (hasDeclarations) providerOptions.Tools = declarations;
             // WHY: Even an approval response in history cannot authorize execution in a disabled request.
-            MEAI.ChatResponse response = await _innerClient.GetResponseAsync(messages, providerOptions, cancellationToken);
-            LastRoundtripUsage = CopyUsage(response.Usage);
-            TruncateResponseText(response, _settings.MaxResponseChars);
+            MEAI.ChatResponse response =
+                await _innerClient.GetResponseAsync(messages: messages, options: providerOptions,
+                    cancellationToken: cancellationToken);
+            foreach (MEAI.ChatMessage message in response.Messages)
+            {
+                if (message.Contents.Any(content => content is MEAI.FunctionCallContent))
+                {
+                    message.Contents = message.Contents
+                        .Where(content => content is not MEAI.FunctionCallContent).ToList();
+                }
+            }
+            LastRoundtripUsage = CopyUsage(usage: response.Usage);
+            TruncateResponseText(response: response, maxChars: _settings.MaxResponseChars);
             return response;
         }
 
@@ -347,13 +537,21 @@ namespace CoreAI.Infrastructure.Llm
             MEAI.ChatOptions options, CancellationToken cancellationToken)
         {
             List<MEAI.ChatMessage> original = chatMessages.ToList();
-            ToolExecutionPolicy policy = new(_logger, _settings, _originalTools, _allowDuplicateToolCalls,
-                _roleId, _maxConsecutiveErrors, _traceId, _eventPublisher, _notifier, _actorId);
+            ToolExecutionPolicy policy = new(logger: _logger, settings: _settings, originalTools: _originalTools,
+                allowDuplicateToolCalls: _allowDuplicateToolCalls,
+                roleId: _roleId, maxConsecutiveErrors: _maxConsecutiveErrors, traceId: _traceId,
+                eventPublisher: _eventPublisher, notifier: _notifier, actorId: _actorId)
+            {
+                ToolJobs = ToolJobs, ToolJobOwner = ToolJobOwner, ToolCallGate = ToolCallGate,
+                ToolCaller = ToolCaller, Inbox = Inbox,
+                ModVerification = ModVerification, ReviewModErrors = ReviewModErrors
+            };
+            policy.SetResultContextBudget(compaction: LoopCompaction, messages: original, options: options);
             LastRoundtripUsage = null;
             LastTurnEndedByTool = false;
             LastExecutedToolCalls = Array.Empty<LlmToolCallTrace>();
-            NativePolicyClient boundary = new(this, policy);
-            MEAI.FunctionInvokingChatClient client = new(boundary)
+            NativePolicyClient boundary = new(owner: this, policy: policy, loopStart: original.Count);
+            MEAI.FunctionInvokingChatClient client = new(innerClient: boundary)
             {
                 AllowConcurrentInvocation = false,
                 MaximumIterationsPerRequest = int.MaxValue,
@@ -362,19 +560,20 @@ namespace CoreAI.Infrastructure.Llm
             };
             try
             {
-                MEAI.ChatResponse response = await client.GetResponseAsync(original, options, cancellationToken);
+                MEAI.ChatResponse response = await client.GetResponseAsync(messages: original, options: options,
+                    cancellationToken: cancellationToken);
                 if (policy.IsMaxErrorsReached && !policy.TurnEndingToolSucceeded)
                 {
-                    List<MEAI.ChatMessage> history = new(original);
-                    history.AddRange(response.Messages);
-                    MEAI.ChatResponse summary = await TryRunFinalNoToolsSummaryAsync(history, options, cancellationToken);
+                    List<MEAI.ChatMessage> history = new(collection: original);
+                    history.AddRange(collection: response.Messages);
+                    MEAI.ChatResponse summary =
+                        await TryRunFinalNoToolsSummaryAsync(messages: history, options: options, policy: policy,
+                            cancellationToken: cancellationToken);
                     if (summary != null)
                     {
-                        MEAI.UsageDetails total = LlmUsageAccumulator.Accumulate(response.Usage, summary.Usage);
-                        if (summary.Usage != null)
-                        {
-                            LastRoundtripUsage = CopyUsage(summary.Usage);
-                        }
+                        MEAI.UsageDetails total =
+                            LlmUsageAccumulator.Accumulate(total: response.Usage, add: summary.Usage);
+                        if (summary.Usage != null) LastRoundtripUsage = CopyUsage(usage: summary.Usage);
                         response = summary;
                         response.Usage = total;
                     }
@@ -390,27 +589,26 @@ namespace CoreAI.Infrastructure.Llm
                     // WHY: MEAI returns the whole tool transcript; only the terminal assistant turn
                     // belongs in this completion, otherwise earlier prose and tool output repeat in UI.
                     List<MEAI.ChatMessage> visibleMessages = boundary.LastAssistantMessages;
-                    HashSet<MEAI.AIContent> visibleContents = new(visibleMessages.SelectMany(message => message.Contents));
-                    List<MEAI.AIContent> approvals = CollectPendingApprovalRequests(response, visibleContents);
+                    HashSet<MEAI.AIContent> visibleContents =
+                        new(collection: visibleMessages.SelectMany(message => message.Contents));
+                    List<MEAI.AIContent> approvals =
+                        CollectPendingApprovalRequests(response: response, visibleContents: visibleContents);
                     if (approvals.Count > 0)
-                    {
                         // WHY: MEAI manufactures approval requests after the provider boundary returns.
                         // Preserve those typed controls without replaying prior assistant prose or tool results.
-                        visibleMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, approvals));
-                    }
+                        visibleMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                            contents: approvals));
                     response.Messages = visibleMessages;
+                    ApplyTurnReasoning(messages: visibleMessages, reasoning: boundary.TurnReasoning);
                 }
 
-                TruncateResponseText(response, _settings.MaxResponseChars);
-                if (policy.TurnEndingToolSucceeded)
-                {
-                    response.FinishReason = MEAI.ChatFinishReason.Stop;
-                }
+                TruncateResponseText(response: response, maxChars: _settings.MaxResponseChars);
+                if (policy.TurnEndingToolSucceeded) response.FinishReason = MEAI.ChatFinishReason.Stop;
                 return response;
             }
             finally
             {
-                await boundary.CompleteApprovalsAsync(cancellationToken);
+                await boundary.CompleteApprovalsAsync(cancellationToken: cancellationToken);
                 LastExecutedToolCalls = policy.ExecutedTraces.ToArray();
                 LastTurnEndedByTool = policy.TurnEndingToolSucceeded;
             }
@@ -423,7 +621,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static MEAI.UsageDetails CopyUsage(MEAI.UsageDetails usage)
         {
-            return LlmUsageAccumulator.Accumulate(null, usage);
+            return LlmUsageAccumulator.Accumulate(total: null, add: usage);
         }
 
         // MEAI001 is MEAI's own "evaluation purposes only" marker on its user-approval API
@@ -449,7 +647,7 @@ namespace CoreAI.Infrastructure.Llm
         private static bool RequiresUserApproval(MEAI.ChatOptions options, MEAI.FunctionCallContent call)
         {
             return options?.Tools?.FirstOrDefault(tool => tool.Name == call.Name)
-                ?.GetService(typeof(MEAI.ApprovalRequiredAIFunction)) != null;
+                ?.GetService(serviceType: typeof(MEAI.ApprovalRequiredAIFunction)) != null;
         }
 
         /// <summary>
@@ -462,7 +660,7 @@ namespace CoreAI.Infrastructure.Llm
         {
             return response.Messages.SelectMany(message => message.Contents)
                 .OfType<MEAI.FunctionApprovalRequestContent>()
-                .Where(approval => !visibleContents.Contains(approval)).Cast<MEAI.AIContent>().ToList();
+                .Where(approval => !visibleContents.Contains(item: approval)).Cast<MEAI.AIContent>().ToList();
         }
 
 #pragma warning restore MEAI001
@@ -480,10 +678,8 @@ namespace CoreAI.Infrastructure.Llm
             private int _requests;
             private int _missingRequired;
             private int _emptyAfterSuccess;
-            private readonly List<MEAI.ChatMessage> _failedFeedback = new();
-            private bool _previousAllFailed;
-            private bool _removeFailedFeedback;
             private ToolExecutionPolicy.StreamedTurn _approvalTurn;
+            private List<MEAI.AIContent> _approvedResults;
 
             /// <summary>
             /// Answers this boundary owes MEAI for calls CoreAI policy deliberately did NOT execute,
@@ -492,16 +688,31 @@ namespace CoreAI.Infrastructure.Llm
             /// MEAI still invokes such a call (it only looks at the tool name), so the boundary has to
             /// hand back the service's own answer instead of a policy slot that does not exist.
             /// </summary>
-            private readonly Dictionary<string, object> _serviceAnswers = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, object> _serviceAnswers = new(comparer: StringComparer.Ordinal);
+
             private HashSet<string> _liftedCameraCallIds;
+            private readonly List<string> _earlierAnswers = new();
 
             public List<MEAI.ChatMessage> LastAssistantMessages { get; private set; } = new();
 
-            public NativePolicyClient(SmartToolCallingChatClient owner, ToolExecutionPolicy policy)
-                : base(owner._innerClient)
+            /// <summary>The reasoning of every accepted roundtrip so far, in order (the final response carries it).</summary>
+            public string TurnReasoning { get; private set; } = "";
+
+            private Task<MEAI.ChatResponse> SummarizeThroughInnerAsync(List<MEAI.ChatMessage> request,
+                MEAI.ChatOptions options, CancellationToken cancellationToken)
+            {
+                return base.GetResponseAsync(messages: request, options: options, cancellationToken: cancellationToken);
+            }
+
+            private readonly int _loopStart;
+            private int _overflowTrims;
+
+            public NativePolicyClient(SmartToolCallingChatClient owner, ToolExecutionPolicy policy, int loopStart)
+                : base(innerClient: owner._innerClient)
             {
                 _owner = owner;
                 _policy = policy;
+                _loopStart = loopStart;
             }
 
             public async ValueTask<object> InvokeAsync(MEAI.FunctionInvocationContext context,
@@ -513,37 +724,39 @@ namespace CoreAI.Infrastructure.Llm
                     // Only callbacks validated by MEAI enter this path; raw approval history is never executed here.
                     _approvalTurn ??= _policy.BeginStreamedTurn();
                     ToolExecutionPolicy.ToolCallResult? immediate = await _policy.ExecuteStreamedAsync(
-                        _approvalTurn, context.CallContent, context.Options, cancellationToken);
+                        turn: _approvalTurn, fc: context.CallContent, chatOptions: context.Options,
+                        cancellationToken: cancellationToken);
                     if (!immediate.HasValue)
                     {
-                        await Task.WhenAll(_approvalTurn.InFlight);
-                        if (!_approvalTurn.Slots[_approvalTurn.Slots.Count - 1].TryGet(
-                                out ToolExecutionPolicy.ToolCallResult completed))
-                        {
-                            throw new InvalidOperationException("The approved tool did not publish its result.");
-                        }
+                        await Task.WhenAll(tasks: _approvalTurn.InFlight);
+                        if (!_approvalTurn.Slots[index: _approvalTurn.Slots.Count - 1].TryGet(
+                                result: out ToolExecutionPolicy.ToolCallResult completed))
+                            throw new InvalidOperationException(
+                                message: "The approved tool did not publish its result.");
                         immediate = completed;
                     }
+
                     if (context.FunctionCallIndex == context.FunctionCount - 1)
                     {
-                        await CompleteApprovalsAsync(cancellationToken);
+                        await CompleteApprovalsAsync(cancellationToken: cancellationToken);
                         context.Terminate = _policy.TurnEndingToolSucceeded || _policy.IsMaxErrorsReached;
                     }
-                    return ToolPayloadOf(immediate.Value.Result);
+
+                    return ToolPayloadOf(result: immediate.Value.Result);
                 }
+
                 if (!_batchReady)
                 {
-                    _batch = await _policy.ExecuteBatchAsync(_calls, _callOptions, cancellationToken);
+                    _batch = await _policy.ExecuteBatchAsync(toolCalls: _calls, chatOptions: _callOptions,
+                        cancellationToken: cancellationToken);
                     _batchReady = true;
                     _anySuccess |= !_batch.AllFailed && !_batch.AllDuplicates;
-                    _previousAllFailed = _batch.AllFailed;
-                    _removeFailedFeedback = !_batch.AnyFailed && !_batch.AllDuplicates;
                 }
 
                 // WHY: Finish the MEAI result pairing for this batch before terminating its loop.
                 context.Terminate = context.FunctionCallIndex == context.FunctionCount - 1 &&
                                     (_policy.TurnEndingToolSucceeded || _policy.IsMaxErrorsReached);
-                return PayloadForCall(context.CallContent);
+                return PayloadForCall(call: context.CallContent);
             }
 
             /// <summary>
@@ -562,28 +775,19 @@ namespace CoreAI.Infrastructure.Llm
             {
                 string callId = call?.CallId ?? "";
                 if (_batch.Results != null)
-                {
                     foreach (MEAI.AIContent content in _batch.Results)
-                    {
                         if (content is MEAI.FunctionResultContent result &&
-                            string.Equals(result.CallId ?? "", callId, StringComparison.Ordinal))
-                        {
-                            return ToolPayloadOf(result);
-                        }
-                    }
-                }
+                            string.Equals(a: result.CallId ?? "", b: callId, comparisonType: StringComparison.Ordinal))
+                            return ToolPayloadOf(result: result);
 
-                if (_serviceAnswers.TryGetValue(callId, out object served))
-                {
-                    return served;
-                }
+                if (_serviceAnswers.TryGetValue(key: callId, value: out object served)) return served;
 
                 // Reaching here means MEAI invoked a call this boundary never planned an answer for.
                 // Say so instead of handing over a neighbour's result: a wrong answer attributed to the
                 // right tool is indistinguishable from a real one and corrupts the whole conversation.
                 _owner._logger.Warn(
-                    $"[SmartToolCall] No CoreAI result for tool call '{call?.Name}' (id '{callId}').",
-                    LogTag.Llm);
+                    message: $"[SmartToolCall] No CoreAI result for tool call '{call?.Name}' (id '{callId}').",
+                    tag: LogTag.Llm);
                 return $"Error: CoreAI produced no result for tool call '{call?.Name}'.";
             }
 
@@ -615,31 +819,23 @@ namespace CoreAI.Infrastructure.Llm
             private static void RemoveContents(MEAI.ChatResponse response,
                 IReadOnlyList<MEAI.AIContent> removed)
             {
-                if (removed.Count == 0)
-                {
-                    return;
-                }
+                if (removed.Count == 0) return;
 
-                List<MEAI.ChatMessage> kept = new(response.Messages.Count);
+                List<MEAI.ChatMessage> kept = new(capacity: response.Messages.Count);
                 foreach (MEAI.ChatMessage message in response.Messages)
                 {
                     for (int i = message.Contents.Count - 1; i >= 0; i--)
                     {
-                        MEAI.AIContent content = message.Contents[i];
+                        MEAI.AIContent content = message.Contents[index: i];
                         for (int j = 0; j < removed.Count; j++)
-                        {
-                            if (ReferenceEquals(removed[j], content))
+                            if (ReferenceEquals(objA: removed[index: j], objB: content))
                             {
-                                message.Contents.RemoveAt(i);
+                                message.Contents.RemoveAt(index: i);
                                 break;
                             }
-                        }
                     }
 
-                    if (message.Contents.Count > 0)
-                    {
-                        kept.Add(message);
-                    }
+                    if (message.Contents.Count > 0) kept.Add(item: message);
                 }
 
                 response.Messages = kept;
@@ -651,42 +847,44 @@ namespace CoreAI.Infrastructure.Llm
                 ToolExecutionPolicy.StreamedTurn turn = _approvalTurn;
                 _approvalTurn = null;
                 ToolExecutionPolicy.BatchToolCallResult approved =
-                    await _policy.CompleteStreamedTurnAsync(turn, cancellationToken);
+                    await _policy.CompleteStreamedTurnAsync(turn: turn, cancellationToken: cancellationToken);
+                _approvedResults = approved.Results;
                 _anySuccess |= !approved.AllFailed && !approved.AllDuplicates;
-                // WHY: Approval results may precede trailing user messages; they are not the last
-                // assistant/tool pair used by the normal transient-error pruning optimization.
-                _previousAllFailed = false;
-                _removeFailedFeedback = false;
             }
 
             public override async Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
-                await CompleteApprovalsAsync(cancellationToken);
+                await CompleteApprovalsAsync(cancellationToken: cancellationToken);
                 List<MEAI.ChatMessage> messages = chatMessages as List<MEAI.ChatMessage> ?? chatMessages.ToList();
-                if (_previousAllFailed && messages.Count >= 2)
+                if (_approvedResults != null)
                 {
-                    _failedFeedback.Add(messages[messages.Count - 2]);
-                    _failedFeedback.Add(messages[messages.Count - 1]);
+                    // WHY: MEAI pairs approved calls before asking for its first provider request. Their completed
+                    // batch is the first point where the result budget can be shared in call order.
+                    Dictionary<string, MEAI.FunctionResultContent> byCall = new(comparer: StringComparer.Ordinal);
+                    foreach (MEAI.FunctionResultContent result in _approvedResults.OfType<MEAI.FunctionResultContent>())
+                        byCall[key: result.CallId ?? ""] = result;
+                    for (int m = messages.Count - 1; m >= 0 && byCall.Count > 0; m--)
+                    {
+                        MEAI.ChatMessage message = messages[index: m];
+                        for (int i = 0; i < message.Contents.Count; i++)
+                            if (message.Contents[index: i] is MEAI.FunctionResultContent raw &&
+                                byCall.Remove(key: raw.CallId ?? "", value: out MEAI.FunctionResultContent delivered))
+                                message.Contents[index: i] = delivered;
+                    }
+
+                    _approvedResults = null;
                 }
-                if (_removeFailedFeedback)
-                {
-                    ToolCallHistoryTrimmer.RemoveResolvedErrorFeedback(messages, _failedFeedback);
-                }
-                _previousAllFailed = false;
-                _removeFailedFeedback = false;
-                if (_owner._settings.MaxToolCallHistoryMessages > 0)
-                {
-                    _owner.TrimToolCallHistory(messages, _owner._settings.MaxToolCallHistoryMessages);
-                }
-                LiftCameraImages(messages, ref _liftedCameraCallIds);
+                LiftCameraImages(messages: messages, liftedCallIds: ref _liftedCameraCallIds);
 
                 MEAI.UsageDetails retryUsage = null;
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     // WHY: lifting right before every request to the inner client is what lets typed tool images reach the image channel from every append site (a corrected tool name `continue`s here without the lift above), since an unlifted typed result would send its text only; lifting is idempotent.
-                    LiftCameraImages(messages, ref _liftedCameraCallIds);
+                    LiftCameraImages(messages: messages, liftedCallIds: ref _liftedCameraCallIds);
+                    // WHY here: MEAI has appended the last batch's tool results by now, so a line the player sent
+                    // meanwhile reaches the model right after what the tool returned, before it speaks again.
                     _requests++;
                     int limit = _owner._maxRoundtripsOverride ?? _owner._settings.MaxToolCallRoundtrips;
                     bool finalSummary = limit > 0 && _requests > limit;
@@ -696,96 +894,183 @@ namespace CoreAI.Infrastructure.Llm
                         requestOptions = options?.Clone() ?? new MEAI.ChatOptions();
                         requestOptions.Tools = null;
                         requestOptions.ToolMode = MEAI.ChatToolMode.None;
-                        messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.User,
-                            ToolLoopFallbackPrompts.ToolBudgetExhaustedFinalTurn));
+                        await _policy.TryReadModErrorsAsync(cancellationToken: cancellationToken);
                     }
+
+                    // WHY here, before every request of the loop: the loop only appends between compactions, and the
+                    // threshold is checked on the request that is about to go out (nudges and inbox rounds included).
+                    if (!finalSummary)
+                        await _owner.CompactLoopAsync(messages: messages, loopStart: _loopStart, options: requestOptions,
+                            policy: _policy, force: false, summarize: async (request, summaryOptions, token) =>
+                            {
+                                MEAI.ChatResponse summary = await _policy.TrackCompactionDeliveryAsync(messages: request,
+                                    send: () => SummarizeThroughInnerAsync(request: request,
+                                        options: summaryOptions, cancellationToken: token));
+                                retryUsage = LlmUsageAccumulator.Accumulate(total: retryUsage, add: summary?.Usage);
+                                return summary;
+                            },
+                            cancellationToken: cancellationToken);
+
                     MEAI.ChatResponse response;
                     try
                     {
-                        response = await base.GetResponseAsync(messages, requestOptions, cancellationToken);
+                        List<MEAI.ChatMessage> outgoing = PrepareInboxRequest(inbox: _policy.InboxForNextRequest, messages: messages,
+                            canDelegate: !finalSummary);
+                        if (finalSummary)
+                        {
+                            outgoing = new List<MEAI.ChatMessage>(collection: outgoing);
+                            outgoing.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                                content: ToolLoopFallbackPrompts.ToolBudgetExhaustedFinalTurn));
+                        }
+
+                        outgoing = _policy.WithModErrorNote(messages: outgoing);
+                        _policy.CaptureInteractiveResultContext(messages: outgoing, options: requestOptions,
+                            continuationOptions: options);
+                        response = await base.GetResponseAsync(messages: outgoing,
+                            options: requestOptions, cancellationToken: cancellationToken);
+                        _policy.RecordToolDelivery(messages: messages, refused: false);
+                    }
+                    catch (LlmClientException ex) when (!finalSummary && ex.ErrorCode == LlmErrorCode.ContextLengthExceeded)
+                    {
+                        bool refused = _policy.RecordToolDelivery(messages: messages, refused: true);
+                        if (_overflowTrims < ToolLoopCompaction.MaxOverflowRecoveries && _owner.IsOverflowAndLearnWindow(error: ex))
+                        {
+                            _overflowTrims++;
+                            int removed = await _owner.CompactLoopAsync(messages: messages, loopStart: _loopStart,
+                                options: requestOptions, policy: _policy, force: true, summarize: null,
+                                cancellationToken: cancellationToken);
+                            if (removed > 0)
+                            {
+                                _requests--;
+                                continue;
+                            }
+                        }
+
+                        if (refused) throw _policy.ClassifyToolResultRefusal(cause: ex);
+                        throw;
                     }
                     catch (Exception ex) when (finalSummary && ex is not OperationCanceledException)
                     {
-                        _owner._logger.Warn($"[SmartToolCall] Final summary failed: {ex.Message}", LogTag.Llm);
-                        response = new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant,
-                            $"Agent stopped: exceeded maximum of {limit} tool-call roundtrips."));
+                        if (ex is LlmClientException { ErrorCode: LlmErrorCode.ContextLengthExceeded } overflow &&
+                            _policy.RecordToolDelivery(messages: messages, refused: true))
+                            throw _policy.ClassifyToolResultRefusal(cause: overflow);
+
+                        _owner._logger.Warn(message: $"[SmartToolCall] Final summary failed: {ex.Message}",
+                            tag: LogTag.Llm);
+                        response = new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                            content: $"Agent stopped: exceeded maximum of {limit} tool-call roundtrips."));
                     }
-                    if (response.Usage != null)
-                    {
-                        _owner.LastRoundtripUsage = CopyUsage(response.Usage);
-                    }
-                    retryUsage = LlmUsageAccumulator.Accumulate(retryUsage, response.Usage);
-                    string text = ConcatenateAssistantTextContents(response);
-                    List<MEAI.FunctionCallContent> assistantCalls = FlattenAssistantContents(response)
+
+                    if (response.Usage != null) _owner.LastRoundtripUsage = CopyUsage(usage: response.Usage);
+                    _policy.ObserveInteractiveInputUsage(usage: response.Usage);
+                    string roundtripReasoning = ReasoningOf(contents: FlattenAssistantContents(response: response));
+                    retryUsage = LlmUsageAccumulator.Accumulate(total: retryUsage, add: response.Usage);
+                    string text = ConcatenateAssistantTextContents(response: response);
+                    List<MEAI.FunctionCallContent> assistantCalls = FlattenAssistantContents(response: response)
                         .OfType<MEAI.FunctionCallContent>().ToList();
                     _serviceAnswers.Clear();
                     List<MEAI.AIContent> reEmitted = new();
                     foreach (MEAI.FunctionResultContent handled in response.Messages
                                  .SelectMany(message => message.Contents).OfType<MEAI.FunctionResultContent>())
                     {
-                        _serviceAnswers[handled.CallId ?? ""] = handled.Result;
+                        _serviceAnswers[key: handled.CallId ?? ""] = handled.Result;
                         // WHY the result leaves the response: MEAI invokes every call whose NAME it can
                         // bind, including one the service already answered, and pairs its own result with
                         // it. Left in place, that call id ends up with TWO tool results in the history -
                         // a shape providers reject. The payload is not lost: this boundary hands the very
                         // same value back from _serviceAnswers, so MEAI owns exactly one pairing.
-                        if (assistantCalls.Any(call => IsBound(requestOptions, call) &&
-                                string.Equals(call.CallId ?? "", handled.CallId ?? "", StringComparison.Ordinal)))
-                        {
-                            reEmitted.Add(handled);
-                        }
+                        if (assistantCalls.Any(call => IsBound(options: requestOptions, call: call) &&
+                                                       string.Equals(a: call.CallId ?? "", b: handled.CallId ?? "",
+                                                           comparisonType: StringComparison.Ordinal)))
+                            reEmitted.Add(item: handled);
                     }
 
-                    RemoveContents(response, reEmitted);
-                    HashSet<string> serverHandled = new(_serviceAnswers.Keys, StringComparer.Ordinal);
-                    bool hasNativeCalls = FlattenAssistantContents(response).OfType<MEAI.FunctionCallContent>().Any();
+                    RemoveContents(response: response, removed: reEmitted);
+                    HashSet<string> serverHandled =
+                        new(collection: _serviceAnswers.Keys, comparer: StringComparer.Ordinal);
+                    bool hasNativeCalls = FlattenAssistantContents(response: response)
+                        .OfType<MEAI.FunctionCallContent>().Any();
                     // WHY no "informational only" filter: that flag does not exist in the MEAI version
                     // this package targets, so nothing can ever set it and a check on it would exclude
                     // no call - a dead condition, not a guard. Calls the service already resolved are
                     // still skipped, by their paired FunctionResultContent (serverHandled) above.
-                    _calls = FlattenAssistantContents(response).OfType<MEAI.FunctionCallContent>()
-                        .Where(call => !serverHandled.Contains(call.CallId) &&
-                            !RequiresUserApproval(requestOptions, call)).ToList();
+                    _calls = FlattenAssistantContents(response: response).OfType<MEAI.FunctionCallContent>()
+                        .Where(call => !serverHandled.Contains(item: call.CallId) &&
+                                       !RequiresUserApproval(options: requestOptions, call: call)).ToList();
                     if (_owner._allowTextShapedToolCalls && _calls.Count == 0 && !finalSummary &&
                         (requestOptions?.Tools?.Count ?? 0) > 0 &&
-                        TryExtractToolCallsFromText(text, out List<MEAI.FunctionCallContent> extracted,
-                            out string cleaned, _owner._logger, _policy.KnownToolNames))
+                        TryExtractToolCallsFromText(text: text, toolCalls: out List<MEAI.FunctionCallContent> extracted,
+                            cleanedText: out string cleaned, logger: _owner._logger,
+                            knownToolNames: _policy.KnownToolNames))
                     {
                         _calls = extracted;
                         List<MEAI.AIContent> contents = extracted.Cast<MEAI.AIContent>().ToList();
-                        if (!string.IsNullOrWhiteSpace(cleaned)) contents.Add(new MEAI.TextContent(cleaned));
-                        response.Messages = new List<MEAI.ChatMessage> { new(MEAI.ChatRole.Assistant, contents) };
+                        if (!string.IsNullOrWhiteSpace(value: cleaned))
+                            contents.Add(item: new MEAI.TextContent(text: cleaned));
+                        response.Messages = new List<MEAI.ChatMessage>
+                            { new(role: MEAI.ChatRole.Assistant, contents: contents) };
                         text = cleaned;
                     }
+
+                    if ((finalSummary || _calls.Count == 0 && !hasNativeCalls) &&
+                        await _policy.TryReadModErrorsAsync(cancellationToken: cancellationToken))
+                    {
+                        if (_policy.RetryModVerification()) continue;
+
+                        text = _policy.UnstableModVerificationReply;
+                        response.Messages = new List<MEAI.ChatMessage>
+                            { new(role: MEAI.ChatRole.Assistant, content: text) };
+                    }
+
                     if (finalSummary)
                     {
-                        if (string.IsNullOrWhiteSpace(text))
-                        {
+                        if (string.IsNullOrWhiteSpace(value: text))
                             text = $"Agent stopped: exceeded maximum of {limit} tool-call roundtrips.";
-                        }
-                        response.Messages = new List<MEAI.ChatMessage> { new(MEAI.ChatRole.Assistant, text) };
+                        response.Messages = new List<MEAI.ChatMessage>
+                            { new(role: MEAI.ChatRole.Assistant, content: text) };
                         _calls.Clear();
                     }
-                    else if (_calls.Count == 0 && !hasNativeCalls && TryGetRequiredToolName(requestOptions?.ToolMode, out string required) &&
+                    else if (_calls.Count == 0 && !hasNativeCalls &&
+                             TryGetRequiredToolName(toolMode: requestOptions?.ToolMode,
+                                 requiredToolName: out string required) &&
                              (requestOptions?.Tools?.Count ?? 0) > 0)
                     {
                         if (++_missingRequired <= _owner._maxConsecutiveErrors)
                         {
-                            messages.AddRange(response.Messages);
-                            messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.User, BuildMissingRequiredToolInstruction(required)));
+                            messages.AddRange(collection: response.Messages);
+                            messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                                content: BuildMissingRequiredToolInstruction(requiredToolName: required)));
                             continue;
                         }
-                        response = BuildMissingRequiredToolResponse(required);
+
+                        response = BuildMissingRequiredToolResponse(requiredToolName: required);
+                        roundtripReasoning = "";
                     }
-                    else if (_calls.Count == 0 && !hasNativeCalls && string.IsNullOrWhiteSpace(text) && _anySuccess &&
-                             _emptyAfterSuccess++ < Math.Max(1, _owner._maxConsecutiveErrors))
+                    else if (_calls.Count == 0 && !hasNativeCalls && string.IsNullOrWhiteSpace(value: text) &&
+                             _anySuccess &&
+                             _emptyAfterSuccess++ < Math.Max(val1: 1, val2: _owner._maxConsecutiveErrors))
                     {
-                        messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.User,
-                            ToolLoopFallbackPrompts.EmptyResponseNudge));
+                        messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                            content: ToolLoopFallbackPrompts.EmptyResponseNudge));
                         continue;
                     }
+                    else if (_calls.Count == 0 && !hasNativeCalls && HasWaitingInboxLine(inbox: _owner.Inbox))
+                    {
+                        // WHY one more round: the player wrote while the model was giving this answer; the answer
+                        // stays in the history and the next request carries the line, so it is answered now.
+                        if (!string.IsNullOrWhiteSpace(value: text))
+                        {
+                            messages.AddRange(collection: response.Messages);
+                            _earlierAnswers.Add(item: text);
+                            TurnReasoning = LlmReasoningText.Append(existing: TurnReasoning, addition: roundtripReasoning);
+                        }
+
+                        continue;
+                    }
+
                     List<MEAI.FunctionCallContent> unbound =
-                        _calls.Where(call => !IsBound(requestOptions, call)).ToList();
+                        _calls.Where(call => !IsBound(options: requestOptions, call: call)).ToList();
+                    int correctionStart = messages.Count;
                     if (unbound.Count > 0)
                     {
                         // WHY here and not through MEAI: MEAI decides ONCE per request - before the first
@@ -803,27 +1088,28 @@ namespace CoreAI.Infrastructure.Llm
                         // uniformity is the point - the two shapes used to diverge, and the mixed one was
                         // the broken half.
                         ToolExecutionPolicy.BatchToolCallResult unboundBatch =
-                            await _policy.ExecuteBatchAsync(unbound, requestOptions, cancellationToken);
-                        _calls = _calls.Where(call => !unbound.Contains(call)).ToList();
+                            await _policy.ExecuteBatchAsync(toolCalls: unbound, chatOptions: requestOptions,
+                                cancellationToken: cancellationToken);
+                        _calls = _calls.Where(call => !unbound.Contains(item: call)).ToList();
                         // CoreAI's answer goes straight into the history as its own assistant/tool pair.
                         // It has to be a pair: a tool result whose call is not in the history is rejected
                         // by providers, so the invented call travels together with the answer to it.
-                        messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Assistant,
-                            unbound.Cast<MEAI.AIContent>().ToList()));
-                        messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Tool, unboundBatch.Results));
+                        messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                            contents: unbound.Cast<MEAI.AIContent>().ToList()));
+                        messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Tool,
+                            contents: unboundBatch.Results));
                         if (_calls.Count == 0)
                         {
+                            roundtripReasoning = "";
                             if (!_policy.IsMaxErrorsReached && !_policy.TurnEndingToolSucceeded)
-                            {
                                 // Nothing executable was left in the turn, so the correction IS the turn:
                                 // ask the model again right here, with the answer already in history.
                                 continue;
-                            }
 
                             // Guard tripped: hand MEAI a call-free response so its loop ends here and the
                             // outer client reaches its single tools-disabled summary turn.
                             response.Messages = new List<MEAI.ChatMessage>
-                                { new(MEAI.ChatRole.Assistant, text ?? string.Empty) };
+                                { new(role: MEAI.ChatRole.Assistant, content: text ?? string.Empty) };
                         }
                         else
                         {
@@ -833,27 +1119,41 @@ namespace CoreAI.Infrastructure.Llm
                             // tool results (a shape providers reject), and the answer naming the tools
                             // that exist would be drowned out. Its own assistant/tool pair was appended
                             // above, ahead of the pair MEAI is about to append for the real calls.
-                            RemoveContents(response, unbound.Cast<MEAI.AIContent>().ToList());
+                            RemoveContents(response: response, removed: unbound.Cast<MEAI.AIContent>().ToList());
                         }
                     }
+
+                    TurnReasoning = LlmReasoningText.Append(existing: TurnReasoning, addition: roundtripReasoning);
                     _callOptions = requestOptions;
                     _batchReady = false;
+                    if (_calls.Count > 0)
+                        _policy.SetResultBatchAssistantMessages(
+                            messages: response.Messages.Concat(second: messages.Skip(count: correctionStart)).ToArray());
+                    if (_calls.Count == 0 && _earlierAnswers.Count > 0)
+                    {
+                        PrependEarlierAnswers(response: response, earlierAnswers: _earlierAnswers);
+                        _earlierAnswers.Clear();
+                    }
+
                     LastAssistantMessages = response.Messages.Where(message => message.Role == MEAI.ChatRole.Assistant)
-                        .Select(message => new MEAI.ChatMessage(MEAI.ChatRole.Assistant,
-                            message.Contents.Where(content => content is not MEAI.FunctionCallContent).ToList())
-                        { MessageId = message.MessageId }).ToList();
+                        .Select(message => new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                                contents: message.Contents.Where(content => content is not MEAI.FunctionCallContent)
+                                    .ToList())
+                            { MessageId = message.MessageId }).ToList();
                     response.Usage = retryUsage;
                     return response;
                 }
             }
         }
 
-        private async Task<MEAI.ChatResponse> GetWebGlResponseAsync(
+        internal async Task<MEAI.ChatResponse> GetWebGlResponseAsync(
             IEnumerable<MEAI.ChatMessage> chatMessages,
             MEAI.ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
             List<MEAI.ChatMessage> messages = chatMessages.ToList();
+            int loopStart = messages.Count;
+            int overflowTrims = 0;
             HashSet<string> liftedCameraCallIds = null;
             int iteration = 0;
             int missingRequiredToolResponses = 0;
@@ -864,10 +1164,10 @@ namespace CoreAI.Infrastructure.Llm
             // not after a batch that entirely failed - that case belongs to the tool-error retry path.
             bool anyToolCallSucceeded = false;
 
-            // Assistant/Tool message pairs from iterations where *every* tool call failed.
-            // They exist only as error feedback so the model can retry; once a later iteration
-            // succeeds they are obsolete and removed from history to stop wasting tokens.
-            List<MEAI.ChatMessage> pendingErrorFeedback = new();
+            // WHY kept: an answer given before a round that answers a line the player sent meanwhile would vanish
+            // from the turn's text, which carries only the last response; it leads the final text instead.
+            List<string> earlierAnswers = new();
+            string turnReasoning = "";
 
             // Whole-turn usage: providers report usage once per roundtrip; sum across the loop so
             // the returned response carries the total tokens the turn burned, not just the last
@@ -875,9 +1175,16 @@ namespace CoreAI.Infrastructure.Llm
             MEAI.UsageDetails cumulativeUsage = null;
 
             // Fresh policy per top-level request so duplicates reset between independent calls
-            ToolExecutionPolicy policy = new(_logger, _settings, _originalTools,
-                _allowDuplicateToolCalls, _roleId, _maxConsecutiveErrors, _traceId,
-                _eventPublisher, _notifier, _actorId);
+            ToolExecutionPolicy policy = new(logger: _logger, settings: _settings, originalTools: _originalTools,
+                allowDuplicateToolCalls: _allowDuplicateToolCalls, roleId: _roleId,
+                maxConsecutiveErrors: _maxConsecutiveErrors, traceId: _traceId,
+                eventPublisher: _eventPublisher, notifier: _notifier, actorId: _actorId)
+            {
+                ToolJobs = ToolJobs, ToolJobOwner = ToolJobOwner, ToolCallGate = ToolCallGate,
+                ToolCaller = ToolCaller, Inbox = Inbox,
+                ModVerification = ModVerification, ReviewModErrors = ReviewModErrors
+            };
+            policy.SetResultContextBudget(compaction: LoopCompaction, messages: messages, options: options);
             LastRoundtripUsage = null;
             LastTurnEndedByTool = false;
 
@@ -896,36 +1203,35 @@ namespace CoreAI.Infrastructure.Llm
                             ? "per-agent/per-call override"
                             : "global ICoreAISettings.MaxToolCallRoundtrips";
                         _logger.Warn(
+                            message:
                             $"[SmartToolCall] Role '{_roleId}' hit the tool-call roundtrip cap ({maxRoundtrips}, " +
                             $"from {source}) and was stopped to prevent an infinite tool-calling loop. " +
                             "If this task legitimately needs more tool calls, raise the limit or set it to 0 " +
                             "(unlimited) via AgentBuilder.WithMaxToolCallRoundtrips(0), " +
                             "AiTaskRequest.MaxToolCallRoundtrips, or the global CoreAI settings.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
 
                         // Give the model ONE tools-disabled turn to summarize what it accomplished
                         // (Claude/Cursor parity: a capped run ends in prose, not a canned string).
                         MEAI.ChatResponse capSummary = await TryRunFinalNoToolsSummaryAsync(
-                            messages, options, cancellationToken);
+                            messages: messages, options: options, policy: policy, cancellationToken: cancellationToken);
                         if (capSummary != null)
                         {
-                            cumulativeUsage = LlmUsageAccumulator.Accumulate(cumulativeUsage, capSummary.Usage);
-                            if (capSummary.Usage != null)
-                            {
-                                LastRoundtripUsage = capSummary.Usage;
-                            }
+                            cumulativeUsage =
+                                LlmUsageAccumulator.Accumulate(total: cumulativeUsage, add: capSummary.Usage);
+                            if (capSummary.Usage != null) LastRoundtripUsage = capSummary.Usage;
 
-                            AttachCumulativeUsage(capSummary, cumulativeUsage);
+                            AttachCumulativeUsage(response: capSummary, cumulativeUsage: cumulativeUsage);
                             return capSummary;
                         }
 
-                        MEAI.ChatResponse capResponse = new(new MEAI.ChatMessage(MEAI.ChatRole.Assistant,
-                            $"Agent stopped: exceeded maximum of {maxRoundtrips} tool-call roundtrips " +
-                            "(raise or disable via WithMaxToolCallRoundtrips / settings)."))
+                        MEAI.ChatResponse capResponse = new(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                            content: $"Agent stopped: exceeded maximum of {maxRoundtrips} tool-call roundtrips " +
+                                     "(raise or disable via WithMaxToolCallRoundtrips / settings)."))
                         {
                             FinishReason = MEAI.ChatFinishReason.Stop
                         };
-                        AttachCumulativeUsage(capResponse, cumulativeUsage);
+                        AttachCumulativeUsage(response: capResponse, cumulativeUsage: cumulativeUsage);
                         return capResponse;
                     }
 
@@ -933,39 +1239,77 @@ namespace CoreAI.Infrastructure.Llm
                     // ConfigureAwait(false) so continuations do not depend on capturing the sync context.
 
                     if (_settings.LogMeaiToolCallingSteps)
-                    {
                         _logger.Info(
+                            message:
                             $"[SmartToolCall] Iteration {iteration}: consecutiveErrors={policy.ConsecutiveErrors}/{_maxConsecutiveErrors}, msgs={messages.Count}",
-                            LogTag.Llm);
-                    }
+                            tag: LogTag.Llm);
 
+                    // WHY here: the last batch's tool results are in the history, so a line the player sent
+                    // meanwhile reaches the model right after what the tool returned.
                     MEAI.ChatOptions iterationOptions = options;
                     if (executedToolCallInRequest &&
                         options?.ToolMode != null &&
                         options.ToolMode is not MEAI.AutoChatToolMode)
-                    {
-                        iterationOptions = CloneOptionsWithAutoToolMode(options);
-                    }
+                        iterationOptions = CloneOptionsWithAutoToolMode(source: options);
+
+                    await CompactLoopAsync(messages: messages, loopStart: loopStart, options: iterationOptions,
+                        policy: policy, force: false, summarize: async (request, summaryOptions, token) =>
+                        {
+                            MEAI.ChatResponse summary = await policy.TrackCompactionDeliveryAsync(messages: request,
+                                send: () => SummarizeThroughInnerAsync(request: request,
+                                    options: summaryOptions, cancellationToken: token));
+                            cumulativeUsage = LlmUsageAccumulator.Accumulate(total: cumulativeUsage, add: summary?.Usage);
+                            return summary;
+                        },
+                        cancellationToken: cancellationToken);
 
                     // WebGL player builds: keep the continuation on the captured Unity SynchronizationContext.
                     // resumption to TaskScheduler.Default, where it never got pumped, so the chat panel's
                     // typing dots stayed up forever even though the HTTP response had already arrived.
-#if UNITY_WEBGL && !UNITY_EDITOR
-                    MEAI.ChatResponse response = await _innerClient
-                        .GetResponseAsync(messages, iterationOptions, cancellationToken);
-#else
-                    MEAI.ChatResponse response = await _innerClient
-                        .GetResponseAsync(messages, iterationOptions, cancellationToken)
-                        .ConfigureAwait(false);
-#endif
-
-                    cumulativeUsage = LlmUsageAccumulator.Accumulate(cumulativeUsage, response.Usage);
-                    if (response.Usage != null)
+                    MEAI.ChatResponse response;
+                    try
                     {
-                        LastRoundtripUsage = response.Usage;
+                        List<MEAI.ChatMessage> outgoing = PrepareInboxRequest(inbox: policy.InboxForNextRequest, messages: messages);
+                        outgoing = policy.WithModErrorNote(messages: outgoing);
+                        policy.CaptureInteractiveResultContext(messages: outgoing, options: iterationOptions,
+                            continuationOptions: options);
+#if UNITY_WEBGL && !UNITY_EDITOR
+                        response = await _innerClient.GetResponseAsync(messages: outgoing, options: iterationOptions,
+                            cancellationToken: cancellationToken);
+#else
+                        response = await _innerClient
+                            .GetResponseAsync(messages: outgoing, options: iterationOptions,
+                                cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
+#endif
+                        policy.ObserveInteractiveInputUsage(usage: response.Usage);
+                        policy.RecordToolDelivery(messages: messages, refused: false);
+                    }
+                    catch (LlmClientException ex) when (ex.ErrorCode == LlmErrorCode.ContextLengthExceeded)
+                    {
+                        bool refused = policy.RecordToolDelivery(messages: messages, refused: true);
+                        if (overflowTrims < ToolLoopCompaction.MaxOverflowRecoveries && IsOverflowAndLearnWindow(error: ex))
+                        {
+                            overflowTrims++;
+                            int removed = await CompactLoopAsync(messages: messages, loopStart: loopStart,
+                                options: iterationOptions, policy: policy, force: true, summarize: null,
+                                cancellationToken: cancellationToken);
+                            if (removed > 0)
+                            {
+                                iteration--;
+                                continue;
+                            }
+                        }
+
+                        if (refused) throw policy.ClassifyToolResultRefusal(cause: ex);
+                        throw;
                     }
 
-                    List<MEAI.AIContent> allContents = FlattenAssistantContents(response);
+                    cumulativeUsage = LlmUsageAccumulator.Accumulate(total: cumulativeUsage, add: response.Usage);
+                    if (response.Usage != null) LastRoundtripUsage = response.Usage;
+
+                    List<MEAI.AIContent> allContents = FlattenAssistantContents(response: response);
+                    string roundtripReasoning = ReasoningOf(contents: allContents);
 
                     List<MEAI.FunctionCallContent>
                         nativeCalls = allContents.OfType<MEAI.FunctionCallContent>().ToList();
@@ -979,18 +1323,18 @@ namespace CoreAI.Infrastructure.Llm
                         nativeCalls.Count == 0 &&
                         (iterationOptions?.Tools?.Count ?? 0) > 0)
                     {
-                        string assistantText = ConcatenateAssistantTextContents(response);
-                        if (!string.IsNullOrEmpty(assistantText) &&
-                            TryExtractToolCallsFromText(assistantText, out textCalls, out cleanedAssistantText,
-                                _logger, policy.KnownToolNames))
+                        string assistantText = ConcatenateAssistantTextContents(response: response);
+                        if (!string.IsNullOrEmpty(value: assistantText) &&
+                            TryExtractToolCallsFromText(text: assistantText, toolCalls: out textCalls,
+                                cleanedText: out cleanedAssistantText,
+                                logger: _logger, knownToolNames: policy.KnownToolNames))
                         {
                             hasTextExtraction = true;
                             if (_settings.LogMeaiToolCallingSteps)
-                            {
                                 _logger.Info(
+                                    message:
                                     $"[SmartToolCall] Iteration {iteration}: extracted {textCalls.Count} text-shaped tool call(s) from assistant text.",
-                                    LogTag.Llm);
-                            }
+                                    tag: LogTag.Llm);
                         }
                     }
 
@@ -998,34 +1342,33 @@ namespace CoreAI.Infrastructure.Llm
 
                     if (toolCalls.Count == 0)
                     {
-                        if (TryGetRequiredToolName(iterationOptions?.ToolMode, out string requiredToolName) &&
+                        if (TryGetRequiredToolName(toolMode: iterationOptions?.ToolMode,
+                                requiredToolName: out string requiredToolName) &&
                             (iterationOptions?.Tools?.Count ?? 0) > 0)
                         {
                             missingRequiredToolResponses++;
-                            string assistantText = ConcatenateAssistantTextContents(response);
+                            string assistantText = ConcatenateAssistantTextContents(response: response);
                             if (_settings.LogMeaiToolCallingSteps)
-                            {
                                 _logger.Warn(
+                                    message:
                                     $"[SmartToolCall] Iteration {iteration}: required tool call was not emitted; retrying ({missingRequiredToolResponses}/{_maxConsecutiveErrors}).",
-                                    LogTag.Llm);
-                            }
+                                    tag: LogTag.Llm);
 
                             if (missingRequiredToolResponses > _maxConsecutiveErrors)
                             {
                                 MEAI.ChatResponse missingToolResponse =
-                                    BuildMissingRequiredToolResponse(requiredToolName);
-                                AttachCumulativeUsage(missingToolResponse, cumulativeUsage);
+                                    BuildMissingRequiredToolResponse(requiredToolName: requiredToolName);
+                                AttachCumulativeUsage(response: missingToolResponse, cumulativeUsage: cumulativeUsage);
                                 return missingToolResponse;
                             }
 
-                            if (!string.IsNullOrWhiteSpace(assistantText))
-                            {
-                                messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, assistantText));
-                            }
+                            if (!string.IsNullOrWhiteSpace(value: assistantText))
+                                messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                                    content: assistantText));
 
-                            messages.Add(new MEAI.ChatMessage(
-                                MEAI.ChatRole.User,
-                                BuildMissingRequiredToolInstruction(requiredToolName)));
+                            messages.Add(item: new MEAI.ChatMessage(
+                                role: MEAI.ChatRole.User,
+                                content: BuildMissingRequiredToolInstruction(requiredToolName: requiredToolName)));
                             continue;
                         }
 
@@ -1040,62 +1383,91 @@ namespace CoreAI.Infrastructure.Llm
                         // anyToolCallSucceeded (not executedToolCallInRequest) so a batch that failed
                         // entirely and then trailed into an empty response still falls through to the
                         // ordinary failure/stop path below rather than being nudged as if it were progress.
-                        string thisTurnText = ConcatenateAssistantTextContents(response);
-                        if (string.IsNullOrWhiteSpace(thisTurnText) && anyToolCallSucceeded &&
-                            emptyResponsesAfterToolCall < Math.Max(1, _maxConsecutiveErrors))
+                        string thisTurnText = ConcatenateAssistantTextContents(response: response);
+                        if (string.IsNullOrWhiteSpace(value: thisTurnText) && anyToolCallSucceeded &&
+                            emptyResponsesAfterToolCall < Math.Max(val1: 1, val2: _maxConsecutiveErrors))
                         {
                             emptyResponsesAfterToolCall++;
                             if (_settings.LogMeaiToolCallingSteps)
-                            {
                                 _logger.Warn(
+                                    message:
                                     $"[SmartToolCall] Iteration {iteration}: empty response after a tool call; " +
                                     $"nudging to continue ({emptyResponsesAfterToolCall}/{_maxConsecutiveErrors}).",
-                                    LogTag.Llm);
+                                    tag: LogTag.Llm);
+
+                            messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                                content: ToolLoopFallbackPrompts.EmptyResponseNudge));
+                            continue;
+                        }
+
+                        if (await policy.TryReadModErrorsAsync(cancellationToken: cancellationToken))
+                        {
+                            if (policy.RetryModVerification()) continue;
+
+                            thisTurnText = policy.UnstableModVerificationReply;
+                            response.Messages = new List<MEAI.ChatMessage>
+                                { new(role: MEAI.ChatRole.Assistant, content: thisTurnText) };
+                        }
+
+                        if (HasWaitingInboxLine(inbox: Inbox))
+                        {
+                            // WHY one more round: the player wrote while the model was giving this answer; the
+                            // answer stays in the history and the next request carries the line.
+                            if (!string.IsNullOrWhiteSpace(value: thisTurnText))
+                            {
+                                messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                                    content: thisTurnText));
+                                earlierAnswers.Add(item: thisTurnText);
+                                turnReasoning = LlmReasoningText.Append(existing: turnReasoning, addition: roundtripReasoning);
                             }
 
-                            messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.User,
-                                ToolLoopFallbackPrompts.EmptyResponseNudge));
                             continue;
                         }
 
                         if (_settings.LogMeaiToolCallingSteps)
-                        {
                             _logger.Info(
-                                $"[SmartToolCall] Iteration {iteration}: Text response, stopping.", LogTag.Llm);
-                        }
+                                message: $"[SmartToolCall] Iteration {iteration}: Text response, stopping.",
+                                tag: LogTag.Llm);
 
+                        turnReasoning = LlmReasoningText.Append(existing: turnReasoning, addition: roundtripReasoning);
+                        PrependEarlierAnswers(response: response, earlierAnswers: earlierAnswers);
+                        ApplyTurnReasoning(messages: response.Messages, reasoning: turnReasoning);
                         int maxResponseChars = _settings.MaxResponseChars;
-                        if (maxResponseChars > 0)
-                        {
-                            TruncateResponseText(response, maxResponseChars);
-                        }
+                        if (maxResponseChars > 0) TruncateResponseText(response: response, maxChars: maxResponseChars);
 
-                        AttachCumulativeUsage(response, cumulativeUsage);
+                        AttachCumulativeUsage(response: response, cumulativeUsage: cumulativeUsage);
                         return response;
                     }
 
-                    if (_settings.LogMeaiToolCallingSteps)
-                    {
-                        _logger.Info(
-                            $"[SmartToolCall] Iteration {iteration}: {toolCalls.Count} tool call(s) ({(nativeCalls.Count > 0 ? "native" : "text")})",
-                            LogTag.Llm);
-                    }
+                    if (!toolCalls.Exists(call => policy.HasCallableBinding(name: call.Name, chatOptions: iterationOptions)))
+                        roundtripReasoning = "";
+                    turnReasoning = LlmReasoningText.Append(existing: turnReasoning, addition: roundtripReasoning);
 
+                    if (_settings.LogMeaiToolCallingSteps)
+                        _logger.Info(
+                            message:
+                            $"[SmartToolCall] Iteration {iteration}: {toolCalls.Count} tool call(s) ({(nativeCalls.Count > 0 ? "native" : "text")})",
+                            tag: LogTag.Llm);
+
+                    List<MEAI.AIContent> assistantContents = toolCalls.Cast<MEAI.AIContent>().ToList();
+                    if (hasTextExtraction && !string.IsNullOrWhiteSpace(value: cleanedAssistantText))
+                        assistantContents.Add(item: new MEAI.TextContent(text: cleanedAssistantText));
+                    MEAI.ChatMessage assistantTurn = new(role: MEAI.ChatRole.Assistant,
+                        contents: WithRoundtripReasoning(contents: assistantContents, reasoning: roundtripReasoning));
+                    policy.SetResultBatchAssistantMessages(messages: new[] { assistantTurn });
 #if UNITY_WEBGL && !UNITY_EDITOR
                     ToolExecutionPolicy.BatchToolCallResult batch =
                         await policy.ExecuteBatchAsync(toolCalls, iterationOptions, cancellationToken);
 #else
                     ToolExecutionPolicy.BatchToolCallResult batch =
-                        await policy.ExecuteBatchAsync(toolCalls, iterationOptions, cancellationToken)
-                            .ConfigureAwait(false);
+                        await policy.ExecuteBatchAsync(toolCalls: toolCalls, chatOptions: iterationOptions,
+                                cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
 #endif
                     executedToolCallInRequest = true;
                     // A turn made up of nothing but echo no-ops is not a success: nothing ran, so it is no
                     // grounds for nudging the model after an empty answer.
-                    if (!batch.AllFailed && !batch.AllDuplicates)
-                    {
-                        anyToolCallSucceeded = true;
-                    }
+                    if (!batch.AllFailed && !batch.AllDuplicates) anyToolCallSucceeded = true;
 
                     if (policy.IsMaxErrorsReached)
                     {
@@ -1105,30 +1477,22 @@ namespace CoreAI.Infrastructure.Llm
                         // raw service JSON shown as the assistant's reply.
                         // Append the final failed exchange first so the summary turn can see it
                         // (this branch returns before the regular assistant/tool append below).
-                        List<MEAI.AIContent> failedAssistantContents = toolCalls.Cast<MEAI.AIContent>().ToList();
-                        if (hasTextExtraction && !string.IsNullOrWhiteSpace(cleanedAssistantText))
-                        {
-                            failedAssistantContents.Add(new MEAI.TextContent(cleanedAssistantText));
-                        }
-
-                        messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, failedAssistantContents));
-                        messages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Tool, batch.Results));
+                        messages.Add(item: assistantTurn);
+                        messages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Tool, contents: batch.Results));
                         MEAI.ChatResponse errorSummary = await TryRunFinalNoToolsSummaryAsync(
-                            messages, options, cancellationToken);
+                            messages: messages, options: options, policy: policy, cancellationToken: cancellationToken);
                         if (errorSummary != null)
                         {
-                            cumulativeUsage = LlmUsageAccumulator.Accumulate(cumulativeUsage, errorSummary.Usage);
-                            if (errorSummary.Usage != null)
-                            {
-                                LastRoundtripUsage = errorSummary.Usage;
-                            }
+                            cumulativeUsage =
+                                LlmUsageAccumulator.Accumulate(total: cumulativeUsage, add: errorSummary.Usage);
+                            if (errorSummary.Usage != null) LastRoundtripUsage = errorSummary.Usage;
 
-                            AttachCumulativeUsage(errorSummary, cumulativeUsage);
+                            AttachCumulativeUsage(response: errorSummary, cumulativeUsage: cumulativeUsage);
                             return errorSummary;
                         }
 
                         MEAI.ChatResponse maxErrorsResponse = policy.BuildMaxErrorsResponse();
-                        AttachCumulativeUsage(maxErrorsResponse, cumulativeUsage);
+                        AttachCumulativeUsage(response: maxErrorsResponse, cumulativeUsage: cumulativeUsage);
                         return maxErrorsResponse;
                     }
 
@@ -1142,73 +1506,30 @@ namespace CoreAI.Infrastructure.Llm
                     {
                         string endedText = hasTextExtraction
                             ? cleanedAssistantText
-                            : ConcatenateAssistantTextContents(response);
-                        MEAI.ChatResponse endedResponse = new(new MEAI.ChatMessage(
-                            MEAI.ChatRole.Assistant, endedText ?? string.Empty))
+                            : ConcatenateAssistantTextContents(response: response);
+                        MEAI.ChatResponse endedResponse = new(message: new MEAI.ChatMessage(
+                            role: MEAI.ChatRole.Assistant, content: endedText ?? string.Empty))
                         {
                             FinishReason = MEAI.ChatFinishReason.Stop
                         };
                         int endedMaxResponseChars = _settings.MaxResponseChars;
                         if (endedMaxResponseChars > 0)
-                        {
-                            TruncateResponseText(endedResponse, endedMaxResponseChars);
-                        }
+                            TruncateResponseText(response: endedResponse, maxChars: endedMaxResponseChars);
 
                         if (_settings.LogMeaiToolCallingSteps)
-                        {
                             _logger.Info(
-                                $"[SmartToolCall] Iteration {iteration}: a turn-ending tool succeeded; " +
-                                "closing the turn without sending the tool result back to the model.",
-                                LogTag.Llm);
-                        }
+                                message: $"[SmartToolCall] Iteration {iteration}: a turn-ending tool succeeded; " +
+                                         "closing the turn without sending the tool result back to the model.",
+                                tag: LogTag.Llm);
 
-                        AttachCumulativeUsage(endedResponse, cumulativeUsage);
+                        AttachCumulativeUsage(response: endedResponse, cumulativeUsage: cumulativeUsage);
                         return endedResponse;
                     }
 
-                    // Build assistant turn for the next round. For text-mode extraction, we replace the
-                    // raw assistant text with the *cleaned* version so the model does not see its own
-                    // JSON tool call duplicated as text.
-                    List<MEAI.AIContent> assistantContents = toolCalls.Cast<MEAI.AIContent>().ToList();
-                    if (hasTextExtraction && !string.IsNullOrWhiteSpace(cleanedAssistantText))
-                    {
-                        assistantContents.Add(new MEAI.TextContent(cleanedAssistantText));
-                    }
-
-                    MEAI.ChatMessage assistantTurn = new(MEAI.ChatRole.Assistant, assistantContents);
-                    MEAI.ChatMessage toolTurn = new(MEAI.ChatRole.Tool, batch.Results);
-                    messages.Add(assistantTurn);
-                    messages.Add(toolTurn);
-                    LiftCameraImages(messages, ref liftedCameraCallIds);
-                    // Track all-failed iterations as removable error feedback; once an iteration
-                    // succeeds, drop the obsolete failed pairs (whole Assistant+Tool pairs, so
-                    // tool-call / tool-result pairing stays OpenAI-valid).
-                    if (batch.AllFailed)
-                    {
-                        pendingErrorFeedback.Add(assistantTurn);
-                        pendingErrorFeedback.Add(toolTurn);
-                    }
-                    else if (!batch.AnyFailed && !batch.AllDuplicates && pendingErrorFeedback.Count > 0)
-                    {
-                        // Only a REAL success makes the earlier errors stale; an echo turn executed nothing
-                        // and answers none of them.
-                        int removedFeedback =
-                            ToolCallHistoryTrimmer.RemoveResolvedErrorFeedback(messages, pendingErrorFeedback);
-                        if (removedFeedback > 0 && _settings.LogMeaiToolCallingSteps)
-                        {
-                            _logger.Info(
-                                $"[SmartToolCall] Iteration {iteration}: removed {removedFeedback} obsolete error-feedback message(s) after successful retry.",
-                                LogTag.Llm);
-                        }
-                    }
-
-                    // Prevent unbounded message growth during long tool-calling loops.
-                    // Only count tool-related messages (Assistant with FunctionCallContent + Tool result).
-                    int maxHistoryMsgs = _settings.MaxToolCallHistoryMessages;
-                    if (maxHistoryMsgs > 0)
-                    {
-                        TrimToolCallHistory(messages, maxHistoryMsgs);
-                    }
+                    MEAI.ChatMessage toolTurn = new(role: MEAI.ChatRole.Tool, contents: batch.Results);
+                    messages.Add(item: assistantTurn);
+                    messages.Add(item: toolTurn);
+                    LiftCameraImages(messages: messages, liftedCallIds: ref liftedCameraCallIds);
                 }
             }
             finally
@@ -1226,28 +1547,49 @@ namespace CoreAI.Infrastructure.Llm
         /// <see cref="MEAI.FunctionCallContent"/> visible so the loop does not mis-classify turns
         /// as text-only or text-shaped tools.
         /// </summary>
+        /// <summary>
+        /// Gives the final response the reasoning of accepted roundtrips, once, at the head of its first assistant
+        /// message (a loop otherwise returns only the last roundtrip's), so the result's reasoning channel shows the
+        /// whole turn. <paramref name="messages"/> are the response's own copies; the loop's history is not touched.
+        /// </summary>
+        private static void ApplyTurnReasoning(IList<MEAI.ChatMessage> messages, string reasoning)
+        {
+            if (messages == null || string.IsNullOrWhiteSpace(value: reasoning)) return;
+
+            MEAI.ChatMessage first = null;
+            foreach (MEAI.ChatMessage message in messages)
+            {
+                if (message.Role != MEAI.ChatRole.Assistant) continue;
+
+                first ??= message;
+                if (message.Contents.Any(content => content is MEAI.TextReasoningContent))
+                    message.Contents = message.Contents.Where(content => content is not MEAI.TextReasoningContent)
+                        .ToList();
+            }
+
+            if (first == null)
+            {
+                first = new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, contents: new List<MEAI.AIContent>());
+                messages.Insert(index: 0, item: first);
+            }
+
+            List<MEAI.AIContent> contents = first.Contents as List<MEAI.AIContent> ?? first.Contents.ToList();
+            contents.Insert(index: 0, item: new MEAI.TextReasoningContent(text: reasoning));
+            first.Contents = contents;
+        }
+
         private static List<MEAI.AIContent> FlattenAssistantContents(MEAI.ChatResponse response)
         {
             List<MEAI.AIContent> result = new();
-            if (response?.Messages == null)
-            {
-                return result;
-            }
+            if (response?.Messages == null) return result;
 
             foreach (MEAI.ChatMessage m in response.Messages)
             {
-                if (m?.Contents == null || m.Role != MEAI.ChatRole.Assistant)
-                {
-                    continue;
-                }
+                if (m?.Contents == null || m.Role != MEAI.ChatRole.Assistant) continue;
 
                 foreach (object obj in m.Contents)
-                {
                     if (obj is MEAI.AIContent ai)
-                    {
-                        result.Add(ai);
-                    }
-                }
+                        result.Add(item: ai);
             }
 
             return result;
@@ -1267,37 +1609,38 @@ namespace CoreAI.Infrastructure.Llm
             toolCalls = new List<MEAI.FunctionCallContent>();
             cleanedText = text ?? string.Empty;
 
-            if (!LlmToolCallTextExtractor.TryExtract(text, knownToolNames, out List<LlmToolCallTextExtractor.Match> matches,
-                    out cleanedText))
-            {
+            if (!LlmToolCallTextExtractor.TryExtract(text: text, knownToolNames: knownToolNames,
+                    matches: out List<LlmToolCallTextExtractor.Match> matches,
+                    cleanedText: out cleanedText))
                 return false;
-            }
 
             foreach (LlmToolCallTextExtractor.Match m in matches)
-            {
                 try
                 {
+                    JsonSerializerSettings rawSettings = ToolExecutionPolicy.RawArgumentJsonSettings(name: m.Name);
                     Dictionary<string, object> arguments =
-                        JsonConvert.DeserializeObject<Dictionary<string, object>>(m.ArgumentsJson)
+                        JsonConvert.DeserializeObject<Dictionary<string, object>>(value: m.ArgumentsJson, settings: rawSettings)
                         ?? new Dictionary<string, object>();
 
                     // WHY: shared chokepoint (LlmToolArgumentNormalizer) — the native policy
                     // and the skill resolver apply the same rule; a local copy would drift.
-                    LlmToolArgumentNormalizer.NormalizeDictionaryValues(arguments);
+                    if (rawSettings == null)
+                        LlmToolArgumentNormalizer.NormalizeDictionaryValues(arguments: arguments);
 
                     string callId = $"stream_call_{m.Name}_{Guid.NewGuid():N}";
-                    toolCalls.Add(new MEAI.FunctionCallContent(callId, m.Name, arguments));
+                    toolCalls.Add(
+                        item: new MEAI.FunctionCallContent(callId: callId, name: m.Name, arguments: arguments));
                 }
                 catch (Exception ex)
                 {
                     // WHY: A silently dropped extraction leaves the model believing it called the tool
                     // while nothing executed - leave a trace of exactly what was discarded and why.
                     (logger ?? NullLog.Instance).Warn(
+                        message:
                         $"[SmartToolCall] Dropped text-extracted tool call '{m.Name}': arguments JSON could not be " +
                         $"converted ({ex.Message}). Raw arguments: {m.ArgumentsJson}",
-                        LogTag.Llm);
+                        tag: LogTag.Llm);
                 }
-            }
 
             return toolCalls.Count > 0;
         }
@@ -1309,31 +1652,20 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static string ConcatenateAssistantTextContents(MEAI.ChatResponse response)
         {
-            if (response?.Messages == null)
-            {
-                return string.Empty;
-            }
+            if (response?.Messages == null) return string.Empty;
 
             System.Text.StringBuilder sb = new();
             foreach (MEAI.ChatMessage m in response.Messages)
             {
-                if (m?.Contents == null || m.Role != MEAI.ChatRole.Assistant)
-                {
-                    continue;
-                }
+                if (m?.Contents == null || m.Role != MEAI.ChatRole.Assistant) continue;
 
                 foreach (object obj in m.Contents)
-                {
-                    if (obj is MEAI.TextContent tc && !string.IsNullOrEmpty(tc.Text))
+                    if (obj is MEAI.TextContent tc && !string.IsNullOrEmpty(value: tc.Text))
                     {
-                        if (sb.Length > 0)
-                        {
-                            sb.Append('\n');
-                        }
+                        if (sb.Length > 0) sb.Append(value: '\n');
 
-                        sb.Append(tc.Text);
+                        sb.Append(value: tc.Text);
                     }
-                }
             }
 
             return sb.ToString();
@@ -1342,10 +1674,7 @@ namespace CoreAI.Infrastructure.Llm
         private static bool TryGetRequiredToolName(MEAI.ChatToolMode toolMode, out string requiredToolName)
         {
             requiredToolName = "";
-            if (toolMode is not MEAI.RequiredChatToolMode required)
-            {
-                return false;
-            }
+            if (toolMode is not MEAI.RequiredChatToolMode required) return false;
 
             requiredToolName = required.RequiredFunctionName ?? "";
             return true;
@@ -1353,7 +1682,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private static string BuildMissingRequiredToolInstruction(string requiredToolName)
         {
-            string target = string.IsNullOrWhiteSpace(requiredToolName)
+            string target = string.IsNullOrWhiteSpace(value: requiredToolName)
                 ? "one of the available tools"
                 : $"the '{requiredToolName}' tool";
             return "Tool-call contract violation: call " + target +
@@ -1362,12 +1691,12 @@ namespace CoreAI.Infrastructure.Llm
 
         private static MEAI.ChatResponse BuildMissingRequiredToolResponse(string requiredToolName)
         {
-            string target = string.IsNullOrWhiteSpace(requiredToolName)
+            string target = string.IsNullOrWhiteSpace(value: requiredToolName)
                 ? "a required tool"
                 : $"required tool '{requiredToolName}'";
-            return new MEAI.ChatResponse(new MEAI.ChatMessage(
-                MEAI.ChatRole.Assistant,
-                "Required tool call missing: " + target + "."))
+            return new MEAI.ChatResponse(message: new MEAI.ChatMessage(
+                role: MEAI.ChatRole.Assistant,
+                content: "Required tool call missing: " + target + "."))
             {
                 FinishReason = MEAI.ChatFinishReason.Stop
             };
@@ -1375,10 +1704,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private static MEAI.ChatOptions CloneOptionsWithAutoToolMode(MEAI.ChatOptions source)
         {
-            if (source == null)
-            {
-                return null;
-            }
+            if (source == null) return null;
 
             MEAI.ChatOptions clone = source.Clone();
             clone.ToolMode = MEAI.ChatToolMode.Auto;
@@ -1391,22 +1717,15 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private void TruncateResponseText(MEAI.ChatResponse response, int maxChars)
         {
-            if (response?.Messages == null || maxChars <= 0)
-            {
-                return;
-            }
+            if (response?.Messages == null || maxChars <= 0) return;
 
             int remaining = maxChars;
             foreach (MEAI.ChatMessage m in response.Messages)
             {
-                if (m?.Contents == null || m.Role != MEAI.ChatRole.Assistant)
-                {
-                    continue;
-                }
+                if (m?.Contents == null || m.Role != MEAI.ChatRole.Assistant) continue;
 
                 for (int i = 0; i < m.Contents.Count; i++)
-                {
-                    if (m.Contents[i] is MEAI.TextContent tc && !string.IsNullOrEmpty(tc.Text))
+                    if (m.Contents[index: i] is MEAI.TextContent tc && !string.IsNullOrEmpty(value: tc.Text))
                     {
                         if (tc.Text.Length <= remaining)
                         {
@@ -1415,22 +1734,21 @@ namespace CoreAI.Infrastructure.Llm
                         else
                         {
                             int kept = remaining;
-                            if (kept > 0 && char.IsHighSurrogate(tc.Text[kept - 1]))
-                            {
-                                kept--;
-                            }
+                            if (kept > 0 && char.IsHighSurrogate(c: tc.Text[index: kept - 1])) kept--;
 
                             int dropped = tc.Text.Length - kept;
                             string marker = "…[response truncated at " + maxChars + " chars: +" + dropped + " chars]";
-                            string truncated = kept > 0 ? tc.Text.Substring(0, kept) + "\n" + marker : marker;
-                            m.Contents[i] = new MEAI.TextContent(truncated);
+                            string truncated = kept > 0
+                                ? tc.Text.Substring(startIndex: 0, length: kept) + "\n" + marker
+                                : marker;
+                            m.Contents[index: i] = new MEAI.TextContent(text: truncated);
                             remaining = 0;
                             _logger.Info(
+                                message:
                                 $"[SmartToolCall] Response text truncated at {maxChars} chars: a {tc.Text.Length}-char " +
-                                $"part -> {kept} kept, {dropped} dropped.", LogTag.Llm);
+                                $"part -> {kept} kept, {dropped} dropped.", tag: LogTag.Llm);
                         }
                     }
-                }
             }
         }
 
@@ -1448,33 +1766,25 @@ namespace CoreAI.Infrastructure.Llm
         {
             // Streaming bypasses the non-streaming tool loop, duplicate detection, and error guard.
             if (options?.Tools != null && options.Tools.Count > 0)
-            {
                 _logger.Warn(
+                    message:
                     $"[SmartToolCall] Warning: Streaming requested with {options.Tools.Count} tool(s) active. " +
                     "Tool calling loop is NOT supported in streaming mode - tool calls will pass through unexecuted. " +
-                    "Consider using non-streaming mode when tools are registered.", LogTag.Llm);
-            }
+                    "Consider using non-streaming mode when tools are registered.", tag: LogTag.Llm);
 
-            await foreach (MEAI.ChatResponseUpdate u in _innerClient.GetStreamingResponseAsync(chatMessages, options,
-                               cancellationToken))
-            {
+            await foreach (MEAI.ChatResponseUpdate u in _innerClient.GetStreamingResponseAsync(messages: chatMessages,
+                               options: options,
+                               cancellationToken: cancellationToken))
                 yield return u;
-            }
         }
 
         public object? GetService(Type serviceType, object? serviceKey = null)
         {
-            if (serviceType == typeof(SmartToolCallingChatClient))
-            {
-                return this;
-            }
+            if (serviceType == typeof(SmartToolCallingChatClient)) return this;
 
-            if (serviceType == typeof(MEAI.IChatClient))
-            {
-                return _innerClient;
-            }
+            if (serviceType == typeof(MEAI.IChatClient)) return _innerClient;
 
-            return _innerClient.GetService(serviceType, serviceKey);
+            return _innerClient.GetService(serviceType: serviceType, serviceKey: serviceKey);
         }
 
         public void Dispose()
@@ -1482,20 +1792,11 @@ namespace CoreAI.Infrastructure.Llm
             _innerClient.Dispose();
         }
 
-        /// <summary>
-        /// Delegates to the shared <see cref="ToolCallHistoryTrimmer"/> (also used by the streaming
-        /// loop in <c>MeaiLlmClient</c>) and logs the removal, keeping trim semantics identical
-        /// across both tool-calling modes. See the trimmer for the pairing/ordering guarantees.
-        /// </summary>
-        private void TrimToolCallHistory(List<MEAI.ChatMessage> messages, int maxToolMessages)
+        private Task<MEAI.ChatResponse> SummarizeThroughInnerAsync(List<MEAI.ChatMessage> request,
+            MEAI.ChatOptions options, CancellationToken cancellationToken)
         {
-            int removed = ToolCallHistoryTrimmer.Trim(messages, maxToolMessages);
-            if (removed > 0 && _settings.LogMeaiToolCallingSteps)
-            {
-                _logger.Info(
-                    $"[SmartToolCall] Trimmed {removed} old tool call message(s), keeping {messages.Count} total.",
-                    LogTag.Llm);
-            }
+            return _innerClient.GetResponseAsync(messages: request, options: options,
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -1505,10 +1806,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static void AttachCumulativeUsage(MEAI.ChatResponse response, MEAI.UsageDetails cumulativeUsage)
         {
-            if (response != null && cumulativeUsage != null)
-            {
-                response.Usage = cumulativeUsage;
-            }
+            if (response != null && cumulativeUsage != null) response.Usage = cumulativeUsage;
         }
 
         /// <summary>
@@ -1522,43 +1820,66 @@ namespace CoreAI.Infrastructure.Llm
         private async Task<MEAI.ChatResponse> TryRunFinalNoToolsSummaryAsync(
             List<MEAI.ChatMessage> messages,
             MEAI.ChatOptions options,
-            CancellationToken cancellationToken)
+            ToolExecutionPolicy policy,
+            CancellationToken cancellationToken,
+            bool allowModErrorCorrection = true)
         {
             try
             {
-                List<MEAI.ChatMessage> summaryMessages = new(messages);
+                List<MEAI.ChatMessage> summaryMessages = new(collection: messages);
                 // WHY: this summary request is built by branches that return before the regular lift, and an unlifted typed tool image would reach the model as its text only, so it is lifted here too; lifting is idempotent.
                 HashSet<string> liftedForSummary = null;
-                LiftCameraImages(summaryMessages, ref liftedForSummary);
-                summaryMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.User,
-                    ToolLoopFallbackPrompts.ToolBudgetExhaustedFinalTurn));
+                LiftCameraImages(messages: summaryMessages, liftedCallIds: ref liftedForSummary);
+                summaryMessages = PrepareInboxRequest(inbox: policy == null ? Inbox : policy.InboxForNextRequest,
+                    messages: summaryMessages, canDelegate: false);
+                summaryMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                    content: ToolLoopFallbackPrompts.ToolBudgetExhaustedFinalTurn));
 
                 // Tools deliberately omitted (not just ToolMode=None): the model physically cannot
                 // emit another native tool call, so this extra turn can never loop.
                 MEAI.ChatOptions summaryOptions = options?.Clone() ?? new MEAI.ChatOptions();
                 summaryOptions.Tools = null;
                 summaryOptions.ToolMode = MEAI.ChatToolMode.None;
+                await policy.TryReadModErrorsAsync(cancellationToken: cancellationToken);
+                List<MEAI.ChatMessage> outgoing = policy.WithModErrorNote(messages: summaryMessages);
 
 #if UNITY_WEBGL && !UNITY_EDITOR
                 MEAI.ChatResponse summary = await _innerClient
-                    .GetResponseAsync(summaryMessages, summaryOptions, cancellationToken);
+                    .GetResponseAsync(messages: outgoing, options: summaryOptions, cancellationToken: cancellationToken);
 #else
                 MEAI.ChatResponse summary = await _innerClient
-                    .GetResponseAsync(summaryMessages, summaryOptions, cancellationToken)
-                    .ConfigureAwait(false);
+                    .GetResponseAsync(messages: outgoing, options: summaryOptions,
+                        cancellationToken: cancellationToken)
+                    .ConfigureAwait(continueOnCapturedContext: false);
 #endif
+                policy.RecordToolDelivery(messages: summaryMessages, refused: false);
 
-                if (summary?.Usage != null)
+                if (await policy.TryReadModErrorsAsync(cancellationToken: cancellationToken))
                 {
-                    LastRoundtripUsage = CopyUsage(summary.Usage);
+                    if (allowModErrorCorrection)
+                    {
+                        MEAI.ChatResponse corrected = await TryRunFinalNoToolsSummaryAsync(messages: messages,
+                            options: options, policy: policy, cancellationToken: cancellationToken,
+                            allowModErrorCorrection: false);
+                        if (corrected != null)
+                            corrected.Usage = LlmUsageAccumulator.Accumulate(total: summary?.Usage, add: corrected.Usage);
+                        return corrected;
+                    }
+
+                    summary = new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: policy.UnstableModVerificationReply)) { Usage = summary?.Usage };
                 }
+
+                if (summary?.Usage != null) LastRoundtripUsage = CopyUsage(usage: summary.Usage);
                 string text = summary?.Text;
-                if (string.IsNullOrEmpty(text))
-                {
-                    text = ConcatenateAssistantTextContents(summary);
-                }
+                if (string.IsNullOrEmpty(value: text)) text = ConcatenateAssistantTextContents(response: summary);
 
-                return string.IsNullOrWhiteSpace(text) ? null : summary;
+                return string.IsNullOrWhiteSpace(value: text) ? null : summary;
+            }
+            catch (LlmClientException ex) when (ex.ErrorCode == LlmErrorCode.ContextLengthExceeded &&
+                                                policy.RecordToolDelivery(messages: messages, refused: true))
+            {
+                throw policy.ClassifyToolResultRefusal(cause: ex);
             }
             catch (OperationCanceledException)
             {
@@ -1567,8 +1888,9 @@ namespace CoreAI.Infrastructure.Llm
             catch (Exception ex)
             {
                 _logger.Warn(
+                    message:
                     $"[SmartToolCall] Final no-tools summary turn failed ({ex.GetType().Name}: {ex.Message}); " +
-                    "falling back to the canned terminal response.", LogTag.Llm);
+                    "falling back to the canned terminal response.", tag: LogTag.Llm);
                 return null;
             }
         }

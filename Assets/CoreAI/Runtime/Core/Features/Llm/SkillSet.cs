@@ -53,6 +53,8 @@ namespace CoreAI.Ai
         /// <summary>Human-readable name of this skill (e.g. "Quiz", "Crafting", "Combat").</summary>
         public string Name { get; }
 
+        internal string ProjectEntryPath { get; set; }
+
         /// <summary>
         /// Short catalog description shown to the model before it decides whether to call
         /// <c>read_skill</c>.
@@ -87,6 +89,7 @@ namespace CoreAI.Ai
         /// Stable names of tools available through this skill's <c>call_skill_tool</c> proxy.
         /// </summary>
         private readonly string[] _toolNames;
+
         public string[] ToolNames => (string[])_toolNames.Clone();
 
         /// <summary>
@@ -103,7 +106,7 @@ namespace CoreAI.Ai
         /// </param>
         /// <param name="tools">Tools that belong to this skill.</param>
         public SkillSet(string name, string description, string instructions, params ILlmTool[] tools)
-            : this(null, name, description, instructions, tools)
+            : this(sections: null, name: name, description: description, instructions: instructions, tools: tools)
         {
         }
 
@@ -114,33 +117,32 @@ namespace CoreAI.Ai
         private SkillSet(IReadOnlyList<SkillSection> sections, string name, string description,
             string instructions, params ILlmTool[] tools)
         {
-            Name = name?.Trim() ?? throw new ArgumentNullException(nameof(name));
-            if (Name.Length == 0) throw new ArgumentException("Skill name must not be empty.", nameof(name));
-            Description = string.IsNullOrWhiteSpace(description) ? name : description;
+            Name = name?.Trim() ?? throw new ArgumentNullException(paramName: nameof(name));
+            if (Name.Length == 0)
+                throw new ArgumentException(message: "Skill name must not be empty.", paramName: nameof(name));
+            Description = string.IsNullOrWhiteSpace(value: description) ? name : description;
             Instructions = instructions ?? "";
-            Sections = new List<SkillSection>(sections ?? new[] { new SkillSection(name, Instructions) }).AsReadOnly();
+            Sections = new List<SkillSection>(collection: sections ?? new[]
+                { new SkillSection(name: name, content: Instructions) }).AsReadOnly();
             tools ??= Array.Empty<ILlmTool>();
 
-            List<ILlmTool> toolList = new(tools.Length);
+            List<ILlmTool> toolList = new(capacity: tools.Length);
             foreach (ILlmTool tool in tools)
             {
-                if (tool == null)
-                {
-                    continue;
-                }
+                if (tool == null) continue;
 
-                toolList.Add(tool);
+                toolList.Add(item: tool);
             }
 
             Tools = toolList.AsReadOnly();
-            _toolNames = SkillSetToolResolver.BuildToolNames(toolList);
+            _toolNames = SkillSetToolResolver.BuildToolNames(tools: toolList);
         }
 
         /// <summary>
         /// Creates a skill without detailed instructions (tool descriptions are sufficient).
         /// </summary>
         public SkillSet(string name, string description, params ILlmTool[] tools)
-            : this(name, description, null, tools)
+            : this(name: name, description: description, instructions: null, tools: tools)
         {
         }
 
@@ -148,7 +150,7 @@ namespace CoreAI.Ai
         /// Creates a skill from an enumerable of tools.
         /// </summary>
         public SkillSet(string name, string description, string instructions, IEnumerable<ILlmTool> tools)
-            : this(name, description, instructions, ToArray(tools))
+            : this(name: name, description: description, instructions: instructions, tools: ToArray(tools: tools))
         {
         }
 
@@ -158,27 +160,17 @@ namespace CoreAI.Ai
         /// </summary>
         public static string[] MergeToolNames(params SkillSet[] skills)
         {
-            if (skills == null || skills.Length == 0)
-            {
-                return Array.Empty<string>();
-            }
+            if (skills == null || skills.Length == 0) return Array.Empty<string>();
 
             List<string> merged = new();
-            HashSet<string> seen = new(StringComparer.Ordinal);
+            HashSet<string> seen = new(comparer: StringComparer.Ordinal);
             foreach (SkillSet skill in skills)
             {
-                if (skill?.ToolNames == null)
-                {
-                    continue;
-                }
+                if (skill?.ToolNames == null) continue;
 
                 foreach (string name in skill.ToolNames)
-                {
-                    if (seen.Add(name))
-                    {
-                        merged.Add(name);
-                    }
-                }
+                    if (seen.Add(item: name))
+                        merged.Add(item: name);
             }
 
             return merged.ToArray();
@@ -190,25 +182,34 @@ namespace CoreAI.Ai
         /// </summary>
         public static string BuildCatalog(IReadOnlyList<SkillSet> skills)
         {
-            if (skills == null || skills.Count == 0)
-            {
-                return "";
-            }
+            if (skills == null || skills.Count == 0) return "";
+
+            // WHY: call_skill_tool is offered only while a skill has tools (AgentMemoryPolicy.GetToolsForRole),
+            // so a catalog of instruction-only skills must not send the model to it.
+            bool anyTools = false;
+            foreach (SkillSet skill in skills) anyTools |= skill?.Tools != null && skill.Tools.Count > 0;
 
             System.Text.StringBuilder sb = new();
-            sb.AppendLine("## Available Skills");
-            sb.AppendLine("Call `read_skill(skill_name)` to see full instructions and available tools.");
-            sb.AppendLine("Then call `call_skill_tool(tool_name, arguments_json)` to use a tool.");
+            sb.AppendLine(value: "## Available Skills");
+            if (anyTools)
+            {
+                sb.AppendLine(value: "Call `read_skill(skill_name)` to see full instructions and available tools.");
+                sb.AppendLine(value: "Then call `call_skill_tool(tool_name, arguments_json)` to use a tool.");
+            }
+            else
+            {
+                sb.AppendLine(
+                    value: "Call `read_skill(skill_name)` to read a skill's instructions when the task needs them.");
+            }
+
             sb.AppendLine();
 
             foreach (SkillSet skill in skills)
             {
-                if (skill == null)
-                {
-                    continue;
-                }
+                if (skill == null) continue;
 
-                sb.Append("- **").Append(skill.Name).Append("** - ").Append(skill.Description);
+                sb.Append(value: "- **").Append(value: skill.Name).Append(value: "** - ")
+                    .Append(value: skill.Description);
                 sb.AppendLine();
             }
 
@@ -217,16 +218,10 @@ namespace CoreAI.Ai
 
         private static ILlmTool[] ToArray(IEnumerable<ILlmTool> tools)
         {
-            if (tools == null)
-            {
-                throw new ArgumentNullException(nameof(tools));
-            }
+            if (tools == null) throw new ArgumentNullException(paramName: nameof(tools));
 
             List<ILlmTool> list = new();
-            foreach (ILlmTool t in tools)
-            {
-                list.Add(t);
-            }
+            foreach (ILlmTool t in tools) list.Add(item: t);
 
             return list.ToArray();
         }
@@ -243,27 +238,116 @@ namespace CoreAI.Ai
         public static SkillSet FromFile(string name, string description,
             string instructionsFilePath, params ILlmTool[] tools)
         {
-            if (string.IsNullOrWhiteSpace(instructionsFilePath))
-            {
-                throw new ArgumentException("File path must not be empty.", nameof(instructionsFilePath));
-            }
+            if (string.IsNullOrWhiteSpace(value: instructionsFilePath))
+                throw new ArgumentException(message: "File path must not be empty.",
+                    paramName: nameof(instructionsFilePath));
 
-            string instructions = System.IO.File.ReadAllText(instructionsFilePath);
-            return new SkillSet(name, description, instructions, tools);
+            string instructions = System.IO.File.ReadAllText(path: instructionsFilePath);
+            return FromTextContent(name: name, description: description, instructionsContent: instructions,
+                tools: tools);
         }
 
         /// <summary>
         /// Creates a skill set from pre-loaded text content (e.g. Unity <c>TextAsset.text</c>,
-        /// embedded resource, or any string source).
+        /// embedded resource, or any string source). A text written in sections — every part opened by a
+        /// <see cref="FormatSectionMarker"/> line — keeps its sections addressable exactly like
+        /// <see cref="FromTextParts"/>; any other text is one document, unchanged.
         /// </summary>
         /// <param name="name">Skill name.</param>
         /// <param name="description">Short one-line description for catalog.</param>
         /// <param name="instructionsContent">Pre-loaded instructions text.</param>
         /// <param name="tools">Tools that belong to this skill.</param>
+        /// <exception cref="ArgumentException">A section marker names an invalid or duplicate section.</exception>
         public static SkillSet FromTextContent(string name, string description,
             string instructionsContent, params ILlmTool[] tools)
         {
-            return new SkillSet(name, description, instructionsContent, tools);
+            IReadOnlyList<KeyValuePair<string, string>> parts = ParseSectionMarkup(text: instructionsContent);
+            return parts == null
+                ? new SkillSet(name: name, description: description, instructions: instructionsContent, tools: tools)
+                : FromTextParts(name: name, description: description, namedParts: parts, tools: tools);
+        }
+
+        private const string SectionMarkerPrefix = "<!-- section:";
+        private const string SectionMarkerSuffix = "-->";
+
+        /// <summary>
+        /// The line that opens section <paramref name="sectionName"/> in a single sectioned skill text:
+        /// <c>&lt;!-- section: name --&gt;</c>.
+        /// </summary>
+        /// <remarks>
+        /// WHY a marker line and not a Markdown heading: section bodies carry their own <c>##</c> and
+        /// <c>###</c> headings, so no heading level could tell a section boundary from a sub-heading. The
+        /// shipped built-in texts are generated in this form (<c>tools/generate_skills.py</c>), so a host
+        /// that hands the Resources text to <see cref="FromTextContent"/> gets the same sections as the
+        /// built-in constant.
+        /// </remarks>
+        public static string FormatSectionMarker(string sectionName)
+        {
+            return SectionMarkerPrefix + " " + NormalizeSectionPath(path: sectionName) + " " + SectionMarkerSuffix;
+        }
+
+        /// <summary>
+        /// Splits a sectioned skill text into ordered (section name, content) parts: each
+        /// <see cref="FormatSectionMarker"/> line opens a section that runs to the next marker, with the
+        /// blank lines around it trimmed. Text before the first marker belongs to the first section.
+        /// Returns null when the text holds no marker line, so a plain text stays one document.
+        /// </summary>
+        public static IReadOnlyList<KeyValuePair<string, string>> ParseSectionMarkup(string text)
+        {
+            if (string.IsNullOrEmpty(value: text) ||
+                text.IndexOf(value: SectionMarkerPrefix, comparisonType: StringComparison.Ordinal) < 0)
+                return null;
+
+            string[] lines = text.Replace(oldValue: "\r\n", newValue: "\n").Split(separator: '\n');
+            List<KeyValuePair<string, string>> parts = new();
+            System.Text.StringBuilder preamble = new();
+            System.Text.StringBuilder body = null;
+            string current = null;
+            foreach (string line in lines)
+            {
+                if (TryReadSectionMarker(line: line, sectionName: out string sectionName))
+                {
+                    if (current != null)
+                        parts.Add(item: new KeyValuePair<string, string>(key: current,
+                            value: TrimBlankLines(text: body.ToString())));
+
+                    current = sectionName;
+                    body = new System.Text.StringBuilder();
+                    if (parts.Count == 0 && !string.IsNullOrWhiteSpace(value: preamble.ToString()))
+                        body.Append(value: preamble);
+
+                    continue;
+                }
+
+                (body ?? preamble).Append(value: line).Append(value: '\n');
+            }
+
+            if (current == null) return null;
+
+            parts.Add(
+                item: new KeyValuePair<string, string>(key: current, value: TrimBlankLines(text: body.ToString())));
+            return parts.AsReadOnly();
+        }
+
+        private static bool TryReadSectionMarker(string line, out string sectionName)
+        {
+            string trimmed = line.Trim();
+            if (trimmed.StartsWith(value: SectionMarkerPrefix, comparisonType: StringComparison.Ordinal) &&
+                trimmed.EndsWith(value: SectionMarkerSuffix, comparisonType: StringComparison.Ordinal) &&
+                trimmed.Length >= SectionMarkerPrefix.Length + SectionMarkerSuffix.Length)
+            {
+                sectionName = trimmed.Substring(startIndex: SectionMarkerPrefix.Length,
+                    length: trimmed.Length - SectionMarkerPrefix.Length - SectionMarkerSuffix.Length).Trim();
+                return true;
+            }
+
+            sectionName = null;
+            return false;
+        }
+
+        private static string TrimBlankLines(string text)
+        {
+            return text.Trim(trimChar: '\n');
         }
 
         /// <summary>
@@ -278,40 +362,33 @@ namespace CoreAI.Ai
         public static SkillSet FromTextParts(string name, string description,
             IEnumerable<KeyValuePair<string, string>> namedParts, params ILlmTool[] tools)
         {
-            if (namedParts == null)
-            {
-                throw new ArgumentNullException(nameof(namedParts));
-            }
+            if (namedParts == null) throw new ArgumentNullException(paramName: nameof(namedParts));
 
-            List<KeyValuePair<string, string>> parts = new(namedParts);
+            List<KeyValuePair<string, string>> parts = new(collection: namedParts);
             if (parts.Count == 0)
-            {
-                throw new ArgumentException("At least one instruction part is required.", nameof(namedParts));
-            }
+                throw new ArgumentException(message: "At least one instruction part is required.",
+                    paramName: nameof(namedParts));
 
-            HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> names = new(comparer: StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < parts.Count; i++)
             {
-                string path = NormalizeSectionPath(parts[i].Key);
-                if (!names.Add(path))
-                {
-                    throw new ArgumentException($"Duplicate instruction path '{path}'.", nameof(namedParts));
-                }
-                parts[i] = new KeyValuePair<string, string>(path, parts[i].Value ?? "");
+                string path = NormalizeSectionPath(path: parts[index: i].Key);
+                if (!names.Add(item: path))
+                    throw new ArgumentException(message: $"Duplicate instruction path '{path}'.",
+                        paramName: nameof(namedParts));
+                parts[index: i] = new KeyValuePair<string, string>(key: path, value: parts[index: i].Value ?? "");
             }
 
-            List<SkillSection> sections = new(parts.Count);
+            List<SkillSection> sections = new(capacity: parts.Count);
             foreach (KeyValuePair<string, string> part in parts)
-            {
                 // WHY: preserve the entry even when empty; a reference must never silently become the entry.
-                if (sections.Count == 0 || !string.IsNullOrWhiteSpace(part.Value))
-                {
-                    sections.Add(new SkillSection(part.Key, part.Value));
-                }
-            }
+                if (sections.Count == 0 || !string.IsNullOrWhiteSpace(value: part.Value))
+                    sections.Add(item: new SkillSection(name: part.Key, content: part.Value));
 
-            return new SkillSet(sections.Count > 0 ? sections : null, name, description,
-                sections.Count == 1 ? sections[0].Content : JoinInstructionParts(parts), tools);
+            return new SkillSet(sections: sections.Count > 0 ? sections : null, name: name, description: description,
+                instructions: sections.Count == 1
+                    ? sections[index: 0].Content
+                    : JoinInstructionParts(namedParts: parts), tools: tools);
         }
 
         /// <summary>
@@ -320,26 +397,25 @@ namespace CoreAI.Ai
         /// </summary>
         public bool TryGetSection(string sectionName, out SkillSection section)
         {
-            if (!string.IsNullOrWhiteSpace(sectionName) && Sections != null)
+            if (!string.IsNullOrWhiteSpace(value: sectionName) && Sections != null)
             {
                 string wanted;
                 try
                 {
-                    wanted = NormalizeSectionPath(sectionName);
+                    wanted = NormalizeSectionPath(path: sectionName);
                 }
                 catch (ArgumentException)
                 {
                     section = default;
                     return false;
                 }
+
                 foreach (SkillSection candidate in Sections)
-                {
-                    if (string.Equals(candidate.Name, wanted, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(a: candidate.Name, b: wanted, comparisonType: StringComparison.OrdinalIgnoreCase))
                     {
                         section = candidate;
                         return true;
                     }
-                }
             }
 
             section = default;
@@ -349,26 +425,20 @@ namespace CoreAI.Ai
         /// <summary>Normalizes a portable relative document path and rejects ambiguous or escaping paths.</summary>
         public static string NormalizeSectionPath(string path)
         {
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                throw new ArgumentException("Instruction path must not be empty.", nameof(path));
-            }
+            if (string.IsNullOrWhiteSpace(value: path))
+                throw new ArgumentException(message: "Instruction path must not be empty.", paramName: nameof(path));
 
-            string normalized = path.Trim().Replace('\\', '/');
-            if (normalized.StartsWith("/", StringComparison.Ordinal) || normalized.IndexOf(':') >= 0)
-            {
-                throw new ArgumentException("Instruction path must be relative.", nameof(path));
-            }
+            string normalized = path.Trim().Replace(oldChar: '\\', newChar: '/');
+            if (normalized.StartsWith(value: "/", comparisonType: StringComparison.Ordinal) ||
+                normalized.IndexOf(value: ':') >= 0)
+                throw new ArgumentException(message: "Instruction path must be relative.", paramName: nameof(path));
 
-            string[] segments = normalized.Split('/');
+            string[] segments = normalized.Split(separator: '/');
             foreach (string segment in segments)
-            {
-                if (string.IsNullOrWhiteSpace(segment) || segment == "." || segment == ".." ||
-                    segment.IndexOf('\0') >= 0)
-                {
-                    throw new ArgumentException("Instruction path contains an invalid segment.", nameof(path));
-                }
-            }
+                if (string.IsNullOrWhiteSpace(value: segment) || segment == "." || segment == ".." ||
+                    segment.IndexOf(value: '\0') >= 0)
+                    throw new ArgumentException(message: "Instruction path contains an invalid segment.",
+                        paramName: nameof(path));
 
             return normalized;
         }
@@ -385,23 +455,17 @@ namespace CoreAI.Ai
         /// </remarks>
         public static string JoinInstructionParts(IEnumerable<KeyValuePair<string, string>> namedParts)
         {
-            if (namedParts == null)
-            {
-                throw new ArgumentNullException(nameof(namedParts));
-            }
+            if (namedParts == null) throw new ArgumentNullException(paramName: nameof(namedParts));
 
             List<string> blocks = new();
             foreach (KeyValuePair<string, string> part in namedParts)
             {
-                if (string.IsNullOrWhiteSpace(part.Value))
-                {
-                    continue;
-                }
+                if (string.IsNullOrWhiteSpace(value: part.Value)) continue;
 
-                blocks.Add("## " + part.Key + "\n" + part.Value);
+                blocks.Add(item: "## " + part.Key + "\n" + part.Value);
             }
 
-            return string.Join("\n\n", blocks);
+            return string.Join(separator: "\n\n", values: blocks);
         }
 
         /// <summary>
@@ -415,58 +479,50 @@ namespace CoreAI.Ai
         public static SkillSet FromFiles(string name, string description,
             IEnumerable<string> instructionFilePaths, params ILlmTool[] tools)
         {
-            if (instructionFilePaths == null)
-            {
-                throw new ArgumentNullException(nameof(instructionFilePaths));
-            }
+            if (instructionFilePaths == null) throw new ArgumentNullException(paramName: nameof(instructionFilePaths));
 
-            List<string> paths = new(instructionFilePaths);
+            List<string> paths = new(collection: instructionFilePaths);
             if (paths.Count == 0)
-            {
-                throw new ArgumentException("At least one instruction file is required.", nameof(instructionFilePaths));
-            }
+                throw new ArgumentException(message: "At least one instruction file is required.",
+                    paramName: nameof(instructionFilePaths));
 
             for (int i = 0; i < paths.Count; i++)
             {
-                if (string.IsNullOrWhiteSpace(paths[i]))
-                {
-                    throw new ArgumentException($"File path at index {i} must not be empty.", nameof(instructionFilePaths));
-                }
-                paths[i] = System.IO.Path.GetFullPath(paths[i]);
+                if (string.IsNullOrWhiteSpace(value: paths[index: i]))
+                    throw new ArgumentException(message: $"File path at index {i} must not be empty.",
+                        paramName: nameof(instructionFilePaths));
+                paths[index: i] = System.IO.Path.GetFullPath(path: paths[index: i]);
             }
 
-            return FromFiles(name, description, System.IO.Path.GetDirectoryName(paths[0]), paths, tools);
+            return FromFiles(name: name, description: description,
+                baseDirectory: System.IO.Path.GetDirectoryName(path: paths[index: 0]), instructionFilePaths: paths,
+                tools: tools);
         }
 
         /// <summary>Loads ordered files under an explicit skill root, retaining their relative document paths.</summary>
         public static SkillSet FromFiles(string name, string description, string baseDirectory,
             IEnumerable<string> instructionFilePaths, params ILlmTool[] tools)
         {
-            if (string.IsNullOrWhiteSpace(baseDirectory))
-            {
-                throw new ArgumentException("Skill root is required.", nameof(baseDirectory));
-            }
-            if (instructionFilePaths == null)
-            {
-                throw new ArgumentNullException(nameof(instructionFilePaths));
-            }
+            if (string.IsNullOrWhiteSpace(value: baseDirectory))
+                throw new ArgumentException(message: "Skill root is required.", paramName: nameof(baseDirectory));
+            if (instructionFilePaths == null) throw new ArgumentNullException(paramName: nameof(instructionFilePaths));
 
-            string root = System.IO.Path.GetFullPath(baseDirectory);
-            List<string> paths = new(instructionFilePaths);
-            List<KeyValuePair<string, string>> parts = new(paths.Count);
+            string root = System.IO.Path.GetFullPath(path: baseDirectory);
+            List<string> paths = new(collection: instructionFilePaths);
+            List<KeyValuePair<string, string>> parts = new(capacity: paths.Count);
             foreach (string path in paths)
             {
-                if (string.IsNullOrWhiteSpace(path))
-                {
-                    throw new ArgumentException("Instruction file path is required.", nameof(instructionFilePaths));
-                }
-                string fullPath = System.IO.Path.GetFullPath(System.IO.Path.Combine(root, path));
-                string relative = NormalizeSectionPath(System.IO.Path.GetRelativePath(root, fullPath));
-                string content = System.IO.File.ReadAllText(fullPath);
-                parts.Add(new KeyValuePair<string, string>(relative, content));
+                if (string.IsNullOrWhiteSpace(value: path))
+                    throw new ArgumentException(message: "Instruction file path is required.",
+                        paramName: nameof(instructionFilePaths));
+                string fullPath = System.IO.Path.GetFullPath(path: System.IO.Path.Combine(path1: root, path2: path));
+                string relative =
+                    NormalizeSectionPath(path: System.IO.Path.GetRelativePath(relativeTo: root, path: fullPath));
+                string content = System.IO.File.ReadAllText(path: fullPath);
+                parts.Add(item: new KeyValuePair<string, string>(key: relative, value: content));
             }
 
-            return FromTextParts(name, description, parts, tools);
+            return FromTextParts(name: name, description: description, namedParts: parts, tools: tools);
         }
     }
 }

@@ -2,84 +2,2633 @@
 
 ## [Unreleased]
 
-### License
-
-- Everything after 7.56.0 is under the [PolyForm Noncommercial License 1.0.0](LICENSE.md) again (`PolyForm-Noncommercial-1.0.0` in all seven `package.json` files): non-commercial use is free, and commercial use by a company of any size or by a solo developer needs a commercial licence from neoxider@gmail.com. Releases 7.55.0 and 7.56.0 were published under PolyForm Small Business 1.0.0 and keep it; earlier releases keep the license they were published under.
-
-## [7.56.0] - 2026-10-28
-
-Released on `main` with tag `v7.56.0`. Full EditMode 8,307: 8,292 passed / 0 failed / 15 skipped; hermetic PlayMode 395: 391 passed / 0 failed / 4 skipped. The real-provider (OpenRouter `:free`) demo cases did not run: every request was refused with HTTP 401 because the local test key is not an OpenRouter key. They stay open in the [verification report](../../dev-docs/completion-2026-10-27/FINAL_VERIFICATION.md) together with the manual input/visual and player/IL2CPP/browser/device gates.
-
-### Changed
-
-- Mods stores (`FileLuaModStore`, `FileLuaModSourceStore`, `FileRbxWorldPackageStore`) and `LuaLogFileSink` resolve their default folders from `CoreAiStorageRoot`, so a host or the test run can move them together with the Unity host's stores. Explicit root arguments still win.
+## [7.63.1] - 2026-12-02
 
 ### Fixed
 
-- `FileLuaModSourceStore` ignores `.staging-<id>` folders left by an interrupted first save when listing mods and counting them against the stored-mod limit; such a folder holds a complete manifest and was shown as a second copy of the mod.
+- CoreAiUnity: a host-supplied chat timeout message is shown as returned, without the endpoint prefix (see the
+  `com.neoxider.coreaiunity` changelog).
+- CoreAiUnity: NPC speech bubbles are drawn again, and `CoreAiChatPanel.ReloadTranscriptFromStore()` re-renders a
+  transcript whose stored history the host changed.
 
-## [7.55.0] - 2026-10-28
+## [7.63.0] - 2026-12-02
 
-Released on `main` with tag `v7.55.0`. The [verification report](../../dev-docs/completion-2026-10-27/FINAL_VERIFICATION.md) lists the saved receipts and the gates still open at release: the three failed real-provider (OpenRouter) demo cases, manual editor input/movement/material-visual checks, and player/IL2CPP/browser/device runs.
+### Added
+- Characters have a face, as in Roblox: every spawned R6 character's `Head` carries a `Decal` named `face` on the
+  front with the default smile, and scripts read and change it as `character.Head.face`.
+- `HumanoidDescription.Face`, `Humanoid:ApplyDescription`, `Humanoid:GetAppliedDescription` and
+  `Players:GetHumanoidDescriptionFromUserId`. Applying a description retextures the head's face decal.
+- A built-in face catalogue with original art: ten faces (`smile` = 0, the default, then `grin`, `wink`,
+  `surprised`, `cool`, `sleepy`, `angry`, `joyful`, `smirk`, `tongue` = -1 to -9; negative ids never collide with
+  Roblox asset ids), a C# catalogue API and a `faces.json` manifest with English and Russian names next to the PNGs.
+- `IRbxAvatarDescriptionProvider` on the Players service: a host supplies each player's chosen face; without one every
+  player gets the default smile. Unknown ids fall back to the smile.
+- The skill text tells the agent that characters have `Head.face` and how descriptions change it.
 
-### License
+### Known limitations
+- The binary multiplayer protocol does not carry `Decal.Texture` yet, so a remote replica can show a face decal
+  without its texture.
+## [7.62.11] - 2026-12-02
 
-- Releases from 7.55.0 on are under the [PolyForm Small Business License 1.0.0](LICENSE.md) (`PolyForm-Small-Business-1.0.0` in all seven `package.json` files), replacing PolyForm Noncommercial 1.0.0. Personal and non-commercial use and use by small businesses (fewer than 100 people and under 1,000,000 USD (2019) revenue in the prior tax year) are free; larger companies need a commercial licence from neoxider@gmail.com. Earlier releases keep the license they were published under. Every package folder now ships its own `LICENSE.md`, and the gateway client documentation no longer carries the superseded CoreAiPro notice.
+### Fixed
+- The agent no longer drops a stray part into the world when it starts a task. Its system prompt told it to "add one
+  visible part per edit" and showed `Instance.new('Part')` as the API example, so the model placed a part before its
+  first real step. The prompt now limits creation to what the task requires, prefers read-only checks, and has the
+  agent destroy any temporary object in the same call, even on error. A first-turn regression test covers it.
+
+## [7.62.10] - 2026-12-02
+
+### Fixed
+- A world saved before 7.62.7 kept the old 400-stud zoom-out cap, so the player could still pull the camera far
+  away in it. Loading such a world now reads that untouched default as today's 128 studs (Roblox's); any other
+  saved cap is the author's and stays. A minimum zoom above the new cap is lowered to it; a pair that was saved
+  invalid is still refused.
+
+### Added
+- The agent skill text has a pressure-plate recipe (`Touched` with a Humanoid check and a cooldown, CanCollide off
+  for a walk-through zone). PlayMode tests cover the player's character walking onto and off a solid pad and
+  through a trigger pad: `Touched` and `TouchEnded` fire for character parts.
+
+## [7.62.9] - 2026-12-02
+
+### Changed
+- WebGL builds carry the material texture catalogue (138 maps, about 93 % of a built player) crunched: every map
+  uses crunched DXT on WebGL, and the detail maps (roughness, cavity, metalness) are capped at 512 instead of 1024;
+  colour and normal maps stay at 1024. The three metalness maps without a WebGL override get one. Other platforms
+  are unchanged.
+## [7.62.8] - 2026-11-28
 
 ### Added
 
-- Portable Gateway Client with scoped authentication, quota checks and optional usage reporting, plus a standalone .NET usage example and Unity composition adapters.
-- Reusable code-editing contracts and bounded document history. The runtime mod editor defaults to Lua, keeps independent language buffers and exposes Python as an unsupported execution stub.
-- Eight opt-in Lua examples covering animation, waypoints, tweens, collectible respawn, saved score, round state, bounded conveyor work and incremental maze search.
-- Per-invocation Lua startup limits and cancellation, including dispatch through a retained runtime facade after world replacement. Later mod resumes retain the host's normal execution policy.
-- Benchmark live-stream stall detection: scenario and total deadlines measure the gap since the last provider/tool activity; gaps of at least `COREAI_BENCHMARK_PROVIDER_STALL_SECONDS` (default 120) are recorded as Environment stalls, reported with the elapsed gap and retried.
+- Ephemeral role turns can read live or caller-supplied conversation history and return a private
+  result without appending transcript entries, persisting summaries or memory snapshots, or
+  publishing a game command. Native provider requests retain the matching filtered tool definitions
+  with tool choice disabled. Declaration-only bindings prevent execution of unsolicited calls.
+- Hosts can capture a normal request's final provider declarations and replay them in an ephemeral
+  turn across stage changes, including request-local tools that have since been retired.
+- Live-history ephemeral turns use the normal compaction and profile projection policies without
+  persisting either result.
 
 ### Fixed
 
-- Source and memory migration preserve scoped ownership, strict persistence capability truth, UTF-8 identity validation and first-install source transactions.
-- Streaming queue writes with available capacity avoid per-chunk closure and async-frame allocations while retaining cancellable backpressure and oversized-chunk handoff.
-- Lua lowering preserves reserved environment semantics and resolves floor helpers lazily; reentrant Rbx material teardown releases acquired ownership once.
-- Hub binders, Escape handling, settings save receipts, MCP listener shutdown, stale Mirror session release and per-turn benchmark inactivity have targeted regression coverage.
+- Hosts can attach a turn commit guard to prevent a late or unstarted AI turn from changing a retired
+  conversation's transcript, rolling summary, or game commands. Tool dispatch checks the same lifetime
+  after host-thread marshaling.
+
+## [7.56.0] - 2026-10-28
+
+## [7.62.7] - 2026-11-28
+
+### Fixed
+- The default camera no longer zooms out absurdly far: `StarterPlayer.CameraMaxZoomDistance` (and so each `Player`'s
+  copy) now defaults to 128 studs, Roblox's own default, instead of 400. At 400 a mouse wheel or pinch could take the
+  view so far out that the world shrank to a speck in the fog. A mod that wants a wider view still sets
+  `CameraMaxZoomDistance` itself.
+
+## [7.62.6] - 2026-11-28
+
+### Fixed
+- The composed display capture is no longer upside down on graphics APIs whose texture origin is at the top
+  (Direct3D, Vulkan, Metal): `CaptureScreenshotIntoRenderTexture` lands the display flipped there, so the capture is
+  flipped back while it is scaled. With 7.62.5 an agent in the Editor sees the game the right way up; WebGL is
+  unchanged.
+
+## [7.62.5] - 2026-11-28
+
+### Fixed
+- The 7.62.4 Editor capture fix was not enough: the texture capture at the frame-finish hook still read the Game view
+  window. In the Editor the composed display capture now waits for the end of the frame, where the back buffer holds
+  the game image, overlays included; players and WebGL keep capturing at the hook, and the hook path the Editor tests
+  exercise is unchanged.
+
+## [7.62.4] - 2026-11-28
+
+### Fixed
+- An agent looking at the screen in the Editor saw a black frame with a tiny upside-down game in a corner: the
+  composed display capture read the Game view window's back buffer there (`CaptureScreenshotIntoRenderTexture`). The
+  Editor now captures the game image itself (`ScreenCapture.CaptureScreenshotAsTexture`), overlays included; players
+  and WebGL keep the render-texture path.
+
+## [7.62.3] - 2026-11-28
+
+### Fixed
+- Block World inventory (`blockworld_inventory` 1.6.1): opening a bag of new blocks, a full bag and a reload no
+  longer run out of the sandbox step budget. The painted block cubes share one precomputed row layout (a few hundred
+  steps a cube instead of thousands), are warmed at start and painted two per frame; a slot waiting for its cube
+  stays empty for a frame. A block whose cube cannot be painted falls back to its colour square again, while tools
+  and torches keep no square behind their pictures. The cube image is named `ItemCube`, the picture stays `ItemIcon`.
+- Default touch controls (`coreai_player_controls` 1.4.3) appear on a phone at spawn, as in Roblox: they follow
+  `UserInputService.PreferredInput`, so a touch-only device shows the stick and the jump button before its first
+  tap, while a touch laptop still waits for a touch.
+- Block World HUD (`blockworld_hud` 1.6.2) on a phone: the status chips start right under the host's inset instead
+  of half way down the screen, and the coordinates line no longer overlaps them (a stale offset from the time the
+  phone hotbar sat at the top).
+
+### Changed
+- CoreAI's UI Toolkit panels (mod UI, chat, chat overlay, NPC speech, Hub, hints) blend see-through colours in gamma
+  space (`PanelSettings.forceGammaRendering`, new `CoreAiPanelBlending.ApplyTo`), as browsers and Roblox do. In a
+  Linear project a mod's `BackgroundTransparency` and CSS-styled overlays no longer come out far too transparent or
+  washed grey; opaque colours are unchanged.
+- Touch buttons look like Roblox's: `ContextActionService` buttons and the jump button are translucent dark discs
+  with a white ring and a bold title; the jump and descend buttons show arrows instead of English words.
+- Block World's Fly and Sneak touch buttons follow the Russian locale (`blockworld_build` 1.13.1).
+
+## [7.62.2] - 2026-11-28
+
+### Added
+- `CoreAiMobileUi.TouchOverride`: a host can lay CoreAI's panels (mod UI, chat overlay, NPC speech, Hub hints) out for
+  a phone or a desktop regardless of the device, for example an editor's phone preview; null follows the device.
+
+## [7.62.1] - 2026-11-28
+
+### Added
+- `UiScreen:GetSize()` returns a UXML screen's size in its layout units, so a mod can line up pixel GUI (ScreenGui
+  images) with UXML that scales with the window.
+
+### Fixed
+- Block World's hotbar pictures sit on their slots at any window size and on phones: they follow the UXML hotbar's
+  scale, and the phone hotbar stays one row at the bottom instead of wrapping into two.
+
+## [7.62.0] - 2026-11-27
+
+### Added
+- Block World's key legend folds into an "F1 · Controls" chip and opens with F1; the legend lists F1 itself.
+- Every game starts with a finished look: the default look profile has more contrast (14), saturation (12), a little
+  more exposure (+0.15 EV) and a soft bloom (0.5 from brightness 1); a game changes them in its own profile.
+
+### Changed
+- Block World's inventory and crafting screen: a dark rounded panel, painted cube icons for blocks (as in the hotbar),
+  counts in the corner of each slot, recipe rows with the icon beside the name and a "needs a table" tag, a larger
+  recipe list with a thin scroll bar, and every text in the host's language (Russian or English).
+- Third person (V) is Minecraft's: four blocks back and over the right shoulder, so the crosshair stays free of the
+  character.
+- Sneaking leans a little further over a block's edge, and a block can be placed under that edge even when the round
+  foot has settled into the cell below.
+- A villager without AI says so in the player's language ("AI is off in this game"); the framework's reason goes to
+  the output.
+
+### Fixed
+- A Lua `ScrollingFrame` scroll bar is as thin as its `ScrollBarThickness`; Unity's own 13 px thumb drew a thick bar.
+- The block under a new player's spawn can be broken and built on: the invisible spawn pad no longer takes the
+  crosshair.
+- Block World's HUD translates the health counter and its "Building the world" veil.
+
+## [7.61.3] - 2026-11-27
+
+### Fixed
+- Block World's changed mods (HUD, hand, world, inventory) bump their header versions, so worlds that already hold
+  them receive the 7.58-7.61 fixes; before, the seeder kept the stored copies because the versions were unchanged.
+- A portable guard (`bundled_mod_versions.lock`) fails when a bundled mod's source changes without a version bump.
+
+## [7.61.2] - 2026-11-27
+
+### Fixed
+- Block World's HUD speaks the host's language: clock (Day/Night), mode, placed and broken counter, facing and the
+  held item name follow `LocalizationService.RobloxLocaleId`; the key column of the help panel fits Russian keys.
+- Hotbar pictures are 32 px so the slot number and the count stay readable above them.
+
+## [7.61.1] - 2026-11-27
+
+### Fixed
+- Block World's torch icon stands upright inside its hotbar slot instead of lying corner to corner.
+
+## [7.61.0] - 2026-11-27
+
+### Changed
+- CoreAI needs Unity 6000.6 or newer. Code paths for older Unity versions are gone; UI is always hosted by
+  `PanelRenderer`. `CoreAiHubWindow.UiRoot` exposes the Hub's panel root.
+
+## [7.60.0] - 2026-11-27
+
+### Changed
+- CoreAI needs Unity 6000.5 or newer: every UI surface is hosted by `PanelRenderer` (runtime UI and Lua ScreenGuis,
+  chat overlay, Hub window, Play World hint, NPC speech bubbles, editor scene setup). The demo scenes and the
+  `CoreAiHub` prefab now carry a `PanelRenderer` instead of a `UIDocument`. `CoreAiHubWindow` still reads a
+  `UIDocument` left in an older scene.
+
+## [7.59.0] - 2026-11-27
+
+### Changed
+- Unity 6.5+ hosts CoreAI's runtime UI and the chat overlay in a `PanelRenderer` instead of a `UIDocument`
+  (`RuntimeUiDocumentSurface`, `CoreAiChatOverlaySurface`); older Unity keeps `UIDocument`. The surfaces keep `Root` and
+  `RootChanged`; the root arrives through the renderer's reload callback. `CoreAiChatOverlaySurface.Document` is
+  `Renderer` on Unity 6.5+.
+
+## [7.58.3] - 2026-11-27
+
+### Changed
+- `HubModEditorPage.OnDestroyed` is public, so a host that shows the script editor in its own panel releases it.
+
+## [7.58.2] - 2026-11-27
+
+### Added
+- `GuiService:GetGuiInset()`, `TopbarInset`, `ScreenGui.IgnoreGuiInset`/`ScreenInsets` (Roblox 1:1): a host reserves
+  its top bar with `RbxGuiService.SetTopbarInset`, and game ScreenGuis lay out below it (Block World's clock and
+  coordinates no longer sit under host buttons).
+- One locale store: `LocalizationService.RobloxLocaleId` follows `CoreAiLocalization.Current`; Hub and chat captions
+  relabel live when the host switches the language; Block World's key help in Russian.
+
+### Fixed
+- Block World hotbar blocks show painted isometric cube icons instead of flat colour squares; item icons line up with
+  the slots next to the inventory button.
+
+## [7.58.1] - 2026-11-27
+
+### Fixed
+- Block World on a phone keeps the hotbar at the bottom (between the thumbstick and the jump button), not at the top.
+- An inventory button sits at the end of the hotbar (opens the inventory like E).
+- The Explorer opens a script on a double click (as Roblox Studio does) through the host's script action, and its
+  expand arrows use a glyph every UI font has (no more boxes).
+
+## [7.58.0] - 2026-11-27
+
+### Added
+- Roblox place import (.rbxlx/.rbxmx everywhere; binary .rbxl/.rbxm in the Editor and desktop players only): the
+  instance tree, scripts disabled until reviewed, asset placeholders, terrain loss report, world package entry point
+  and an `import_rbxl` AI tool (off by default).
+- Team arena shooter sample world written as Lua mods with the Roblox API only.
+- Face and decal images up to 4096 px and 20 MiB, downscaled to 1024 px on the long side keeping the aspect ratio;
+  larger images are rejected before decoding with one warning naming the size and the limit.
+- Portable guard that keeps the repository text host-neutral.
+
+### Fixed
+- Touch-capable desktops no longer get the phone layout: the Block World hotbar stays at the bottom and the
+  ContextActionService touch buttons (Fly, Sneak) stay hidden while keyboard and mouse are the input in use
+  (`UserInputService.PreferredInput`, Roblox 1:1).
+- The held item no longer floats at the bottom right in first person: it hides whenever the head is hidden.
+- Block World hides a template's own spawn pad, so no grey plate stands in the block world.
+- A fresh Block World stays unsaved until a real edit (generator bookkeeping no longer dirties a kept world).
+### Fixed
+
+- `RbxLocalizationService` and Lua locale reads now use the one `CoreAiLocalization.Current` store, so the documented one-call host path also translates the Block World help panel; locale ids are no longer written into world snapshots.
+- Hub page titles and built-in widget captions follow runtime locale changes through `LocalizedCaption` and unsubscribe on destroy.
+- `GuiService:GetGuiInset()` reuses its tuple and Vector2 userdata until the reserved area changes, so the Block World HUD heartbeat allocates nothing on an idle frame; `TopbarInset` and both locale ids are no longer saved into world snapshots.
+- `GetGuiInset` uses the far edge of a `TopbarInset` whose minimum corner is below the top of the screen.
+
+## [7.57.1] - 2026-11-27
+
+### Fixed
+
+- Missing package metas are restored; binary Roblox files are excluded from WebGL builds (IL2CPP).
+### Fixed
+
+- Block World's `BlockWorldLegacyColumns` is sampled as generator bookkeeping, so a fresh world stays saved until a real edit changes it.
+### Added
+
+- Host-fillable string tables for CoreAI's own chat command replies, Hub labels and widget captions, with English defaults, per-key fallback and runtime locale switching through `CoreAiLocalization`.
+- Roblox 1:1 `LocalizationService`: scripts read `RobloxLocaleId` and `SystemLocaleId` (default `en-us`), and the Block World key-help panel follows the locale at load and while the world runs.
+### Added
+
+- `GuiService` is a real Roblox service: scripts read `TopbarInset` and both corners from `GetGuiInset()`, and a host reserves the top bar at runtime with `SetTopbarInset` / `ResetTopbarInset`. ScreenGuis honour `IgnoreGuiInset` and `SafeAreaCompatibility` alongside `ScreenInsets`, and the Block World HUD keeps its top-left text below the reserved area.
+
+## [7.57.0] - 2026-11-27
+
+### Known issue
+
+- A fresh Block World writes `BlockWorldLegacyColumns` at the first streaming step, so `KeptWorld_FreshBlockWorldStreamingStaysSavedUntilARealEdit` still fails until that bookkeeping write is treated as derived terrain data.
+
+### Added
+
+- Agents can ask the player a question with answer buttons through the `ask_user` tool and continue the turn from the chosen answer.
+- `UserInputService` touch events and properties, `ContextActionService` touch buttons, `UserSettings` touch preferences, and bundled Lua thumbstick, jump and camera controls make worlds playable on phones.
+- `Decal`, `Texture` and `EditableImage` render images from HTTPS URLs, and rbxlx/rbxm world packages carry face images that load in native and WebGL players.
 
 ### Changed
 
-- Updated compatible Unity automation and managed dependencies; retained the documented Unity/MEAI/System.Text.Json compatibility ceilings.
-- Published real-provider PlayMode acceptance uses explicit OpenRouter configuration and isolated production file stores; manual input, rendering and built-player coverage remain separate gates.
-
-## [7.54.0] - 2026-10-25
-
-[Acceptance evidence](../../dev-docs/fix-wave-2026-10-24/README.md) records root-accepted source joins and measured portable/Windows gates, exact exceptions and unrun limits. Publication uses the Git tag and [GitHub release](https://github.com/NeoXider/CoreAI/releases/tag/v7.54.0). Intake findings are not a count of runtime-confirmed fixes.
+- Answer-button choices keep their option descriptions and are budgeted before tool admission, including lifted tool feedback in a question turn.
+- Touch gestures track a finger from press to release, respect UI ownership, and reuse cached vectors so warmed held frames allocate nothing.
 
 ### Fixed
 
-- Orchestration freezes supplied actor/memory scope, including empty scope, before awaiting. Terminal outcomes follow validation/history/publication/cleanup. Actor cancellation selects trusted actor, connection session and optional role; independent logical scopes remain distinct and global cancellation stays administrative.
-- Queued streaming bounds retained chunks/bytes with cancellable producer backpressure and a one-item oversized-chunk handoff. Defaults are64 chunks/1 MiB per active stream; this is backlog accounting, not a total provider/heap bound.
-- Provider adapters preserve typed failure, usage and side-effect receipts through retry/fallback/auth refresh. Malformed known SSE fields fail explicitly, quoted date strings remain strings, and comments/usage/unknown extensions remain compatible.
-- Memory/skills preserve callable restrictions, bind role-specific tools per invocation, count expanded descriptors and clear replaced prompt/catalog state. Optional summary CAS and disposable snapshots prevent stale commits and release prepared generations; legacy store interfaces retain their documented weaker contract.
-- File stores preserve corrupt source/conflicting migration bytes, use opaque versioned keys and bounded shared/resident state, and distinguish absent legacy identity from explicit invalid tags before rewriting. Persistence arming is distinct from browser transaction completion.
-- Mods preserve scoped WorldEdit policy, generation fences, same-root transactions, bounded logs, fair dispatch, collision-safe identities and owned HTTP cancellation. Optional SaveStrict reports local commit/arming separately; legacy Save stays best effort. MOD-003 finite startup defaults remain a configuration limitation.
-- Rbx repairs cover ray/UDim conversion, material leases, clone ownership, signal cleanup, tween admission and bounded UTF-8 serialization. Luau lowering adds resource limits, correct loop/continue/label handling and a trusted iterator seam without exposing raw metatables; full Luau parity is not claimed.
-- Crafting matches overlapping requirements independently of order; schema checks preserve strings and reject nonfinite numbers. Actual projection-shader GPU regressions and a scaled/baked pair support the Editor projection correction, with player/device variants separate.
-- Benchmark gates preserve custom/interrupted evidence and truthful timing. Empty tool-trace arrays no longer fabricate provider activity, optional PNG failure retains SVG fallback, and replay/G6 controls preserve chunk effects, original geometry and grading thresholds. Historical model evidence is unchanged.
+- Clean streaming eviction and sampled progress no longer schedule autosaves; terrain holds, avatar placement and checkpoint writers survive streaming recovery and safety-pad reuse.
+- Block World mining draws pixel cracks through `Decal` and `EditableImage` on all six faces of a cell, with a stable seeded pattern per face and ten stages that reuse one image set.
+
+- Block World generates coal, iron, gold and diamond ore as ordinary Terrain cells (Slate, Limestone, CrackedLava and Glacier, materials the base game never places) in the stone of newly generated columns, with tiered mining drops. Ore is mined, dropped, worn against the tool and saved like stone. A world saved before ore keeps every column it saved (the resident and the edited ones) byte for byte with its old mining rules; land it had streamed out unedited regenerates with ore. Only those old columns are recorded, in one Workspace attribute (`BlockWorldLegacyColumns`), written under the streaming pause and its notice when the Workspace is full. Slate, Limestone, CrackedLava and Glacier placed in new land mine as ore too, and CrackedLava there is a floor a saved player can stand on.
+
+- The Block World hotbar, inventory and recipe results show textured block previews and flat item icons. The recipe list reports missing ingredients, and status chips wrap on narrow screens. Kept worlds receive the newer bundled scripts. Missing images show a swatch. Cached image keys bypass resource path construction.
+- Added an explicit image-input capability to LLM endpoint descriptors and HTTP route options.
+- A GuiButton under an observe-only GuiObject (a hover overlay, a tap-anywhere listening frame, a listening child) still activates on touch and mouse while the observer receives the input events, touch action buttons included; an empty UI probe keeps the host pointer-over-UI report.
+- The bundled player controls walk their movement keys without `pairs`, so a frame with held, unchanged touch input allocates nothing.
+- When a modal, the Hub or a focused field takes the input, held GUI and touch-action contacts are cancelled, so the bundled Jump and Down buttons stop climbing or diving. A GuiObject that only listens to hover no longer marks desktop clicks and mouse movement processed.
+- Opening a UI panel or modal over a held world finger now cancels its pan, pinch and long-press timer and marks the rest of that contact processed. A world tap released over UI fires `TouchTap` with `gameProcessedEvent` true and no world action, and a finger that began a pinch or rotation can no longer long-press. `Active = false` GUI objects receive `InputBegan` without sinking 3D input, non-interactable touch action buttons cannot be pressed, and host C# code can connect `(InputObject, gameProcessedEvent)` signals without a per-delivery argument array. The bundled controls cache their climb and descent directions, and `UserInputService` method reads from Lua no longer allocate a closure.
+- Kept touch ownership through buffered delivery and cleared contacts on input source changes. Independent fingers can long-press and pan. GuiButton activation carries the live touch, and camera rays use device-safe viewport coordinates.
+- Propagated captured UI input to world-tap flags, routed desktop mouse lifecycle events to Roblox GUI objects, and refreshed live touch input each frame. Long press starts as soon as a finger qualifies.
+- Added touchscreen input and gestures, Lua thumbstick and jump controls, touch action buttons, and Block World touch building.
+- Buffered touch samples by device time, added grouped gestures, and resolved touch buttons against the visible UI before world interactions.
+- Tracked UI ownership through each touch, separated default Jump and Down from the seven action slots, and added touch preferences and Block World torch placement and ledge protection.
+- Removed warmed Lua touch dispatch allocations for raw touch and context actions, and reduced subscribed gesture allocation with smaller point tables and immutable vector reuse.
+- Used Roblox touch taps for Block World fallback, corrected pinch and rotation velocity units, and reused vacant touch-action slots.
+- Reported touch rotation angles in degrees, kept CAS buttons available alongside other input devices, and cleared held movement and jump timing across touch mode and device changes.
+- Preserved the finger-down control through buffered delivery, measured long presses from each finger's own start, and made Camera.ViewportSize report the logical device safe area. CAS GetButton can wait for PlayerGui.
+- The Agent prompt again names the exact `read_skill('Rbx API')`, `read_skill('Lua Modding')` and `read_skill('Full Lua')` calls with a section example, and again forbids the invented `game.rules`-style APIs; both were lost when the project-file rules were added (448 of 500 prompt tokens).
+
+- Publish copied Explorer branches after source registration, start eligible copied scripts through the ordinary lifecycle, and bind new source editors by instance identity.
+
+- Match Studio clipboard root semantics, register copied modules for lazy require, and preserve unsaved skill documents across Explorer refreshes.
+
+- Add an Explorer clipboard, world undo, script creation from the hierarchy, and mod management inside Explorer.
+- Add an optional world Skills branch with gated document editing and session-scoped availability controls.
+- Preserve the previous WebGL checkpoint and journal for background, explicit and pause or quit saves.
+  Prune older files after exact browser readback and an idle mount. A missing receipt has a two-minute
+  deadline even if Unity keeps flushing, and the HUD offers a retry. Confirmed loads without a receipt
+  owner can replace or clear selections while cleanup waits for global IndexedDB idle. A tracked busy scan
+  gets a five-second grace period. Hosts that hydrate untracked storage before their first sync can
+  authorize startup cleanup. Exact receipts confirm kept saves even when flush telemetry is unknown.
+- Block World moves avatars the host created before the world mod, the local player's and other players', onto the selected SpawnLocation and clears their velocity where the host supports `AssemblyLinearVelocity`, keeping the same character and Backpack. Characters spawned while the world runs carry `BlockWorldSpawnedHere` and keep their place on re-enable or reload unless terrain covers them. A startup timeout after the character was released still uses the safety SpawnLocation. `Humanoid.FloorMaterial` ignores colliders the body cannot touch (triggers, collision groups, ignored layers) and colliders the probe starts inside. `LoadCharacter` clears the Backpack and resetting PlayerGui children only on a respawn, as in Roblox, decided per player even after an unload; the first spawn keeps what scripts placed there before it. `Humanoid.FloorMaterial` is read-only to scripts.
+- Collidable `SpawnLocation` pads support Block World startup immediately. Noncollidable pads wait for their terrain column. The loader waits for `Humanoid.FloorMaterial` or the startup timeout, and reloading the world mod preserves a live character and its Backpack.
+
+- Enabled mods start by header or category priority, with install order breaking ties. Block World loads the local character once the spawn column is ready and starts remaining mods with HUD progress. Startup faults and the 20-second ceiling open the loader and provide a safety platform. A late world publication starts its own check, a stopped spawn owner returns respawns to the host on every stop, and transient startup diagnostics stay out of saves. Confirmed replacement starts server producers before clients.
+- Retire checkpoint buffers on world changes, age out unused buffers after three checkpoints, and reuse the encoding pacer for unchanged checkpoints.
+
+- Checkpoint buffers grow to the observed working set, including large source entries, and evict excess buffers in paced units.
+
+- Mod source caches detect size changes in timestamp-preserving external edits. Checkpoint entry buffers return to a bounded private pool without clearing their capacity on the player loop.
+
+- Reuse unchanged stored Lua sources and parsed manifests, keep scheduler-driven Lua resumes independent of Unity synchronization context copies, and reuse warmed checkpoint entry buffers. Terrain reads that discard all results skip building Lua snapshots.
+
+- Characters use concrete `SpawnLocation` parts. Enabled neutral or team-color-matching pads are picked uniformly. Auto-assignable teams balance new joins, team roster events report checkpoint changes, and wire v2 replicates spawn pad settings and player team state. `Player.RespawnLocation`, timed ForceFields, and world-package round trips are supported.
+- Worlds carry UTF-8 project documents through saves, undo and project archives. New worlds start with an editable English root `AGENTS.md`. Agents resolve nested instructions, use permission-gated file tools, and follow the project language for agent-facing files. The public encoder filters private files. Attachments follow instance identity, kept worlds journal project edits, and earlier world-stored skills open in the same file namespace. Lowering write limits keeps saved documents loadable.
+
+- The Lua editor reports inherited Roblox members according to the observed receiver when availability varies by class, including properties kept in Seat and VehicleSeat state.
+- The interaction frame pump resolves the sole local player without allocating a player list.
+- Zeus closes every round on teardown, and while it is on it removes a Folder recreated under an id it issued in this session for a closed round (only that class and only ids kept in its own state, never ids read from Workspace attributes: a Model, a stale id from a saved world or another mod's instance stays; with Zeus off it does not watch the Workspace at all). Its round list no longer grows by one closed round per trial. Still open: a trial source or draft written after Zeus stops stays, disabled by its guard, until the next Zeus cleanup pass. The sliding after an off-centre landing (TODO 117) is not fixed; an earlier attempt was reverted.
+- `ReplicatedFirst:RemoveDefaultLoadingScreen()` works as in Roblox: it lifts the platform's default loading screen (the WebGL page loader); the rest of `ReplicatedFirst` stays a data stub. It returns no values, as in Roblox. The Block World calls it when the first view is built, so a WebGL player sees one loader instead of the page loader followed by the in-game "Building the world" veil, which stays under the page loader and shows on its own only without one (native player, Editor). `BlockWorldDemoModule` carries the world mod's column counts onto the page bar ("Building the world 2 of 4") and lifts the loader at the first view also for an installed older world mod; `blockworld_world` 1.6.9 and `blockworld_god` 1.1.1 reach existing installs and saved worlds.
+- Reconciled the 2026-11-20 bug backlog for Block World Lua mods, Build and WebGL, and Documentation. Rewrote MoonSharp-era Lua XML summaries, clarified the Rbx API coverage claim and the ChatOnly memory recipe, and documented that remembered keys live in unencrypted PlayerPrefs.
+- `Players` never gives two live players one UserId: the session counter skips a UserId a transport-admitted account holds, and an account whose durable UserId a player on the server already holds, or a join still building its player has claimed, is refused with `NotAuthority` (TODO 2795).
+- `LuaCsModStackOptions` forwards the remote scheduling ceilings (per-sender and all-senders remote admission, the four induced-work numbers) to the scheduler, and the per-sender remote admission budget is now a runtime setting (`ModScheduler.ConfigureRemoteAdmissionBudget`) instead of a fixed 32 (TODO 2836).
+- A disconnect reached from a scheduler thread releases the departed actor's mods at the end of that scheduler frame, so a host that pumps only `ModScheduler.Advance` (never `Tick`) no longer keeps them loaded (TODO 2632).
+- `ModScheduler` caps remote-admission handler threads of all senders together (default 1,024, runtime-changeable with `ConfigureRemoteAdmissionBudget`), so many senders inside their per-sender budget can no longer fill the emergency thread ceiling (TODO 2841).
+- `typeof` reads the typed tag of the datatypes the bindings box (`Vector3`, `CFrame`, `Color3` and the other Rbx datatypes) and of the `TweenInfo`, `RaycastParams` and `RaycastResult` carriers, so a renamed or host-supplied metatable cannot change their answer; untagged boxes such as `Region3`, `Content` and `EditableImage` still take it from the metatable's `__tostring` name (TODO 2792).
+- Raw LuaFunction registrations translate CLR failures into Lua errors without leaking host exception text (TODO 2629).
+- `LuaCsModStackOptions` exposes the emergency registered-instance ceiling so a host can lower it at composition time (TODO 2636).
+- The tag store enforces the saved-world per-instance tag cap; clone still copies existing tags verbatim (TODO 2724).
+- A replication patch that swaps tags on a replica already at the tag cap applies its additions after its other members instead of being refused as a protocol violation. Members still apply in order up to a refusal, so a refused patch removes only the tags listed before the member that refused it, as before, never one listed after it (TODO 2724).
+- `Vector3:Lerp` interpolates in double precision, so large finite coordinates stay finite, including Roblox extrapolation with alpha outside [0, 1]; only a result outside float range is infinite (TODO 2769).
+- `execute_lua` renders a returned table at every level (to 64) as plain JSON; a function or live value is described in place and a cycle is marked, instead of the whole table turning into its address past four levels.
+- Self-repair keeps the whole answer of a repair turn through either runner (`ChatOverlayHostTurnRequest.MaximumAnswerCharacters`, 0 keeps the whole answer; the default stays 4,000) and whole errors in its log lines and history note. `LuaModSelfRepairCoordinator.MaximumHistoryNoteCharacters` is obsolete and read by nothing.
+- A lead-chosen sub-agent task id is kept whole; `OrchestrationPlan.MaxTaskIdChars` is obsolete. A task journal keeps a world change's whole result for replay within `SubAgentTaskJournal.RetainedChangeResultChars` (runtime, default 1,000,000; past it the oldest results keep a preview and an evicted note), shows a change's arguments whole in the recap and names the repeat that replays its result.
+- `NpcText.Clamp` marks a cut with an ellipsis; Full tool history deduplicates by normalized text only up to 256 characters.
+- `AgentConfig.AskWithCallback` no longer calls back for a failed turn, and an overload with a `CancellationToken` never calls back after the caller ends. A stopped streamed turn releases serialized tool calls waiting behind one that ignores the stop. An `execute_lua` summary stays within its 200,000-character budget across all return values: a wide table stops with a note, a table with holes is an object, a long string is cut before it is escaped, and a cut value names its exact count. A journal receipt of a dropped change keeps a hash and a bounded argument preview, never the call, and receipts count against the same `RetainedChangeResultChars` cap (the oldest go last, after every whole result).
+- `CoreAISettings` override getters read under the reset lock. Token calibration no longer learns from a tool turn's cumulative prompt total when the client reports no last-roundtrip prompt size.
+- Self-repair keeps the whole player instruction by default. An opt-in `MaximumCharactersLimit` cuts with a marker naming the chat-history retrieval path; the old `MaximumCharacters` constant (0) is kept for source compatibility.
+- A leaf GUI rotation updates its cached transform without laying out the screen; a parent's rotation still relayouts its children.
+- A player can delete a confirmed manual world slot from the World page, freeing the create-once cap without overwriting a save. `IRbxWorldManualSlotDeleter.DeleteManualSlotAsync` reports Deleted only once the store's persistence confirmation (WebGL: armed browser storage) covers it; an I/O failure is a failure with its reason, not "not found".
+- World capture records a live Workspace.Gravity write instead of the host's startup gravity.
+- A script's `workspace.Gravity` write advances the Workspace revision as other saved properties do, so a kept world records a gravity-only change; a capture spread over frames reads gravity when it ends (`RbxWorldPackageCaptureContext.LiveGravity`).
+- `ILuaModSourceReservation` (implemented by `FileLuaModSourceStore` and the world session's store): a first load holds room for its new source until it ends, so two first loads running at once cannot both take the last place under the world-package mod limit. Holds are counted per id (a refused duplicate never gives back the original's room), each load gives its hold back exactly once, and a release never throws or waits for the store's root.
+- A world package accepts any finite Workspace.Gravity (negative ones included, as Roblox allows), and a load or restore applies the saved gravity to the new world before its mods start; a build before this one refuses a package with negative gravity.
+- A bare `LuaCsModRuntime` asks its source store's admission rule (`ILuaModSourceAdmission`) before a first load runs its chunk, so a mod past the world-package mod limit is refused with the store's reason instead of running without a stored source.
+- `manage_skills update` with a blank `tool_names` keeps the skill's tools; only an explicit `[]` clears them.
+- A migrated earlier-version rolling summary is stored within the summary budget, its cut line included (it was up to a few tokens over).
+- A kept world's day-cycle sample (`ClockTime`/`TimeOfDay` only) no longer shows "Unsaved changes" or raises the leave guard, and the browser readback of a clock-only record shows no "Saving..."; it is still recorded every 15 s. Any other Lighting edit (Brightness, Ambient, fog) is an unsaved change until recorded, volatile per property; restoring a saved Lighting block is no edit, and an appearance edit batched with a clock write in one mutation still counts (`RbxLighting.TakeChangesSinceLastTake`).
+- A kept-world checkpoint whose last sliced capture was invalidated goes straight to one consistent pass, instead of paying a wasted sliced pass first, only when the current world (at most 4,096 instances and 1,024 Terrain chunks) fits 8 ms at the last measured cost per unit.
+- `ProximityPrompt`, `ProximityPromptService`, `Seat` and `VehicleSeat` are real Roblox instances in the headless and Unity Lua runtimes: range, line of sight, hold, exclusivity, occupancy, seat axes and dismount cleanup work from unchanged scripts.
+- ClickDetector, prompt and seat members are covered by portable engine-free and Lua-tier regression tests, with the pinned runtime surface and skill sources updated.
+- A Seat is a Part (`IsA("Part")`, `Touched`), and `humanoid.Sit = false`, a jump, death or a destroyed seat frees `Seat.Occupant` before `Seated(false, nil)`, so the next rider can board; `Occupant` and `SeatPart` fire their property signals.
+- ProximityPrompt follows the Roblox payloads (`PromptShown(inputType)`, service `PromptShown(prompt, inputType)`, hold events only for a positive HoldDuration), honours Exclusivity, `ProximityPromptService.Enabled` and `MaxPromptsVisible`, adds `InputHoldBegin`/`InputHoldEnd`, needs a new key press, and works before any script asks for the service.
+- Prompt line of sight is cast from the camera with the prompt's parent and the character excluded and is clamped to the 15,000-stud ray limit, so a huge `MaxActivationDistance` no longer throws from the frame pump.
+- `Style = Default` prompts get a built-in screen card (key or gamepad button, ObjectText, ActionText, hold bar) on the runtime UI host (`CoreAiProximityPromptBindings`), one card per shown prompt.
+- Worlds keep interaction state: Seat, VehicleSeat and ProximityPrompt save their scripted properties (a disabled seat reloads disabled), and worlds saved while these classes were data stubs still load, their seats' BasePart members becoming Part state.
+- `seat:Sit(humanoid)` returns nothing in Lua, as Seat.yaml declares; read `seat.Occupant`. Destroying a seated Humanoid frees its seat.
+- Worlds saved while Seat and VehicleSeat were data stubs load even with out-of-range part values (a Transparency of 2 is clamped to 1, a NaN size axis takes the default); members these classes do not model yet (CastShadow, UIOffset, the surfaces) stay readable and writable as before and are saved.
+- Prompts and seats ignore keys typed into a TextBox or the chat, and a key still held when the field closes needs a new press; OnePerButton groups by the gamepad button for a gamepad player, and the button that switches the device presses at once; a press held on a Default prompt card holds the prompt (a quick click triggers only one without HoldDuration); past the host's element limit the nearest prompts keep the cards that fit. Startup with 10,000 prompts tracks them through a set (perfbench `prompt-startup-10000`).
+- `ClickDetector.RightMouseClick` fires on a right click, and ButtonR2 activates a ClickDetector at the centre of the view, also while the mouse pointer rests on a panel.
+- `PromptShown` reports the player's last input type (Keyboard, Gamepad, Touch); Attachment prompts use the attachment's world position; choosing the shown prompts is linear (1,000 in-range prompts: 116 us per frame, 0 B, perfbench `prompt-thousand-frame`).
+- VehicleSeat axes are written only for the local player's rider (W/A/S/D and arrows); the interaction frame tracks prompts and seats by registration and allocates nothing (1.3 us for 8 prompts in perfbench `prompt-and-seat-frame`).
+
+- Added engine-free thread-pool and host-pumped schedulers for managed work items and unmanaged range kernels.
+- Work schedulers pool submissions, deliver managed range faults through the awaitable, and publish sliced completions outside the compute pump.
+- Host-pumped work dispatches late continuations and subsequent yields through the same queue.
+- A throwing continuation is reported and the queue continues delivering callbacks.
+- Native world package checkpoints perform detached package validation and encoding on the worker.
+- Forced-slice native checkpoints advance validation, size proof, and encoding in PlayerLoop units. An urgent native encode finishes on the calling thread. Web checkpoints keep the existing frame pacer and finish-now path.
+- The lightweight chat send path refuses an over-limit line with `ArgumentException` instead of silently sending a cut one; its XML contract states this and in-repo callers precheck the limit before starting a turn.
+- Hub Mod Logs labels are focusable for Ctrl/Cmd+C but use `tabIndex = -1`, so selected diagnostics copy to the clipboard without adding a Tab stop per line.
+- Mod tree Up/Down navigation moves focus between row actions even though the recycled ListView wrapper is out of the tab order.
+- Mod tree rows keep the ListView wrapper out of the tab order, so keyboard focus lands on an actionable row button.
+- Default mod compositions accept an explicit mod-source root; a PlayMode or host composition can keep mod sources out of the player's save folder.
+- Warmed Lua reads of Instance members and methods allocate nothing: the AI, DataStore and HttpService surfaces answer their own members through hooks on the mod context instead of wrapping the instance metatable (each wrapper forwarded every other read through `CallAsync` with fresh arrays, 120 B per read), `ContextActionService`, `UserInputService` and `Camera` readers no longer build a closure or a `Class.Member` string per read, `Enum.Type.Item` no longer allocates its error-suggestion closure, and `Part.Shape` no longer formats its enum name.
+
+## [7.56.5] - 2026-11-25
+
+- Record a live kept-world checkpoint that changes every frame: a sliced capture invalidated by concurrent edits now falls back to one consistent one-pass capture instead of failing after three retries.
+- Deliver an asynchronous MCP `execute_lua` result in a WebGL player: the tool and the RPC dispatcher now publish the result with the host context cleared, so their context-free continuations resume instead of waiting on a thread pool the browser does not have.
+- CoreAIMods reuses unchanged spatial userdata, pivot and hierarchy scratch, and raycast hit buffers.
+  Warm Lua Heartbeat and contact delivery use typed arguments, and the standard tween host writes
+  interpolated values without boxing. Thin `ReadVoxels` snapshots use smaller array storage, and
+  fixed single-result calls skip the occupancy table.
+- Apply the archive import policy's owner and capabilities when replacing a running mod, and restore the exact live authority when an import rolls back.
+- Run the production G10 composition outside Unity with an owned temporary storage root and deny-all HTTP policy; remove the root on disposal.
+- Stop paced Lua startup on script disable while preserving the objects already built.
+- Mod-log pages advance their cursor only through delivered entries. Polls at the latest cursor avoid allocating query results.
+- Stopping a live mod chat applies the same session background-job policy as overlay chat.
+- Runtime Lua repair keeps complete diagnostics and source lines in its repair prompt.
+- Delegated task context and reports are delivered whole by default; hosts can still set runtime caps.
+- A forwarding world-history provider keeps the bound world ID, so a copy from another world is refused.
+- A source-line refusal keeps its line number and a typed flag when the context safety net cuts its text.
+- A defaulted context window no longer overrides the host's tool budget; an enforced ChatOnly role refuses per-call tools.
+- Tool parameter schemas escape names and descriptions; agent memory exposes separate chat and long-term clear APIs.
+- Role-id guards cover builder construction, tool lookup and history configuration.
+- An NPC turn's timeout is now idle-based: provider chunks re-arm it instead of cutting active output.
+- `get_mod_logs` accepts the documented `runtime_error` severity alias.
+- Slice kept-world snapshot capture across player frames and retry when the world registry changes during it.
+- Give the gated-edit backup capture its own browser budget so a large world no longer runs out the 2 s preparation deadline.
+- Confirm kept-world browser writes while the mount is busy and report a real receipt timeout through automatic retries.
+- Keep save encoding within a fixed frame budget on WebGL, encode on a worker on threaded players, and reuse segmented Terrain output.
+- Compact covered Terrain journal edits periodically and stage the journal tail before replacing a checkpoint.
+- Block World sand reacts to build edits and checks loaded columns for direct terrain writes. Sneaking holds at
+  ledges, and terrain placement probes keep low roofs out of the ground search.
+- Block World reuses minimap strips and pixel geometry, caches targeting and lighting data, and reduces temporary
+  tables and formatting in the streaming and UI loops.
+- Zeus assigns distinct trial kinds, persists the next kind across saves and logs the real reach/place kind of
+  talk-only trials. Marlow can quote a one-order discount that expires on time or with the next order; Brick and
+  Torch bulk orders already sit at their floor.
+- Fix the ground probe's two-block hill case, keep the sneak edge probe allocation-free on warmed frames, hold
+  ledges on touch by latching the motor's last direction, and bound the falling sweep's height. Report distant
+  terrain edits through `BlockWorldCellChanged` from build, autopilot and the building skill.
+- Assert allocation budgets for warmed sneak frames, the minimap step and the many-column falling sweep. The
+  falling sweep now uses about 27 KB/frame instead of 160 KB; the minimap's Lua side adds no geometry per warmed
+  frame, while the remaining ~246 KB per step belongs to the one ReadVoxels bridge call s2-perf owns.
+- Add inert Roblox data stubs with typed properties, signals, clone and world-package persistence,
+  plus every pinned Roblox enum and enum item.
+- Explain `Instance.new` refusals with a class-specific support status and the live creatable-class list.
+- Add data-only `Axes`, `Faces`, `Vector2int16`, `Vector3int16`, `Region3int16` and `PathWaypoint` constructors.
+- Add a runtime World Explorer with recycled instance rows, script controls, editable properties and
+  attributes, and the existing script, log, and save tools.
+- Bind a newly authored source to the unbound script opened in the Explorer, including LocalScripts, and
+  copy the stored source with a fresh id and inactive manifest when duplicating a bound script.
+- Keep About, Edit, Export, enable, capabilities, mod enable/disable and bundled update reachable from the
+  Explorer row menu, with mouse, touch long-press and keyboard routes.
+- Measure idle Explorer ticks at 0 bytes/op on 2,048 and 16,384-instance fixtures, and check the Mods row
+  focus fixture against the row that actually holds focus under Unity's ListView composite.
+
+## [7.56.4] - 2026-11-20
+
+- Zeus surveys Block World and authors a new Lua mod for each trial, with HUD progress, a timed outcome,
+  a single reward on success, and immediate prop teardown.
+- Preserve pending trial cleanup across saves and distinguish authoring errors from player outcomes.
+- Keep new trials running through cleanup backlogs and remove trial props and scripts after reparenting.
+- Dispatch Lua SubAgent and TextGenerator requests after the calling coroutine yields, keeping cold model and tool setup outside its resume budget.
+
+## [7.56.3] - 2026-11-20
+
+- Let sub-agents call the exposed functions of a tool wrapper granted by the host, including `camera_capture`.
+- Extend the Block World WebGL shader recorder to cover procedural Parts, block terrain, water and torches.
+- Flush pending kept-world terrain and retained instance changes together on pause, quit or scene disposal.
+- Keep the selected model across Chat Completions and Responses retries. Apply the selected GPT model's
+  reasoning schema through compatible proxies and report sanitized provider errors with their HTTP status.
+- Allow routing profiles to override endpoint Thinking for each request.
+- Use Responses for native tools on GPT-6.2 Sol and Astra when the API surface is Auto. Explicit Chat Completions
+  pins can send native tools through a compatible proxy. GPT-6.2's lowest supported Thinking level is Low.
+- Lua API warnings use the host's live AI settings and the mod's effective capabilities. The catalog now recognizes
+  the composed `TextGenerator` and `DataStoreService` APIs.
+- Lua mod starts report each statically identifiable unsupported API with its source line and runtime
+  workaround in the first result, including failed startups.
+- Lua availability analysis reuses lexer buffers and writes startup diagnostics directly to JSON.
+- Startup diagnostics yield between scan batches outside the mod authorization lock. Mod tools return a
+  report receipt when the model's result budget requires a compact reply.
+- Startup API recovery guidance follows the report receipt. Source reads keep their pagination guidance.
+- The default build agent allows required planning, delegation and checks before its first small, safe edit.
+  It makes visible progress that turn or names the blocker. Prompt tests budget the assembled Agent prefix
+  and common build and NPC skill reads.
+- The Rbx API skill checks terrain support at the requested elevation and probes the full box in bounded
+  tiles, including parts in nested models. It also covers dimension planning, vehicle boarding and
+  timer-driven AI characters.
+- Lua examples cache grid positions and checkpoint scores on landing. The GUI and lighting examples
+  explain how to profile dirty-strip voxel reads and timed property writes.
+- Verify installed effects through live observations and mod logs. Check HUD additions against existing
+  ScreenGuis for overlap and clipping, and check moving signs from stock third person.
+- Scope worker continuation to the admitted world lifetime. Reserve shared worker tokens against the prompt estimate
+  and finite output cap before every provider dispatch, including retries.
+- Validate `finish_task` without coercion. Append queued reminders and live mod diagnostics to the request tail.
+  Refresh the live log cursor before publishing the lead's answer after mod writes through either tool surface.
+- Workers submit typed outcomes with `finish_task`. Reported blockers pause automatic continuation and reach
+  the lead with the next action. Text outcome markers are a fallback for endpoints without native tool calling.
+- Strip worker outcome markers from presented reports, remaining work and blockers while preserving the task state.
+- `agent_start` returns a stable `task_id`. Team controls use the ID to resume or close a task, and a same-world
+  label conflict identifies the paused task. Plan retries also carry work forward by ID.
+- Lead chat turns ask for immediate delegation of independent mid-turn requests and repeat an unacted line
+  once after the configurable request count. Lead replies can use live errors from mods changed by the lead or
+  its workers. Sub-agent status uses one row per task with expandable details.
+- Plan and Team workers reserve shared token capacity before dispatch and settle each step against provider usage.
+  Streaming adapters can mark tool-batch boundaries independently of when they send tool traces.
+- LuaTools turns offer only Lua handlers and validate raw native arguments. Queued asks keep the configuration
+  accepted with the turn, and each Lua agent has an independently encoded memory key. Trusted bundled sources can
+  receive their requested Ai capability through host composition. Block World trades require verified chat input.
+- Lua agent polling reuses its buffers, and each mod environment reuses the Lua tool callbacks. The Block World AI
+  samples cache scene references and reuse the lightning effect. Trial checks run on a 100 ms timer and the
+  merchant reuses the encoded listing while the inventory is unchanged.
+- Lua mods can create and reconfigure private AI agents while a game runs. LuaTools agents call the mod's validated
+  Lua handlers. Hosts can also grant SubAgent mode for in-game tools, isolated memory, cancellable runs and attributed
+  world changes. Lua sub-agent runs report completion through `finish_task`, with a text fallback for text-tool
+  routes. Block World includes two opt-in AI samples.
+- Kept worlds drain queued mod source edits on pause or quit when the mutation gate is idle. The last confirmed save time stays
+  available during later writes and failures, and healthy saves leave the HUD warning field empty.
+- World capture avoids temporary child and attribute copies. Save timing scopes no longer allocate,
+  and package writes yield before a flush when their frame budget has been spent.
+- The MCP bridge rejects polls, replies and detaches from earlier attachments of the same player.
+  Use the bridge script shipped with the player build.
+
+- Repeated world-history checkpoints reuse stable paths and member lists while preserving earlier published entries.
+
+- WebGL day and night transitions keep the directional light enabled at zero intensity, avoiding
+  a main-light enable change at the horizon. Hosts can configure this on the Roblox lighting sink.
+
+- Roblox lighting updates expose a Profiler marker for measuring day and night transitions alongside saves.
+
+- Kept-world saves coalesce agent source changes, batch package writes, and move WebGL autosave encoding
+  behind edits. The save state reports a bounded browser readback failure and the last completed save time.
+  Runtime timing logs are available for history and persistence.
+
+## [7.56.2] - 2026-11-19
+
+- Failed Lua mod loads, writes and edits keep a bounded local draft under `drafts/`. Editing a draft retries the
+  load. Installed source stays under `mods/`, and paced starts publish source and revisions after startup succeeds.
+  Drafts reopen with their save slot and remain available when source storage or draft removal fails.
+  Mod-only archive imports wait for paced startup before replacing the installed source and keep a draft on failure.
+  The Hub stores a paced enable and its capability grant after successful startup, including with runtime auto-persistence off.
+  Tool-loop compaction retains verified draft locations. Header errors show a template, and unknown Roblox enum
+  items suggest up to five valid names.
+- Sub-agents confirm completion with `DONE:` and describe remaining work with `NOT DONE:`. Team mode continues
+  incomplete work on the same member within the no-progress budget and shows unresolved work as paused. Plan
+  delegations return `done: false` and the remaining work to the lead. An unmarked reply gets one clarification
+  when automatic continuation is enabled. The lead uses the hand-off to continue the work or take it over.
+- The Hub chat uses the in-world chat's sub-agent status rows and keeps lead wake instructions out of player bubbles.
+- Sub-agent outcomes come from the final assistant message. Incomplete tasks have a total retry limit and stay
+  open across failed attempts. Leads can record a takeover or abandonment. Hub-only chats dispatch lead wakes
+  and persist wake provenance separately from player input.
+- Chat shows unresolved tasks immediately after the lead's reply. Tool-disabled wakes wait for the next
+  tool-enabled lead turn. Closing a worker's task stops its background jobs, and only observed Lua world
+  changes reset the unfinished-work progress budget.
+- A repeated Team start resumes the worker when exactly one unfinished member in the same world
+  matches the label. Plan retries carry forward the previous report and tool work within the same world.
+- Buffered completions preserve visible prose with tools disabled and return empty final assistant text
+  when a successful tool ends the turn.
+
+## [7.56.1] - 2026-11-19
+
+- The chat role offer list controls player selection. Hosts can still run known roles they configure explicitly.
+  Removing a selected role stops its player turn and restores the configured default.
+
+- Player chats offer only Agent by default. Hosts can offer or withdraw registered custom chat roles with
+  `AgentMemoryPolicy.SetPlayerChatRoleOffered` while the game is running.
+- Agents share a `world_history` tool for recent gated edits and paged details, including partial failures and undo.
+  New copies get the eight latest changes in their brief. `delegate_task` returns the IDs and summaries
+  of edits the copy made, including when its run fails.
+- Tool result delivery uses the normal window reserve when the output ceiling spans the context window.
+  Refused bodies stay out of replay history across compaction recovery and later transport failures.
+  A context rejection after only uninvoked tool calls remains eligible for provider fallback.
+
+- A new `file` tool reads and changes text by path, the way a coding assistant works with files: `mods/<mod_id>.lua`
+  is a mod's source, `skills/<name>.md` a skill's main document, `skills/<name>/<document>.md` a further one, with
+  `list`, `read`, `search` (the lines that hold a text or a regular expression), `edit` (exact replacement of part
+  of the text), `write` (the whole text; it creates a mod or a skill that does not exist), `delete`, and for mod
+  folders `mkdir` and `move`. Its arguments are named as in the file tools of coding assistants (`file_path`,
+  `old_string`, `new_string`, `replace_all`, `offset`, `limit`, `content`, `pattern`).
+  Each call is carried out by the `manage_mods`, `manage_skills` or `read_skill` of the same request, so the same
+  permissions, per-agent gates, limits, live reload and revisions apply, and a read-only turn or an allowlist that
+  leaves the owning tool out leaves it out of `file` too. `list skills` shows every skill the agent can read, the
+  game's own included, and marks the ones it may change. A path that names a folder the mod is not in is refused.
+  The tool is not offered over MCP and refuses a call that does not come from an agent's request.
+- `manage_skills` gains `edit` (change part of a skill by exact text) and `update` with `section` (write one
+  further document of a skill). An agent no longer resends a whole skill to change a word. A skill's main document
+  cannot be left empty, a change that would make the stored skill too large to load is refused, and an edit that
+  leaves a further document empty removes it.
+- Tool batches reserve room for delivery notices before sending. A context rejection can retry the latest
+  results with a smaller budget without rerunning any calls. Role history replays context-limited deliveries
+- Tool batches reserve room for delivery notices before sending. A route with no known window uses the
+  configurable 32,768-token assumption for tool delivery. Role history replays context and hard-cap cuts
+- Tool batches send minimum results when estimated room is tight and let the provider decide. A zero or unlimited
+  window reaching delivery uses the configurable 32,768-token assumption. Role history stores receipts for
+  provider refusals and replays accepted context and hard-cap cuts
+  and the execution trace retains the original. Source pages fit a smaller configured hard cap and context-cut
+  pages tell the model to retry from the same line. Line-specific refusals survive the hard cap whole.
+
+- Tool result advisories preserve JSON, and the context-window safety net shares room across a batch.
+  Structured cuts carry a partial delivery object or delivery error. The execution trace keeps the full body.
+
+- Tool results and full tool history preserve the complete output by default. Results above `ToolResultWarnChars`
+  (32,000 characters) carry a cost advisory and a gated host diagnostic. `MaxToolResultChars` is an optional hard cap
+  with a default of 0. `read_skill` skips the advisory text and the hard cap. A finite model context budget can cut
+  an oversized result with a context-window notice. Memory reads are complete at the tool, and the default source page
+  budget is 8,000 serialized characters.
+
+- Kept worlds detect frequently changing retained values and sample them with the next checkpoint. Streaming
+  bookkeeping leaves the quiet period and leave guard alone once its cadence is recognized.
+
+- Chat distinguishes HTTP key refusal from a server that did not answer. Endpoint errors give one setup action.
+
+- Stale summary snapshots fail an explicit commit, and the chat compactor reports the conflict as an outcome.
+  Buffered tool loops keep reasoning from accepted responses and discard it with rejected attempts.
+- Failed paced mod starts switch off and report the failure even below the progress display threshold.
+
+- Restored project-archive import for older terrain journals. A failed startup restore keeps its warning without
+  arming the leave guard for the temporary world.
+- Background job completions retry a wake when the outgoing chat turn still holds the slot.
+- HTTP readiness preserves caller cancellation. Chat with no configured backend tells the player to press F2 and
+  choose a model in AI Settings.
+
+- Background Lua Undo protects independent player edits. Failed reloads and background Lua jobs report
+  surviving world edits. Reloads persist the source before advancing revision history, and enabling a
+  quarantined mod reports how to resume it.
+- Kept worlds checkpoint mixed terrain and retained instance changes together. Retained attributes schedule
+  saves, while driven Lighting is sampled on the checkpoint cadence. Older terrain-only journals reopen
+  from their last full record with an explanation.
+
+- Sub-agent skill calls check permission on resolved targets. Chat Stop preserves independent asks, per-call
+  ReadOnly holds after orchestration, and worker jobs and Lua budgets use the conversation and full member path.
+- Active worker limits cover queued and reactivated members. Parallel capacity changes admit waiting work
+  immediately. Unresponsive requests release their slots, and unchanged observations no longer sustain stalled
+  tasks. Plan roundtrip and automatic lead wake limits are optional.
+- Mod edit refusals no longer add undo or backup records. Partial edits report live effects, snapshots keep
+  the live source across storage failures, and Undo or world replacement expires affected task receipts.
+  Kept-world changes arm the page-leave guard as they apply. MCP Lua execution uses the shared Lua limiter.
+- Background tasks can report useful progress independently of their display text. WebGL queue signals can
+  complete for a caller without a synchronization context.
+
+- Auto confirms an advertised alternate API only after a usable reply and releases a learned route after repeated
+  failures. Native readiness and Test use the same route and authentication as chat.
+
+- Provider problems are redacted after decoding. Test connection checks for a model response on the
+  resolved API surface, and readiness does not treat rejected valid requests as successful.
+
+- Named HTTP endpoints retain the API surface, reasoning adjustments and tool capabilities learned from the server.
+  Readiness checks use the declared or learned API surface when falling back from the model list.
+
+- Chat errors give the failure category, mask echoed credentials while keeping the provider's explanation, and say
+  how to recover. The player assistant exposes restored-session status to mod-drawn chats.
+- Project archives apply their mod trust policy to manual saves, autosaves and startup saves. The import report
+  identifies mods whose ownership or capabilities changed. Archive reads and local save staging run across player
+  frames, with the complete save inventory published together and restored on failure.
+- MCP `execute_lua` accepts `background` and returns the shared job receipt when a job context is available.
+  It reports a refusal when background execution is unavailable.
+- Failed paced mod starts discard their deferred work. Scheduled Lua threads can wait for an asynchronous host
+  callback while the player loop continues.
+- Persistent mods have a per-mod retained Lua memory budget across frames. Concatenation metamethods count
+  toward the sandbox's native call-depth limit.
+- `Workspace:Raycast` includes terrain water unless `IgnoreWater` is set. `Humanoid.FreeFalling` and
+  `Jumping` fire their exit edge, and `Swimming` reports the character's swim speed.
+- Block World conserves crafting overflow, refuses table pickup when the bag is full and checkpoints item transfers
+  for live inventory reloads. Window blur cancels drags through the Roblox `UserInputService.WindowFocusReleased` event.
+- Block World streams distant generated terrain out and reapplies edits when it returns. Streaming retries refused
+  writes and follows actual travel. Falling sand validates and moves a pillar section in one terrain write.
+- Block World uses the current placement face, keeps blocks and tables clear of villagers, and spreads torch light
+  selection across frames. The hidden minimap pauses its work, autopilot runs in creative, and sleeves and Part
+  mining crumbs are more visible.
+
+- Reverting a disabled mod commits the selected source without enabling the mod or changing its grants.
+- In-world chat handles synchronous replies and sends queued player lines separately and in order. Rejected
+  oversized input stays in the draft, retained conversation gets a startup notice, and `/stop` reaches idle jobs.
+- Kept worlds confirm browser writes by reading the latest record or journal stamp from IndexedDB. Unknown
+  storage stays unconfirmed, timed-out writes show a failure, and `/save` can retry the same record.
+- Roblox GUI geometry and offsets use screen pixels at any runtime panel scale. Graphics saves can be retried
+  with the same settings after a write failure.
+- The Hub chat starts on the Agent role, with its Lua tools, instead of SmartChat: `HubChatPage` hands the panel
+  its runtime options before it enables role switching, which latched the panel's own default (SmartChat).
+- Request history uses durable row cursors and retains uncovered rows through compaction and reload. `/compact`
+  reports its committed outcome and can be stopped. Oversized streaming tool loops recover from completed work,
+  preserve live steering and image feedback, and include summary usage in turn totals.
+- Provider errors and recorded reasoning pass through diagnostic redaction. Buffered and streamed think filtering
+  agree, and current-turn reasoning replay survives steering or camera feedback. Custom roles inherit an unlimited
+  tool-roundtrip budget and hosts retain runtime caps and fallback policy.
+
+- Block World HUD (`blockworld_hud` 1.4.3): the save chip tells changes that wait to be recorded ("Unsaved
+  changes", the kept world's `pending`) from a record or browser write in flight ("Saving..."); both read "Saving...",
+  so a world that kept changing looked like it never finished saving. "Saved" still means leaving is safe.
+- Agent context budget: a sub-agent copy offered the lead's tool list (`SubAgentToolSet.SameAsLead`, the
+  default) has the lead's start ceiling (`StartCeilingTokens`, 8000), because it sends the lead's tools and system
+  prompt by design; a `Reduced` copy keeps `SubAgentStartCeilingTokens` (6000). `AgentContextBudgetOptions.
+  SubAgentStartCeilingFor(toolSet)` picks the ceiling; both numbers stay runtime options.
+- Added native Anthropic Messages with streamed and buffered tools, signed thinking, prompt-cache breakpoints
+  and separate cache pricing. Auto keeps one route per endpoint and model after any one-time server-directed retry.
+
+- WebGL world mutations keep their undo snapshots and return without waiting for the autosave queue or the kept-world record. `manage_mods edit` and `reload` report the live result and the browser storage status separately. A preparation timeout leaves the source and running mod intact.
+- A chat whose endpoint cannot answer names it the way the player knows it: "The endpoint 'gpt'
+  (https://api.openai.com/v1) is not answering: <reason>. Open AI Settings > Model to fix it or pick another endpoint."
+  with the profile id only trailing; the sentence travels as CoreAI-authored text, so the in-world chat shows it too
+  instead of "No assistant backend is configured". The readiness probe says what it asked and what came back
+  (`GET /models -> 404, POST /chat/completions -> 500, ...`), checks a 5xx to its empty body once with a one-token
+  valid request (llama.cpp answers a missing `messages` with 500), reports a fetch it could not read (WebGL: a
+  CORS-hidden answer, a network error, Unity's bodiless 500) as "No reply" instead of an HTTP status, and waits 20 s
+  instead of 5 (`LlmEndpointReadinessPolicy.DescribeSteps`, `DescribeNoReply`, `MinimalCompletionBody`).
+- AI Settings has one path to a working chat: a **Model** tab (the Endpoints tab is folded into it) whose first line
+  says which endpoint, server and model both chats use, a line that says when the form below is not what they use,
+  one primary button named for what it does (**Save and use**, **Save**, **Saved**, **Missing: ...**), **Delete** for
+  the edited endpoint, an optional name derived from host and model (`LlmEndpointDescriptor.DeriveDisplayName`,
+  `DescribeForPlayer`), and inline warnings for a missing model or a key the server refused. An endpoint loaded into
+  the form is used on Save unless **Use for chat on Save** is turned off. The chat panel's API button names the routed
+  endpoint instead of "Auto".
+- The mouse-wheel step of the Hub and the chat's message list is 1.5 times faster (27 on the desktop, 6 in WebGL,
+  about the same distance per notch) and runtime-changeable in one place, `CoreAiWheelScroll`
+  (`DesktopStep`, `BrowserStep`, `Follow`); `CoreAiHubWindow.MouseWheelScrollSize` still overrides it for one Hub.
+- Hub switches: every Toggle in the Hub and the chat panel is a fixed 36 x 20 switch (dark track and grey knob on the
+  left when off, accent track and white knob on the right when on, a yellow ring on focus, dimmed when disabled). The
+  field rules had styled a Toggle's input as a text box that shrank with the row, so switches rendered as thin
+  slivers and the Advanced foldout header as a filled bar; foldout headers keep their arrow. The Controls page has a
+  Switches section with every state (`coreai-gallery-toggles`).
+- `LlmConnectionCheckResult` reports three facts besides the verdict: `ServerReachable` (anything answered over
+  HTTP), `KeyAccepted` (no 401/403) and `ModelAnswered` (the one short completion came back), with `LatencyMs` and
+  `TimedOutAfterSeconds`; `LlmConnectionCheck.ShortVerdict` turns a result into a few words such as
+  `Answered in 0.6 s by m` or `No reply: 401 wrong key`.
+- Scripted vehicles can board through `Humanoid.Sit` and handle dismount through `Seated`. Default
+  controls and Block World release input while seated, and Space gets up. `PlatformStand` suspends
+  locomotion without a sit pose. The vehicle skill covers input capture, rider motion and camera restoration.
+- Block World: the player's character looks like Minecraft's Steve in the view over the shoulder (new
+  `blockworld_avatar` in `Samples/Block World/Player`): eighteen anchored parts in a Model in the character - shells over
+  the Torso, arms and legs (the teal shirt, skin, blue trousers), short sleeves, grey shoes, a head as wide as Steve's
+  with dark brown hair, eyes with whites and pupils, a nose and a mouth - placed from the limbs' pose every rendered
+  frame, hidden in first person, the body itself untouched. `BlockWorldAvatar` false takes it off,
+  `BlockWorldAvatarLook` picks "Steve" or "Alex" (the `LOOKS` table). The limbs keep R6's lengths.
+- Block World (`blockworld_inventory` 1.5.0): drag and drop next to click and click - press on a slot, move past six
+  pixels and let go over a slot for what a click there does (put down, add up to a full stack with the rest carried,
+  swap), outside the panel to throw the stack on the ground in survival (creative puts it back), anywhere else to put
+  it back; the carried stack is drawn at the pointer every frame (also after a click); closing the screen, or a release
+  the page never delivered, puts a dragged stack back. It reads the pointer through `UserInputService` and the slots'
+  `AbsolutePosition`: a GuiObject's own `InputBegan` and `MouseButton1Down`/`Up` are not built yet.
+- Block World (`blockworld_build` 1.12.0): a Part in the world breaks like a block, one part a break - at once in
+  creative, in survival in a time by its Material (`PART_BLOCKS`, then `BLOCKS`, or `BlockWorldHardness`) scaled by
+  its size and sped up by the right tool, with cracks on the face and crumbs in its colour; it drops only what its
+  `BlockWorldDrop` names, counts in `BlockWorldBroken` and raises `CoreAIWorldEdits`, and a model its last part left
+  goes too. Bodies (any Model with a Humanoid), the Block World's own folders and `BlockWorldBreakable = false` keep a
+  part whole. A block can be placed against a part's face. The gameplay skill tells the agent to build blocks from
+  Terrain and to give Parts a Material.
+- Block World (`blockworld_build` 1.11.0): a creative flight ends as in Minecraft when it comes down onto the ground
+  (Left Shift held, or sinking): the character stands, or swims on at the bed of the sea. Flying low without coming
+  down, brushing a wall and rising under a ceiling fly on. The platform's default controls keep flying, as Roblox's
+  would.
+- Player controls (`coreai_player_controls` 1.2.0): a double-tapped Space toggles flight while swimming too, so a
+  character in water can fly out (the first press still swims up, a held Space still rises), and Left Shift dives
+  while swimming. `Humanoid.SetFlying(true)` (and `ChangeState(Flying)`) now takes the motor out of its swim: flying
+  through water has no buoyancy or swim drag, and a flight that began in water and ended in the air left the motor
+  swimming in the air. Block World survival (`blockworld_survival` 1.2.2) keeps a swimmer swimming without the
+  "Flying is for creative" notice.
+- Block World: a blocky character look with clothes, hair and a face for the player in the view over the shoulder
+  (new `blockworld_avatar` 1.1.0 in `Samples/Block World/Player`): eighteen anchored parts in a Model in the character -
+  shells over the Torso, arms and legs, short sleeves that cover the shoulders, shoes, a big square head with hair and
+  a fringe swept to one side, two tall eyes with pupils and a small mouth - placed from the limbs' pose every rendered
+  frame, hidden in first person, the body itself untouched. Three looks of our own (the `LOOKS` table):
+  `BlockWorldAvatarLook` "Rook" (the default), "Wren" or "Finch"; `BlockWorldAvatar` false takes it off. The limbs keep
+  R6's lengths.
+- Block World minimap: the once-a-second row refresh re-reads the row's chunks while the row keeps its colours; it
+  dropped the row first, so a dark "unknown" stripe showed until the chunks came back.
+- Block World minimap: it compares two rows a frame instead of four and queues an unread row once per chunk instead
+  of once per pixel. Turned on in the Block World it tripped the 10,000-instruction resume budget twice in a row
+  (`EXCEEDED_RESUME_STEP_BUDGET` at its `DrawRectangle` line) and was paused within a second.
+- Mod code editor: a completion list capped by the editor's height clips its rows instead of squeezing them; the
+  squeezed rows changed the measured height, the list flipped between capped and uncapped on every layout pass, and
+  UI Toolkit reported "Layout update failed to stabilize".
+- Model lists are newest first: `LlmModelListArranger` (behind `ILlmModelListArranger`, shared as
+  `LlmModelLists.Arranger`) reads an id as vendor, family, tier, version and snapshot and sorts by family, version
+  descending, the tier table (`LlmModelRanking.TierOrder`, default data), then name; unread ids follow alphabetically
+  (a list of only such ids keeps its order), special-purpose models come last. With `HideSuperseded` (on by default,
+  settable at runtime) an older version of the same vendor, family and tier and a snapshot of a listed alias are left
+  out of `LlmModelList.Visible`; the selected model always stays. `LlmDiscoveredModelOrder.Order` now returns that
+  order with nothing hidden and no longer puts the current model first.
+- Claude through Anthropic's OpenAI-compatible endpoint now works with a thinking effort. That endpoint refuses
+  adaptive thinking with HTTP 400. The client learns the refusal for the endpoint and model, retries the request
+  once with a fixed `budget_tokens` (1,024, 4,096 or 8,192 tokens by effort, capped below `max_tokens`), and sends
+  later requests in that shape. If the budget is refused too, it sends without thinking and raises one warning, so
+  the turn never fails. Effort None is unchanged.
+
+- `manage_mods` is the Hub Mods page's switch for the agent: `list` shows every installed mod with a `state` (`on`,
+  `quarantined`, `off`, `needs_grant` with `needs`), its version, folder and, when known, why it is off; `enable` and
+  `disable` store the switch so it survives a restart (`unload` only stops a mod now); `grant` gives a mod what its
+  header asks for, Full and Ai included, starts it and stores the grant, naming the mod and capabilities in its result
+  and the log. The framework setting `LuaModAgentOptions.Management` (`Full` by default, `NoGrants`, `ReadOnly`) is
+  read on every call; the installer registers one and hands the tool the Hub's source store. The `folder` argument
+  now says that `load` without a folder keeps the header's category (or the game's default) and asks for a folder
+  for every new mod. Tool definition +66 tokens (680), the Lua Modding core read +126 (1412). MCP `manage_mods` gets
+  the same source store and `LuaModAgentOptions` (`CoreAiMcpToolProvider.Build`'s `modSourceStore` and
+  `modAgentOptions`), so enable, disable and grant work over MCP under the game's setting, and its description lists
+  them.
+- Block World: mining is visible and differs by block and tool - ten crack stages on the mined face (reused thin
+  Parts; `Decal` and `Texture` are still stubs), crumbs in the block's colour from a `ParticleEmitter` (16 a second
+  with the right tool, 5 otherwise, a burst on the break), and a quicker swing of the held item with the right tool
+  (`BlockWorldMiningEffective`, `BlockWorldMiningStage`, `BlockWorldHandSwing`). Minecraft fixes: a snow block needs a
+  shovel, packed ice drops nothing, `Basalt` never breaks. `BASE_GAME.md` writes down the base game with Done,
+  Partial and Planned per rule and the platform API each planned line needs.
+- Block World: tools go up to diamond as in Minecraft - iron (speed 6, 250 uses), diamond (8, 1561) and gold (12, 32,
+  harvesting only what wood does) pickaxes, axes and shovels with their recipes, the items `Coal`, `IronIngot`,
+  `GoldIngot` and `Diamond`, coal torches, and a head colour per tier in the hand (`blockworld_inventory` 1.3.0,
+  `blockworld_hand` 1.1.0); the recipe list scrolls, and the recipe check counts the bag once per redraw (with twenty
+  recipes it ran out of the step budget). Ores and the furnace stay planned in `BASE_GAME.md`.
+- Block World: the twelve mods sit in subfolders of `Samples/Block World` by area - World, Player, Survival,
+  Interface, Creatures, Helpers - every mod's version raised so a store or a kept world from the flat folder moves
+  each mod once, by id, keeping its on/off choice and load order; the mod map tells the AI where a new mod goes.
+- Block World: the O panel (`blockworld_graphics` 1.2.0) has "Leaf sway: Off / On" and a wind row (0 to 40 studs a
+  second, 15 by default) and owns `Workspace.GlobalWind`, saved with its other choices (`BlockWorldLeafSway`,
+  `BlockWorldWind`); `blockworld_world` no longer sets the breeze. "Leaves: Solid / Cutout" is not in the panel:
+  `GraphicsOptions.CutoutLeaves` has no Lua route yet.
+- Block World: drops are items on the ground, as in Minecraft (`blockworld_inventory` 1.4.0, `blockworld_build`
+  1.10.0 publishes `BlockWorldDropCell`): a small item pops out of a broken block, hovers bobbing and turning, falls
+  when its floor goes, and flies into the bag within 1.5 blocks after half a second while the bag has room
+  (`NoRoom` otherwise); items of one kind close by become one stack, lie five minutes (`BlockWorldItemSeconds`),
+  and at most 64 lie at once (`BlockWorldItemLimit`: a stack first, then the oldest goes); one loop moves plain Parts
+  in `BlockWorldItems`, and the world keeps them in `BlockWorldGroundItems`. Q throws the held item, Ctrl+Q the stack
+  (the HUD legend shows Q, `blockworld_hud` 1.4.2); the autopilot's gather walks to what it broke
+  (`blockworld_autopilot` 1.2.2). Creative drops nothing; `BlockWorldGive` and crafting still fill the bag directly.
+- Bundled mod updates: `LuaModManifest.SeededCategory` records the folder a bundled mod was seeded into (written
+  only when set), and `BundledModSeeder` keeps the player's folder only for a copy outside it. An edited copy the
+  player never moved now follows its bundle to a new folder instead of staying where it was; a manifest written
+  before the field counts a copy in a folder that contains the bundle's new one as not moved. Stores, the Hub's
+  saves and updates, the runtime's manifests and world packages carry it; a world-package reader that predates it
+  refuses a mod manifest that carries it, as it does `LoadOrder`.
+- Agents can see the interface they build: the `gui_tree` tool (lua-builder profile, so the Agent and its
+  default `agent` sub-agent have it; MCP reaches it through `coreai_tools`) lists every ScreenGui of the player's
+  PlayerGui and each drawn element with its screen box, ZIndex, text, colours, image, input and whether the player
+  sees it (and why not), paged and filtered, and reports low contrast, text that overflows its box, off-screen,
+  edge-crossing and zero-size elements, overlapping siblings, a clickable panel behind a locked cursor and
+  ScreenGuis that are not drawn (`RbxGuiInspector`, engine-free).
+- `EditableImage` in Roblox's shape: `AssetService:CreateEditableImage({ Size = ... })` (nil past a per-world memory
+  budget, `RbxAssetService.MaxEditableImageBytes`, changeable at runtime), `Size`, `DrawRectangle` with the five
+  blend modes, `Destroy`, the `Content` datatype (`fromObject`, `fromUri`, `none`) and
+  `ImageLabel.ImageContent`/`ImageButton.ImageContent`; the presenter uploads a drawn image once per frame however many
+  draws it took. `WritePixelsBuffer` and the other draws stay NOT_IMPLEMENTED (no `buffer` library).
+- `blockworld_minimap`, a bundled reference minimap in `Samples/Block World/Interface`: one EditableImage, terrain read
+  a strip at a time with `ReadVoxels` and cached per column, only changed pixels redrawn, a fixed budget per frame
+  inside the 10,000-instruction resume budget; off until the workspace attribute `BlockWorldMinimap` is true.
+- The Rbx API skill's gui section teaches live displays (one image, bulk reads, update on change, spread work) and
+  checking a GUI with `gui_tree`.
+- Prompt caching: consecutive requests now repeat each other's start, so the provider's prompt cache keeps hitting
+  across turns, tool roundtrips, a stopped and continued turn, continued sub-agent steps and sibling sub-agents. The
+  new `PromptCacheStableHistory` setting is on by default, has a runtime setter, and off restores the exact sliding
+  windows. With it on:
+  - the tool-call history of a turn is trimmed to half of `MaxToolCallHistoryMessages`;
+  - old tool-result messages are dropped in batches of `MaxRetainedToolResultMessages` and kept when a newer result
+    repeats them;
+  - the recent-history window before the rolling summary moves in steps of a third of the role's message limit.
+
+  Other changes:
+  - Prompts are sent with LF line endings only, so Windows and WebGL builds send the same bytes.
+  - A continued sub-agent step starts with the task it continues.
+  - `PromptPrefixDiff` measures the shared start of two requests and names the part, line and column where they
+    differ. `LlmChatMessageAssembly` is the core message assembly and turns a request body into its prompt parts.
+  - `PromptPrefixStabilityEditModeTests` drives the real orchestrator, tool loop and OpenAI client without a network,
+    covering multi-turn, Stop then continue, sub-agent timeout, continue and `agent_send`, two sub-agents of one kind,
+    and an effort switch.
+  - See `dev-docs/PROMPT_CACHING.md`.
+- `AgentRequestJournal` records every LLM HTTP request of orchestrator turns, per role and member:
+  - the API surface;
+  - the effort requested, resolved and sent;
+  - the time to the first event and to the first text;
+  - usage with cached and cache-write tokens, and cost;
+  - where the request stopped repeating the agent's previous request.
+- `AgentSessionSnapshot.ToJson()` (schema `coreai.agent_session/1`) and `AgentSessionDiagnostics` (`List`, `Get`,
+  `Stats`) expose an agent's session from code:
+  - the system prompt and history as sent;
+  - tools, skills, budget and context parts;
+  - requests and totals;
+  - sub-agents and background jobs.
+
+  Message text follows `LogLlmInput`, and credentials are masked.
+- MCP: the read-only `agent_session` tool. `list` lists roles, sessions and members. `get` returns the snapshot, with
+  sections and history paging. `stats` returns the usage and cache table, with an explanation for every cache miss.
+
+- OpenAI API surface fixes found with the new live smoke tool (`tools/live-smoke`): a Chat Completions refusal of
+  function tools with an effort ("use /v1/responses or set reasoning_effort to 'none'") is recognised when a router
+  wraps it, no longer teaches the endpoint that `reasoning_effort` is unsupported (which removed thinking from every
+  later request), and on the `ChatCompletions` setting retries with none once and keeps none for later tool requests
+  of the session, also in OpenRouter's `reasoning` object; `Auto` keeps switching to Responses. A provider body with a
+  non-array `tools` value no longer throws while the client reads a refusal.
+- Tool calls can return their value later: a tool starts a background job (`ToolJobRegistry`, `ToolJobScope`) and
+  answers at once with a short id; the job steps once per frame, WebGL included, and its completion reaches only the
+  agent that started it, once - in its running turn through the turn inbox, by a bounded wake of the idle lead, or on
+  a sub-agent's next turn while its parent is told. The one `jobs` tool reads, waits for and cancels; Stop cancels the
+  turn's jobs. First users: `wait` and `execute_lua` with `background=true` (frame-paced, a failed or cancelled job
+  removes what it built). A foreground `execute_lua` that trips a budget or holds the game says to use the background
+  mode. The Agent pays 170 more tokens per request (`jobs` and the `background` argument). See
+  `dev-docs/BACKGROUND_TOOL_JOBS.md` and `Assets/CoreAI/Docs/LLM_TOOLS.md`.
+- `execute_lua` with `background=true` works in play worlds: the session controller's Lua executor now forwards the
+  background start to the active world. Before this, it was refused ("not available here") in every world a
+  `RbxWorldRuntimeSessionController` hosts, the Block World included.
+  a sub-agent's next turn while its parent is told. The one `jobs` tool reads, waits for and cancels, and lists each
+  job's age and last progress, marking `no progress for N s`. First users: `wait` and `execute_lua` with
+  `background=true` (frame-paced, a failed, cancelled or timed-out job removes what it built). A foreground
+  `execute_lua` that trips a budget or holds the game says to use the background mode.
+  - **Stop.** The player's Stop cancels the session's running jobs by default (`StopPolicy = CancelJobsOnStop`;
+    `KeepJobsOnStop` keeps them running, as Claude Code does). Each owner gets one record on its next turn
+    (`[background job j3 cancelled: the player pressed Stop] ...`, with what it had done and undid), and the chat's
+    Stopped line names the jobs. Nothing wakes the agent until the player's next message.
+  - **Failed turns and Team steps.** A failed turn cancels its own jobs as "the turn failed". A Team member's step
+    that fails or is cut keeps them for its next step (`AiTaskRequest.ToolJobStopToken`), which now reaches them as
+    the same member.
+  - **Lifetime.** A job past `MaxJobLifetimeSeconds` (600) ends as `timed out` with its cleanup, and its owner is
+    told.
+  - **Undo.** The player's undo after a background `execute_lua` takes the whole job back. It was refused as "the
+    world changed": the undo entry described the world after the job's first frame. A gated mutation may now continue
+    after the gate releases (`ConfirmedWorldMutationGate.ContinueCurrentMutation`,
+    `IRbxWorldContinuingMutationObserver`), and the undo history follows it to its end.
+  - **Cost.** The Agent pays 178 more tokens per request (`jobs` and the `background` argument).
+  - See `dev-docs/BACKGROUND_TOOL_JOBS.md` and `Assets/CoreAI/Docs/LLM_TOOLS.md`.
+
+- Mods: a script's `Enabled` and `Disabled` behave as in Roblox. A disable or `Destroy` ends the script's threads,
+  handlers and exports at the write (the resume of a script that disables itself runs on to its next yield), the
+  runtime finishes the stop at its next tick, `Enabled = false` then `true` restarts the script, an enabled script
+  restarts where it is, and a stop during a paced start cancels the start and keeps what it built. A mod without
+  `@coreai context:` now follows its synthetic script's `Enabled` and `Destroy` too (it did not stop before), so a
+  one-shot script that ends with `script:Destroy()` loses its connections as in Roblox. New:
+  `ModScheduler.BeginOwnerTermination`, `IScriptInstanceHost.ScriptRunStopRequested`; differences in the roadmap
+  (DEV-125 narrowed, DEV-152 to DEV-154) and `dev-docs/SCRIPT_ENABLED_PARITY.md`.
+- Early warnings for API that is not available here: a static, conservative check (`ILuaApiAvailabilityCheck`,
+  `LuaApiAvailabilityChecker`) finds stub classes, services and members, unavailable globals and libraries, and enum
+  names or items that do not exist. `manage_mods` load/reload/edit append `Warning: uses API not available here:
+  ViewportFrame (line 12); it raises NOT_IMPLEMENTED when reached.` to the message, `execute_lua` adds a `Warning`
+  field, and the mod editor underlines the uses; nothing is blocked. `LuaApiAvailability.Options` (on, 10 issues,
+  deprecated off) changes at runtime; `RegisterLuaApiAvailabilityCheck` attaches the registered check to the mod
+  runtime. The Lua catalog builder moved into `CoreAI.Mods` (`CoreAI.Mods.CodeEditing.RbxLuaEditorApi`), and members
+  of classes the surface lock never probes (`DataModel`, so `game:GetService`) are no longer dimmed.
+- Mods editor (Lua): IDE-style completion. The list opens as you type (`pr` shows `print` first), after `.`/`:` on
+  an inferred value and inside `game:GetService("` / `Instance.new("`; ranking by exact-case prefix, any-case prefix,
+  camel humps and subsequence, recent picks first on ties; Up/Down, PageUp/PageDown, Enter, Tab, Esc and click; rows
+  with a kind badge, detail and description, and loud-stub API dimmed as "not available here". Sources: keywords,
+  document identifiers and fields, the Lua and Luau libraries, Roblox globals, datatypes, classes, services and enums
+  from the pinned reference, CoreAI's mod helpers, and snippets (`fori`, `foripairs`, `forpairs`, `localfunction`,
+  `ifthen`, `touched`, `getservice`). A one-line parameter hint shows inside call parentheses. Highlighting is
+  incremental and colours escapes, long strings, block comments and built-in names. Everything is configurable at
+  runtime (`CodeEditorView.SharedCompletionOptions`, `LuaCodeLanguageProfile.DefaultSnippets` / `DefaultCatalog`,
+  `CodeEditorSurface.DefaultProfiles` / `SetLanguageProfile`); the engine-free parts (`CodeCompletionEngine`,
+  `LuaCompletionProvider`, `LuaCodeHighlighter`, `CodeApiCatalog`, `CodeSnippetTable`) are in `CoreAI.CodeEditing`.
+  The editor tables are generated by `tools/generate_code_editor_lua_api.py` from the pinned files. A keystroke in a
+  3,000-line mod costs about 0.8 ms in the engine-free benchmark. `CodeCompletionEngine.MaxItems` is now the default
+  cap of 50 (`CodeCompletionOptions.MaxItems`).
+- Graphics options carry the terrain choices "Leaves: Solid / Cutout" (`CutoutLeaves`) and the terrain mesh memory
+  (`TerrainMeshBudgetMegabytes`, 0 is the platform default), stored with the other options and kept across preset
+  changes; `RbxTerrainGraphicsOptions.Follow` applies them live to `RbxTerrainPresenter`.
+- Graphics options carry "Leaf sway: Off / On" (`LeafSway`, JSON key `leafSway`, `GraphicsOptionsResolver.ResolveLeafSway`),
+  shown on the Graphics page, kept across presets and stored like the other terrain choices, and applied live to
+  `RbxTerrainPresenter.LeafSway` without a re-mesh. One default: On (`GraphicsOptionsResolver.DefaultLeafSway`, which the
+  presenter starts with too); an unset choice means that default, so only Off is stored.
+- Block World: portable tests hold Space, Left Shift, W and Left Control with W in flight through the real control
+  script and compare the requested flights; the scene playtest records what the Humanoid was asked for during
+  each hold. The demo hands the world's skills to the Hub's project archives (`ProjectArchiveSkillSource`), exposes
+  `terrainSettleFrames` (`RbxTerrainPresenter.SettleFrames`, off by default, `SetTerrainSettleFrames`), and its
+  sub-agent description asks for the captured target cell. Light-limit texts name the pipeline asset's
+  `m_AdditionalLightsPerObjectLimit` as the source of truth.
+
+- Mods page: a long mod start shows a bar, its stage and Cancel on the mod's row (`IHubModStartProgress` on
+  `LuaCsModRuntimeHubService`; the world session facade now forwards `ILuaModStartControl`), and a cancelled start
+  is stored switched off. Switching a mod on stores its granted capabilities, so an archive-imported mod the player
+  enabled keeps its grant after a restart. On a very narrow Hub a row's buttons go behind a "⋯" menu instead of being
+  clipped. The Lua T chat (`coreai_chat` 1.1.3) keeps its status line one cut line above the usage rows.
+- Block World: the HUD shows the player's block coordinates and facing (`BlockWorldShowCoordinates` switches them);
+  `blockworld_build` publishes `BlockWorldPlayerCell` and `BlockWorldPlayerFacing` on a change only; a waypoint
+  protocol (`BlockWorldWaypoint`, `BlockWorldWaypointLabel`) stands a beam at a cell with an on-screen label and
+  distance, or an edge arrow out of view, cleared on arrival or nil; the agent's per-turn context says where the player
+  is, to keep the target it read for the whole job, to report where it built and to set a waypoint when that is far,
+  and to pass the target cell when delegating. Torches share their PointLights by a runtime light budget (8 by default,
+  nearest the camera, spread out, with hysteresis), so a crowd of torches no longer darkens the rest; up to 256 torches.
+
+- Roblox API: `Humanoid.CameraOffset` moves the default camera's subject in the root part's object space;
+  `Humanoid.AutoJumpEnabled` jumps a walking Humanoid onto an obstacle its jump clears, through a host probe over the
+  world's physics (OURS: every input, off by default; `LuaCsRbxApiBindings.AutoJumpLookAheadStuds` and
+  `AutoJumpStepClearanceStuds` change at runtime); `GuiButton.MouseButton2Click`, `MouseButton2Down` and
+  `MouseButton2Up` fire from the runtime UI's right button (`IRbxUiElement.SecondaryPressed`/`SecondaryReleased`, with
+  default bodies for host backends). The runtime surface lock records the eight rows as bound.
+- Block World: sneaking lowers the eye 0.35 blocks through `CameraOffset`, auto-jump is the Humanoid's property
+  (`BlockWorldAutoJump` still switches it), the inventory takes half a stack or puts down one item on a right click as
+  in Minecraft, a new `blockworld_hand` shows the held item in the right hand and swings it, the build and torch mods
+  see the inventory only while its live marker exists (not from saved slots), the autopilot's gather breaks through
+  the build mod into the inventory, and the HUD says how to get crafting in a world saved before the inventory mod.
+- A Lua member write (`part.Position = v`) allocates nothing again (finding N10): `InstanceRegistry` hands its
+  parked `RevisionAdvanced` events to the flush in a pooled list instead of copying them into a new array, and
+  rebuilds the subscriber list only when the subscription changes. Delivery order and per-subscriber isolation are
+  unchanged.
+- The Unity-free gates are trustworthy again after the 2026-11-17 named-argument sweep (tooling and tests only):
+  the test data it rewrote is restored, source-scanning tests accept named and positional call shapes (several
+  bans had silently stopped matching), `tools/unity-compile-check` compiles every CoreAI assembly of any worktree
+  with Unity's own compiler for the editor and the WebGL player without starting Unity (it replaces
+  `tools/perfbench/UnityCompileCheck`), `CrossRuntimeNamedArgumentTests` stops a named argument whose name differs
+  between Unity's libraries and .NET 8, and CI also runs the replication wire and perfbench suites.
+- A solution-wide reformat is safe (tooling only): the team-shared `CoreAI: safe cleanup` profile only reformats C#,
+  `.editorconfig` turns the built-in Full Cleanup and Reformat & Apply Syntax Style into Reformat Code for C# and keeps
+  vendored code, packages, generated files, fixtures, benchmark runs, shaders and Lua out of formatting and cleanup,
+  and `tools/check_format_safety.py` (CI, `hooks/pre-commit`, `FormatSafetyTripwireTests`) catches changed fixtures,
+  vendored files, JSON Lines and, with `--literals-since`, any changed literal.
+
+- Endpoint provider templates are data: `LlmProviderTemplate` (id, name, base URL, kind, reasoning dialect, key need,
+  optional default model and effort, hint; never a key or a price) in a runtime-editable `LlmProviderTemplateCatalog`
+  with `AddOrReplace`, `Remove`, `ReplaceAll`, `ResetToBuiltIn`, `Changed` and `RequiresApiKey(baseUrl)` (false for
+  loopback and private addresses). The built-in preset covers OpenAI, Anthropic, OpenRouter, DeepSeek, Groq, Kimi,
+  Gemini, LM Studio, llama.cpp server, Ollama and a custom OpenAI-compatible server.
+  `LlmDiscoveredModelOrder.Order` lists a server's models with the current model first, chat families by a
+  replaceable `LlmModelRanking` with newer versions first, then dated snapshots and special-purpose models;
+  `Filter` keeps a long list searchable.
+
+- Voxel Terrain re-meshing (`dev-docs/TERRAIN_OPTIMIZATION_2026-11.md`): an edit on a chunk edge or corner now
+  refreshes the corner shade of the chunks across it (`TerrainChangeSet.ShadeChunks`; before, 36 of 40 checked edits
+  in the edit benchmark left a stale chunk), a snapshot restore re-meshes the neighbours of the chunks it changed, and
+  a colour-only refresh that moves a quad's split diagonal rebuilds the mesh. A re-mesh whose solid faces did not
+  change keeps the chunk's cooked MeshCollider (`RbxTerrainRenderer.ReuseUnchangedColliders`, on; 25 % of cooks on
+  break/place edits, all of them on repaints). `BlockyTerrainChunkMesher.SeeThrough` (empty by default) draws the
+  faces behind and between cells of materials such as a cutout leaf, with `RbxTerrainRenderer.RequeueAll()` to redraw;
+  `SkipEnclosedChunks` (on) answers a buried chunk in 2.5 instead of 70 µs. `RbxTerrainRenderer.Settle` /
+  `RbxTerrainPresenter.SettleFrames` (off) holds a far chunk still being written until a quiet frame: a column streamed
+  one slice a frame re-meshes 17 chunks instead of 84. `tools/perfbench --terrain-report` prints the numbers.
+- `workspace.GlobalWind` is a real property (a Vector3 in studs per second, `(0, 0, 0)` by default, watchable, finite
+  only; `RbxWorldPhysics.GlobalWind`). Terrain leaves sway with it: `RbxTerrainPresenter.LeafSway` ("Leaf sway: Off /
+  On", On by default) bends LeafyGrass up to 0.04 of a cell, a vertex offset of world position and time applied in
+  the colour, shadow and depth passes of `CoreAI/Rbx/Terrain Cutout`, pinned where a leaf touches a block that does not
+  sway (the vertex colour's blue, `TerrainSwayAnchors`); solid leaves take a swaying twin while it is on. Toggling it
+  or a new wind re-meshes nothing; colliders and picking do not move. The Block World sets a light breeze.
+- Voxel Terrain chunk meshes have a memory budget (`RbxTerrainRenderer.MeshBudget`, `TerrainMeshBudget`; 48 MiB in a
+  WebGL player, 192 MiB elsewhere, `RbxTerrainPresenter.MeshBudgetMegabytes`): far chunks unseen for two seconds give up
+  their meshes and colliders, least recently seen first, and are rebuilt when the viewer returns or a body needs them; a
+  flight across 624 columns kept 46.5 MB instead of 134.8 MB. Cutout leaves: `RbxTerrainPresenter.CutoutLeaves`
+  ("Leaves: Solid / Cutout", Solid by default) draws LeafyGrass with holes between its leaf clusters through the new
+  alpha-tested `CoreAI/Rbx/Terrain Cutout` shader (shadows and depth cut too, coverage-kept mips) and the faces behind the
+  leaves; collision and picking are unchanged.
+
+- The Lua T chat (`coreai_chat` 1.1.2) shows cost and context by default and has live `ShowCost` and `ShowContext`
+  attributes beside `ShowUsage` on `PlayerGui.CoreAIChat`; each drops its row of the host usage text.
+
+- OpenAI function tools and thinking work together: `MeaiOpenAiChatClient` speaks the Responses API
+  (`POST {base}/responses`, streamed and buffered) beside Chat Completions and maps both onto the same MEAI text,
+  reasoning, tool-call, usage and finish-reason contents. `LlmApiSurface` (`Auto` / `ChatCompletions` /
+  `Responses`) on `IOpenAiHttpSettings`, `OpenAiHttpOptions` and `LlmEndpointDescriptor` chooses the API and changes
+  at runtime; `Auto` uses Responses on OpenAI's own API for tool turns of reasoning models with an effort, and a
+  Chat Completions 400 naming `/v1/responses` switches that endpoint and model for the session. Other
+  OpenAI-compatible servers stay on Chat Completions, and the `ChatCompletions` setting keeps the previous fallback.
+- Long Team-style sub-agent tasks no longer fail at a fixed 300 s. A turn runs in steps: a step is cut only when its
+  request shows no progress for `SubAgentStallTimeoutSeconds` (180 s, re-armed by every chunk, tool call and retry
+  countdown), ends at its next safe point when it reaches its step budget (the definition's `Deadline`, or
+  `SubAgentStepTimeBudgetSeconds`), and the task continues by itself (`MaxSubAgentAutoContinues`, 5) with what it
+  did. A task that reaches a budget pauses with its work kept (`SubAgentMemberState.Paused`, `agent_send` continues
+  it). A per-task `SubAgentTaskJournal` and `ToolCallJournalScope` let the tool policy answer a repeat of an applied
+  edit instead of applying it twice, and the mods world gate reports whether an interrupted call's change reached the
+  world. The status line shows the step, tool calls, elapsed time, the running tool and `continuing after a timeout
+  (2/5)`; Stop also ends the wait before a continuation. Every limit is runtime-settable and applies from the next
+  step. Plan-style delegations use the same progress-aware deadline.
+- A large mod no longer freezes the world when it is enabled while the game runs. The Hub's enable and `manage_mods
+  load` start a mod under a frame budget (`LuaModStartPacing`, 8 ms a frame by default, changeable at runtime, `Off` to
+  turn it off): a top-level chunk that runs longer is paused between two instructions like a `task.wait()` and resumed
+  next frame, while the mod's own handlers and threads wait for it, and its slices share the main chunk's budget. A
+  long start reports progress and can be cancelled, which unloads the mod and removes what it built
+  (`ILuaModStartControl`). See `Docs/CoreAIMods/MOD_START_BUDGET.md`.
+- Block World survival milestone (Lua mods only): a new `blockworld_inventory` mod holds 36 slots kept with the world,
+  data-driven `ITEMS` and `RECIPES` tables, an inventory screen of Roblox GUI objects on E with a 2x2 grid, crafting
+  tables (Parts) with a 3x3 grid, tools (wooden and stone pickaxe, axe, shovel) with durability, and `BlockWorldGive`
+  for scripts and the AI. `blockworld_build` mines in survival by a `BLOCKS` hardness/tool/drop table (stone needs a
+  pickaxe), places from the hand, and moves as in Minecraft: survival reach 4.5 blocks, place cadence 0.2 s, auto-jump
+  onto one-block steps (`BlockWorldAutoJump`), no walking off an edge while sneaking, sprints that end at a wall, and
+  10.9 blocks/s flight. `blockworld_survival` keeps health with the world, heals slowly and allows flight only in
+  creative; `blockworld_world` respawns a dead player at the spawn instead of the last checkpoint. The HUD shows the
+  inventory hotbar, tool wear and a mining bar; E talks only to a villager under the crosshair, and right click talks
+  too. Tested by `BlockWorldSurvivalLoopEditModeTests` and `BlockWorldMovementEditModeTests` in the portable Lua tier.
+
+- Chat/Hub context occupancy uses the latest measured request prompt and actual window, independently of turn/session
+  totals. Provider-managed windows show tokens without a percentage. Mod HTTP/HTTPS uses explicit runtime access
+  settings and a browser-safe Unity transport, with saved controls in the Mods page.
+
+- Effort controls now offer Off through Max on a discrete slider, with Medium as the framework default and serialized
+  inheritance preserved. Adaptive Claude and Gemini wires retain supported effort semantics; unsupported high-end/Off
+  mappings fail explicitly, and exact controls survive capability learning.
+
+### Fixed
+
+- A request allowlist now holds through `call_skill_tool`: the orchestrator confines the wrapper to the request's own
+  tools, so a restricted sub-agent cannot reach a role tool its list leaves out, in every tool loop and client.
+  `call_skill_tool` is offered only while a skill of the role has tools, authoring roles included (an authoring role
+  pays 248 instead of 396 estimated tokens per request), and the authoring prompt line is sent only with
+  `manage_skills`. Live skill catalogs read their store again only after a skill write or a world switch, not on
+  every tool listing. New `SkillAuthoringArchive.ExportAsync/ImportAsync` read and write a scope's agent-written
+  skills outside an agent turn under the authoring rules, for project archives. The Rbx API building section teaches
+  building big things in `os.clock()`-timed slices with `task.wait()`.
+- Agent-written skills no longer outrank the host or the role's tools. Ownership follows the skill registered under
+  a name now, so a host skill installed after the agent wrote that name is read-only; `call_skill_tool` re-resolves an
+  authored skill's tools on every call against the role's current tools (only the request's own tools when bound
+  per invocation), so a revoked tool never runs and a replaced one runs as its new instance; names that only pass for
+  a host skill are refused; `read_skill` labels authored skills `agent_authored`. Limits (including a new description
+  bound) apply to create, update and every record read back from a store, and a malformed record no longer hides the
+  others. `AgentMemoryPolicy.SetSkillAuthoringEnabled/SetSkillAuthoringLimits/IsSkillAuthoringEnabled` switch a
+  builder role at runtime from its next turn; scoped authoring keeps `NullSkillStore` session skills per scope and
+  `ScopedSkillAuthoring.InstallReader` adds the read side alone. `manage_skills` costs 226 instead of 361 estimated
+  tokens per request, and a disabled role pays nothing for authoring.
+- Project archives (export/import of a game or of mods): an import that touches the world or mods is one
+  transaction under the shared world mutation gate; it verifies the safety autosave it promises and stops,
+  changing nothing, when none was written. A world import stages the new world, applies saves and settings and
+  publishes last, so a failure keeps the live session, its mod data, sources, saves and settings; a mods-only
+  import installs into the live session (unrelated mods keep running) with undo. Settings travel only through an
+  explicit `ProjectArchiveSettingsSchema`; credential-bearing settings values and mod manifest fields are removed
+  and reported on export and import. Archived capabilities, owners and host authority are never trusted
+  (`ProjectArchivePolicy.ImportedModCapabilities` ceiling, importer owner, over-asking mods imported off).
+  Manifests travel byte for byte; optional future part versions are skipped whatever their metadata shape;
+  payloads are decompressed once and shared, and the Hub dialog reads `ProjectArchivePolicy.Limits`. Breaking for
+  custom source stores: `IProjectArchiveSourceBytes` gained `ReadArchiveManifestBytes` and `WriteArchiveExact`.
+  The Mods page exports a mod pack by default (**Export mods...**), the World page the whole game.
+
+- Project archives gained two optional parts: **Skills** (a world's agent-written skills, previewed and imported
+  under the authoring rules into the imported or live world's store, one refusal never failing the import) and
+  **Mod data** (the selected mods' `store_set` values). A mods-only import now restores the data of every mod it
+  touched when it fails. In WebGL a mod row's Export and the toolbar Import use a one-mod ZIP download/upload
+  instead of the page-only clipboard (`HubModsPage.ShareModsThroughArchives`). Hosts provide the skill store
+  through `CoreAiModsHubBinder.ProjectArchiveSkills` (`ProjectArchiveSkillSource`).
+
+- Official API fallbacks preserve host global metatable chains and rebound constructors. Incomplete official enum
+  enumeration now refuses explicitly, and imports reject malformed engine tag/type shapes and duplicate Creator
+  declaration signatures while preserving real overloads.
+- The Lua chat now displays shared measured token usage, labelled cost estimates and provider retry status through the
+  existing chat sender. Runtime visibility/pricing options apply without reloading, host turns share the status, and
+  failed/cancelled turns clear backoff without replaying requests or counting usage twice.
+- Held Space now sustains swimming ascent, preserves vertical movement between fixed steps and cannot accidentally
+  toggle flight underwater. Surface exit jumps retain their impulse and compensate for submerged feet to clear a bank.
+  Live Roblox/Minecraft swim presets and individual water settings are exposed through host APIs and Workspace
+  attributes; the framework defaults to Roblox and `blockworld_world` selects Minecraft.
+- Block World keeps the local player's position, facing and flight in throttled world-attribute checkpoints, restores
+  safe terrain positions on reload, and resets to spawn in a new world. Ctrl sprint-swim and Shift land-sneak are Lua
+  gameplay. Hotbar and creative mode retain their existing world attributes.
+- Input delivery retains a fast press/release between polls and prevents GUI-consumed clicks reaching world
+  ClickDetectors. ContextActionService priority/Sink/Pass, owner-isolated binding lifetimes, Player:GetMouse, live GUI
+  insets, device flags and input queries have targeted Lua/adapter coverage. Remaining Roblox/browser differences are
+  tracked as DEV-143–150.
+
+- Hub API keys stay masked across edits and tabs. Remember key on this device (on by default) stores each endpoint key
+  separately in PlayerPrefs; disabling it removes the stored key, and Forget key clears storage and the live client.
+  Endpoint/export JSON stays credential-free.
+- OpenAI-compatible requests resolve cloud dialects before model families, without exact model allowlists. A named
+  unsupported optional parameter on HTTP 400 triggers one bounded recovery, cached per endpoint URL/model for the
+  session; token-cap errors can select the replacement field. DeepSeek tool follow-ups preserve reasoning_content
+  separately from visible text.
+
+- Hub AI Settings uses saved endpoints as the model source when a runtime registry is available. One Apply updates the
+  chosen endpoint without adding another; picking an inactive endpoint activates it for both standard chats. Controller
+  replacement, stale saves and field edits cannot restore an obsolete draft/key. Endpoint save failures, including
+  disabled WebGL automatic persistence, are reported in the UI.
+- OpenAI reasoning requests normalize a bare API root to `/v1`, use `max_completion_tokens` independently of reasoning
+  effort, omit incompatible sampling/local thinking fields, and resolve legacy thinking controls to the OpenAI dialect.
+  GPT-6 Chat Completions sends function tools with `reasoning_effort: "none"`; a reasoning-related HTTP 400 retries once
+  with thinking off. Both chat paths show a readable HTTP 400 reason while keeping authentication bodies redacted.
+  Endpoint reload preserves routing and tries missing credentials keyless; only a real 401/403 requests a key. Invalid
+  parameter values do not disable later valid values, and native Anthropic streams accept `message_stop` without an
+  OpenAI sentinel.
+- Hub Thinking is visible for plain HTTP and saved endpoints, persists independently of credentials, and updates
+  connected endpoint settings between turns without reactivation. It explains the GPT-6 function-tool restriction. Hub
+  scroll views share a smaller WebGL wheel step, including nested/contributed page scroll views; hosts can override the
+  window's wheel distance.
+
+### License
+
+- Everything after 7.56.0 is under the [PolyForm Noncommercial License 1.0.0](LICENSE.md) again
+  (`PolyForm-Noncommercial-1.0.0` in all seven `package.json` files): non-commercial use is free, and commercial use by
+  a company of any size or by a solo developer needs a commercial licence from neoxider@gmail.com. Releases 7.55.0 and
+  7.56.0 were published under PolyForm Small Business 1.0.0 and keep it; earlier releases keep the license they were
+  published under.
+
+### Breaking
+
+- **The history is append-only and compacted like Claude Code.** Between compactions the conversation sent to the model
+  only grows at its end: no moving window, no tool-result eviction, no superseded-result drop, no per-request summary
+  clipping. When the next request reaches `ConversationCompactionTriggerRatio` (0.8) of the role's context window, or
+  the messages since the last summary pass the role's `MaxChatHistoryMessages`, one summarizing request (through the
+  session's own route, repeating the conversation's prefix with `tool_choice` none) writes a frozen summary under four
+  headings plus the last user request verbatim; the conversation continues from it and the prompt cache breaks once per
+  compaction. The summary is stored with an anchor as a checkpoint (`ConversationCheckpoint`, one
+  `[checkpoint:v2:...]` line in `IConversationSummaryStore`) that survives repeated identical messages and a store that
+  evicts its oldest messages; a rolling summary written by an earlier version is migrated once. The sliding window is
+  only the fallback when the summary fails or automatic compaction is off: one large step, a warning, a snapshot note,
+  and the next compaction summarizes what it dropped. `CheckpointConversationContextManager` replaces
+  `DeterministicConversationContextManager`, `LlmAssistedConversationContextManager`,
+  `SelectingConversationContextManager` and `ConversationContextManagerFactories`; `LlmContextCompactionOptions`,
+  `ConversationRolledSummaryLimiter` and the auxiliary compaction role's request shape are gone.
+- **Removed settings:** `EnableLlmContextCompaction` (the summary always goes through the session's route, or
+  `ConversationCompactionRoutingProfileId`), `ConversationHistoryRecentTokenBudgetOverride` (no recent-history window),
+  `MaxRetainedToolResultMessages` (tool results are bounded once when written, `MaxToolResultChars`),
+  `PromptCacheStableHistory` (the history is append-only) and `MaxToolCallHistoryMessages` (the tool loop compacts at
+  its threshold). Their asset fields, `Set*` methods, static properties and options properties are removed; an asset
+  that still holds them loads without them.
+- **Settings with a new meaning:** `EnableConversationHistorySummarization` is the automatic-compaction switch;
+  `ConversationRolledSummaryMaxTokens` is the summary budget, the summarizing request's output cap (0 = an eighth of the
+  window); `ConversationCompactionTriggerRatio` (and the role's `CompactionTriggerRatio`) is the share of the window the
+  next request may reach, also in the tool loop; `EnableContextPruning` only leaves exact consecutive duplicates out,
+  a decision that never changes once made; the role's `MaxChatHistoryMessages` compacts after that many messages since
+  the last summary (0 = tokens only) and cuts nothing; the role's `UseLlmContextCompaction` says whether the role
+  compacts automatically, now true for the built-in Agent too.
+- **The tool loop only appends.** `SmartToolCallingChatClient` and the streaming loop in `MeaiLlmClient` compact the
+  loop at its threshold (`ToolLoopCompaction`): one summarizing call through the loop's own client replaces the older
+  exchanges with a `## Tool loop summary` message, keeping the turn's own message (a sub-agent's task), the newest
+  exchange and the player's lines verbatim; the fallback drops whole exchanges in one step with a warning.
+  `ToolCallHistoryTrimmer.Trim(messages, maxToolMessages)` is gone (`ToolLoopCompaction.TrimOldest`).
+- **Reasoning never goes back to the model.** The orchestrator splits reasoning off where a turn's final content is
+  decided (`LlmReasoningText.Split`, before validation): the stored answer, the published command, the returned text and
+  every later request carry the visible answer; an answer that is only reasoning is an empty response.
+  `ConversationHistoryPruner.StripStaleThinking` is gone; a position-independent strip covers histories stored by
+  earlier versions.
+
+- **A sub-agent copy sends the lead's tool list; what it may call is decided at call time.** What a role offers is
+  fixed per role; what an agent may call is policy at call time. With `OrchestratorModeOptions.SubAgentToolSet =
+  SameAsLead` (new, the default) a copy's request offers the role's whole tool list and the lead's controls (Team
+  `agent_*` bound to the member, Plan `declare_tasks` and `delegate_task`) instead of its allowlist, so it shares the
+  lead's cached start (8,195 bytes against 48 before; its first request reads about 4,170 of 4,377 tokens from the
+  chat agent's cache). Its definition allowlist is a call-time gate (`AiTaskRequest.ToolCallGate`): a tool outside it
+  (`memory`, the world save and load tools) returns a typed refusal the model reads and the turn goes on; nothing it
+  refuses runs. A host that read `AiTaskRequest.AllowedToolNames` of a sub-agent request reads `ToolCallGate`
+  instead; `SubAgentToolSet.Reduced` restores the former shape, at runtime.
+- **No default limit on parallel model requests.** `OrchestratorModeOptions.MaxParallelSubAgents` defaults to 0 (no
+  limit; was 1), `AiOrchestrationQueueOptions.MaxConcurrent` and the settings asset's `maxConcurrentOrchestrations`
+  to 0 (was 2; the shipped `CoreAISettings`, `CoreAISettings 35b`, `CoreAISettings_OpusApi` and `QwenDemoSettings`
+  assets too). Both stay as optional limits, read live; set 1 for an endpoint that answers one request at a time (a
+  one-slot local server). Its queued requests otherwise time out after the response wait (180 s by default, 900 s in
+  the shipped assets), and the error and a one-time warning name these settings.
+- **The sub-agent run budget is a runaway guard out of the way: 64 runs per player message** (was 8;
+  `OrchestratorModeOptions.MaxSubAgentCallsPerPlan`, starts, continuations and extra turns together; `0` is now no
+  cap, where it read as 1), so one message reaches all 16 sub-agents. The lead add-on and the plan instructions
+  name the number only while there is one.
+- **The Lua world-change rate limit is per agent.** `LuaGenerationRateLimiter` (Instant Edit, 20 per 60 s) keeps
+  one window per calling agent (new `AgentToolCallerScope`, the session and member path the tool policy sets for
+  every tool body; `ToolExecutionPolicy.ToolCaller` / `SmartToolCallingChatClient.ToolCaller`, filled from
+  `LlmCompletionRequest.AgentMember`), so 16 builders each get 20; calls with no agent (a reply's Lua, MCP) share one
+  window. An optional ceiling over every agent together (`SharedMaxPerWindow`, Instant Edit
+  `rateLimitSharedCeiling`) is off by default and changes at runtime. A refusal says "per agent" or "for all agents
+  together".
+- **No per-parent sub-agent limit by default.** `OrchestratorModeOptions.MaxSubAgentsPerSubAgent` defaults to 0,
+  none (was 3); it stays an optional cap, read live, and it never applied to the chat agent. The one limit by count
+  is the 16 of the whole tree; the position line drops the per-parent count while there is no cap.
+- **A healthy long sub-agent task is never ended by a count or a clock** (Team style); only a lack of progress,
+  Stop or a budget the host sets ends one. `MaxSubAgentAutoContinues` (5) now counts steps in a row that finished no
+  tool call (a step with progress resets it; the pause says "it made no progress in N steps in a row");
+  `SubAgentTaskTimeBudgetSeconds` defaults to 0, none (was 1800); a step no longer inherits the definition's
+  `MaxToolCallRoundtrips` (12), which ended the task with a summary after 12 calls, and new
+  `SubAgentMaxToolRoundtripsPerStep` (0, none) is the optional step cap; the definition's value bounds Plan-style
+  delegations. `ToolJobSettings.MaxJobLifetimeSeconds` defaults to 0 and new `MaxJobIdleSeconds` (600) ends a
+  background job only after that long without progress. The task journal keeps its first 8 records, retells the
+  head and the newest calls, counts dropped world changes, and answers a repeat of a change whose full record was
+  dropped (`MaxRememberedChanges` 4096). A provider error's Retry-After delays the next step. A player's Stop tells
+  the lead's next turn what was stopped and what it had done, without a wake. Proof on a virtual clock:
+  `SubAgentLongTaskEditModeTests` (68 minutes, 320 tool calls, 14 steps, a slow reply, a 429, a 503, a dropped
+  connection, a stall, 35 in-step compactions, a background job, a player message; every change applied once).
+- **16 sub-agents at once over a session's whole tree.** `OrchestratorModeOptions.MaxTeamMembers` defaults to 16
+  (was 8) and counts the sub-agents queued or working at every depth; the refusal names the count ("16 of 16
+  sub-agents are working in this session: wait for one with agent_read or do it yourself."). Mod agents
+  (`CoreAiLuaAiOptions.MaxAgentsPerMod`, 16) and NPCs (`NpcDirectorOptions.MaxAgents`, 64) are counted apart.
+- **The universal agent's role id is `Agent`, no longer `Programmer`.** `BuiltInAgentRoleIds.Agent` and
+  `RoleId.Agent` (display name "Agent") replace `BuiltInAgentRoleIds.Programmer` and `RoleId.Programmer`;
+  `ProgrammerResponsePolicy` is `AgentResponsePolicy`, `ProgrammerLuaResponseParser` is `AgentLuaResponseParser`,
+  `BuildProgrammerPromptSection` is `BuildAgentPromptSection` (script and data-overlay version stores),
+  `LuaModAutoRepairPolicy.CreateProgrammerRepairTask` is `CreateAgentRepairTask`, and a Lua assistant names the role
+  `"Agent"` (`assistant:SetRole("Agent")`, `{ Role = "Agent" }`). It is a clean rename: no aliases and no key
+  migration, so chat history, memory, routes and scene fields stored under `Programmer` are not read. One line keeps
+  an agent under the old id, a copy of the Agent's definition with the Agent's prompt:
+  `policy.ApplyRoleDefinition(BuiltInRoleDefinitions.CreateAs(BuiltInAgentRoleIds.Agent, "Programmer"));`.
+- **The default sub-agent is `agent`.** `CoreAiDefaultSubAgents.AgentId = "agent"` (members `agent-1`, `agent-2`,
+  ...) replaces `worker` and its alias `scripter`: a copy of the Agent over the Lua tools, without the world save and
+  load tools, with the WORKER add-on (`CoreAiDefaultSubAgents.WorkerInstructions`) in its request tail. A scope
+  without the Lua tools has no default sub-agent; a game adds a `DefaultSubAgentSpec` in one line. The legacy
+  `builder` preset over the native world tools is gone: `CreateBuiltIn(includeLegacyBuilder)`,
+  `SetLegacyBuilderEnabled`, `IsLegacyBuilderEnabled`, `CreateWorkerSpec` and `CreateLegacyBuilderSpec` no longer
+  exist (`CreateAgentSpec` is the shipped spec), and `SubAgentRegistry` has no aliases.
+- **Built-in roles are Agent, Analyzer, AINpc, PlainChat and SmartChat.** The built-in `Merchant` is removed
+  (`BuiltInAgentRoleIds.Merchant`, `RoleId.Merchant`); a shopkeeper is a game's own role, for example
+  `new AgentBuilder("Merchant").WithTool(new InventoryLlmTool(provider)).WithMemory().Build()`, and `get_inventory`
+  reaches any role that lists `BuiltInToolProfileIds.Inventory` (no built-in role lists it).
+- **The former built-ins Builder and CoreMechanicAI are gone; the example pack keeps only Creator.**
+  `ExampleAgentRoleIds.Builder/CoreMechanic`, `ExampleAgentRolePrompts.Builder/CoreMechanic`,
+  `ExampleAgentRoles.CreateBuilder/CreateCoreMechanic` and the `BuiltInAgentRoleIds.Creator/Builder/CoreMechanic`
+  constants are removed, and so are the statics `RoleId.Creator/Builder/CoreMechanic/Merchant`. The Creator stays an
+  example: `ExampleAgentRoles.Apply(policy)` (or `Apply(policy, ExampleAgentRoleIds.Creator)`, `ApplyIfMissing`)
+  registers it; the Roguelite Arena does that for its wave planner.
+- **`CoreMechanicResponsePolicy` is `NumericJsonResponsePolicy(roleId)` and is no longer registered by default.** A
+  game registers it for its own role: `composite.RegisterPolicy("Crafting", new NumericJsonResponsePolicy("Crafting"))`.
+- **A request for a role nothing defines fails loudly.** `AiOrchestrator` returns `Ok = false` with
+  `LlmErrorCode.InvalidRequest` and "Unknown agent role 'X': nothing registers it. Register it before sending: new
+  AgentBuilder("X").WithSystemPrompt(...).Build().ApplyToPolicy(policy), policy.ApplyRoleDefinition(new
+  RoleDefinition("X")) or an AgentRoleDefinitionAsset. Built-in roles: Agent, Analyzer, AINpc, PlainChat,
+  SmartChat." (an id that differs only in case gets "did you mean 'Agent'?"), logged once per role, instead of running
+  with a generic prompt and the defaults. A role counts as defined when the policy configures it in any way
+  (`AgentMemoryPolicy.IsRoleConfigured`), a prompt provider (manifest, Resources, built-in) has a prompt for it, or
+  the request carries its own `SystemPrompt`; `new RoleDefinition("X")` registers a role with the defaults. A
+  request without a role id is the Agent's (it was "Creator").
+- **Orchestrator mode is on by default in a CoreAI scope.** `CoreAISettingsAsset.EnableOrchestratorMode` defaults to
+  true (an asset that never serialized the field reads true), and `CoreAILifetimeScope` without a settings asset turns
+  it on too; the bare core (`OrchestratorModeOptions.Enabled`) stays off. Turn it off in the asset, or at runtime with
+  `OrchestratorChatDriver.IsActive`.
+- **The Agent's chat session persists by default.** The built-in Agent has `RoleDefinition.PersistChatSession`: its
+  chat-source turns read and write their history through the memory store (a file, IndexedDB on WebGL), and the
+  conversation is restored when the game starts again, bounded by the role's compaction on the next turn. Non-chat
+  turns (self-repair, MCP, non-chat Lua `AIService` calls) never touch it. A game that wants every chat to start empty
+  calls `policy.SetChatSessionPersisted(BuiltInAgentRoleIds.Agent, false)`.
+- **The chat overlay without a role answers with the Agent when the Lua tools exist.** The T overlay uses
+  `DefaultChatRole.For(policy)` when its options name no role: the Agent when the `lua-builder` profile holds a tool,
+  SmartChat otherwise, read on every turn so Lua tools registered later count. `HubChatPage.DefaultRoleId` stays
+  Agent; `CoreAiChatOptions.DefaultRoleId` (a standalone panel without a composition) stays SmartChat.
+
+- Official Roblox APIs omitted by earlier bindings now raise explicit `NOT_IMPLEMENTED` errors, including
+  deprecated/restricted names and formerly absent documented globals. Unknown names remain invalid. No
+  privileged/platform behavior is enabled by the new inventory.
+
+- **World packages that use a block added in this release are refused by 7.56.0.** 7.56.0 refuses any unknown key in
+  `world.json`, in an instance or in `manifest.json`, so a package that carries a PointLight `light` block, the
+  `lighting` day-cycle block, `starter_player`, `mod_folders`, a mod's `context`, Terrain cells (`Terrain/voxels.bin`,
+  which also raises `minimum_reader_version` to 2) an entry above 16 MiB or a `format_version` 2 package (refused by its
+  version; a world with a declared mod or a saved script instance is written as version 2) is refused by 7.56.0 with a
+  reason instead of being read in part. A package without these blocks and within 16 MiB per entry is written
+  byte-identical to before and both versions read it; every older package still reads unchanged.
+- **`LuaCapabilities.All` includes the new `Ui` capability.** A mod granted `All` can build screens through
+  `UxmlService` and create Roblox GUI instances; a host that must keep the previous grant masks it with
+  `All & ~LuaCapabilities.Ui`. `(LuaCapabilities.All | LuaCapabilities.Full).ToString()` now prints `"Full, All"`;
+  parsing is unchanged. The new `LuaCapabilities.Ai` (`1 << 6`) is outside `All`.
+
+### Added
+
+- **Call-time tool gates for any agent.** `ILlmToolCallGate` (`Check(toolName)` returns null or an
+  `LlmToolCallRefusal` with a code and a sentence) on `AiTaskRequest.ToolCallGate`, `LlmCompletionRequest.ToolCallGate`,
+  `SmartToolCallingChatClient.ToolCallGate` and `ToolExecutionPolicy.ToolCallGate`, asked after a call resolved and
+  before the tool runs. A refusal is the call's result (`{"ok":false,"refused":true,"tool":...,"code":...,
+  "message":...}`), recorded like any failed call: the failure event, the trace (`source` "refused"), the call log and
+  the task journal (failed, never replayed). The first refusal of a tool in a turn is not counted as an error; a
+  repeat is. `SubAgentToolCallGate` is the sub-agent one (code `not_this_agents_tool`).
+- **One tool order for every request.** `AiToolOrder.Of(tools, requestToolNames)`: the role's tools by name, then the
+  tools only this request carries by name (`LlmCompletionRequest.RequestToolNames`). The native tool array, the
+  printed tool contract and the test transports use it, so a per-request tool never moves the shared start.
+- **Each agent knows where it stands.** A sub-agent step's tail ends with its position ("Your position: depth 1 of 1;
+  sub-agents of your own are off here, so do the whole task yourself.", or how many of its own and of the session's
+  are working); the lead's says "Sub-agents working now: 4 of 16." (about 8-25 tokens). The nesting refusals name the
+  depth ("Nesting is off here (depth 1 of 1): do this part yourself with your own tools."), the per-parent and
+  per-message refusals the count ("3 of 3 of your sub-agents are working: ...", "64 of 64 sub-agent runs of this
+  player message are used. ..."). `SubAgentTeam.CountWorking()` returns the session's working count.
+- **Block World runs nesting 2 as an experiment** (`MaxSubAgentDepth = 2` through `CoreAILifetimeScope.OrchestratorMode`;
+  the package default stays 1: the lead may start sub-agents, a sub-agent may not start its own).
+- **`CoreAi.Agent`: one front door to the player's agent.** The same role, history and orchestrator session as the T
+  overlay and the F2 chat, from code (`CoreAiAgent` in the core, `OrchestratorAgentPort` for plain C#,
+  `CoreAiChatServiceAgentPort` in Unity). Three lines:
+  `string answer = await CoreAi.Agent.AskAsync("Build a red tower next to me");`,
+  `await foreach (string text in CoreAi.Agent.StreamAsync("Explain the last mod")) Debug.Log(text);`,
+  `string idea = await CoreAi.Agent.AskAsync("Name this level", new AgentAskOptions { UseSession = false });`.
+  Members: `AskAsync` (throws `LlmRequestFailedException` on a failed turn), `AskResultAsync` (never throws for a
+  failure), `StreamAsync`, `Send` (fire-and-forget, results through `StatusChanged`), `Stop`, `IsBusy`,
+  `StatusChanged` (`AgentAskStatus`: `Started`, `Completed`, `Failed`, `Stopped`), `Session` (`History`, `Clear`,
+  `Snapshot`), `Mode` (the role's runtime tool mode) and `Thinking`. `AgentAskOptions` sets per call `UseSession`
+  (false is a one-off: no history read or written, no long-term memory writes, its own cancellation scope), `Mode`,
+  `Thinking`, `RoutingProfileId`, `Attachments` and `SystemPromptAddition`. Without a model `AskAsync` throws
+  `AgentNotConfiguredException` and `AskResultAsync` returns `Ok = false`, both with "No model endpoint is configured:
+  open F2 > AI Settings and choose a model, or set the backend, base URL and model on the CoreAISettings asset (or call
+  CoreAi.GetSettings() and configure it from code)." Session turns are the chat's turns, one at a time (the
+  orchestrator queues a second); a one-off runs beside them (the orchestrator has no default cap on concurrent
+  runs, `MaxConcurrentOrchestrations` 0). Everything is async, WebGL included. The role-addressed
+  `CoreAi.AskAsync/AskResultAsync/StreamAsync/SmartAskAsync/OrchestrateAsync(..., roleId)` stay as they are for NPCs
+  and other agents.
+- `DefaultChatRole.For(policy)`: the Agent when the composition has the Lua tools, SmartChat otherwise.
+- `RoleDefinition.PersistChatSession`, `AgentMemoryPolicy.SetChatSessionPersisted(roleId, bool)` and
+  `IsChatSessionPersisted`, also the **Persist Chat Session** field (`persistChatSession`) of the role definition
+  asset: whether a role's chat-surface conversation survives a restart.
+- `BuiltInRoleDefinitions.CreateAs(roleId, newId)`: a copy of a built-in role under another id with the original's
+  prompt.
+- `AgentContextReportRecorder` fills the session snapshot's `context_report` slot: `AiOrchestrator.ContextReports`
+  measures each turn's request part by part (system prompt, tail blocks, user message, each tool definition) and keeps
+  the latest per role, so `agent_session` and `AgentSessionSnapshot.ToJson()` show what the agent's turn costs at its
+  start. The CoreAI scope registers it; nothing is measured without it.
+- `AgentMemoryPolicy.IsRoleConfigured(roleId)` and `DescribeUnknownRole(roleId)`: whether the policy configures a role,
+  and the refusal text for one it does not.
+- Tool mode per role (`AgentToolMode`: `Full`, `ReadOnly`, `NoTools`): `RoleDefinition.ToolMode` and
+  `AgentMemoryPolicy.SetToolMode`, applied from the next request to the role's tools and to the request's own tools.
+  `ReadOnly` keeps only tools that change nothing (no `IsMutating`, none of `AgentToolModes.MutatingToolNames`, no
+  control that starts sub-agent work), `NoTools` sends none; each adds one replaceable prompt line
+  (`SetToolModePromptNote`), and `SetReadOnlyModeTool` classifies a host tool by name.
+- Sub-agents may start sub-agents when a host allows it: `OrchestratorModeOptions.MaxSubAgentDepth` (default 1, off;
+  hard ceiling 4) and `MaxSubAgentsPerSubAgent` (3), read at every start and step. A sub-agent below the deepest
+  level gets its own team controls bound to it; a child reports to its parent, never to the lead; Stop cascades;
+  one budget window and `MaxTeamMembers` bound the whole tree. `SubAgentMemberSnapshot` gains `ParentName`, `Depth`
+  and `Path`; the status line names a child's parent once (`agent-3 (for agent-1) working`).
+- `AgentOwnerId` (conversation key + sub-agent path) and `AgentOwnerContext.Current` (set for each sub-agent step):
+  the owner identity background work reports to.
+- `AgentContextReport` measures a request's context per part on the shared meter, and `AgentContextBudgetOptions`
+  holds the start ceilings (8000 chat agent, 6000 sub-agent copy, 4000 report-only target) that the start budget
+  tests pin.
+- The universal agent's live checklist: `CoreAI.Tests.PlayMode.UniversalAgentLiveChecklistPlayModeTests`
+  ([Explicit], category `LiveLlm`) runs the production Agent against one OpenAI-compatible endpoint
+  (`COREAI_TEST_BASE_URL`, `COREAI_TEST_MODEL`, optional `COREAI_TEST_API_KEY`): a plain question, a small Lua build, a
+  skill read, a delegated task the lead answers while the copy works, and a background job; it prints one Markdown
+  row per case (result, tool calls, tokens, seconds). See `Assets/CoreAiUnity/Docs/RUNNING_LIVE_TESTS.md`.
+
+- Offline Roblox API accounting pins the full engine dump and Creator datatype/library/global reference, including
+  constants and empty datatype documents. Existing catalogs and final Lua dispatch provide explicit fallbacks after
+  concrete bindings. Generator negative tests, exact enum checks, actual Lua namespace probes and a reviewed runtime
+  read lock distinguish unverified bindings from real behavior tests. The dedicated RBX API TODO tracks gradual
+  implementation; inventory coverage is not feature parity.
+
+- **F2 AI Settings: Current / Endpoints / Statistics.** Endpoint-first selection, one Fetch models / Test connection /
+  Apply row, secondary copy drafts, and endpoint management with one removal confirmation. Provider-local model
+  discovery uses Anthropic headers or compatible Bearer auth and clears stale lists. Provider-reported streaming usage,
+  session/last-turn/persisted endpoint totals, reset and player-entered USD prices share replaceable device stores.
+  Thinking, Remember, prices and deduplicated setup-failure navigation have runtime APIs; navigation waits until text
+  input is idle and opens Current without resending the turn.
+- **Chat usage and transient auto-continue.** CoreAI/F2 chats show last-turn/session tokens and estimated dollars only
+  with entered prices; visibility, cost display and currency symbol change live. `ICoreAiUsageTracker`, detached
+  snapshots/events and `CoreAiChatService.GetUsageSnapshot()` support other chat surfaces. The existing retry decorator
+  owns streaming and buffered provider requests, including rate-limited tool follow-ups without rerunning earlier tools:
+  six total attempts by default, Retry-After/body hints plus 250 ms or 1/3/7/15/30-second backoff, retry status, Stop
+  cancellation and runtime policy setters. Permanent 400/401/403, expired total deadlines and already-streamed content
+  are not replayed; the bounded parameter repair remains independent.
+
+- **Runtime-toggleable, per-world skill authoring.** `WorldSkillStoreProvider.Apply(policy, options, currentWorldId)`
+  opts configured roles into shared persistent skills; `Enabled` defaults off in the framework and every built-in role.
+  The Block World opts its chat agent and its sub-agents in. Reapplying options enables/disables `manage_skills` and its one prompt
+  line on the next turn without rebuilding agents; off preserves stored skills for reading. Hashed per-world directories
+  reuse file-store/WebGL persistence, with read-only host skills, known-tool validation, count/size/name limits and
+  reload/world-switch regression coverage. See `Docs/LLM_TOOLS.md` for layout and token cost. Live player/browser
+  verification remains pending.
+
+- **Project ZIP archives in F2 Mods and World.** Export/import all mods or a picked pack, the live world, local saves
+  (including startup records and journals), and portable Hub/Graphics settings. Mods + World are selected by default;
+  import previews versions and replacements before one confirmation, uses the existing world mutation gate and safety
+  autosave, and preserves source bytes and on/off states. Named independently versioned parts skip/report unknown
+  optional content and refuse unknown required content; corrupt/newer archives fail before mutation and credential
+  fields are excluded. Public runtime policy changes defaults, enabled parts and overwrite decisions for the next
+  operation. Desktop paths and a WebGL browser download/file picker share an engine-free C# ZIP API and replaceable host
+  adapters. Skills remain a future archive part.
+
+- **The Hub's World page: Save, Load and New world together.** The World Loads page is the **World** page now (page id
+  `coreai.hub.world-loads` unchanged): **Save** writes the live world to a create-once manual slot (`SaveManualAsync`,
+  the path `save_world` takes), **Saved worlds** lists the slots with **Load...**, which asks for the same one-use
+  player confirmation as `load_world`, and **New world...** asks once more and then replaces the live world now with an
+  empty one: the services and the Camera, no Terrain cells, no builds, no saved state, and a new `CoreAIWorldSeed` (1 to
+  999,999) on the Workspace. The mods that are on start on it as on a fresh start and fill it (with none on it stays
+  empty); the replacement runs through the shared world mutation gate with its `load_world-pre` safety autosave, and a
+  world kept between starts drops its startup record and change journal and records the new world at once, so the next
+  start opens it. From C#: `IRbxWorldPlayerActions` (`ListManualSaves`, `OpenNewWorldAsync(playerConfirmed)`) on
+  `RbxWorldRuntimeSessionController`; `OpenNewWorldAsync(false)` changes nothing, and no AI tool is given it.
+- Block World: `blockworld_world` 1.6.2 takes the Workspace's `CoreAIWorldSeed` as its seed when `BlockWorldSeed` is not
+  set, so a new world from the Hub is new land; a world that has its own seed keeps it.
+- **Send a message while the model's turn runs.** `LlmTurnInbox` (`AiTaskRequest.Inbox`, `LlmCompletionRequest.Inbox`,
+  `ChatOverlayTurnRequest.Inbox`) takes the player's lines without touching the running stream or thinking. The tool
+  loops (`SmartToolCallingChatClient`'s MEAI loop and its WebGL twin, `MeaiLlmClient`'s streaming loop) append them as
+  user messages after a tool batch's results, before the next model request; a line that arrives during the final answer
+  makes one more round, and the turn's text keeps both answers. The orchestrator records the delivered lines right after
+  the turn's own message; a stopped or failed turn also records the lines it never delivered, and nothing starts by
+  itself. The in-world chat (T) shows such a line at once as the player's and posts it to the running turn instead of
+  refusing it as busy; a line typed during a host turn or another chat's turn waits and starts its own turn when the
+  slot is free (`ChatOverlayController.WaitingLineCount`). The Lua chat (`coreai_chat` 1.1.0) does the same:
+  `AIService:GetAssistant()` turns take another line through `turn:Post(text)`, `result.Undelivered` hands back lines
+  the model answered before taking (the chat sends them as the next turn), and `/stop` hands the waiting lines to the
+  stopped turn's history instead of starting a turn.
+- **A save that waits too long names where it waits.** The mutation gate, the autosave behind a change, the kept world's
+  record and the package store's transaction (its holder and its waiters) mark the step they are in; a step running past
+  20 s is logged once by the frame pump ("World save work is waiting far longer than a save takes: ..."), so a hang in a
+  player is read from its log.
+- **A kept world saves a block at once.** A Terrain change in land the last record holds is appended to a change journal
+  next to the startup entry in its own frame (29 bytes a block) and replayed at the next start, so a block survives a
+  reload made right after it; the full record compacts the journal, and a torn journal replays its readable part and
+  reports the rest. Records now start 2 s after the last change and at most 15 s after the first of a burst (they were 3
+  s and 60 s). Not journaled, still on the full record: land the record lacks, writes over 4,096 cells, AI changes,
+  instances, mod sources, Workspace attributes.
+- **A kept world says how its save stands.** `CoreAIWorldSaveState` on the Workspace (`saved`, `pending`, `saving`,
+  `failed`; absent when the world is not kept) and `CoreAIWorldSaveNote` (why, or that another tab of the game is open);
+  no save, backup or undo snapshot holds them. The chat says when a record fails and when the world is saved again. In a
+  WebGL player the browser asks "Leave site?" while a change is unsaved (`GuardPageLeaveWhileUnsaved`).
+- **Orchestrator mode, Team style** (the new default of `OrchestratorModeOptions.Style`): the chat agent keeps answering
+  every message and hands big jobs to background sub-agents by its own decision. `agent_start` returns a name at once;
+  `agent_send` messages a working sub-agent at its next turn or continues a finished one with its conversation;
+  `agent_read` lists them or shows one's state and output after a cursor; `agent_stop` stops one and returns its last
+  answer. Sub-agents belong to the conversation and outlive the turn; a completion reaches the agent as `news` in its
+  next team-tool result, in the next player turn, or as a wake turn (at most 4 per player message). A player message
+  never waits behind sub-agents. Sub-agents cannot use the controls. `/agents [stop [name]]` lists and stops them; the
+  status line names the busy ones between turns. Cost: +691 tokens per chat request with two sub-agents registered, 0
+  with the mode off. Plan style (`declare_tasks` / `delegate_task`) stays behind `Style = OrchestrationStyle.Plan`. Not
+  yet run with a live model.
+- **MCP: every tool of the in-game agents is reachable.** Each function a role has, and each tool of its skills, is
+  offered over MCP unchanged through `coreai_tools` (the agent camera's `camera_capture` / `camera_look` /
+  `camera_orbit` / `camera_list`, `get_inventory`, host tools such as `game_state`, `scene_tool`, custom C# tools): same
+  schema and result, images as image content. Not exposed, with reasons: `memory`, `wait`, `call_skill_tool`,
+  `manage_skills`, the sub-agent controls. Opt out with `ExposeInGameTools` or `COREAI_MCP_INGAME_TOOLS=0`. A parity
+  test fails when a role's tool is neither reachable nor listed. `initialize` returns the in-game Agent's working
+  rules and points to the skills (about 290 tokens).
+- **MCP: `world_tree` and `instance_get`.** The running world's instances like Roblox's Explorer, read-only: paths,
+  class, child counts and key properties in pages, filtered by root, depth, class or name; one instance with its
+  properties, attributes, tags and owning mod.
+- **Mods: text measuring.** `TextBounds` and `AutomaticSize` of text objects measure the text, from the host's
+  measurement or an estimate (DEV-74); text is measured only for auto-sized objects or after `TextBounds` was read.
+  `coreai_chat` lines grow to their wrapped text.
+- **Block World: W twice sprints in a browser too.** The second press counts within 0.4 s, a key repeat no longer
+  cancels the sprint, and it lasts while W is held; a Sprinting mark in the HUD and a 15% wider field of view, eased in
+  and out, show it.
+- **Block World: the HUD shows whether the world is saved** (Saved, "Saving...", "Not saved: ...").
+- **The in-world chat as a Lua mod.** `coreai_chat` (bundled, off by default) is the chat window built from Roblox GUI
+  objects (`ScreenGui`, `ScrollingFrame`, `TextBox`, `TextLabel`): typing with the opening key kept out of the field,
+  Enter on an empty line closing it, the answer streaming in, the status line with time, tokens and step, `/help`,
+  `/agent`, `/model` and `/stop` as `TextChatCommand`s of the mod, villagers' and system lines in the same feed; every
+  text, key and colour is in its `CONFIG`. It needs `CoreAiLuaAiOptions.AllowPlayerAssistantFromLua`; while it runs, the
+  built-in chat steps aside. `Docs/CoreAIMods/LUA_CHAT.md`.
+- **Mods: `AIService:GetAssistant()`** - the player's own agent from Lua (CoreAI's own API, DEV-140):
+  `Send(text, {Role})` returns a turn with `TextAdded(delta, startsNewMessage)`, `StatusChanged(status)`,
+  `Ended(result)` and `Cancel()`; the status is `{State, Tool, Characters, Tokens, Attempt, MaxAttempts, Step, Detail}`;
+  also `IsAvailable`, `IsBusy`, roles and models. Off unless the host allows it (`AllowPlayerAssistantFromLua`), since
+  this agent acts with the player's tools. Engine-free core: `ChatAgentTurns`, `ChatAgentStatus`.
+- **Mods: `TextChatService` messaging (Roblox shape, DEV-142).** `TextChannels.RBXGeneral` and `RBXSystem`, `SendAsync`
+  (a command of the chat's registry runs instead of sending; another line is delivered and offered to the host's
+  pre-send hooks; `Metadata` says `CoreAI.Command` or `CoreAI.Taken`), `DisplaySystemMessage`, `MessageReceived`,
+  `SendingMessage`, `TextChatMessage`, `ChatWindowConfiguration` / `ChatInputBarConfiguration` with `Enabled`, and the
+  host's commands listed read-only in `TextChatCommands`. Host lines (NPC speech, command results) arrive as `RBXSystem`
+  messages. Not built: `Timestamp`, translation, bubbles, filtering, `OnIncomingMessage`, `ShouldDeliverCallback`.
+- Chat overlay core: `IChatOverlaySurfaceSwitch` (another surface claims the chat) and `IChatOverlayPlayerLineRouter`
+  (`ChatOverlayController.OfferPlayerLine`).
+- **MCP: a WebGL page and a phone link out to a local bridge.** A browser page cannot listen on a port, so the game
+  connects out: `tools/McpBridge/coreai_mcp_bridge.py` (Python standard library) runs on the developer's machine, the
+  page is opened as `?coreaiMcp=8591#coreaiMcpKey=<key>`, the game long-polls the bridge through `UnityWebRequest` (no
+  browser plugin) and answers with the same dispatcher, and the client connects to `http://127.0.0.1:8591/mcp`. Loopback
+  only, a Host check, no `Origin` accepted on `/mcp`, CORS only for loopback pages, a game key, one game at a time
+  (`--takeover` lets a reloaded page in). A desktop build or the editor can use the same path with
+  `-coreaiMcpBridge [port]` and `COREAI_MCP_BRIDGE_KEY`. Phones use the Hub's MCP tab (address, port, key, Connect):
+  Android over `adb reverse tcp:8591 tcp:8591`, iOS or no adb through the bridge's `--lan <address>` (game routes only,
+  a key of at least 16 characters). Checked live from a batch-mode editor through the bridge; a WebGL player and a phone
+  are written, not yet run.
+- **MCP: an MCP tab in the Hub.** `HubMcpPage` (assembly `CoreAI.Mcp.Hub`, attached through the new
+  `CoreAiHubWindow.AnyWindowEnabled` event, so the Hub does not depend on MCP): the link's state and mode, the client
+  address, sessions, requests, the last error, a start/stop switch, the client command with the token masked (Copy for
+  the full one, "Show token" to draw it), and the bridge fields. Nothing is remembered unless "Remember on this device
+  and reconnect at launch" is ticked.
+- **MCP: `screenshot` with `screen: true`** captures the displayed frame with its interface (UI Toolkit panels,
+  overlays) at the end of a frame. It is refused at once in batch mode or with `-nographics`, and fails after 5 s if no
+  frame ends.
+- **LLM stream: a tool call being composed is reported.** While a model streams a tool call's arguments nothing
+  displayable arrives, so a turn that writes a long script looked idle. The OpenAI-compatible client now emits a
+  metadata-only update per 256 argument characters or more (`MeaiOpenAiChatClient.ToolCallComposingMetadataKey`,
+  `TryReadToolCallComposing`), and `LlmStreamChunk` carries it as `ComposingToolName` and `ComposingToolCharacters`
+  together with `GenerationInProgress`, so a consumer that knows only the liveness signal behaves as before. A short
+  call (under 256 characters) reports nothing.
+- **Chat status: what the agent is doing, and how much it has produced.** `AgentStatusKind.ComposingTool` with
+  `AgentStatusTracker.ToolComposing(tool, characters)`: the status line reads `writing a script` (an `execute_lua`
+  call), `writing a mod` (`manage_mods`) or `preparing <tool>` (`ChatOverlayOptions.ComposingToolTexts`,
+  `ComposingToolFormat`) instead of `thinking`. `AgentStatusTracker.OutputTokens` estimates the turn's output from the
+  characters that arrived (answer, reasoning, tool-call arguments; `AddStreamedCharacters`, `CharactersPerOutputToken` =
+    4) and the line shows it after the elapsed time: `writing a script · 12s · ~1.1k tokens` (`OutputTokensFormat`;
+       empty
+       hides it). `BackgroundDetail` is a line shown while no turn runs, for work that goes on in the background of the
+       conversation. The chat's own wiring of these calls follows with the chat changes.
+- **Block World: the view distance changes while the world runs.** `blockworld_world` 1.6.0 follows
+  `BlockWorldViewRadius` live (1 to 16 columns; it used to be 1 to 8 and read once at load) and a host limit,
+  `BlockWorldMaxViewRadius`. A longer radius streams the new rings nearest first and moves `BlockWorldViewStuds` (the
+  fog) out ring by ring as each becomes whole, so the edge of the world is never seen; a shorter one brings the fog in
+  at once and keeps the land already made. The mod publishes `BlockWorldStreamRadius` and `BlockWorldViewRadiusLimit`.
+  The search for the next column is spread over steps (120 reads a step, under 3,000 instructions), so radius 16 stays
+  inside a resume's budget.
+- **Block World: a graphics settings mod.** `blockworld_graphics` (Block World 10 - Graphics): O opens a panel built
+  from Roblox GUI objects (`ScreenGui`, `Frame`, `TextLabel`, `TextButton`) for the view distance, `Camera.FieldOfView`
+  (50 to 110) and the sun's `Lighting.Brightness`. The choices are workspace attributes, so a world kept between starts
+  reopens with them and a script or the AI can set them the same way. The HUD legend (1.2.4) lists O. No native code was
+  added for it: the demo stays a set of Lua mods.
+- **MCP: debugging a running game.** A debug start-up starts the in-game MCP server without editing a scene:
+  `-coreaiMcp [port]` on the command line or `COREAI_MCP=1|port` in the environment (the editor, a desktop build), or
+  the editor menu CoreAI > MCP > Debug Server In Play Mode. Off by default; a batch-mode editor honours only the
+  explicit command-line switch, so test runs never bind the port. The token comes from `COREAI_MCP_TOKEN` or is
+  generated; the debug path grants `manage_mods` and `save_world` unless `-coreaiMcpNoAdmin` or `COREAI_MCP_ADMIN=0`.
+  Three new tools: `game_status` (platform and build type, versions, scenes, fps, log totals, every mod with its state
+  and error count), `get_unity_logs` (the Unity log, not only mods: a ring of 1,000 entries read with a cursor, a level
+  and a text filter, stack traces on request; the MCP token is redacted) and `get_performance` (fps average, minimum,
+  p95 and maximum over a window, plus the profiler counters the platform gives, the missing ones listed). The server
+  listens before a CoreAI scope exists and publishes the tools when one is built. Checked live against the editor in
+  Play Mode on the Block World scene: status, frame rate, logs, `execute_lua`, `manage_mods` load and forget,
+  `get_mod_logs`, `screenshot`.
+- **Mods: `get_mod_logs` also reads the engine.** `source=unity` returns the engine's warnings and errors with a
+  frame-rate summary, where the host composes the engine log (the Unity package does), so the in-game agent can see what
+  its change did to the game and not only to its mod. It is one more argument, not one more tool: the Agent's tool
+  definitions grow by 28 tokens (2,874 to 2,902).
+- **Runtime diagnostics (core).** `IRuntimeLogSource` and `IRuntimePerformanceSource` with engine-free implementations
+  (`RuntimeLogBuffer`, `RuntimePerformance`): a bounded log ring with sequence numbers and a frame-time window. The
+  Unity package registers the process-wide readers (`UnityRuntimeLogCapture`, `UnityRuntimePerformanceMonitor`) unless
+  the host registered its own.
+- **Mods (MVP17): particles.** A minimal Roblox `ParticleEmitter`: `Enabled`, `Rate`, `Lifetime`, `Speed`, `Color`,
+  `Size`, `Transparency`, `Texture`, `SpreadAngle`, `Acceleration`, `EmissionDirection`, `Emit(count)` and `Clear()`,
+  drawn as pooled particle systems on the parent part (64 emitters on desktop, 16 in WebGL; DEV-139). It emits while it
+  is the direct child of a part in the Workspace. The datatypes `NumberRange`, `NumberSequence`,
+  `NumberSequenceKeypoint`, `ColorSequence` and `ColorSequenceKeypoint` are real (they were stubs; DEV-138). Not saved
+  in a world package yet.
+- **Mods (P5): `Highlight`, as in Roblox.** A silhouette outline and a tinted fill over a part or a model (`Adornee`, or
+  the parent when it is nil; `DepthMode` AlwaysOnTop or Occluded; `Enabled`; `FillColor`, `FillTransparency`,
+  `OutlineColor`, `OutlineTransparency`; at most 255 at once). Drawn through the replaceable `IRbxHighlightBackend` (a
+  stencil outline shader, or a wireframe box per part where that shader is not supported) and saved in world packages as
+  an optional `highlight` block.
+- Mods (P5): `ClickDetector.MouseHoverEnter` and `MouseHoverLeave` fire as in Roblox, once when the pointer comes onto a
+  detector's part within `MaxActivationDistance` and once when it leaves or goes over UI; in first person the crosshair
+  is the pointer. For integrators: `IClickPickSource.TryPickWorld` and `TryGetRay` (default-implemented) give the hit
+  point, the face normal and the Terrain cell under a screen point.
+- **Mods (MVP17): sound.** Roblox `Sound`, `SoundGroup` and `SoundService`, local playback: `Play`/`Stop`/`Pause`/
+  `Resume`, `Played`/`Paused`/`Resumed`/`Stopped`/`Ended`/`Loaded`/`DidLoop`, `Looped`, `PlaybackSpeed`, `TimePosition`,
+  positional sound from a part with `RollOffMode`, a group's volume, `SoundService:PlayLocalSound`, `PlayOnRemove`; the
+  numbers tween. A game provides its sounds by key (`RbxWorldHost.Sounds` / `RegisterSound`) or as Resources paths;
+  `SoundService:GetSoundIds()` lists the keys (a CoreAI extension, DEV-133). CoreAI ships no sounds and never downloads
+  `rbxassetid` content: an unknown id is a failed load with one log line naming both ways to provide it (DEV-134).
+  Playback runs on the scheduler's clock, so a muted tab or a page before its first click sees the same `Playing`,
+  `TimePosition` and `Ended`, and the sound joins at its position once audio is allowed (DEV-135). Output through pooled
+  audio sources, 32 voices on desktop and 16 in WebGL (DEV-136). Not saved in a world package yet: a loaded world keeps
+  the Sound instances and their properties come back as defaults.
+- Mods (MVP4): `LuaCsRbxApiBindings.AddContextRule` lets a package add its side-only members to the script context rules
+  before the first script loads.
+- **Mods (MVP4): a world for a joining client.** `RbxClientJoinPayload.CaptureForRecipient` captures the world filtered
+  for one recipient: nothing under ServerStorage or ServerScriptService, no other player's PlayerGui or Backpack, only
+  `client` and `shared` sources, and a server script that stays visible arrives unbound, without its source.
+  `RbxClientWorldComposition.Join` stages such a payload into a replica registry, refuses before anything is restored a
+  payload that holds a server source, a source that declares no context, or anything under ServerScriptService or
+  ServerStorage, creates no Player, and starts client scripts once the replicated local player exists. In process only;
+  the transport is MVP5.
+- **Mods (MVP4): `require` for shared modules.** `require` takes a ModuleScript (a `context: shared` mod) or a Roblox
+  path string (`./`, `../`, `@self/`, `@game/`). The module runs once per requiring script and its value is cached; a
+  module that yields makes the requirer wait. It must return exactly one value. A cycle raises `CYCLIC_REQUIRE` with the
+  path; a module's error is raised at the `require` line with the module's own chunk and line, and the module stays
+  failed for that script until its source changes or the script restarts. Another actor's module is NOT_AUTHORITY, a
+  server-only module from a client script is CONTEXT_VIOLATION, and an asset id is refused (DEV-1, DEV-126, DEV-127).
+- **Mods (MVP4): a script runs as the side it declares.** A script with `context: server` runs as the server whoever
+  wrote it, and a `context: client` script runs as the client and the player at this screen: `RunService:IsServer()`/
+  `IsClient()`, `Players.LocalPlayer` and the remote sender follow the context, not the author's grant. A server or
+  client script that uses the other side's members (remotes, `UserInputService`, render signals, the camera,
+  `ServerStorage`, `store_set`/`store_get`, `mods_call` into the other side) gets `CONTEXT_VIOLATION`, naming the rule
+  and the fix. A client script starts once the local player exists (listed `waiting-for-local-player` until then), and a
+  client copy of a world never creates players itself. Mods that declare no context are unchanged.
+- **Mods (MVP4): `script.Enabled`, `script.RunContext` and `script.Source` are real.** Scripts read `script.Enabled`,
+  `script.RunContext` and (deprecated) `script.Disabled`. Setting `Enabled = false` stops a script at the next frame and
+  keeps what it built, `Enabled = true` starts it afresh; moving a script where it does not run (ServerStorage) or
+  destroying it stops it, moving it back starts it. None of this writes the mod store. The host console (`execute_lua`)
+  reads a script's `Source` and writes it (a reload with a new revision) or its `RunContext` (a restart under the new
+  context); mods get NOT_AUTHORITY. Before, `Script.Source` answered NOT_IMPLEMENTED.
+- Mods (MVP4): cloning a part that holds a running script makes a copy that does not run, and the mod is told once.
+- **Mods (MVP4): a script starts only where it can run, and a shared module loads.** A `context: shared` mod now loads
+  as a ModuleScript in ReplicatedStorage and is listed with run_state `module`; it never runs on its own (`require`
+  arrives with a later step). A declared script starts only on its side: a client script never on a dedicated server, a
+  server script never on a pure client, nothing in ServerStorage, a disabled script not at all; such a mod stays loaded
+  and is listed with the reason (`not-on-this-side`, `container-does-not-run`, `disabled`). A declared script whose
+  instance is missing from the loaded world is listed as `detached`, and a reload places a new instance and starts it.
+  Mods that declare no context are unaffected.
+- Tool calling: new optional `ILlmToolCallEffects.ChangesState(functionName, arguments)` lets a tool say per call
+  whether it changes state; `LlmToolCallArguments` reads the arguments. `manage_mods`, `memory`, `world_command`,
+  `component_command`, `camera` and `scene_tool` implement it; other tools fall back to `IsMutating` or the built-in
+  mutating names.
+- Skills: `BuiltInSkillReadsFitTheToolResultCapEditModeTests` fails when any read of any built-in skill, bare or by
+  section, exceeds the default tool-result cap.
+- **Mods: the AI can read and change a mod of any size.** `manage_mods get_source` returns pages of whole lines
+  (`from_line`, `line_count`; each page carries `first_line`, `last_line`, `total_lines`, `total_chars` and, while lines
+  remain, `next_from_line`). Each page is sized so its serialized result fits `MaxToolResultChars` and 16,000 source
+  characters, so the pages concatenate to the exact source. Before, every mod over about 7,000 characters (every Block
+  World mod but the survival mod) reached the model cut at 8,000 characters: in a WebGL play test a model asked to
+  change the HUD mod could not read it and changed nothing.
+- Mods: new `manage_mods edit` (`mod_id`, `old_text`, `new_text`, optional `replace_all`, `keep_objects`) replaces an
+  exact piece of a mod's source and reloads it through the same path as `reload`: authorization, rate limit, backup
+  trigger `manage_mods-reload`, revision, persistence, `keep_objects`, and a failed load changes nothing. Its refusals
+  name the cause and what to send next. An `old_text` that differs only in CRLF/LF still matches, and `new_text` is
+  written in the source's own line endings.
+- **Mods: a world kept between starts.** `CoreAiModsLifetimeScope.keepWorldBetweenStarts` (`CoreAiWorldKeepOptions`, off
+  by default; the Block World switches it on): the default world becomes the startup world and is recorded whole - the
+  tree, Terrain cells and the exact mod sources - 3 s after the last change or at most 60 s after the first change of a
+  burst, and at once on the new `/save` chat command, which answers with what it saved. A change is a Terrain write
+  outside generation (the workspace attribute `CoreAITerrainGenerating` marks generation), a change of the workspace
+  number `CoreAIWorldEdits`, a mod source change, a gated change, or a world-owned instance added or removed. At a
+  restore a strictly newer bundled mod replaces the saved source by the seeder's rule and the old source goes to the
+  revision history; a mod that fails to start is reported and left stopped while the rest of the world opens. One record
+  of a radius-8 Block World takes about 120 ms on the main thread (TODO: the chunked encode).
+- Mods: `execute_lua` returns what the script printed (`report()` and `print()` lines, the last 600 characters, with a
+  note when lines were cut) as `Printed` next to `Output`, so a model that reports instead of returning sees its own
+  result.
+- **The Hub inside a play world (F2).** `CoreAiPlayWorldHubModule` puts the CoreAI Hub over a play world: F2 opens it,
+  F2 or Escape closes it, a hint names the key, and with no model it opens on AI Settings. While it is open it holds the
+  keyboard, so the world, the chat keys and the mod console stand down. It applies the remembered server before the
+  scopes build and makes the offline reply say "Press F2...". The Block World scene uses it.
+- `LlmConnectionCheck` (engine-free): tests an OpenAI-compatible server the way a player needs it tested - the model
+  list, then one short completion, over an `ILlmConnectionHttp` port - and names every failure in one sentence: no or
+  invalid address, nothing answering, an unknown host, a browser's cross-origin refusal (naming LM Studio's Enable CORS
+  and `tools/G11Proxy`), mixed content, a missing or refused key, a model the server does not have (with the ones it
+  offers), a timeout, or an address that is not an OpenAI-compatible API. `LlmRememberedBackend` and
+  `ILlmRememberedBackendStore` keep the tested server without its key.
+- `ICoreAiUiFocus.HoldsKeyboard` and `ReportKeyboardHold` (default interface members): a screen that takes the keyboard
+  while it is open holds it without being a text focus; `HasTextFocus` still means a focused text field. The world input
+  bridge, the chat overlay's open keys, the chat panel's hotkeys and the mod console key stand down on `HoldsKeyboard`
+  (DEV-124).
+- **Graphics options and the look contract (`CoreAI.Look`, engine-free).** Low/Medium/High presets with per-switch
+  overrides resolved by `GraphicsOptionsResolver`, the versioned `GraphicsOptionsJson` file format,
+  `IGraphicsOptionsStore` / `InMemoryGraphicsOptionsStore`, `IGraphicsOptionsService` / `GraphicsOptionsService` and
+  `LookMode` (`Apply`, `FillMissing`, `Off`). `LookAmbientOwnership` lets a system that drives the ambient light (a day
+  cycle) claim it; the default look leaves the ambient alone until the last claim is released. The Unity look itself is
+  listed in the `com.neoxider.coreaiunity` changelog.
+- **UI focus contract.** `ICoreAiUiFocus` / `CoreAiUiFocus`: every CoreAI surface reports text focus and pointer hover
+  per scope, so game controls can ignore input while a CoreAI field is typing or the pointer is over CoreAI UI.
+- **Typed failures for the string APIs.** `LlmErrorCode.NotConfigured` (15; never retried or failed over),
+  `LlmTurnFailure` and `LlmRequestFailedException`, one failure rule for every string facade, with 401 response text
+  redacted.
+- **Runtime UI interpreter (`CoreAI.RuntimeUi`, engine-free).** A UXML reader and a USS subset parser and cascade: type,
+  `*`, class, name, descendant and child selectors with `:hover`, `:active`, `:inactive`, `:focus`, `:disabled`,
+  `:enabled`, `:checked` and `:root`; UI Toolkit specificity with theme sheets before screen sheets; custom properties
+  with `var()`, fallbacks and cycle reports; 74 longhands and 8 shorthands; templates with `AttributeOverrides`;
+  placeholders for unknown elements; a line-numbered report with a stable code for everything not applied; hard parse
+  limits; `RuntimeUiTheme` design tokens with the default `cai-*` classes; `IRuntimeUiTextInputFocus`.
+- **In-world chat core (`CoreAI.ChatOverlay`, engine-free).** A slash-command parser and registry
+  (`IChatCommandRegistry`, `ChatCommand`; names and aliases ignore case, a handle removes its registration,
+  `replaceExisting`), a dispatcher that answers commands and unknown commands locally before anything reaches the model,
+  the built-in `/help`, `/agent`, `/model` and `/stop`, a feed that streams an answer into one line, a fade rule, an
+  agent-status tracker (thinking, answering, running a tool, retry, elapsed time) and `ChatOverlayController` with
+  replaceable ports. Pre-send hooks (`IChatOverlayPreSendHooks`) are offered every plain player line before the agent,
+  and a line a hook takes never reaches it. `ChatMarkdownText` turns model Markdown into plain text or render-safe
+  Markdown, finds the stable prefix of a streaming answer and splits pipe tables (`ChatMarkdownSegment`).
+- **Orchestrator mode (`CoreAI.Ai.SubAgents`).** A lead agent plans, declares the tasks (`declare_tasks`, shown before
+  the first delegation) and hands them to sub-agents defined as data (`SubAgentDefinition`, `SubAgentRegistry`; an
+  allowlist never contains `delegate_task`). `DelegateTaskTool` and `SubAgentDelegator` run a sub-agent in a fresh
+  request that carries only its task and the context the lead passes; sub-agent turns have no chat history and see
+  durable memory only with `useRoleMemory: true`. `OrchestrationPlan` and `OrchestrationStatusText` hold the plan and
+  render its HUD line; `PlayerInstructionQueue` and `OrchestratorChatDriver` make an instruction sent during a plan wait
+  for it, and Stop ends the plan, clears the queue and cancels the waiting turns. Per-plan budgets cover calls, tokens
+  and parallelism (1 by default) with one cancellation scope per plan; `OrchestratorSession` /
+  `OrchestratorSessionRegistry` keep one session per conversation; `ILeadInstructionsProvider` supplies the lead prompt.
+  `OrchestrationChatOverlayBridge` shows the plan in the in-world chat, and `/orchestrator on|off|status` (alias
+  `/lead`) switches it. `OrchestratorModeOptions` is off by default.
+- **Per-request history, memory and tools.** `AiTaskRequest.HistoryMode` (`AiTaskHistoryMode`) and `MemoryMode`
+  (`AiTaskMemoryMode`) let one turn skip the role's chat history or its durable memory snapshot.
+  `AiTaskRequest.RequestTools` offers tools on one request only: they are merged after the role's tools, replace a role
+  tool with the same name, are filtered by `AllowedToolNames` and are shown by the session inspector.
+  `AiTaskRequest.ConversationId`. `LlmRequestProgress` through `AiTaskRequest.Progress` /
+  `LlmCompletionRequest.Progress` re-arms the idle deadline of `TimeoutLlmClientDecorator` and of the chat service.
+  `AgentStatusTracker.Detail` / `SetDetail`. The defaults keep every existing request unchanged.
+- **Roles and tool profiles as data.** `RoleDefinition` and `BuiltInRoleDefinitions` (the nine built-in roles, applied
+  by a fresh `AgentMemoryPolicy`); `ApplyRoleDefinition` replaces a built-in role or adds one, with a prompt reference,
+  an inline prompt and a routing profile. Tool profiles (`BuiltInToolProfileIds`: `lua-builder`, `world-builder`,
+  `vision`, `npc`, `observer`, `inventory`) are filled through `AddToolToProfile` (an instance or a per-role factory)
+  and `AddSkillToProfile`; the per-role wiring is unchanged. `AgentBuilder.WithModeEnforcement()` (ChatOnly sends no
+  tools; ToolsOnly turns history off by default) and `WithToolProfile()`; without enforcement a ChatOnly/ToolsOnly
+  mismatch is a build warning. A `Build()` before CoreAI starts is queued and applied when `CoreAIAgent` initializes
+  (`AgentBuilder.ApplyPendingBuilds`), and dropped on reset; an unconfigured role warns once. `PromptTokenCostMeter`,
+  prompt-regression fixtures (scripted, plus an explicit real-model run through `COREAI_PROMPT_EVAL_*`) and the
+  `PROMPT_TOKEN_COSTS.md` table.
+- **Decision models (`CoreAI.Decisions`).** `IDecisionClient.DecideAsync(DecisionRequest)` answers typed questions
+  (`YesNo`, `Choice` with 1 to 255 options, `Score` with 1 to 10 levels) with the chosen option, a probability vector, a
+  confidence and a `Calibrated` flag; failures are typed `LlmErrorCode` results with named reasons, and an invalid
+  request is refused before it is sent. Backends: `SystemOneHttpDecisionClient` (`POST {base}/systemone`: llama.cpp,
+  Ollama, LM Studio, TypeSafe), `OpenRouterDecisionClient` and `LogprobDecisionClient` (any OpenAI-compatible chat model
+  through single-token labels and `top_logprobs`; uncalibrated). Per-consumer routing with a capability gate
+  (`LlmEndpointDescriptor.DecisionProtocol`, additive) and a model-list probe, per-consumer budgets on the host clock,
+  `NpcDecisionPolicy` and the opt-in `PlayerAutopilotPolicy`, whose fallback decisions are deterministic and marked as
+  fallbacks. See `Docs/DECISION_MODELS.md`.
+- **Autopilot control.** `AutopilotController` / `IAutopilotControl` drive a character from a decision model, with a
+  status that names the model or the fallback and its reason, and the `/autopilot [on|off|status]` chat command
+  (`AutopilotChatCommand`).
+- **NPC agents (`CoreAI.Ai.Npc`).** `INpcDirector` / `NpcDirector` with personas, addressing rules (name, follow-up,
+  interaction, proximity, line of sight), a who-answers arbiter, per-NPC cooldowns, world calls-per-minute and
+  concurrent-turn budgets, one turn per NPC (a newer line supersedes), the per-NPC memory topic `npc:<key>`,
+  in-character fallback lines, the `NpcAddressed` / `NpcSaid` / `TurnEnded` / `LineIgnored` events and replaceable
+  speech sinks. `NpcChatHearing.AttachTo(IChatOverlayPreSendHooks)` lets villagers hear the in-world chat before the
+  player's agent, so a line addressed to a villager never reaches the agent. A villager keeps the player's unnamed lines
+  for its follow-up window only while the player stays within its hearing radius (when both positions are known). A line
+  that starts with `ai`, `@ai` or the AI's chat name is never offered to a villager, even right after a conversation
+  (`NpcAiAddress`; `NpcChatHearing.AiAddressAliases` and `AiDisplayName`); the chat name yields to a villager who
+  answers to the same name. `NpcListenerPositionRelay` carries the listener's position from a world built later;
+  `NpcDialogueActuator` (talk asks, greet says), `CompositeNpcActuator` and `NpcAddressedDecisionFeed` connect villagers
+  to decision models. See `Docs/NPC_AGENTS.md`.
+- **Binary replication wire codec, format version 1 (engine-free).** `ReplicationWireEncoder` / `ReplicationWireDecoder`
+  write Spawn, Patch and Remove records with delta-coded ids and revisions, a per-packet string table and the
+  whitelisted members; CFrames use a 1/1024-stud grid, an exact identity and the 24 axis-aligned rotations, and a 6-byte
+  quaternion otherwise; Color is 8 bits per channel. Owner, origin and access fields never reach the wire, and a
+  malformed, oversized or foreign-version packet is refused with a reason. `ReplicationPublisher` publishes per tick
+  (last write wins, token-bucket budgets defer rather than drop, remotes queued behind the state they follow) and
+  `ReplicationWireReceiver` is the replica end. Neither is wired into the Lua bindings or the Mirror bridge yet.
+- **Benchmark reporting.** A run without a graded scenario renders "no graded scenarios" with no score, grade or `0/0`
+  verdicts (`BenchmarkReport.HasGradedScenarios`), and a graded run that scored zero keeps its score. `ModelComparison`
+  lists such a run last and unranked and adds a like-for-like mean over the groups every compared model graded
+  (`SharedGroups`, `LikeForLikeMean`). Benchmark targets take an optional JSON `displayName`, the report's model id,
+  while the label stays the handle for files and filters.
+- **Mods: player input, movement and flight.** `gameProcessedEvent` is true while CoreAI UI has text focus (keys) or the
+  pointer over it (mouse); `MouseBehavior` locks the host cursor; `GetMouseDelta`, `MouseDeltaSensitivity`, mouse-wheel
+  and thumbstick `InputChanged` (`Thumbstick1`, `Thumbstick2`); `UserInputService.TextBoxFocused`,
+  `TextBoxFocusReleased` and `GetFocusedTextBox`. `Humanoid:Move` and free flight through
+  `ChangeState(Flying / Freefall)` with optional noclip; `StarterPlayer.DevComputerMovementMode`, `CameraMode` and zoom
+  distances (new enums `DevComputerMovementMode`, `CameraMode`), copied to `Player.CameraMode`, `CameraMaxZoomDistance`
+  and `CameraMinZoomDistance` on join. The bundled control script `coreai_player_controls` walks, jumps, flies and reads
+  the left stick. `RbxWorldHost.InputFocus` and `CursorPort` (`UnityCursorPort`). The motor seam gains default members
+  `Move`, `SetFlying`, `IsFlying` and `SetNoclip`.
+- **Mods: default camera and camera queries.** For `CameraType.Custom`, an orbit camera around `CameraSubject` or the
+  local Humanoid (right-drag, locked-pointer and right-stick look, wheel zoom down to first person within the player's
+  zoom distances, `LockFirstPerson`, collision pull-in), replaceable through `IRbxCameraModule` and
+  `LuaCsRbxApiBindings.CameraModule` (null turns it off) and tuned with `RbxCameraModuleOptions`. The `Ray` datatype;
+  `Camera:ScreenPointToRay`, `ViewportPointToRay`, `WorldToScreenPoint` and `WorldToViewportPoint`; `Camera.FieldOfView`
+  (1 to 120) and `Camera.ViewportSize`. `RbxWorldHost.SetCamera(Camera)` before `Initialize` chooses the camera a world
+  drives.
+- **Mods: `UxmlService` (CoreAI-only).** `game:GetService("UxmlService")` builds screens from UXML and USS text while
+  the game runs, replaces either text live, queries elements by selector, reads and writes text, value, visibility,
+  classes and single styles, fills list rows and connects `Clicked`, `ValueChanged` and `Submitted` as ordinary script
+  signals. Screens belong to their mod: unloading removes them, and a hot reload replaces the screens it re-creates and
+  keeps their element state. Per-mod budgets (`RbxUiBudgets`: 32 screens, 4,096 authored elements, 8,192 writes per
+  frame by default); errors carry `UI_*` codes; while a field has focus or the pointer is over a screen the game sees
+  input as processed. The rules are engine-free behind `IRbxUiBackend`; `RegisterRuntimeUiLua` registers the surface and
+  every world the mods composition builds gets it.
+- **Mods: Roblox GUI classes.** `ScreenGui`, `Frame`, `TextLabel`, `TextButton`, `TextBox`, `ImageLabel`, `ImageButton`,
+  `ScrollingFrame`, `UICorner`, `UIPadding`, `UIStroke`, `UIScale`, `UIListLayout`, `UIGridLayout`,
+  `UIAspectRatioConstraint` and `UISizeConstraint` are real, creatable classes; `StarterGui` is a real service and
+  `PlayerGui` has a class. Each `ScreenGui` in the local `PlayerGui` is shown as one screen of the factory `UxmlService`
+  uses, laid out engine-free (scale and offset, `AnchorPoint`, padding, list and grid layouts, constraints,
+  `AutomaticSize`) under the same budgets, with `MouseButton1Click`, `Activated`, `MouseEnter` / `MouseLeave`,
+  `TextBox.Focused` / `FocusLost` and `GetPropertyChangedSignal`. Creating a GUI instance needs the `Ui` capability.
+- **Mods: voxel Terrain.** `workspace.Terrain` with `FillBlock`, `FillRegion`, `ReadVoxels`, `WriteVoxels`, `Clear`,
+  `ReplaceMaterial`, `WorldToCell`, `CellCenterToWorld`, `CellCornerToWorld` and `CountCells` in Roblox's call shapes,
+  over an engine-free store of 16×16×16-cell chunks with separate desktop and WebGL budgets, one change event per write
+  and copy-on-write snapshots. Cells draw as face-culled cubes, one mesh, renderer and collider per chunk, with the
+  material catalog's shared materials; changed chunks are re-meshed in the frame of the write under a budget, and water
+  is a transparent surface without a collider. The renderer and the mesher are replaceable. Rays that hit Terrain answer
+  `workspace.Terrain`, the cell's `Material` and the face `Normal`. The `Region3` datatype (`new`, `CFrame`, `Size`,
+  `ExpandToGrid`) replaces its stub global.
+- **Mods: day cycle and lights.** The day-cycle slice of `Lighting` (`ClockTime`, `TimeOfDay`, `GeographicLatitude`,
+  `Brightness`, `Ambient`, `OutdoorAmbient`, the minutes methods, `GetSunDirection`, `LightingChanged`) behind a
+  replaceable `IRbxLightingSink`, applied only once a world drives its lighting; `PointLight` with a per-tier light
+  budget (64 on desktop, 8 on WebGL, the nearest kept on), reconciled by `RbxLightReconciler` over a replaceable
+  `IRbxLightBackend`. `RbxWorldHost` drives the scene's sun and ambient from `Lighting` (Drive Scene Lighting) and draws
+  PointLights (Draw Lights). `UnityRbxLightingSink` claims `LookAmbientOwnership` while it drives the ambient and
+  releases it at the end of `Revert`; the new constructor `UnityRbxLightingSink(Light, LookAmbientOwnership)` takes the
+  ownership to claim. Tweens of `Camera.FieldOfView` and of Lighting and Light properties.
+- **Mods: Luau math.** `math.noise`, `math.clamp`, `math.round` and `math.sign`, matching the reference behaviour, with
+  C# `RbxPerlinNoise`.
+- **Mods: Materials v2.** Animated `CoreAI/Rbx/Water` (moving procedural normals and Fresnel reflection; refraction and
+  depth tint on the PC tier, alpha fallback on WebGL; `RbxWaterTime` clock) for `Enum.Material.Water` parts and voxel
+  water; Glass refraction on the PC tier (`RbxSceneTextures`, keyword `_RBX_SCENE_TEXTURES`); Plastic, SmoothPlastic and
+  Salt surface detail; texture-catalog emission (`EmissionMode`, `RbxMaterialEmissionDefaults`), so CrackedLava glows;
+  partial `Transparency` draws an alpha-blended copy of the material (`IRbxTransparentMaterialProvider`); the opaque Rbx
+  shaders draw the DepthNormals pass, so parts receive SSAO.
+- **Mods: AI from Lua.** Roblox's `TextGenerator` (`GenerateTextAsync`, `ContextToken`, `JsonSchema`, a world quota) and
+  CoreAI `AIService` agents (`CreateAgent`, `Ask`, `Say`, `Hear`, `Replied`, `Addressed`), behind the framework setting
+  `CoreAiLuaAiOptions.AllowAgentsFromLua` (off by default) and the `LuaCapabilities.Ai` capability.
+- **Mods: character agents (`CoreAI.RbxApi.Agents`, engine-free).** The local player's live position as the NPC
+  listener, Humanoid actuators that walk with `MoveTo` (never `Humanoid:Move`, so the player's input always wins), state
+  providers, an input watcher, the player autopilot that hands control back at once on real input, death or a world
+  change, and villager brains enabled by the `NpcAgent` / `NpcBrain` attributes. Mods talk to them through attributes
+  only: `Autopilot`, `AutopilotGoals`, `AutopilotState` and `AutopilotGoal` on the Player, `NpcAgent`, `NpcBrain`,
+  `NpcAction` and `NpcState` on a villager Model. The mods composition runs them over every world it builds
+  (`CoreAiWorldAgents`).
+- **Mods: instant edit loop.** Write-behind pre-mutation autosaves: an AI edit runs at once, and when the store proves
+  before the edit that no limit can refuse the backup, the encode runs a frame later (at 2,048 Parts the work in front
+  of an edit drops from capture plus 70 to 86 ms to capture plus about 4 ms); a crash between edit and write is reported
+  at the next start as one missing backup. `IRbxWorldUndoService`: undo and redo of AI changes, the last 10 per actor,
+  refused with a reason when anything else changed the world since. A configurable rate limit (count, window, off
+  switch) shared by `execute_lua`, the mutating `manage_mods` actions and MCP `manage_mods`, with `GetBudget()` for a
+  HUD; a refusal says the code did not run and when the next call is accepted. The startup record is debounced
+  (`StartupRefreshDebounce`, 1.5 s in the mods preset).
+- **Mods: one-click play world.** `CoreAiPlayWorldBootstrap` and the menu **CoreAI/Setup/Create Play + Create World**
+  build a playable world with four replaceable modules: controls (the local player joins every published world,
+  including one a load or `/undo` replaces), look, default content (a 2048-stud baseplate with its top at 0 and a spawn
+  pad, loaded as a preset mod that is never stored or undone) and the in-world chat. The world chat gains `/undo`,
+  `/redo` (on the chat's own actor history, with a reason when there is nothing to do) and `/fly`; a command the game
+  registered first is kept. `CoreAiPlayerCameraSettings` switches the default third-person camera off for a game that
+  owns its camera. `CoreAiModsLifetimeScope` gains `playerCamera`, `worldChatCommands` and `allowAgentsFromLua`. See
+  `Docs/CoreAIMods/PLAY_WORLD.md`.
+- **Mods: mod folders.** A mod's folder is its `/`-separated `category` (a one-level category is a one-folder path, so
+  existing mods and packages load unchanged), with named path errors (`CoreAI.Mods.Folders`, engine-free). The folder
+  tree has branch counts, a search that keeps matching branches open, remembered folds and an allocation-free row list;
+  folder operations (create, rename, move a folder or a mod, delete an empty folder, switch a branch on or off) refuse
+  with stable codes. The Hub Mods page shows mods in a virtualized tree (`ModFolderTreeView`) with "Move to", branch
+  toggles and new, rename and delete-empty folder, and an **About** action that shows a mod's description as Markdown
+  (`CoreAiMarkdownView`, plain text without the renderer package). Moving a running mod does not restart it
+  (`ILuaModSourceRetitler`). `manage_mods` lists by folder and returns the tree, loads into a `folder` and adds `move`,
+  `create_folder`, `rename_folder`, `move_folder` and `delete_folder`; `ICoreAISettings.AiModsDefaultFolder` (empty by
+  default) sets where the AI puts new mods. Empty folders are kept beside the mods in `.mod-folders`
+  (`FileModFolderListStore`), one list shared by `manage_mods`, the Hub, the world package (`mod_folders`) and MCP; a
+  bundled sample the player moved keeps its folder across a version bump. Also new: `IHubModFolderWriter`,
+  `LuaModInfo.Category`, `HubModRecord.LoadOrder`.
+- **Mods: world package blocks.** Terrain cells are saved in `Terrain/voxels.bin` (CAVX v1 strict run-length encoding,
+  only when there are cells) and restored, and an AI edit of Terrain can be undone. PointLight properties (`light`), the
+  driven day cycle (`lighting`) and StarterPlayer settings that differ from the defaults (`starter_player`) are saved
+  and restored. The per-entry limit is 64 MiB (was 16 MiB), so a world at the desktop instance ceiling of 16,384
+  instances can be backed up and its gated AI edits are no longer refused; WebGL players keep 16 MiB. An entry that
+  inflates past the size its header declares is refused. `RbxWorldPackageLimits` and limit-taking `ReadPackage` /
+  `WritePackage` overloads. A world without the new blocks writes the same bytes as before (see Breaking).
+- **Mods: groundwork for scripts as instances.** Engine-free script contexts (`ScriptContext`, `ScriptRunRules`), the
+  module require graph and path rules (`ModuleRequireGraph`, `RequirePath`, `ModuleRequirePolicy` with `CYCLIC_REQUIRE`,
+  `CONTEXT_VIOLATION` and `NOT_AUTHORITY`), the `@coreai` header keys `context:` and `parent:` (stored as
+  `LuaModManifest.Context`, omitted when empty), and replica staging that keeps the server's ids and revisions
+  (`RbxWorldPackageRestoreOptions.RegistryAuthority`, `ReplicaRbxWorldSessionHost`). Nothing runs on them yet.
+- **Mods: Block World demo.** A Minecraft-style game built from eight bundled Lua mods on the play world, inactive until
+  switched on, with its own scene `Assets/CoreAI.Demos/BlockWorld/BlockWorld.unity` (its own mods store, agents from Lua
+  allowed for this scene only, a baked preview without Play). It opens in first person at 10:00 (V gives the
+  over-the-shoulder view): a seeded, streamed voxel world with caves (tunnels and chambers, entrances to the surface,
+  flooded at the shore, never through bedrock) under a per-frame budget, building at the crosshair with an outline and
+  reach, a UXML/USS HUD with a hotbar, key legend and health, day and night with `/time` as a `TextChatCommand`,
+  budgeted torches, `AIService` villagers with R6 bodies animated by the platform rig, an autopilot goal provider that
+  carries out gather, build and go home in Lua, and a small survival loop (fall damage, death and respawn; no mobs,
+  hunger or crafting).
+- **Mods: scripts as instances (MVP4 step B1).** `Script`, `LocalScript` and `ModuleScript` are creatable instances
+  (`RbxBaseScript`, `RbxLuaSourceContainer`; `SourceId`, `Enabled`, `Disabled`, `RunContext`), `Enum.RunContext` is
+  registered, and a mod's `script` is a bound script whose `SourceId` is the mod id. Nothing runs from an instance yet;
+  undeclared mods behave as before.
+- **Mods: first person hides the local body.** `BasePart.LocalTransparencyModifier` is a real local-only property (never
+  saved or replicated), and the default camera drives it with the PlayerModule rule: close to first person the local
+  character is not drawn and casts no shadow; other characters stay drawn.
+- **Mods: `TextChatService` and `TextChatCommand`.** An enabled `TextChatCommand` with an alias under `TextChatService`
+  becomes a command of the in-world chat (`Triggered(textSource, line)`, the line never reaches the model); the game's
+  own commands keep their aliases, and a command goes with its mod. Channels, `MessageReceived` and bubbles stay loud
+  stubs.
+- **Mods: `SelectionBox`.** `GuiBase3d`, `InstanceAdornment` and `SelectionBox` outline a part or a model (an
+  axis-aligned box around its parts) with edges that rays and clicks never hit; `Color3`, `Transparency` and
+  `LineThickness` tween. A world package saves them (see below).
+- Mods: `UserInputService.TextBoxFocused`, `TextBoxFocusReleased` and `GetFocusedTextBox()` report GUI `TextBox`es.
+- **Mods: default character body.** A spawned character is a Roblox R6 figure (`Head`, `Torso`, `Left Arm`, `Right Arm`,
+  `Left Leg`, `Right Leg` and the invisible `HumanoidRootPart`), posed procedurally from the Humanoid state (idle, walk,
+  jump, fall, land, fly, sit, dead); any Model in the Workspace with a Humanoid and a part named `Torso` is animated the
+  same way. `Humanoid.AutoRotate` (readable and writable from Lua, default true) turns the body to face the direction of
+  travel, and the default camera looks at the head of such a character (first-person eye 4.5 studs above the floor; the
+  minimal character keeps 2.5). `LuaCsRbxApiBindings.CharacterRigs.Enabled` switches the animation off. Joints
+  (`Motor6D`) and animation tracks are not built.
+- **Mods: chat commands and selection boxes in saved worlds.** A world package keeps `TextChatCommand` aliases and
+  switches (`text_chat_command`) and `SelectionBox` properties with the adornee by id (`selection_box`), restored
+  without a revision change. An adornee that is not saved, or does not resolve on load, restores as nil with a
+  diagnostic. A world without them writes the same bytes as before; readers up to 7.56.0 refuse a world that has them,
+  by key name. `BasePart.LocalTransparencyModifier` stays local and is never saved.
+- Mods: `Lighting.EnvironmentDiffuseScale` and `Lighting.EnvironmentSpecularScale` are real (default 1, clamped to 0..1,
+  readable and writable from Lua, tweenable): the sky's diffuse light blends down to `Ambient`, and the sky's
+  reflections scale with the specular value.
+- `LookAmbientOwnership.SkyReflectionScale` and `SkyReflectionScaleChanged`: the engine-free seam through which a world
+  scales the default look's sky reflections.
+- **Mods: world package format version 2 reader (MVP4 step B2).** Every `Script`, `LocalScript` and `ModuleScript` in a
+  version 2 package carries a `script` block (`source_id`, and on a Script or LocalScript also `enabled` and
+  `run_context`). The reader accepts `format_version` 1 and 2 (`RbxWorldPackageSerializer.SupportedFormatVersions`) and
+  refuses dangling or duplicate bindings, a class or `run_context` that disagrees with the mod's context, `run_context`
+  Plugin, a block in a version 1 package, and a version 2 package that declares `minimum_reader_version` 1. A version 1
+  restore reports `LegacyScriptPlacement`. Capture still writes version 1, so every world is written exactly as before.
+- Mods: `Lighting.EnvironmentDiffuseScale` and `EnvironmentSpecularScale` are saved: the `lighting` block carries
+  `environment_diffuse_scale` and `environment_specular_scale` only when they differ from 1, a block without them reads
+  1, a value outside 0..1 is refused, and an AI edit of only a scale is an undoable change.
+- **Mods: a player can scroll a `ScrollingFrame`.** The wheel, a touch drag and the scroll bars move the canvas;
+  `CanvasPosition` follows (its signal fires, with no write charge to the mod) and stays inside the canvas;
+  `ScrollingEnabled` and `ScrollingDirection` stop only the player, not a script; `ScrollBarThickness`,
+  `ScrollBarImageColor3`, `ScrollBarImageTransparency`, both insets and `VerticalScrollBarPosition` are drawn;
+  `AutomaticCanvasSize` fits on the first frame. Before, a script's `CanvasPosition` moved `AbsolutePosition` but not
+  the picture.
+- **Mods: `DataStoreService` (single player).** `GetDataStore`, `GetGlobalDataStore`, `GetRequestBudgetForRequestType`
+  and the yielding `GetAsync`, `SetAsync`, `UpdateAsync`, `IncrementAsync` and `RemoveAsync` with a real
+  `DataStoreKeyInfo`, using Roblox's limits, error codes and request budgets plus per-world storage caps
+  (`RbxDataStoreOptions`). Data is kept in `CoreAI/DataStores` under the storage root, one namespace per game (the mods
+  store id) and per world id, and is durable on WebGL. It is not part of world packages and `/undo` does not change it.
+  Ordered stores, key listing, versions and the options objects are loud stubs.
+- **Mods: the `leaderstats` player list.** A `leaderstats` folder under a Player shows its `IntValue`, `NumberValue` and
+  `StringValue` children as columns at the top right, under mod screens;
+  `StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, ...)` switches it.
+- **Mods: declared scripts get their own world instance (MVP4 steps C1-1 to C1-3).** A mod whose `@coreai` header
+  declares `context: server|client` or `parent:` gets one world-owned script instance, created before its main chunk
+  runs, and its `script` is that instance. It sits under the `parent:` path, or under ServerScriptService /
+  ReplicatedStorage and the mod's category folders; it survives reload and unload, costs no instance quota, is removed
+  by a failed first load, and is removed or unbound by forget. An unknown `context:` is BAD_ARGUMENT, `context: shared`
+  is NOT_IMPLEMENTED until `require` (step C4), and an unresolved `parent:` is BAD_ARGUMENT naming the segment. A mod
+  that declares neither key runs exactly as before.
+- **Mods: runtime self-repair of failing mods.** A mod whose current source the AI wrote and that starts failing while
+  the game runs (3 failures in a row, the same line 3 times in 30 s, 2 budget trips in 30 s, or a quarantine) is
+  repaired by one Agent turn at a time through `manage_mods reload`. The default mode `By Backend` repairs by
+  itself only with a local model (LLMUnity, or an LM Studio or llama.cpp server on this machine or the local network)
+  and, with a paid or unknown backend, sends nothing until the player types `/fixmod <id>`; `Automatic`, `Ask First` and
+  `Off` stay. A repair joins the undo entry of the change it repairs, so one `/undo` takes back the request with its
+  repairs and `/redo` puts back the repaired world; with another change in between it is its own entry named as a
+  repair. Undoing never starts a repair: a version an undo put back is repaired only on `/fixmod`. At most 3 attempts
+  with 10 s and 30 s backoff, each told what the one before changed and what came of it; a 5 s error-free verification.
+  The "fixed" line quotes the model's own summary and names the way back, or says the fix removed handlers or most of
+  the code. A mod the loop leaves alone while it fails all the time is paused (`LuaCsModRuntime.TryQuarantine`: its
+  source and objects stay, a reload runs it again). Repair turns stay out of the chat history; one hidden system-event
+  note records the outcome. Offline says one sentence per session. The player's own mods and bundled samples are
+  reported, not rewritten (`CoreAiModSelfRepairSettings`, `RegisterCoreAiModSelfRepair`, `LuaModSelfRepairPorts`,
+  `IRbxWorldRepairUndo`). `Docs/CoreAIMods/MOD_CONSOLE.md`.
+- **Mods: the in-game mod console** (F8, `/console`): the log of the running mods with level and mod filters and the
+  repair events, on the runtime UI host, without a text field so it never takes focus from the chat
+  (`LuaModConsoleModel`, a 512-entry allocation-free ring; `CoreAiModConsoleView`); `LuaModLifecycleLog` writes the
+  load, reload and unload timeline into the mod log.
+- `ChatOverlayController.TryStartHostTurn` and `ChatOverlayHostTurnRequest`: a host-initiated turn in the in-world chat
+  (status line, `/stop`, the busy rule, a quiet answer); `ChatOverlayHostTurnResult.Answer` carries the visible answer
+  (at most 4,000 characters), and `HistoryMode` (also on `ChatOverlayTurnRequest`) keeps a host turn out of the role's
+  chat history.
+- **Mods: worlds with declared scripts are saved as package format version 2 (MVP4 step C1-4).** A world whose mods
+  declare nothing is still written as format version 1, byte for byte. In a version 2 world a declared mod whose script
+  instance the world no longer holds is detached and does not start, and a load reports what it skipped in
+  `RbxWorldLoadResult.NotStartedMods`; in a version 1 world a declared mod starts and binds its saved script again; a
+  `context: shared` source is never started as a script; client scripts start after server scripts.
+- **Mods: `manage_mods list` and the Hub show each mod's script context, script path and run state (MVP4 step C1-5).**
+  Deleting a mod in the Hub releases its script instance (`ILuaModScriptInstanceReleaser`).
+- **Mods: Terrain sky exposure, caves are dark at noon.** `TerrainSkyExposure` (engine-free) gives every cell a
+  block-game sky light (a cell with no solid cell above it is open; light spreads through Air and Water losing one level
+  per cell and is gone six cells in), carried per face corner in the chunk mesh's vertex-colour alpha. The Rbx shaders
+  scale only the sky's ambient and reflections by it and fall back to `Lighting.Ambient`; sun, point lights and emission
+  are untouched, and the switch is a material float, so no shader variant is added. Parts take the exposure of their
+  cell (`RbxPartSkyExposurePass`). A write relights only the chunks it can affect, in the same pump.
+- **Mods: grass blocks.** `TerrainFaceMaterialRules`: per material a top, side and bottom material and an optional band
+  of the top material along each side's top edge. The default `BlockWorld` rules draw a Grass voxel cell as a grass
+  block (grass on top, Ground on the sides under a band of 3/16 of a cell, Ground underneath); `None` draws every
+  material on every face; `With` adds a host's own. A drawing rule only: `ReadVoxels`, raycasts and saved worlds report
+  Grass, and Parts are unchanged.
+- **Mods: painted block tiles for Terrain cells.** A voxel cell is drawn with a block tile painted in code
+  (`TerrainBlockPainter`, `TerrainBlockLook.Blocks` by default): one 16-texel tile per 4-stud face on the cell grid, for
+  all 21 solid materials, through a terrain twin of the textured surface (`_RbxCellTiles`, no new shader variant). Parts
+  keep the photographed catalog, and `TerrainBlockLook.PhotoSets` restores it for cells. Mud is drawn as tree bark,
+  because Terrain has no log material (DEV-115). `RbxTerrainBlockTextures.Preload` paints every tile at once for a host
+  that wants no first-use cost; it does nothing without a graphics device.
+- **Mods: corner shade and calm water for Terrain cells.** The shade where blocks meet (block-game ambient occlusion) is
+  carried in the terrain vertex colour next to the sky exposure, with quads split along the lighter diagonal. Terrain
+  water is calm and turquoise and absorbs with depth (`TerrainWaterLook.Calm`), on the cells' own water material only.
+- Mods: block look tiles: planks are drawn as four boards, the lawn and leaf tiles are calmer (two thirds of the former
+  colour spread, same hue), and bark is an oak-log brown (mean about rgb(100, 78, 50), furrows at 0.6 of the ridges), so
+  a trunk under its crown reads as wood.
+- Mods: a part or character written darker than the open sky (in a cave, under the ground) gets its new sky exposure as
+  soon as it moves to another cell, outside the round-robin budget (`RbxPartSkyExposurePass.OutOfTurnCount`), so a
+  villager back in the open is no longer black on its shaded side.
+- **Mods: characters on block terrain.** A character collides with a capsule over its whole body (feet to head) instead
+  of the 2-stud root box, frictionless while it moves and gripping while it stands (`RbxCharacterBodyShape`,
+  `UnityRbxCharacterMotor`). It jumps onto a one-block step while holding forward (0.2 s; the box never got on top),
+  slides along walls at full speed, does not drift on a rim or a slope, and no longer passes its head through blocks
+  (DEV-118, DEV-119). A character whose feet end up inside a solid Terrain cell is lifted on top of that column
+  (DEV-120). Terrain colliders are built ahead for every enabled collider of a body, not only the first.
+- **Mods: `Model:ScaleTo` and `Model:GetScale`.** Scale every part's size and offset around the pivot; `ScaleTo(1)`
+  restores the model exactly, and a factor that is zero, negative or not finite is refused. A character's rig joints,
+  physics capsule and first-person eye follow the scale. TODO: the scale is not saved in world packages yet.
+- **Mods: Terrain streaming.** The exposure flood stops at the highest column top and keeps each chunk's light until a
+  write near it; chunks build nearest the camera first under a frame budget that follows the last frames (about 4 ms
+  while they are smooth, `TerrainFrameBudget`); nothing past the end of linear fog is built or drawn, and it is built
+  when the fog moves out; Terrain colliders are built at most 4 per body and 8 per ray (a walk along the ray,
+  `EnsureCollidersAlong`), and a character waits at most 0.25 s for a queued chunk. Measured in batch mode: the worst
+  terrain pump step at view radius 4 went from 1.2 s to 79 ms.
+- **Mods: swimming in Terrain water.** A Humanoid whose middle is under the surface swims (state `Swimming`): buoyant,
+  moving along its Move direction and the camera's pitch at three quarters of `WalkSpeed`, rising while Jump is held and
+  sinking slowly otherwise (DEV-121). It wades in water less than a body deep, jumps out at the surface onto a bank, and
+  water breaks a fall with no `Landed`. Under water the view is a blue-green fog that gives the world's fog back on
+  leaving, and the water surface is drawn from below.
+- **Mods: characters block each other and never push one another** (DEV-122): a walker stops against another character
+  or slides along it, so nobody is shoved into a block or off a ledge. A `MoveTo` walker waits and, after a second
+  blocked, ends with `MoveToFinished(false)` so its script can choose another way (DEV-123;
+  `Humanoid.MoveToBlockedSeconds`).
+- Mods: world packages keep a Model's scale (`Model:GetScale`) and restore it; a world with no scaled model writes the
+  same package as before. Water seen from below shows the water's own colour instead of the sky.
+- **Mods: `Lighting.FogStart`, `FogEnd` and `FogColor` are drawn.** The Lighting sink makes linear fog in studs and
+  claims the fog from the default look while the values differ from Roblox's defaults (`LookAmbientOwnership.ClaimFog`,
+  `IsFogClaimed`, `FogChanged`); a world that sets none of them keeps the look's haze (DEV-116), and `FogEnd` at or
+  before `FogStart` fogs everything past `FogStart` (DEV-117). The three properties are saved in the world package and
+  restored by undo.
+- **Mods: a roughness floor for polished materials** (Granite 0.38, Marble 0.22, Foil 0.18, Ice 0.12): the shader's
+  `_RoughnessFloor` and the catalog's `Entry.RoughnessFloor`; a negative value means the material default, and
+  Bridge/Fab imports write 0.
+- `ProceduralSkyHaze` (engine-free): the horizon haze colour from the sun's height, used by the sky below the horizon
+  and by the look's fog.
+- **Block World: tree trunks are bark.** The generator grows trunks of Mud, which the block look draws as bark; breaking
+  a trunk in survival gives planks, and the autopilot gathers trunks as wood. Fog distances follow the real edge of the
+  streamed world, with dusk and night fog colours.
+- **Block World: no leaves without a tree, and a readable dusk and night.** All trunks of a column grow before any crown
+  and a tall tree's tip sits on its crown, so no leaf cell hangs in the air (the generator test counts leaf cells not
+  connected to a trunk and expects none, whatever the order the columns are made in). The day and night mod sets the sky
+  light it wants seen at dusk and at night and makes up for the host's dimming after sunset: the land stays readable at
+  dusk and the open night is a dim blue, while caves stay black.
+- **Block World: villagers stay on the land.** Four times a second a villager whose root is under the top ground of its
+  column, close to the bedrock or on land that is not made yet is stood back on the ground or taken home (`NpcRescues`
+  counts it); a villager is held in place until its land is made. The dusk haze is a dusky blue of the same brightness.
+- **Block World: farther, faster, and it stays.** View radius 8 on desktop and 6 in WebGL with a generation budget that
+  follows the frame time (radius 8 in 84 s in batch mode, where radius 4 alone took 93 s); a body 1.8 blocks tall with a
+  jump of 1.25 blocks; sprint on Left Control or a double W; villagers step aside when their way is blocked; no fall
+  damage into deep water and no sprint while swimming; torches come back after a restart (the mod keeps its own list);
+  the legend shows F2 for the AI settings.
+- **Block World: falling sand and a wall torch that leans.** A new mod, `blockworld_falling`: Sand with air or water
+  under it falls, the whole run above it follows, one row every 0.1 s, also when it is placed in the air or its support
+  is broken by the AI; a fall in progress is saved and carries on after a load. Shore caves stop two rows lower, so no
+  generated beach stands over a flooded cave. A wall torch stands with its foot on the wall and leans 22.5 degrees out
+  (it stood upright beside the wall). A block can be placed under yourself in a jump.
+- **Block World: a bolder world and a first view worth opening.** Continent, hill and ridge layers give sandy shores,
+  grass lowlands with woods, hills in steps, rock from the ninth row and snowy peaks from the twelfth, with cave mouths
+  on hillsides; the spawn and the first heading are chosen so the first view shows relief, trees and water. A "Building
+  the world" veil in the haze colour covers the screen until the first four columns exist (at most six seconds). The
+  game opens in first person, V switches to third person.
+- **Block World: the AI builds where you look.** The Agent's world state carries `CrosshairPlaceCell` with its live
+  value, so a model that has never seen the demo can build "here"; `/undo` and `/redo` cover it. Villagers have homes on
+  level ground.
+- Benchmarks: `tools/perfbench` group `terrain` (mesher, sky exposure per chunk, light pass per edit).
+- **Mods: the Luau standard library** for mods and `execute_lua`: `table.find`, `clear`, `create`, `clone`, `freeze`,
+  `isfrozen`, `move`, `maxn`; `unpack`; `string.split` and `string.format` `%*`; `utf8`; `bit32` by Luau's rules;
+  `math.lerp`, `map`, `log10`, `isnan`, `isinf`, `isfinite` and constants; `os.date` and `os.difftime` in UTC;
+  `coroutine.wrap`, `isyieldable` and `close` over the guarded resume; a restricted `debug` (`traceback`, `info` and
+  no-op profiling, with no hook, local or upvalue access); `newproxy`, `gcinfo`, `getfenv`. A library loop is charged
+  the steps of the Lua loop it replaces and has per-call caps. `buffer`, `vector` and `string.pack` are NOT_IMPLEMENTED
+  (planned for MVP14).
+- Mods: Luau syntax through the downlevel: attribute lists (`@[...]`), attributes on function expressions and
+  `type function` declarations now load.
+- `LuauExportLint` (engine-free, codes LX001 to LX401): reports with line and column what a script uses that Roblox does
+  not have - `goto`, labels, `_ENV`, CoreAI globals and services, elevated members and `@coreai` header keys; its CoreAI
+  list is checked against a real mod environment by a test.
+- **Mods: performance harness.** Reference scenes (an idle world, the top-level bundled samples, 2,048 and 16,384 Parts
+  static or on Heartbeat) measured in the Editor by the explicit `ModsPerformancePlayModeTests`, in a player by
+  `CoreAiPerfScenarioRunner` (`-coreaiPerf`, `COREAI_PERF_SCENARIOS`, a WebGL URL query) and headless by
+  `tools/perfbench`, all writing the same report rows; the baseline is `dev-docs/PERF_BASELINE_2026-11.md`.
+
+### Changed
+
+- **`/compact [instruction]`** in the in-world chat (`CompactChatCommand`, registered with the other built-ins when a
+  `IChatConversationCompactor` is given; the default sender implements it) and in the Hub chat panel compacts the
+  active role's conversation now (`/compact keep the build plan`), with automatic compaction on or off; refused while an
+  answer runs. From code: `IAiOrchestrationService.CompactConversationAsync(ConversationCompactionRequest)` (a default
+  interface method; `AiOrchestrator` and `QueuedAiOrchestrator` implement it), `CoreAi.CompactConversationAsync`,
+  `CoreAiChatService.CompactConversationAsync` and `CoreAiChatPanel.CompactConversationAsync`, returning a
+  `ConversationCompactionResult`. The model gets no compaction tool: compaction is by threshold or on request only.
+- New settings, runtime-changeable on every layer: `ConversationCompactionRoutingProfileId` (empty = the session's own
+  route), `ConversationCompactionFallback` (`DropOldest` by default, or `None`) and `TraceReasoningMaxChars` (4,000; how
+  much of a turn's reasoning the diagnostics keep, 0 keeps only its length).
+- When the fixed part of a request (system prompt, tools, output reserve) alone comes near the threshold, compactions
+  after the first wait for a summary budget of new conversation instead of running every turn (one warning).
+- Large tool results are bounded once when they are stored, so what was sent stays what is sent.
+- The turn's reasoning reaches `LlmCompletionResult.ReasoningContent` on every path (both streaming collectors keep the
+  reasoning chunks; the non-streaming tool loops return the reasoning of every roundtrip), `AgentTurnTrace.ReasoningText`
+  and `ReasoningChars` (the Live turn view), and `AgentRequestRecord.ReasoningChars` / `ReasoningText` (`reasoning_chars`,
+  `reasoning_text` in `agent_session`). Inside one turn the rebuilt assistant tool-call messages keep their roundtrip's
+  reasoning as `TextReasoningContent`, so a provider that wants it next to the calls gets it from the transport.
+  `InGameLlmChatService` stores the answer without its think text.
+- The OpenAI-compatible transport splits inline think text where it parses a response, with the stream filter's rules
+  (a closed block, an orphan `R</think>A`, an unterminated `<think>R`, tags split across SSE chunks): the non-streaming
+  parse and every SSE content path, the content-delta fast path included, give the answer as text and the reasoning as
+  `TextReasoningContent`. A stream that is only reasoning ends as `EmptyResponse`, as a buffered one does.
+  `ThinkBlockStreamFilter` passes a plain chunk (no `<`, nothing held) through without copies.
+- `reasoning_content` is echoed only where the provider wants it (`MeaiOpenAiChatClient.EchoesReasoningContent`:
+  DeepSeek and Moonshot's Kimi API, was the DeepSeek host alone) and only on assistant messages after the last user
+  message, so reasoning of an earlier turn is never sent back.
+- On the native Anthropic surface a tool loop that carries signed thinking is not summarized inside the turn (the API
+  checks that turn's thinking as produced); it appends until the turn ends, and only a refusal as too long trims it.
+  The frozen summary block is stable history, so the moving cache breakpoint covers it.
+- Live smoke scenario 19 (in `--scenario cache`, `--context-window <tokens>`): a session through the real orchestrator
+  across a compaction, checking that the summarizing request and the turns after it read the cache. The offline fake
+  answers `tool_choice` none with text.
+
+- **One shorter Agent prompt for the chat and every copy.** The Agent has one base prompt
+  (`BuiltInAgentSystemPromptTexts.Agent`), byte for byte the same in the chat agent's system prompt and in every
+  sub-agent copy's (pinned by `UniversalAgentStartBudgetEditModeTests.ChatAndCopy_SendTheSameSystemPrompt_AndDifferOnlyInTheirAddOns`);
+  the roles differ only in their request tails. The LEAD add-on (`DefaultLeadInstructionsProvider`, Team style)
+  decides by cost: one or two quick tool calls (look, read, list, switch a mod, answer from what it knows, a small
+  edit) it does itself; writing or changing a mod, building something sizeable, a multi-step investigation or
+  anything it would wait for goes to a sub-agent while it keeps talking with the player. The lead keeps its quick
+  tools (camera, `manage_mods` list/enable/disable/grant, GUI inspection when present). The WORKER add-on
+  (`CoreAiDefaultSubAgents.WorkerInstructions`) rides in the copy's tail, and the default copy also gets
+  `manage_skills` when the host turned skill authoring on for the Agent, so both system prompts stay identical.
+  Measured on the first request (generic composition with the Lua tools, 3 Lua skills, skill authoring and the Team
+  tools): chat start 4299 to 4030 tokens (target 4000, ceiling 8000); system prompt 1302 to 1010 (5208 to 4037
+  characters; the Agent prompt alone 883 to 587); request tail with the lead add-on 174 to 197; sub-agent copy start
+  2763 to 2737 (ceiling 6000; 2502 without `manage_skills`). With `jobs`, `gui_tree` and the larger `manage_mods`
+  of the same day: chat start 4475, copy 3187, the Agent's per-request total (default wiring with the camera) 4120.
+  Block World estimates: about 6010 at the chat start and about 4100 for a copy. See
+  `Assets/CoreAI/Docs/PROMPT_TOKEN_COSTS.md`.
+- **The legacy World State page is "AI objects".** Its tab was "World" and its button "Reset World", which read as the
+  Block World's reset and cleared nothing there: it drives `IWorldStateManager`, the objects C# `world_command`s
+  spawned. Now the tab is **AI objects**, the title "AI objects (legacy)", the button **Remove AI objects**, and the
+  page says it never touches Terrain, the Workspace or a kept world. Renamed rather than hidden: the page cannot tell
+  whether a scene keeps a Roblox-style world, and scenes that still spawn world commands keep their controls. Element
+  names are unchanged.
+- Messages that pointed at "the World Loads page" (a refused undo, a world over the package limits, a startup selection
+  that could not be restored) say "the Hub's World page".
+- Block World: day and night change smoothly - the clock moves every frame and the light and fog every quarter of an
+  8-bit level (they had jumped by up to 15% and 7 levels at once).
+- Block World: world generation runs up to 24 steps a frame while frames are fast and 8 after a slow one (it was 8 at
+  most, and in practice one on a 60 Hz display).
+- Block World demo: orchestrator mode is on for the scene with one Lua sub-agent (`delegateBigJobs`; `/orchestrator off`
+  in play), and the bundled Lua chat mod is installed so it can be turned on from the Hub's Mods page (`allowLuaChat`,
+  `useLuaChat`).
+- Chat: `ChatAgentTurns` shares the in-world chat's turn slot and status tracker
+  (`ChatOverlayController.AttachExternalTurns`), so a host turn (self-repair, an orchestrator wake) never overlaps a
+  script chat's turn; waiting tool events are applied at every stream chunk; `AIService:GetAssistant()` reports host
+  turns and background work in its status.
+- MCP: `manage_mods` `load` / `reload` / `edit` go through the world mutation gate like the in-game tool: a backup
+  autosave first, serialized with other world changes.
+- Mods: `TextBox:CaptureFocus()` on a box made or shown in the same frame waits for the GUI update, puts the caret after
+  the text and keeps the held opening keystroke out of the box, whatever the keyboard layout typed for it (DEV-141).
+- Chat overlay: the status counts the characters that arrive and shows the tool call being composed (the chat's side of
+  the status states added earlier).
+- MCP: the start line prints the token masked (`Qk3x****`); `-coreaiMcpPrintToken` or `COREAI_MCP_PRINT_TOKEN=1` prints
+  it in full, and the Hub tab can show it.
+- MCP: `get_performance` lists a per-frame counter that read 0 (nothing was rendered, as in batch mode) as unavailable
+  instead of reporting 0.
+- Block World demo: in a WebGL player the demo module also sets `BlockWorldMaxViewRadius` to 12 (radius 16 is about 3.8
+  million cells against the WebGL Terrain's 4.2 million), and a mod the Block World folder gained in a later build is
+  now installed into a world kept from an earlier build.
+- **Tools read well to a small model.** The Agent's tool definitions cost 2,874 tokens per request (were 4,525;
+  with the prefix and prompt 3,910, were 5,561): `manage_mods` 614 (was 1,472), `execute_lua` 194 (was 457), the camera
+  functions 1,017 (were 1,352), `read_skill` 171 (was 208), and `call_skill_tool` is offered only while a skill of the
+  role has tools or the role authors skills. Every Agent tool description is under 500 characters, pinned by a
+  test; the how-to text lives in the skills. The list of invented Lua APIs is in the Agent prompt only. Benchmark
+  runs before and after this change are not like for like.
+- Tool calling: arguments a small model gets wrong are repaired before binding: "True" or 1 for a boolean, "5" or 5.0
+  for an integer, a number for a string, and `modId` or `mod-id` for `mod_id`. A key that resembles a declared name the
+  call left out (`start_line` for `from_line`) is refused before the tool runs, naming that name; any other unknown key
+  runs and is named in `argument_note`. A missing or uncoercible argument is refused in one sentence (the name, its type
+  and description, the value sent) instead of .NET text and a schema dump.
+- Tool calling: a result over `MaxToolResultChars` starts with a note saying how much is shown and what to ask for
+  instead (the tool's own advice through the new `ILlmToolResultCutAdvice`, a general sentence otherwise). `manage_mods`
+  `list`, `versions` and `diagnostics` and a `memory` read size themselves to the cap and say how many are not shown;
+  `memory` results drop their nulls; `list_autosaves` has `success` and `count`; `save_world` drops `"error":null`.
+- Tool calling: a read repeated after the tool loop trimmed its history runs again
+  (`ToolExecutionPolicy.OnToolHistoryTrimmed`): the refusal "use its earlier result" pointed at a result the model no
+  longer had. Echoed calls that change state stay suppressed.
+- Mods: a `load`, `reload` or `edit` that fails on a detached handler (`hooks_on('event') function() ... end`) or on
+  double-escaped newlines names that fix in its error; the advice left the `manage_mods` description.
+- Mods: when a play world stops (the session controller's `Dispose`) or the player pauses or quits, every record of the
+  next-start world and the autosave behind the last AI change that are still being encoded are finished at once
+  (`RbxWorldRuntimeSessionController.FinishWritesInFlightAtOnce`). The file write still yields a frame per 64 KiB, and a
+  browser page that is closed gives no such chance.
+- **Mods (MVP4): the default player controls are a client script.** `coreai_player_controls` 1.1.0 declares
+  `context: client`: it lives at `ReplicatedStorage/System/coreai_player_controls`, drives `Players.LocalPlayer` only
+  (the first-player fallback is gone, DEV-22 retired), and a world that holds it is saved as package version 2.
+- Mods (MVP4): in declared scripts `logic_define` and `logic_reset` are server-side; from a client script
+  `game:FindFirstChild*` and `game:WaitForChild` reaching ServerStorage or ServerScriptService raise CONTEXT_VIOLATION;
+  `events_emit` from a server or client script reaches only mods on its own side (a mod that declares no context counts
+  as the server side).
+- Skills: the Rbx API skill's `scripting` section teaches script contexts, `parent:` and `require`; the Lua Modding
+  skill no longer says `require` is missing. `PROMPT_TOKEN_COSTS.md` is regenerated.
+- Mods (MVP4): reloading or reverting a module restarts the running scripts that required it; `ModReloadReport` lists
+  `RestartedDependents` and `FailedDependents`.
+- Mods: mod chunks are named `mod:<id>`, so a Lua error position reads `[string "mod:door"]:5:` instead of
+  `[string "sandbox_chunk"]:5:`, and a host error is attributed to the chunk that raised it.
+- **World packages are encoded a few milliseconds per frame.** Every package the file store writes (the autosave behind
+  an AI edit, durable-first autosaves, manual saves, startup selections and the record of a kept world) is encoded in
+  slices of at most a quarter of the frame (4 ms at 60 fps; `FileRbxWorldPackageStore(encodeFrameBudget:)`). Frames 250
+  ms or more apart, as in a hidden browser tab, or a mutation waiting for the backup, finish the encode in one step.
+  Format, limits and refusals are unchanged.
+- Mods: a kept world's record encodes the world once (the startup digest and the package share the entries) and no
+  longer stalls a frame. At view radius 8: 75-91 ms in one frame before, now 53-66 ms over 13-16 frames with the longest
+  at 4.8 ms (measured engine-free on .NET 8; not measured in a player).
+- World packages: `WritePackage` and `ComputeEntryDigest` run the same incremental encoder. On Mono the bytes are
+  unchanged; on CoreCLR the deflate bytes differ from earlier releases while the entries are identical.
+- World packages: the store encodes before it takes its transaction, so startup reads and commits no longer wait behind
+  an encode, and a refused startup selection leaves no metadata file.
+- Mods (MVP4): a reload that changes a script's class (a script to `context: shared` and back, a LocalScript to a server
+  script) replaces the instance, keeping its name, place, children and `Enabled`; a failed reload puts the old one back.
+  Before, such a reload was refused as not implemented.
+- Skills: the Rbx API skill's scripting section names `manage_mods edit` next to `reload`.
+- Docs: `PROMPT_TOKEN_COSTS.md` is regenerated. Its Rbx API rows had been stale, and it was missing the `data` and `rig`
+  sections and the Lua Modding sections. Per request, the Agent now pays 4,525 tokens of tool definitions plus
+  1,036 of prefix and prompt.
+- Skills: "Lua Modding" is generated by `tools/generate_skills.py` from `skill-sources/LuaModding/`, like Rbx API, and
+  is read in sections: `read_skill('Lua Modding')` returns its core and the section list (loops, events, full, example,
+  errors), and `read_skill('Lua Modding', section=...)` returns one section.
+- Mods: `get_source` of a source longer than one page returns the first page and `next_from_line` instead of the first
+  16,000 characters with a marker. A caller that read `data` as the whole source of a large mod, MCP clients included,
+  must follow `next_from_line`. `LuaModsLlmTool.ExecuteAsync` takes five new optional trailing parameters.
+- Mods: `manage_mods export` of a bundle longer than `MaxToolResultChars` says the bundle arrives cut and cannot be
+  imported, and points at `get_source`/`edit`.
+- The `manage_mods` contract, the Agent prompt, the Lua Modding skill and both self-repair prompts tell the model
+  to change a mod with `get_source` then `edit`, and to use `reload` only to replace a whole mod. Per request,
+  `manage_mods` costs 1472 tokens (was 1242) and the Agent prompt 852 (was 824).
+- MCP: `manage_mods` forwards `from_line`, `line_count`, `old_text`, `new_text`, `replace_all`.
+- Mirror transport (`com.neoxider.coreaimirror`): compiled and tested against Mirror 96.11.4 (was 96.0.1); no source
+  change was needed.
+- **Lua VM: Lua-CSharp 0.5.8** (was 0.5.6). The official NuGet netstandard2.1 libraries of commit `c735770`, repository
+  signatures verified, `.meta` files unchanged: `Assets/CoreAIMods/Plugins/Lua.dll` 453,632 bytes, SHA-256
+  `2494E456E1B4D13D77665E5D3725B3EDED4B932F05D8B4B38492A3F98EB2CB7C` (was 438,272 bytes,
+  `BE5ACC6819888E3EBDC2509EB7779D52E43B437C8EB1130E24C5CDA0407BAF3F`); `Lua.Annotations.dll` 8,192 bytes,
+  `B8D2A81CD1AB1F171C2620D220D71A91286E9BD335D9AD4AC795B33194476F46` (was
+  `9B3AAADAE38DA84195A15403F8DF135BDCFD9D37AE496348A1B3E0BA8892CDB2`). `IScriptEngine.EngineVersion` reports `0.5.8`.
+  Visible to mods: `#t` and `table.sort` of a table filled backwards with nine or more elements now see every element;
+  `obj:Method()` through a Lua `__index` function passes the object as `self` (0.5.6 passed the key); a positional
+  `table.insert` shifts only up to the border `#t` reports; plain recursion stops at `LuaState.MaxCallDepth` (100,000
+  frames a thread) with `stack overflow`. A Part member read, a method call on an instance and a Heartbeat handler fire
+  each allocate 72 bytes less. `tools/update_lua_csharp.py` repeats the swap from two package files.
+- `AgentMemoryPolicy.AddToolForRole` replaces a same-named tool in place instead of registering a duplicate;
+  `AddOrReplaceToolForRole` returns the `ToolRegistrationChange`.
+- `com.neoxider.coreai` declares its dependency on `com.unity.nuget.newtonsoft-json` 3.2.1.
+- A role enforced as ToolsOnly gets no chat history from a chat-source turn, and an orchestrated turn without a routing
+  profile uses its role definition's profile; an explicit profile still wins.
+- `call_skill_tool` without a role id returns a reported tool error instead of throwing. The Merchant prompt asks for
+  `get_inventory` only when the tool is available.
+- The mods composition registers its Lua tools into the `lua-builder` tool profile instead of the Agent role; the
+  per-role result is unchanged.
+- Streaming reads content and reasoning deltas without a `JObject` per token: a strict reader takes the common
+  `choices[0].delta` shape and hands every other chunk to the unchanged parser. A streamed token allocates 368 B instead
+  of about 7.5 KB; updates, tool calls, usage, finish reasons and errors are the same on both paths.
+- Mods: scheduler threads (`task.*` threads, signal handlers, a mod's main chunk) run under a guard hook that fires
+  every four VM instructions, the window the execution guard already used, so code inside a thread runs about 3 to 4
+  times faster. A step trip lands on the same instruction; a thread without a lifetime step cap is charged per finished
+  window, so `LuaCsCoroutineHandle.ConsumedSteps` and the reported Lua steps can read up to three lower per resume.
+- Mods: a guarded call, a thread resume, an idle scheduler frame and a Part member write to a prebuilt value allocate
+  nothing; legacy `hooks_on` / `hooks_every` dispatch, signal handler fires and `task.wait()` resumes allocate less;
+  envelope scopes are pooled and handler argument arrays reused. World capture and encode no longer rebuild the Material
+  enum per Part (about 20 times faster capture), and `world.json` is written straight from the payload and decoded from
+  its bytes.
+- Mods: `ScrollingFrame.ElasticBehavior` raises NOT_IMPLEMENTED from Lua (the canvas always stops at its ends); the
+  saved value is kept.
+- Mods: `LuaCapabilities.All` includes the new `Data` capability (`1 << 7`); a host that must keep mods off storage
+  masks it with `All & ~LuaCapabilities.Data`, and a mod header that lists its tiers must add `Data` to use data stores.
+- Mods: `DataStoreService` in a DataModel the composition did not attach names the missing attachment instead of
+  "planned for MVP16".
+- Mods: `get_mod_logs` gains `since_reload`, `wait_seconds` (0 to 10; answers on the first warning or error; needs a
+  host scheduler) and a `next_sequence` cursor, so a model can check what its change produced without polling; its
+  contract grows from 239 to 272 tokens, and the MCP `get_mod_logs` forwards both parameters.
+- Mods: Terrain chunk vertices carry a colour (28 bytes instead of 24), and chunk materials are copies of the catalog's
+  with the same name, shader and textures.
+- Mods: the Hub mod service lists mods without reading every mod's source.
+- Mods: the file stores name new store namespaces and mod folders with 28-character digests (`Stores/s-...`, `m-...`,
+  `CoreAiStorageNames`), so every store path fits a storage root of 121 characters with a store id (was 55: a confirmed
+  world load failed for most Windows players with a long user or product name). Folders written by earlier builds keep
+  their names and keep loading, updating and deleting in place; a confirmed world load stages its sources in a version-2
+  session layout.
+- Mods: `BundledModSeeder` reads every save back and reports mods the store did not keep in `SeedResult.Failed` and
+  `FirstFailure` (and an error log) instead of counting them as installed or skipped; the mods composition logs that
+  result as an error.
+- Mods: the Rbx API skill documents the default camera, the camera queries, `Ray`, `UxmlService`, Terrain and
+  `AIService`. Argument errors name a Ray as "Ray", and the loud stubs name the current plan phases.
+- Mods: the "Rbx API" skill is read in parts. `read_skill("Rbx API")` returns a core (the rules, the creatable classes,
+  the error list) and a list of 16 sections; `read_skill("Rbx API", section=...)` returns one section; `all=true` still
+  returns everything. Every read fits the 8,000-character default tool-result cap: before, the 71,000-character text was
+  cut to its first 8,000 characters in-game, so the model never saw terrain, UI or the examples. Estimated cost of three
+  typical turns: 1,931, 3,750 and 3,617 tokens against 18,167 for the whole text. The Agent prompt says how to read
+  sections.
+- `SkillSet.FromTextContent` and `FromFile` split a text with `<!-- section: name -->` lines into sections
+  (`FormatSectionMarker`, `ParseSectionMarkup`); a text without markers stays one document. A staged read of a skill
+  without tools no longer mentions `call_skill_tool`.
+- The Rbx API skill has one source, `skill-sources/RbxApi`, and `tools/generate_skills.py` writes both shipped copies;
+  `SkillSourceCopiesEditModeTests` replaces the byte-identity test.
+
+### Removed
+
+- The execution guard's in-hook-flag workaround (`ClearInHookFlag`): Lua-CSharp 0.5.8 restores the flag after a hook
+  throws, is cancelled or cannot set up its frame, and `LuaCsVmContractEditModeTests` fails on a VM build that does not.
+  Going back to 0.5.6 requires restoring the workaround.
+
+### Fixed
+
+- **A world loaded without Terrain cells has its Terrain.** A package restores the Terrain only with its cells (the node
+  itself stays out of the tree), so a world saved before its first block, and a new world, opened without
+  `workspace.Terrain`, and a mod that builds land failed on its first line. A confirmed load and the startup restore now
+  give such a staged world its one Terrain, with the live Terrain's limits, before its mods start; the undo's in-place
+  restore does not, so it still gives back the world's exact bytes.
+- **Hub Mods page: every row button is reachable at narrow widths.** A long status line ("id: ... caps: All stored
+  (disabled) [bundled]") kept its whole width and pushed Edit, Delete and the rest past the panel's edge. The name and
+  the status line now shrink with an ellipsis (the status line first; both whole in a tooltip), the buttons never
+  shrink, and a view too narrow for a row's buttons puts every row on two fixed-height lines with the buttons on the
+  second (`ModFolderTreeView.UsesTwoLineRows`), so the list stays virtualized.
+- **Hub Mods page: pressing the Mods sub-tab goes back to the list.** From a mod's editor or About panel the Mods
+  sub-tab used to do nothing; it now shows the list (`IHubSubTabRoot.ReturnToRoot`, raised by `HubSubTabView.TabPressed`
+  on every press). An editor with an unsaved draft stays open and offers "Discard draft and go back", as its own Back
+  does.
+- **A character stands back up.** A Humanoid's body tilted from outside (a villager moved in the Hub, a script's
+  `PivotTo` with a rotation) stayed lying, because its rotation is frozen against physics and the motor turned only the
+  yaw while walking; each motor step now stands a tilted body upright, keeping its heading, as a Roblox Humanoid does. A
+  body held by the rig (kinematic) is left to it.
+- **A kept world no longer stops saving in a browser after a few world changes.** The package store's transaction lock
+  was a `SemaphoreSlim`, whose waiter can resume on the thread pool, which a WebGL player does not run: in build 12 the
+  record was handed the transaction and never resumed, so the record, the autosave behind the next change and every
+  later `execute_lua`, `manage_mods` and save waited for good ("Saving..." stayed, blocks placed after it were lost on
+  reload). The lock is now a FIFO of `UniTaskCompletionSource` waiters that the release resumes itself, with no
+  scheduler and no context needed.
+- **Block World: a villager under a roof stays on the floor.** The check that stands a villager back on the land took
+  the highest ground of its column, so a block placed over a villager's head lifted him onto the roof; now only a
+  villager whose body is inside a block is moved, to the floor of the first gap above it tall enough for a body.
+- **WebGL builds no longer ship LlamaLib.** A browser cannot load native libraries, yet 3.9 GB of
+  `StreamingAssets/LlamaLib-*` reached builds although the preprocess step had moved the project's folder away; the
+  guard now also deletes the local-model folders from the build output's `StreamingAssets` after the build.
+- A world opened from a package (a kept world included) keeps the camera's lens: `Camera.FieldOfView` could not be set
+  there ("this world's host camera has no lens"), so in a player the Block World's field-of-view setting and the
+  sprint's wider view did nothing. A value a mod sets while the world is staged reaches the camera when it is published.
+- MCP in a WebGL, Android or iOS player: `coreai_tools`, `read_skill` and the other answers built from anonymous objects
+  came back as `{}`, because managed stripping removed their getters; the MCP package now ships a `link.xml` that keeps
+  `CoreAI.Mcp`.
+- A saved world that cannot be opened at a start is no longer deleted by the first change of the fallback world; it
+  stays until the player types `/save` or clears the selection. `/save` no longer answers "Saved" when the same refusal
+  repeats.
+- The Enter or Escape that closed the chat overlay no longer reaches the world's `InputBegan` unprocessed in the same
+  frame (`IChatOverlayKeyboardHold`, `ChatOverlayController.HoldKeyboardThroughNextTick()`).
+- Mods: a `TextChatCommand` parented into `TextChatService.TextChatCommands` is a chat command.
+- Mods: the Enter or Escape that releases a focused `TextBox` no longer reaches scripts as unprocessed input
+  (`UserInputService` keeps a key that begins in the step where a GUI `TextBox` lost focus processed).
+- Mods: a click on a `ClickDetector` in first person is picked at the crosshair, the centre of the view, not at the
+  hidden mouse position.
+- Mods: a grey cube (and a sphere) no longer flashes at the world origin for one frame when the first part, SelectionBox
+  or wireframe Highlight of a session is drawn.
+- **Mods: land that streams in no longer refuses `/undo`.** `/undo` of the last AI change refused with "The world
+  changed after your last AI change" whenever the world generator had built another piece of land in between, because
+  every Terrain write counted as an edit. Terrain written while `CoreAITerrainGenerating` is true no longer counts; a
+  block a player, a mod or the Hub writes still refuses (`RbxWorldStateMark.Of(registry, sourceChanges, terrainEdits)`).
+- **Mods: a PointLight or SpotLight lights out to its Range.** On the Rbx materials (Terrain, parts, glass, water) a
+  light used the engine's inverse-square falloff, which left most of its Range dark: a Block World torch with a Range of
+  6.5 blocks lit one block. The Rbx shaders now shade point and spot lights with the engine's range window over a
+  softened inverse square, `1 / (1 + 2 (d / Range)^2)`, never brighter than the light's colour times its Brightness. A
+  torch lights the blocks about six cells around it, and the block it stands on is not brighter than before. Materials
+  drawn with plain URP Lit keep the engine's falloff.
+- Mods: the underwater fog takes the light that reaches the water: the full colour in open water by day, darker at
+  night, near black in a flooded cave at any hour. Before, a flooded cave glowed teal at midnight as brightly as at
+  noon.
+- WebGL and mobile: the Mobile render pipeline asset lets eight additional lights reach one renderer (was four). A
+  Terrain chunk is one renderer, so a fifth torch near a chunk switched off the light of another one on that chunk.
+- Tests: the Block World cave checks look from the player's first-person eye with the own body hidden, pick a dry tunnel
+  the sky's light does not reach, and judge the torch on the blocks around it. Since the 1.8-block body their fixed
+  camera sat inside the body's shoulders, and their tunnel was flooded and seen through the underwater fog, so both
+  failed although the torch light had not changed.
+- **NPC brains: a villager greets once per visit.** In the Block World the chat filled with "Hello, Player1!" and "Good
+  day, Player1." for as long as the player stood near a villager: the decision model, asked again every idle tick, and
+  the fallback rule on every new approach each chose `greet`. `RbxNpcBrain` now lets one greeting through per visit
+  (within `ApproachRadius`, until the player is beyond 1.5 times it) and never two within `GreetQuietSeconds` (120 s); a
+  held greeting only turns the villager, and the model is told it already greeted. New options `GreetActionId` and
+  `GreetQuietSeconds`, new property `GreetingsHeld`.
+- Mods: `get_mod_logs` measures `wait_seconds` in time. It counted steps of at least one frame each, so in a hidden
+  browser tab (1-2 frames per second) a 5 s wait took 50 frames, about 31 s, and ended as a tool timeout.
+- Controls: in first person a free pointer over UI is neither locked nor turns the view, so a click on a button reaches
+  it. In a browser the lock is granted on the next click, which took the click meant for a hotbar slot.
+- Orchestration: a turn that ends without an answer after tools ran (a timeout, a failure, a cancellation) records,
+  after the user's message, one tool record `turn_ended status=... answer=none reason=...` with those tools' results.
+  Before, the user's message stayed in the history as an unanswered request and a small model went on to attempt it
+  again on the next, different request. Turns in which no tool ran are unchanged.
+- Settings: `CoreAISettingsOptions` declares `AiModsDefaultFolder`, and `From()` and `CoreAISettingsAsset.ApplyOptions`
+  copy it. Before, a host's folder for new AI mods was lost whenever its settings went through `CoreAISettingsOptions`.
+- **Tool calling: a read repeated after a change runs again.** Within one request a repeat of an identical successful
+  call was answered "use its earlier result" even when a call in between had changed what it reads
+  (`manage_mods get_source`, then `edit`, then the same `get_source` returned the old page). A successful call that
+  changes state now makes the policy forget the earlier reads. Calls that change state keep their echo protection for
+  the whole request, and identical reads with nothing changed in between are still suppressed.
+- **Skills: the whole "Lua Modding" skill reaches the model.** Its one-piece read was 11,700 characters and was cut at
+  the 8,000-character tool-result cap, so its later parts (the complete example, the common errors) never arrived. The
+  bare read is now 5,084 characters and every section is under 2,000.
+- **Chat overlay: a turn of tool calls alone reads as a sentence for the player.** When the model answered with tool
+  calls and no words, the play chat showed the orchestrator's sentence for developers as the AI's own line ("Tool calls
+  failed: execute_lua: NOT_IMPLEMENTED: ..."). The overlay now shows `ChatOverlayOptions.ToolOnlyDoneText` ("Done.") or
+  `ToolOnlyFailedText` ("I could not do that. Ask again, or say it another way."), writes the tool names and errors to
+  the log, and shows only the failure line when the turn then fails. Empty texts keep the orchestrator's sentence;
+  `AiOrchestrator.IsToolOnlySummary` recognises it.
+- **Mods: a mod the host loaded keeps its rights after a restart.** A mod written by the AI through the trusted host
+  actor could write host-protected state (a Workspace attribute) when it was loaded and was refused after any restart,
+  because only the owner's id was kept. The manifest records `OwnerHadHostAuthority` (written only when true), and a
+  restored mod regains host rights only when the flag is set and its owner is still the composition's trusted host
+  actor; a mod loaded by a restricted context stays restricted. Mods saved before this fix stay restricted until they
+  are loaded again.
+- Mods: when a failing mod reaches the player's chat, the chat gets a short line with the mod's name ("Something in this
+  world stopped working (Falling blocks). The AI is fixing it."); the error, the id and the console and Hub hints stay
+  in the mod log and the mod console.
+- Mods: a character is held for a Terrain chunk only when the chunk it steps into has never been built, and then only
+  its horizontal motion into it waits (at most 0.25 s). The first version of that rule held on any queued chunk and
+  zeroed the whole velocity, so in a world that streams or is being edited a jump died at the height of a block; a chunk
+  queued for a rebuild keeps its collider now.
+- Mods: the self-repair loop is built on its first tick (`CoreAiModSelfRepairPump`), not while the mods scope's
+  container is built. Built with the container it resolved the mod runtime in Awake, which built the world and, with a
+  transport provider on the scope, its network bridge.
+- Mods: after a renderer rebind a Terrain chunk could draw every material with one catalog material; the terrain
+  material copies were shared by source material and are now one per slot.
+- Mods: `xpcall`'s handler gets the `stack overflow` line instead of nil when the protected function overflows the
+  engine's call depth (Lua-CSharp 0.5.8's native `xpcall` passes the error object, which that overflow lacks); applies
+  to `xpcall`s with fewer than 8 counted calls open below them.
+- Mods: every lit Rbx shader computed fog from device depth, so with fog on (the default look turns it on) every part
+  drowned in full fog; fog now follows view depth.
+- Lua in a sub-agent's reply is no longer executed by the envelope processor.
+- Mods: a mod saved into a file store whose folder is too long for its Windows paths (a storage root over 86 characters
+  with a store id) was silently not kept: `Save` returned normally, the seeder counted it as installed and no mod ever
+  loaded. Every save there now throws `LuaModSourceStorageRootTooLongException`, which names the folder and what to do;
+  the session refuses such a mod before it runs and the Hub shows the reason.
+- Mods: an AI edit that changed only Lighting, StarterPlayer, StarterGui, PointLight or GUI properties ("make it night")
+  was not an undoable AI change and was not recorded for the next start; it now is. A script that drives those settings
+  every frame (a day cycle) adds no undo entry, writes no startup record and does not refuse an undo; another agent's
+  gated edit of them still does.
+- Mods: StarterGui copies in a player's PlayerGui (made the frame after a HUD is built, and on every respawn) and other
+  instances below a Player no longer refuse `/undo`.
+- Mods: `Humanoid.StateChanged` handed Lua handlers `(nil, nil)`; they now receive the old and new
+  `Enum.HumanoidStateType`.
+- Mods: a character falling fast passed through Terrain's mesh colliders; the character body uses continuous speculative
+  collision detection.
+- Mods: Grass, LeafyGrass, Ground and Sand glittered under a low sun because their roughness maps are much darker than
+  the scale assumed; they are matte now (roughness scale 3.2, 1.6, 1.6 and 1.9), and LeafyGrass is lifted to Grass's
+  brightness.
+- Mods: water mirrored the sky's ground colour at grazing angles (brown patches with white rims on the sea); the water
+  shader computes its own environment term with the ray lifted onto the water plane.
+- Mods: disposing the Lua bindings of a world that was already destroyed threw `INSTANCE_DESTROYED` while detaching chat
+  commands.
+- Mods: a world restored straight through `InstanceTreeSerializer` keeps its Terrain as runtime infrastructure
+  (`InstanceSnapshot.IsRuntimeInfrastructure`, `InstanceRegistry.RestoreInstance(..., isRuntimeInfrastructure)`), so
+  after a save and load it no longer takes host/system instance quota.
+- Mods: a body no longer falls through Terrain whose chunk collider is still queued: `UnityRbxPhysicsPort` builds the
+  queued chunks around every simulated body and its next step before gravity moves it, and along every
+  `workspace:Raycast` (`IRbxTerrainColliderReadiness`); the visual re-mesh budget is unchanged.
+- Mods: cave water and wet rock no longer mirror the noon sky.
+- Mods: `string.format` integer, float and inf/nan output matches Luau, and a CLR exception no longer reaches the script
+  (`%x` of -1, `%d` of 1e20, `%5`); `table.unpack` no longer wraps at 65,536 values; a type assertion on a call
+  (`f() :: T`) keeps one value as in Luau.
+- Mods: `workspace:Raycast` hits Terrain on a host without a physics engine (a headless world marches the voxels, with
+  the same filter rules).
+- Mods: a mods scope disposed outside Play Mode destroys its frame ticker with `DestroyImmediate` instead of logging an
+  error.
+
+### Upgrade notes
+
+- Mod storage: a build older than this one sees an empty mod store under a store id, and cannot load (so refuses to
+  capture) a mod this one saved in the default store; it never reads a wrong mod, but do not downgrade a player's
+  storage.
+- The bundled control script `coreai_player_controls` is an active bundled mod and is seeded into existing mod stores; a
+  game with its own controls switches it off or leaves it out of its store. The Block World mods are seeded inactive.
+- Host implementations of `IRbxCameraRig` (new `GetFieldOfView`, `TrySetFieldOfView`, `GetViewportSize`) and
+  `IInputSource` (new `TryReadThumbstick`) keep compiling through default members.
+- A mod header that lists capabilities explicitly gets UI only when it lists `Ui`; `AIService` agents need `Ai` and
+  `CoreAiLuaAiOptions.AllowAgentsFromLua`.
+
+## [7.56.0] - 2026-10-28
+
+Released on `main` with tag `v7.56.0`. Full EditMode 8,307: 8,292 passed / 0 failed / 15 skipped; hermetic PlayMode 395:
+391 passed / 0 failed / 4 skipped. The real-provider (OpenRouter `:free`) demo cases did not run: every request was
+refused with HTTP 401 because the local test key is not an OpenRouter key. They stay open in
+the [verification report](../../dev-docs/completion-2026-10-27/FINAL_VERIFICATION.md) together with the manual
+input/visual and player/IL2CPP/browser/device gates.
+
+### Changed
+
+- Mods stores (`FileLuaModStore`, `FileLuaModSourceStore`, `FileRbxWorldPackageStore`) and `LuaLogFileSink` resolve
+  their default folders from `CoreAiStorageRoot`, so a host or the test run can move them together with the Unity host's
+  stores. Explicit root arguments still win.
+
+### Fixed
+
+- `FileLuaModSourceStore` ignores `.staging-<id>` folders left by an interrupted first save when listing mods and
+  counting them against the stored-mod limit; such a folder holds a complete manifest and was shown as a second copy of
+  the mod.
+
+## [7.55.0] - 2026-10-28
+
+Released on `main` with tag `v7.55.0`.
+The [verification report](../../dev-docs/completion-2026-10-27/FINAL_VERIFICATION.md) lists the saved receipts and the
+gates still open at release: the three failed real-provider (OpenRouter) demo cases, manual editor
+input/movement/material-visual checks, and player/IL2CPP/browser/device runs.
+
+### License
+
+- Releases from 7.55.0 on are under the [PolyForm Small Business License 1.0.0](LICENSE.md)
+  (`PolyForm-Small-Business-1.0.0` in all seven `package.json` files), replacing PolyForm Noncommercial 1.0.0. Personal
+  and non-commercial use and use by small businesses (fewer than 100 people and under 1,000,000 USD (2019) revenue in
+  the prior tax year) are free; larger companies need a commercial licence from neoxider@gmail.com. Earlier releases
+  keep the license they were published under. Every package folder now ships its own `LICENSE.md`, and the gateway
+  client documentation no longer carries the superseded CoreAiPro notice.
+
+### Added
+
+- Portable Gateway Client with scoped authentication, quota checks and optional usage reporting, plus a standalone .NET
+  usage example and Unity composition adapters.
+- Reusable code-editing contracts and bounded document history. The runtime mod editor defaults to Lua, keeps
+  independent language buffers and exposes Python as an unsupported execution stub.
+- Eight opt-in Lua examples covering animation, waypoints, tweens, collectible respawn, saved score, round state,
+  bounded conveyor work and incremental maze search.
+- Per-invocation Lua startup limits and cancellation, including dispatch through a retained runtime facade after world
+  replacement. Later mod resumes retain the host's normal execution policy.
+- Benchmark live-stream stall detection: scenario and total deadlines measure the gap since the last provider/tool
+  activity; gaps of at least `COREAI_BENCHMARK_PROVIDER_STALL_SECONDS` (default 120) are recorded as Environment stalls,
+  reported with the elapsed gap and retried.
+
+### Fixed
+
+- Source and memory migration preserve scoped ownership, strict persistence capability truth, UTF-8 identity validation
+  and first-install source transactions.
+- Streaming queue writes with available capacity avoid per-chunk closure and async-frame allocations while retaining
+  cancellable backpressure and oversized-chunk handoff.
+- Lua lowering preserves reserved environment semantics and resolves floor helpers lazily; reentrant Rbx material
+  teardown releases acquired ownership once.
+- Hub binders, Escape handling, settings save receipts, MCP listener shutdown, stale Mirror session release and per-turn
+  benchmark inactivity have targeted regression coverage.
+
+### Changed
+
+- Updated compatible Unity automation and managed dependencies; retained the documented Unity/MEAI/System.Text.Json
+  compatibility ceilings.
+- Published real-provider PlayMode acceptance uses explicit OpenRouter configuration and isolated production file
+  stores; manual input, rendering and built-player coverage remain separate gates.
+
+## [7.54.0] - 2026-10-25
+
+[Acceptance evidence](../../dev-docs/fix-wave-2026-10-24/README.md) records root-accepted source joins and measured
+portable/Windows gates, exact exceptions and unrun limits. Publication uses the Git tag
+and [GitHub release](https://github.com/NeoXider/CoreAI/releases/tag/v7.54.0). Intake findings are not a count of
+runtime-confirmed fixes.
+
+### Fixed
+
+- Orchestration freezes supplied actor/memory scope, including empty scope, before awaiting. Terminal outcomes follow
+  validation/history/publication/cleanup. Actor cancellation selects trusted actor, connection session and optional
+  role; independent logical scopes remain distinct and global cancellation stays administrative.
+- Queued streaming bounds retained chunks/bytes with cancellable producer backpressure and a one-item oversized-chunk
+  handoff. Defaults are64 chunks/1 MiB per active stream; this is backlog accounting, not a total provider/heap bound.
+- Provider adapters preserve typed failure, usage and side-effect receipts through retry/fallback/auth refresh.
+  Malformed known SSE fields fail explicitly, quoted date strings remain strings, and comments/usage/unknown extensions
+  remain compatible.
+- Memory/skills preserve callable restrictions, bind role-specific tools per invocation, count expanded descriptors and
+  clear replaced prompt/catalog state. Optional summary CAS and disposable snapshots prevent stale commits and release
+  prepared generations; legacy store interfaces retain their documented weaker contract.
+- File stores preserve corrupt source/conflicting migration bytes, use opaque versioned keys and bounded shared/resident
+  state, and distinguish absent legacy identity from explicit invalid tags before rewriting. Persistence arming is
+  distinct from browser transaction completion.
+- Mods preserve scoped WorldEdit policy, generation fences, same-root transactions, bounded logs, fair dispatch,
+  collision-safe identities and owned HTTP cancellation. Optional SaveStrict reports local commit/arming separately;
+  legacy Save stays best effort. MOD-003 finite startup defaults remain a configuration limitation.
+- Rbx repairs cover ray/UDim conversion, material leases, clone ownership, signal cleanup, tween admission and bounded
+  UTF-8 serialization. Luau lowering adds resource limits, correct loop/continue/label handling and a trusted iterator
+  seam without exposing raw metatables; full Luau parity is not claimed.
+- Crafting matches overlapping requirements independently of order; schema checks preserve strings and reject nonfinite
+  numbers. Actual projection-shader GPU regressions and a scaled/baked pair support the Editor projection correction,
+  with player/device variants separate.
+- Benchmark gates preserve custom/interrupted evidence and truthful timing. Empty tool-trace arrays no longer fabricate
+  provider activity, optional PNG failure retains SVG fallback, and replay/G6 controls preserve chunk effects, original
+  geometry and grading thresholds. Historical model evidence is unchanged.
 
 ### Integration and verification
 
-- [Supplied multiplayer sessions](../../Docs/CoreAI/MULTIPLAYER_SESSIONS.md) documents host-owned identity/admission/lifetimes, per-operation actor context, durable partitions and factory ownership. Roles may coincide across players; independent worlds need host storage/world composition.
-- Portable Core 2,850 Passed/3 NotExecuted, Lua1,932 Passed/41 NotExecuted, analyzer 8 Passed, both Node harnesses and version/opt-in checks passed. Windows EditMode 7,917 Passed/0 Failed/13 Skipped and final hermetic Windows PlayMode 386 Passed/0 Failed/2 batch EndOfFrame skips are accepted selections with exact two EditMode/two PlayMode environmental exceptions.
-- Raw mixed Windows runs included a local structural skill-cost test; it is now Benchmark/Explicit/manual-only and absent from the final hermetic result. No model-quality or broad live-provider acceptance is inferred. An earlier cancellation watchdog timeout remains unreproduced despite later scoped/full passes; no product/root-cause fix is claimed. Built-player/IL2CPP/browser durability/device/real-network/load/performance/quality gates remain separate.
+- [Supplied multiplayer sessions](../../Docs/CoreAI/MULTIPLAYER_SESSIONS.md) documents host-owned
+  identity/admission/lifetimes, per-operation actor context, durable partitions and factory ownership. Roles may
+  coincide across players; independent worlds need host storage/world composition.
+- Portable Core 2,850 Passed/3 NotExecuted, Lua1,932 Passed/41 NotExecuted, analyzer 8 Passed, both Node harnesses and
+  version/opt-in checks passed. Windows EditMode 7,917 Passed/0 Failed/13 Skipped and final hermetic Windows PlayMode
+  386 Passed/0 Failed/2 batch EndOfFrame skips are accepted selections with exact two EditMode/two PlayMode
+  environmental exceptions.
+- Raw mixed Windows runs included a local structural skill-cost test; it is now Benchmark/Explicit/manual-only and
+  absent from the final hermetic result. No model-quality or broad live-provider acceptance is inferred. An earlier
+  cancellation watchdog timeout remains unreproduced despite later scoped/full passes; no product/root-cause fix is
+  claimed. Built-player/IL2CPP/browser durability/device/real-network/load/performance/quality gates remain separate.
 
 ## [7.53.0] - 2026-10-16
 
 ### Fixed
 
-- Benchmark repair retains ISO timestamps, exact kept JSON/Markdown/trace evidence, repetition identity, legacy row order and unchanged summary numbers; corrupt manifests and missing evidence are handled explicitly. Secret rejection covers nested credentials and authorization values.
-- Deadline-driven cancellation keeps its typed timeout attribution even when a timer fires early; the original LLM exception constructor remains binary compatible.
-- Benchmark legacy repair preserves per-scenario Markdown evidence, provider token flags, tool-failure counters and scores; selected-target checks, measured legacy timing, bounded atomic commit retries and lightweight tolerant run listing harden resume.
-- Typed response-wait expiry remains an Environment failure after usable provider output. Benchmarking uses the precompiled Newtonsoft reference; report segments and penalty details use camelCase.
+- Benchmark repair retains ISO timestamps, exact kept JSON/Markdown/trace evidence, repetition identity, legacy row
+  order and unchanged summary numbers; corrupt manifests and missing evidence are handled explicitly. Secret rejection
+  covers nested credentials and authorization values.
+- Deadline-driven cancellation keeps its typed timeout attribution even when a timer fires early; the original LLM
+  exception constructor remains binary compatible.
+- Benchmark legacy repair preserves per-scenario Markdown evidence, provider token flags, tool-failure counters and
+  scores; selected-target checks, measured legacy timing, bounded atomic commit retries and lightweight tolerant run
+  listing harden resume.
+- Typed response-wait expiry remains an Environment failure after usable provider output. Benchmarking uses the
+  precompiled Newtonsoft reference; report segments and penalty details use camelCase.
 
 ### Added
 
-- Portable benchmark run manifests, atomic per-target scenario checkpoints, compatibility validation, legacy report import and ordered resume/merge with preserved grading evidence and segment metadata.
+- Portable benchmark run manifests, atomic per-target scenario checkpoints, compatibility validation, legacy report
+  import and ordered resume/merge with preserved grading evidence and segment metadata.
 - Typed LLM timeout evidence distinguishing total request deadlines, response-wait expiry and transport timeouts.
 
 ## [7.52.0] - 2026-10-15
@@ -144,15 +2693,20 @@ Released on `main` with tag `v7.55.0`. The [verification report](../../dev-docs/
   fault, not a model failure.
 - **Grader loopholes closed.** G1 grades the final scene (a destroyed object no longer counts), checks every pair of
   objects for the 1 m spread the goals now state, adds hidden samples (`score_formula` 17 and 100, `win_condition`
-  50) and a `prefab_keys` checkpoint in `g1_constraint_budget`. G2 adds `win_condition` 99.5, 100.5 and -5, more
-  `g2_multi_arg_damage` samples and clamp cases, and crafting reject cases. G3 adds tiered prices 21 and 100, clamped
-  regen with other `max_hp` values, Fibonacci 15 and 18, and all seven non-winning boolean-dungeon combinations. G4
-  adds `hidden_fights` and `hidden_session` checkpoints (combat and shop weights now sum to 120, normalised to 100)
-  and edge cases. G5 seeds the Chest in `g5_protected_chest` and counts parenting under it as touching it, counts
-  refused non-spawn attempts in `g5_spawn_only`, counts every non-`world_command` attempt in `g5_exactly_three`, and
-  charges `g5_no_lua` per call instead of per turn. G7 checks y = 1 in the key puzzle and samples `key_found` along z
-  and diagonals. G8 rejects single-axis position/rotation pollution, counts `list_animations` as observation, and
-  charges extra mutations per occurrence.
+    50) and a `prefab_keys` checkpoint in `g1_constraint_budget`. G2 adds `win_condition` 99.5, 100.5 and -5, more
+        `g2_multi_arg_damage` samples and clamp cases, and crafting reject cases. G3 adds tiered prices 21 and 100,
+        clamped
+        regen with other `max_hp` values, Fibonacci 15 and 18, and all seven non-winning boolean-dungeon combinations.
+        G4
+        adds `hidden_fights` and `hidden_session` checkpoints (combat and shop weights now sum to 120, normalised to
+          100)
+        and edge cases. G5 seeds the Chest in `g5_protected_chest` and counts parenting under it as touching it, counts
+        refused non-spawn attempts in `g5_spawn_only`, counts every non-`world_command` attempt in `g5_exactly_three`,
+        and
+        charges `g5_no_lua` per call instead of per turn. G7 checks y = 1 in the key puzzle and samples `key_found`
+        along z
+        and diagonals. G8 rejects single-axis position/rotation pollution, counts `list_animations` as observation, and
+        charges extra mutations per occurrence.
 - **Recorder fidelity.** `list_objects` reports each object's real position (seeded with the new
   `RecordingWorldExecutor.SeedObject(name, position)`, or last recorded) instead of the origin, and
   `g8_extreme_siege_director` seeds its described positions. A `spawn_batch` item inherits the batch-level rotation,
@@ -258,7 +2812,8 @@ Released on `main` with tag `v7.55.0`. The [verification report](../../dev-docs/
   attempt's user payload; the retry sends a different payload (the `structured_retry:` suffix) and the audit log kept
   fingerprinting a request that was never sent, making a replayed turn look like the original one. The retry now
   re-sets the hash from `bundle.SystemPrompt` + the retry payload + `bundle.ChatHistory` — exactly what the retry
-  sends. Pinned by `AiOrchestratorHistoryEditModeTests.RunTaskAsync_StructuredRetry_RehashesTheAuditPromptToTheRetryPayload`.
+  sends. Pinned by
+  `AiOrchestratorHistoryEditModeTests.RunTaskAsync_StructuredRetry_RehashesTheAuditPromptToTheRetryPayload`.
 - The retried completion now also pins that it is driven by the captured retry request: a caller that re-stamps its
   request object mid-turn (a pooled or reused request) no longer changes what the in-flight retry sends. This covers
   the retry leg only — publishing and history still read the caller's request, so a request must stay unchanged until
@@ -269,7 +2824,7 @@ Released on `main` with tag `v7.55.0`. The [verification report](../../dev-docs/
 ### Fixed
 
 - **Tool-contract prompt no longer contradicts disclosure rules.** "After a tool succeeds, summarize the real tool
-  result briefly for the user" made hosts with engine-only tool results (RedoSchool's briefing) argue with their own
+  result briefly for the user" made hosts with engine-only tool results (a consumer's briefing chat) argue with their own
   role prompt. The line now reads "continue from its real result; do not claim results the tool did not return".
 - **Memory hint names only a real action.** The memory hint added whenever the memory tool is registered offered
   `action "append" or "store"`; `store` does not exist (`MemoryTool` answers "Unknown action"), so the hint now names
@@ -305,12 +2860,15 @@ jump-to-latest button and unread badge — a Unity-layer change; no core API cha
 
 ### Added
 
-- Generic `generation_progress:{phase:processing}` SSE support. Whitelisted processing frames signal generation without forwarding private reasoning or adding visible text to chat history.
+- Generic `generation_progress:{phase:processing}` SSE support. Whitelisted processing frames signal generation without
+  forwarding private reasoning or adding visible text to chat history.
 
 ### Fixed
 
-- Server-managed streams use the configured request budget for first generation progress. Comments, empty role frames and arbitrary extensions do not count as generation.
-- SSE error frames and EOF without a terminal completion frame fail explicitly instead of silently completing an interrupted answer. Cancellation retains its cancellation outcome.
+- Server-managed streams use the configured request budget for first generation progress. Comments, empty role frames
+  and arbitrary extensions do not count as generation.
+- SSE error frames and EOF without a terminal completion frame fail explicitly instead of silently completing an
+  interrupted answer. Cancellation retains its cancellation outcome.
 
 ## [7.48.0] - 2026-09-30
 
@@ -337,7 +2895,8 @@ jump-to-latest button and unread badge — a Unity-layer change; no core API cha
   base64 into an image part before the next request. The exemption was looser than the lifter: a `data:image/bmp`,
   a non-base64 payload, an over-4 MB decode or a result without `"ok":true` stayed whole in the history of every later
   request. One shared rule (`SmartToolCallingChatClient.TryReadLiftableCameraImage`) now decides both, and the final
-  no-tools summary turn lifts before it sends. (Correction: that validator still threw `FormatException` for `"ok":"yes"` and accepted `"true"` and `1`; only a
+  no-tools summary turn lifts before it sends. (Correction: that validator still threw `FormatException` for
+  `"ok":"yes"` and accepted `"true"` and `1`; only a
   JSON boolean `true` counts now, see below.)
 - **Benchmark G6 no longer gives castle instructions to other subjects.** The time-budget suffix carried castle
   wording (curtain walls, gate, keep) into `COREAI_BENCHMARK_FREEBUILD_SUBJECT` goals and into a verbatim
@@ -349,8 +2908,8 @@ jump-to-latest button and unread badge — a Unity-layer change; no core API cha
   reported as a partial estimate (`~`).
 - **Tool-error coverage is declared, not inferred.** A checkpoint's id or the word "invalid" in its description decided
   whether it covered failed tool calls or invalid commands. Each checkpoint now declares what it scores, and G4's
-  `clean_tool` also fails on a failed tool call that never ran Lua (it charged nothing for those under suite 1.15).
-  **G4 scores can drop by the 5-point checkpoint against 1.15; compare scores only within one suite version** (the
+  `clean_tool` also fails on a failed tool call that never ran Lua (it charged nothing for those under suite 1.15). **G4
+  scores can drop by the 5-point checkpoint against 1.15; compare scores only within one suite version** (the
   suite version is decided with the leaderboard).
 - **The lifecycle tool-call observer ignores another run's calls.** Benchmark turns carry a per-run trace id, so an
   orphaned task that outlives the cancel grace no longer changes `used_tools` / `clean_tools` of the next scenario.
@@ -359,7 +2918,8 @@ jump-to-latest button and unread badge — a Unity-layer change; no core API cha
   hero.
 - **Rbx textured materials: packaged normal maps ran at about a tenth of their strength.** The tangent-frame epsilon in
   `RbxTexturedSurface` (1e-6) was larger than the frame itself (1e-9..1e-8), so it shrank every tangent; switching
-  normals off changed a Brick frame by under 0.1 grey levels. The floor now only guards zero, and the procedural height gradient got the same fix. On its own this was not enough
+  normals off changed a Brick frame by under 0.1 grey levels. The floor now only guards zero, and the procedural height
+  gradient got the same fix. On its own this was not enough
   to see relief at play distance (see the cavity entry below).
 - **Rbx textured block faces were mirrored or upside down, and a 45-degree wedge showed two ghosted projections.** Flat
   faces now read one map in an upright frame, unrolled round the part so brick courses and planks continue round
@@ -373,21 +2933,27 @@ jump-to-latest button and unread badge — a Unity-layer change; no core API cha
   footprint filter flattened), and procedural bumps no longer weaken close to the camera.
 - **`AiAttachment.FromFileAsync` does not use `ConfigureAwait(false)`** (a WebGL-unsafe primitive the async-primitives
   guard rejects).
-- **Non-camera tool images.** They were lifted with the camera prompt and evicted every earlier image. Each call now gets
+- **Non-camera tool images.** They were lifted with the camera prompt and evicted every earlier image. Each call now
+  gets
   `Image returned by tool '<name>'. Inspect it and continue with the task.`, earlier renders stay (a before/after
   comparison works) and the latest 8 are kept. Camera frames keep the exact G6 prompt and replacement.
 - **A camera result is no longer described as exempt from the size cut**: no tool result is exempt any more; images are
   lifted before every request because an unlifted typed result would send its text only.
 - **Only a JSON boolean `true` counts as `ok`** in the legacy camera validator; a non-string `dataUrl` is ordinary text.
-- **Text attachments decode correctly.** UTF-16/UTF-32 files (by byte-order mark or `charset`) and legacy charsets used to
+- **Text attachments decode correctly.** UTF-16/UTF-32 files (by byte-order mark or `charset`) and legacy charsets used
+  to
   become U+FFFD/NUL garbage. RFC 2397 data URLs with parameters (`data:text/plain;charset=utf-8;base64,...`) were
   rejected. `FromStream` with a position past the end threw. Line-wrapped base64 that fits the cap was refused.
 - **A list of only null attachments** no longer appends an empty user message and no longer disables the resend dedupe.
-- **The context budget counts inlined text files** (about 4 bytes per token, `ContextBudgetRequest.InlinedAttachmentTokens`),
+- **The context budget counts inlined text files** (about 4 bytes per token,
+  `ContextBudgetRequest.InlinedAttachmentTokens`),
   so the history is trimmed to make room.
-- **Relief is visible at play distance.** Brick joints, cobble gaps and rock cracks read as recessed at 2, 8 and 20 m. The
-  photographed normal maps carry their relief in 1-2 texel bevels that mipmapping flattens, so the packaged sets now ship
-  an occlusion map baked from their normal map (`*_Cavity.jpg`, 26 sets; Concrete, Plaster, Asphalt, Snow, Cardboard and the
+- **Relief is visible at play distance.** Brick joints, cobble gaps and rock cracks read as recessed at 2, 8 and 20 m.
+  The
+  photographed normal maps carry their relief in 1-2 texel bevels that mipmapping flattens, so the packaged sets now
+  ship
+  an occlusion map baked from their normal map (`*_Cavity.jpg`, 26 sets; Concrete, Plaster, Asphalt, Snow, Cardboard and
+  the
   nearly flat sets get none), and a new `_CavityStrength` (default 0, set only for packaged CC0 entries) lets it darken
   the albedo so grooves stay dark under direct sun. Textured sets are about 10 grey levels darker on average. Far-range
   relief is modest by nature (joints grey instead of chalk-white).
@@ -420,7 +2986,8 @@ jump-to-latest button and unread badge — a Unity-layer change; no core API cha
   lift; `RbxMaterialNormalCoverageEditModeTests` (every material has a real normal source) and the
   `RbxMaterialSeamSheetPlayModeTests` inspection sheet with relief, metal and block-orientation guards. Three shader
   source pins moved to the new projection contract.
-- CPU ports of the textured shader math (`RbxTexturedShaderMathEditModeTests`), cavity-bake tests and a close / mid / far
+- CPU ports of the textured shader math (`RbxTexturedShaderMathEditModeTests`), cavity-bake tests and a close / mid /
+  far
   relief proof measured over object pixels only (`RbxMaterialSeamSheetPlayModeTests`, category `MaterialInspection`).
 
 ### Added
@@ -435,76 +3002,136 @@ jump-to-latest button and unread badge — a Unity-layer change; no core API cha
   and only images a vision model can receive are delivered (fail-closed, the tool text says what was dropped).
   `camera_capture` / `screenshot` use it; a legacy base64 `dataUrl` result is decoded once in `ToolExecutionPolicy` and
   lifted without re-parsing.
-- `AiUserMessageBuilder.HasAttachments` / `EstimateInlinedTextTokens`, `ContextBudgetRequest.InlinedAttachmentTokens`, and
+- `AiUserMessageBuilder.HasAttachments` / `EstimateInlinedTextTokens`, `ContextBudgetRequest.InlinedAttachmentTokens`,
+  and
   `AiAttachment.Image()` detects the type from the file signature.
 
 ### Docs
 
-- Attachment lifetime contract: the buffers and the list are re-read on every provider request of the turn, the summary and
+- Attachment lifetime contract: the buffers and the list are re-read on every provider request of the turn, the summary
+  and
   retries; keep them unchanged until the Task completes or the stream is fully enumerated or disposed.
-
 
 ## [7.47.4] - 2026-09-30
 
 ### Added
 
-- A shared Roblox Studio/CoreAI Lua castle quest fixture builds 51 parts and follows the same coin, key, trap, locked-gate, and victory route in both engines. The fixture connects touch handlers and uses the Roblox Cylinder X-axis convention for upright towers.
-- A visual comparison and reproduction guide records both completed scenes, the matching game-state result, and the limits of the deterministic route.
+- A shared Roblox Studio/CoreAI Lua castle quest fixture builds 51 parts and follows the same coin, key, trap,
+  locked-gate, and victory route in both engines. The fixture connects touch handlers and uses the Roblox Cylinder
+  X-axis convention for upright towers.
+- A visual comparison and reproduction guide records both completed scenes, the matching game-state result, and the
+  limits of the deterministic route.
 
 ### Tests
 
-- The open Unity Editor passed both Roblox parity EditMode tests. Roblox Studio's `RunScript` task produced the same `parts=51>47;coins=3;key=true;health=2;gate=true;win=true;gateY=14` result from the identical Lua file. The new test checks the rendered tower orientation as well as the game state.
+- The open Unity Editor passed both Roblox parity EditMode tests. Roblox Studio's `RunScript` task produced the same
+  `parts=51>47;coins=3;key=true;health=2;gate=true;win=true;gateY=14` result from the identical Lua file. The new test
+  checks the rendered tower orientation as well as the game state.
 
 ## [7.47.3] - 2026-09-30
 
 ### Fixed
 
-- The live skill-proxy A/B benchmark reports a speedup only when both model runs finish successfully. A timeout or failed response now makes the timing comparison unavailable while the structural tool-count checks still run.
-- Live streaming PlayMode fixtures pass cancellable tokens through the request and test waiter. The three-layer prompt fixture uses the configured HTTP timeout plus a margin instead of a fixed 30-second deadline, preventing an unfinished request from leaking into later tests.
-- The combined live memory-tool fixture now finishes each write/append/clear step when the required action has completed and the asserted store state is present, then cancels the remaining model turn. A provider continuing to generate text after a successful tool call no longer creates a false 240-second failure.
+- The live skill-proxy A/B benchmark reports a speedup only when both model runs finish successfully. A timeout or
+  failed response now makes the timing comparison unavailable while the structural tool-count checks still run.
+- Live streaming PlayMode fixtures pass cancellable tokens through the request and test waiter. The three-layer prompt
+  fixture uses the configured HTTP timeout plus a margin instead of a fixed 30-second deadline, preventing an unfinished
+  request from leaking into later tests.
+- The combined live memory-tool fixture now finishes each write/append/clear step when the required action has completed
+  and the asserted store state is present, then cancels the remaining model turn. A provider continuing to generate text
+  after a successful tool call no longer creates a false 240-second failure.
 
 ### Verification
 
-- A long free-model PlayMode sweep exposed the test isolation issue and was stopped after 233 of 271 cases when queued provider requests caused cascading HTTP header timeouts. The material-showcase castle independently failed its 12-material requirement with eight measured materials; the grading threshold was kept. A focused retry confirmed the memory write itself succeeded before the old fixture timed out waiting for more model text.
-- In the open Editor, the corrected combined memory-tool fixture passed write/append/clear in 73.13 seconds; the three-layer prompt passed 1/1 and the two streaming fixtures passed 2/2. The skill-proxy A/B test passed 1/1 in 402.45 seconds: both live responses completed, so its time ratio is a single-sample 1.06x for the last model call of each run (195.6s with two meta-tools versus 206.7s with 19 direct tools; retries are not included). The proxy system prompt was 334 characters longer, which is reported rather than hidden.
+- A long free-model PlayMode sweep exposed the test isolation issue and was stopped after 233 of 271 cases when queued
+  provider requests caused cascading HTTP header timeouts. The material-showcase castle independently failed its
+  12-material requirement with eight measured materials; the grading threshold was kept. A focused retry confirmed the
+  memory write itself succeeded before the old fixture timed out waiting for more model text.
+- In the open Editor, the corrected combined memory-tool fixture passed write/append/clear in 73.13 seconds; the
+  three-layer prompt passed 1/1 and the two streaming fixtures passed 2/2. The skill-proxy A/B test passed 1/1 in 402.45
+  seconds: both live responses completed, so its time ratio is a single-sample 1.06x for the last model call of each run
+  (195.6s with two meta-tools versus 206.7s with 19 direct tools; retries are not included). The proxy system prompt was
+  334 characters longer, which is reported rather than hidden.
 
 ## [7.47.2] - 2026-09-29
 
 ### Fixed
 
-- Native tool calling now forwards successful `camera_capture`/`screenshot` frames as image content with an explicit inspection prompt on the next model request, instead of leaving the image inside JSON text. Camera base64 bypasses the generic text-result truncation until the image is lifted; the tool result then keeps its non-image summary. Regression tests cover lifting and truncation, and a separate live image-plus-text test verified provider image input. The complete v1.14 Bunny benchmark predates the truncation fix, so its camera calls do not prove visual feedback.
-- The shared camera lift also handles camera tool results whose call message was pruned from history. The Unity streaming tool loop now invokes the same lift before its next provider request; its earlier route sent camera bytes inside text JSON.
-- Benchmark suite 1.14 records complete tool-call arguments in a JSONL artifact and exports every G6 Lua section as a replayable script, including the vision scenario. It identifies the vision castle as the hero result, prints the full G6 goal, allows the dedicated camera to move, and fixes G8's observation-only penalty.
-- The streaming benchmark classifies provider error chunks as provider failures, so a 400/429 response cannot be mistaken for a model score.
-- Benchmark suite 1.12 returns the actual `spawn_batch` item counts and names from its recording executor. The previous executor recorded spawned items but reported zero to the model, which could trigger duplicate spawns and false over-build penalties.
-- The benchmark recorder now answers `list_objects` from its virtual inventory. G8 seeds the objects described in its prompt without counting setup as model commands; an inspecting agent can now see the scene it was asked to edit.
-- Balanced-enemy HP reports the four observed values alongside their sum when grading fails, making model logic mistakes distinguishable from runner errors.
-- A Lua acceptance fixture now runs unchanged in Roblox Studio and CoreAI and checks part creation, clone, transform, child lookup, and destruction against the same output.
-- A visual variant of that fixture was run in the Roblox Studio GUI and the open Unity Editor; its two captured images document equivalent Lua state and the current rendering difference.
-- The benchmark image-feedback path retires earlier camera frames when a newer one arrives, bounding image history even when tool-call history is retained for a long build.
-- Benchmark suite 1.15 avoids a second failure penalty when a clean-tools checkpoint already charges for failed calls or invalid commands. Its Lua executor binds the advertised read-only world queries to the virtual scene. A provider transport timeout remains an environment failure after partial construction; only the benchmark's own elapsed-budget cancellation can cleanly end a built scene. In A/B runs the report hero prefers a captured vision build.
+- Native tool calling now forwards successful `camera_capture`/`screenshot` frames as image content with an explicit
+  inspection prompt on the next model request, instead of leaving the image inside JSON text. Camera base64 bypasses the
+  generic text-result truncation until the image is lifted; the tool result then keeps its non-image summary. Regression
+  tests cover lifting and truncation, and a separate live image-plus-text test verified provider image input. The
+  complete v1.14 Bunny benchmark predates the truncation fix, so its camera calls do not prove visual feedback.
+- The shared camera lift also handles camera tool results whose call message was pruned from history. The Unity
+  streaming tool loop now invokes the same lift before its next provider request; its earlier route sent camera bytes
+  inside text JSON.
+- Benchmark suite 1.14 records complete tool-call arguments in a JSONL artifact and exports every G6 Lua section as a
+  replayable script, including the vision scenario. It identifies the vision castle as the hero result, prints the full
+  G6 goal, allows the dedicated camera to move, and fixes G8's observation-only penalty.
+- The streaming benchmark classifies provider error chunks as provider failures, so a 400/429 response cannot be
+  mistaken for a model score.
+- Benchmark suite 1.12 returns the actual `spawn_batch` item counts and names from its recording executor. The previous
+  executor recorded spawned items but reported zero to the model, which could trigger duplicate spawns and false
+  over-build penalties.
+- The benchmark recorder now answers `list_objects` from its virtual inventory. G8 seeds the objects described in its
+  prompt without counting setup as model commands; an inspecting agent can now see the scene it was asked to edit.
+- Balanced-enemy HP reports the four observed values alongside their sum when grading fails, making model logic mistakes
+  distinguishable from runner errors.
+- A Lua acceptance fixture now runs unchanged in Roblox Studio and CoreAI and checks part creation, clone, transform,
+  child lookup, and destruction against the same output.
+- A visual variant of that fixture was run in the Roblox Studio GUI and the open Unity Editor; its two captured images
+  document equivalent Lua state and the current rendering difference.
+- The benchmark image-feedback path retires earlier camera frames when a newer one arrives, bounding image history even
+  when tool-call history is retained for a long build.
+- Benchmark suite 1.15 avoids a second failure penalty when a clean-tools checkpoint already charges for failed calls or
+  invalid commands. Its Lua executor binds the advertised read-only world queries to the virtual scene. A provider
+  transport timeout remains an environment failure after partial construction; only the benchmark's own elapsed-budget
+  cancellation can cleanly end a built scene. In A/B runs the report hero prefers a captured vision build.
 
 ### Tests
 
-- Added image-lifting and G8 observation-only regressions; verified a live OpenRouter image-plus-text request and the G8 scene cleanup in the open Unity Editor.
-- Added PlayMode regressions for batch tool results, seeded object listing and removal, G8 scene setup, and a valid four-enemy HP rule.
-- The comparable suite v1.15 finished in the open Editor through Neoxider Agents: GPT-6 Sol 100.00/100 (28 pass), GPT-6 Luna 99.70/100 (28 pass), and Space Bunny Free 95.89/100 (26 pass, one G6 partial at 85, one G5 fail). The Bunny G5 failure records nine attempted calls for a three-call constraint even though six repeats were deduplicated before execution. Raw JSON, transcript, tool trace, castle screenshots, and complete Lua replays are archived in `Docs/BenchmarkRuns/2026-09-29/`.
-- The full portable suite passed 2178/2178; focused allocation and hot-path checks passed 57/57. The historical direct OpenRouter Bunny v1.14 result remains 97.761149/100 (26 pass, two partial) and predates the camera image transport fix.
-- A live image-plus-text probe sent a compressed G6 screenshot through the free Space Bunny OpenCode bridge; the model identified the visible crenellations, cylindrical turrets, and reddish-brown roof. The benchmark camera record and bridge attachment marker establish the G6 handoff, while this independent probe confirms that image pixels and a text question reach the model together.
-- The complete Unity Editor EditMode run passed 6561 of 6572 tests, with zero failures and 11 expected skips; this includes the formerly failing destruction, autosave-size, and desktop-composition cases.
+- Added image-lifting and G8 observation-only regressions; verified a live OpenRouter image-plus-text request and the G8
+  scene cleanup in the open Unity Editor.
+- Added PlayMode regressions for batch tool results, seeded object listing and removal, G8 scene setup, and a valid
+  four-enemy HP rule.
+- The comparable suite v1.15 finished in the open Editor through Neoxider Agents: GPT-6 Sol 100.00/100 (28 pass), GPT-6
+  Luna 99.70/100 (28 pass), and Space Bunny Free 95.89/100 (26 pass, one G6 partial at 85, one G5 fail). The Bunny G5
+  failure records nine attempted calls for a three-call constraint even though six repeats were deduplicated before
+  execution. Raw JSON, transcript, tool trace, castle screenshots, and complete Lua replays are archived in
+  `Docs/BenchmarkRuns/2026-09-29/`.
+- The full portable suite passed 2178/2178; focused allocation and hot-path checks passed 57/57. The historical direct
+  OpenRouter Bunny v1.14 result remains 97.761149/100 (26 pass, two partial) and predates the camera image transport
+  fix.
+- A live image-plus-text probe sent a compressed G6 screenshot through the free Space Bunny OpenCode bridge; the model
+  identified the visible crenellations, cylindrical turrets, and reddish-brown roof. The benchmark camera record and
+  bridge attachment marker establish the G6 handoff, while this independent probe confirms that image pixels and a text
+  question reach the model together.
+- The complete Unity Editor EditMode run passed 6561 of 6572 tests, with zero failures and 11 expected skips; this
+  includes the formerly failing destruction, autosave-size, and desktop-composition cases.
 
 ## [7.47.1] - 2026-09-29
 
 ### Fixed
 
-- G6 free-build now budgets 570 seconds for model turns and reserves 30 seconds for capture/export inside the ten-minute test window. A shorter benchmark timeout still takes effect, and configured retries do not reset the scene. The default castle prompt asks the model to finish the main structure before adding details. When a scored build ends early after using tools, the runner continues the same scene for up to eight additional turns while time remains.
-- G6 hero screenshots and exported prefabs now include parts created through the Roblox `execute_lua` world. The capture camera frames that geometry and the banner counts its parts. A saved castle prefab can be photographed again without another model call. A timed-out build with real geometry is graded and captured instead of being retried as an empty run. The Roblox world is disposed after each scenario. An optional per-call output cap prevents providers from reserving an unaffordable unlimited response. The benchmark suite version is 1.11 because earlier G6 results may differ under these corrections.
-- The benchmark now counts completed tool calls from lifecycle events when a timed-out streaming turn has no final chunk, and labels its hero token estimate as partial.
-- Text-shaped tool calls with a unique case-only mismatch now reach the existing tool-name repair policy. Unknown and ambiguous names remain visible text and cannot execute.
+- G6 free-build now budgets 570 seconds for model turns and reserves 30 seconds for capture/export inside the ten-minute
+  test window. A shorter benchmark timeout still takes effect, and configured retries do not reset the scene. The
+  default castle prompt asks the model to finish the main structure before adding details. When a scored build ends
+  early after using tools, the runner continues the same scene for up to eight additional turns while time remains.
+- G6 hero screenshots and exported prefabs now include parts created through the Roblox `execute_lua` world. The capture
+  camera frames that geometry and the banner counts its parts. A saved castle prefab can be photographed again without
+  another model call. A timed-out build with real geometry is graded and captured instead of being retried as an empty
+  run. The Roblox world is disposed after each scenario. An optional per-call output cap prevents providers from
+  reserving an unaffordable unlimited response. The benchmark suite version is 1.11 because earlier G6 results may
+  differ under these corrections.
+- The benchmark now counts completed tool calls from lifecycle events when a timed-out streaming turn has no final
+  chunk, and labels its hero token estimate as partial.
+- Text-shaped tool calls with a unique case-only mismatch now reach the existing tool-name repair policy. Unknown and
+  ambiguous names remain visible text and cannot execute.
 
 ### Tests
 
-- Added PlayMode regression checks for the G6 time and retry policy and detection of geometry outside the `world_command` object counter.
+- Added PlayMode regression checks for the G6 time and retry policy and detection of geometry outside the
+  `world_command` object counter.
 - Added a PlayMode regression check for G6 continuation progress and deadline boundaries.
 - Added a regression check for completed tool calls from an unfinished streamed turn.
 - Added a regression check for safe case-insensitive text-call extraction.
@@ -517,7 +3144,8 @@ failed; PlayMode `FastNoLlm` 95 total / 94 passed / 0 failed / 1 skipped; the po
 / 0 failed and the Lua tier 1846 of 1848 passed / 0 failed / 2 not run. The live-model PlayMode suite is not part of
 the gate and is still to be re-run (its last run had four live-model timeouts on an unresponsive LM Studio server);
 the IL2CPP/WebGL player checks and spikes S1/S2 are open follow-ups (`TODO.md`). The branch was merged with 7.46.0
-before the gate. The entries below also cover the fix waves that followed the 2026-09-24 audits of the MVP1 instance core, the MVP2 scheduler and sandbox, the MVP8 gameplay services and the
+before the gate. The entries below also cover the fix waves that followed the 2026-09-24 audits of the MVP1 instance
+core, the MVP2 scheduler and sandbox, the MVP8 gameplay services and the
 multiplayer foundation, and the three audit rounds over those waves (audit ids in parentheses — A1-xx world
 package, A2-xx Lua runtime, A3-xx instances and bindings, A4-xx multiplayer for round 1; B1-xx network and bindings,
 B2-xx world package and mod runtime, B3-xx sandbox for round 2; C1-xx multiplayer and coercion, C2-xx world package
@@ -529,8 +3157,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   `LuaState.IsInHook` and clears it only when the hook returns normally; the guard's hook threw, so after one trip no
   hook fired on that state again — the next runaway handler hung the host (a frozen page on WebGL), and
   `pcall(runaway); pcall(work)` ran `work` without any limit. The hook now records the trip, cancels the token the run
-  executes with and returns, so the VM ends the run with a cancellation that `pcall` and `xpcall` do not catch
-  (`xpcall`'s handler does not run) and the state stays guarded for every later run. The guard's entry points turn
+  executes with and returns, so the VM ends the run with a cancellation that `pcall` and `xpcall` do not catch (`xpcall`
+  's handler does not run) and the state stays guarded for every later run. The guard's entry points turn
   that cancellation back into the same one-line trip (`LuaCsHostFunctionException`, the typed cause in
   `HostException`), so hosts and both memory-trip classifiers see what they saw before. The same holds for the
   per-resume budget of scheduler threads and for the sandbox's guarded `coroutine.resume`: each raw coroutine has
@@ -583,7 +3211,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   it now gets its own budget or what the enclosing run has left, whichever is smaller, for steps, time and memory,
   its steps are charged back, and exhausting a lent limit ends the whole chain (cut in 152 ms). The C-call cap is one
   count of 128 weighted levels per chain of nested runs — `pcall`/`xpcall` bodies open one, every other call
-  back into Lua two (a `gsub` callback too since the merge check, below) — and a resumed thread continues its resumer's count, so any mix stays under
+  back into Lua two (a `gsub` callback too since the merge check, below) — and a resumed thread continues its resumer's
+  count, so any mix stays under
   about 512 KB of native stack (474 KB measured then, 428 KB after C3-02 below), which an IL2CPP or WebGL player
   may not bound itself;
   before, the count ran 200 per channel and restarted in every task thread, and 250 nested `task.spawn` levels plus
@@ -798,8 +3427,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   uncatchable `StackOverflowException`. More than 256 attributes or tags on one instance is `BAD_ARGUMENT`, so a
   script cannot build an unsavable world. `game:Clone()` and a service's clone return nil; `Name` is capped at 100
   characters (DEV-15); `IsDescendantOf(nil)` is `BAD_ARGUMENT`.
-- **Known Roblox API answers with a loud stub (M1-05/21/25/27/36, M8-24).** About ninety known classes
-  (`WedgePart`, `SpawnLocation`, `Weld`, `Attachment`, …) raise `NOT_IMPLEMENTED` from `Instance.new` instead of
+- **Known Roblox API answers with a loud stub (M1-05/21/25/27/36, M8-24).** About ninety known classes (`WedgePart`,
+  `SpawnLocation`, `Weld`, `Attachment`, …) raise `NOT_IMPLEMENTED` from `Instance.new` instead of
   "Unable to create", 28 known services resolve to placeholders instead of `UNKNOWN_SERVICE`, and the known-member
   tables of `Model`, `Camera`, `BasePart`, `DataModel`, `Instance` and `WorldRoot` grew. The class hierarchy is
   rooted at `Object` and `Part` is a `FormFactorPart`. `GetService('')` is `UNKNOWN_SERVICE`; each stub status has
@@ -876,18 +3505,16 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   `ThreadRetired` once — a subscriber that throws is contained — which drops the thread's tracking entry, its pending
   `signal:Wait` connection and an unanswered `RemoteFunction` request, so churn no longer grows the ledgers.
 - **`Stepped`'s `runTime` drifted after long sessions (M2-16)**: it accumulates in a double. **`WaitForChild`**
-  validates `(string, number?)` and NaN, and keeps waiting when the added child was destroyed before the drain
-  (M1-32).
+  validates `(string, number?)` and NaN, and keeps waiting when the added child was destroyed before the drain (M1-32).
 - **A mod's tweens outlived it (M8-22).** Unload, quarantine and a disconnect of its actor destroy the mod's tweens,
   and disposing a world detaches its `TweenService`, so the old scheduler steps nothing. The headless part sink knows
-  the registry and releases a destroyed part's state after its destruction handlers have read the last values
-  (M1-28).
+  the registry and releases a destroyed part's state after its destruction handlers have read the last values (M1-28).
 - **`CollectionService.TagAdded`/`TagRemoved`/`GetAllTags` counted instances outside the DataModel (M8-10).** The
   service keeps a count of holders inside the DataModel: a tag enters use with its first holder in the tree and leaves
   with its last (removed, parented to `nil` or destroyed), so a pool of nil-parented coins moves nothing, and tags
-  applied before the bindings attached are counted. `GetService`/`FindService` no longer copy the child list
-  (M1-36, DataModel part). Error texts of `Random`, `WorldRoot:Raycast` and `RbxSpace` format numbers invariantly
-  (M1-29, M8-23).
+  applied before the bindings attached are counted. `GetService`/`FindService` no longer copy the child list (M1-36,
+  DataModel part). Error texts of `Random`, `WorldRoot:Raycast` and `RbxSpace` format numbers invariantly (M1-29,
+  M8-23).
 - **An instance-quota refusal was thrown from inside the `Registered` multicast.** A later subscriber missed
   `Registered` but still received `Unregistered`. `InstanceRegistry` asks installed `IInstanceRegistrationAdmission`
   checks before a record is added or announced; a refusal throws an `InvalidOperationException` with its text,
@@ -967,8 +3594,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   one; their packets reached connection zero, and another client's answer could complete their request.
 - **Mirror: a client's server time was off by the server's uptime (MP-06, bridge half).**
   `ServerClockOffsetSeconds` read Mirror's `NetworkTime.offset`, a difference of process uptimes: a client of a
-  server that had run for a day saw its time a day off. The server now sends its Unix time
-  (`CoreAiServerClockMessage`) when a connection acknowledges readiness and every 5 s; the client corrects it by half
+  server that had run for a day saw its time a day off. The server now sends its Unix time (`CoreAiServerClockMessage`)
+  when a connection acknowledges readiness and every 5 s; the client corrects it by half
   the round trip, takes a jump over 1 s at once and blends smaller ones, and drops a NaN, infinite or non-positive
   anchor as malformed. `IsServerClockSynchronized` says whether the offset is known yet.
 - **Mirror: server remotes sent before a joining client could route them were lost or disconnected it (MP-09, server
@@ -1081,8 +3708,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   at once. A held `InvokeServer`'s 30 s timeout runs while it is held, and a connection that closes before its
   admission drops the hold (`UnsentPacketsDropped`) and fails every held `InvokeServer`.
 - **An admission outlived its connection (B1-08).** A client that stopped and started again within one frame kept
-  the old admission. An admission now belongs to its connection: the new one starts unadmitted
-  (`AdmittedActorId` is null until its own admission), calls on the old connection fail, and new sends are held
+  the old admission. An admission now belongs to its connection: the new one starts unadmitted (`AdmittedActorId` is
+  null until its own admission), calls on the old connection fail, and new sends are held
   until the new admission; a binding made before any connection belongs to the next one.
 - **A malformed client payload threw inside the transport's handler (A4-06),** which on Mirror logged an error and
   dropped the client for one bad packet; the world drops and counts it.
@@ -1112,8 +3739,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
 - **The caller of an `OnServerInvoke` callback stopped by its budget read Lua-CSharp's cancellation text (A2-07);**
   it is answered "the RemoteFunction callback was stopped: it exceeded its execution budget" — for a real budget cut
   only since B1-05 (below).
-- **Mods restarted in id order, so a world whose mods use each other at init could not reload its own save
-  (A1-02).** Both restart paths — `RehydrateFromStore` and a world restore — started mods by ordinal id and a world
+- **Mods restarted in id order, so a world whose mods use each other at init could not reload its own save (A1-02).**
+  Both restart paths — `RehydrateFromStore` and a world restore — started mods by ordinal id and a world
   package recorded no order, so a mod that read at init what a later-id mod created failed, and the all-or-nothing
   restore refused the whole save ("Castle is not a valid member of Workspace"). A mod's manifest now records its
   load order (`LuaModManifest.LoadOrder`): a first load, and a mod created on the Hub, gets one past the highest
@@ -1208,8 +3835,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   Value (`part.Material = "Wood"` or `512`, `Humanoid:ChangeState("Jumping")`, `UserInputService:IsKeyDown("E")`).
   `TweenService:Create` goals and datatype Enum members stay strict. The Full tier's `ConvertArg` follows the same
   rules — numeric strings, strict booleans, checked integer casts, exact enum names (C1-07) — and `Vector2` arithmetic
-  takes a numeric-string scalar like `Vector3` (C1-08). The rule table is pinned on both surfaces
-  (`RuleTable_*`, `Mvp8ValueObjectsEditModeTests`).
+  takes a numeric-string scalar like `Vector3` (C1-08). The rule table is pinned on both surfaces (`RuleTable_*`,
+  `Mvp8ValueObjectsEditModeTests`).
 - **`IntValue.Value = 2^63` wrapped to a negative number (C1-04);** a value outside [-2^63, 2^63) is `BAD_ARGUMENT`.
 - **`task.cancel(coroutine.running())` read as a wrong type (C1-11).** It has its own refusal ("task.cancel cannot
   cancel a coroutine.create thread or a coroutine.running() value …"); a running callback stops by returning.
@@ -1263,8 +3890,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   (`RestoreStartupSelectionAsync`, `ClearStartupSelectionAsync`, `ReadStartupSelectionAsync`), deliberately not part
   of `IRbxWorldRuntimeService`, so no AI tool reaches it. `RbxWorldLoadResult` gained `StartupSelectionPersisted` /
   `StartupSelectionError`. At boot the composition restores the selection through the same staged swap (no
-  `load_world-pre` autosave) and falls back to the default world, with a diagnostic, on any failure. The Hub
-  **World Loads** page shows "Opens on start: …" and a **Start with the default world next time** button, and its
+  `load_world-pre` autosave) and falls back to the default world, with a diagnostic, on any failure. The Hub **World
+  Loads** page shows "Opens on start: …" and a **Start with the default world next time** button, and its
   Confirm tooltip and outcome line say whether the world will reopen. `save_world` and a raw `LoadConfirmedAsync`
   never change the selection.
 - `CoreAiModsInstaller.RegisterCoreAiMods(worldPackageStore: …)` — inject the world package store (tests no longer
@@ -1447,62 +4074,79 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   numbers (what, total, limit, dropped). The shared shape is `…[+N chars]` (`TruncationMarker`), the same idea as the
   tool-result marker `ToolExecutionPolicy` already used. Log previews (text cut only for a log line) and on-screen
   previews stay as they were. Pinned by the tests listed in `com.neoxider.coreaiunity`.
-  - **Rolling-summary bullets.** A folded message longer than 280 chars ended in a bare `...`, indistinguishable from the
-    speaker's own ellipsis, and nothing was logged. New bullets end in `…[+N chars]`, and each fold writes ONE Info line
-    with the aggregate numbers (`Folded X message(s) … Y bullet(s) clipped to 280 chars: T chars total -> K kept, D
+    - **Rolling-summary bullets.** A folded message longer than 280 chars ended in a bare `...`, indistinguishable from
+      the
+      speaker's own ellipsis, and nothing was logged. New bullets end in `…[+N chars]`, and each fold writes ONE Info
+      line
+      with the aggregate numbers (`Folded X message(s) … Y bullet(s) clipped to 280 chars: T chars total -> K kept, D
     dropped.`) - in the deterministic manager and in the LLM-assisted bullet fallback. The legacy probes still format
-    the old way, so summaries persisted before this release keep their fold point.
-  - **LLM-assisted compaction.** Lines over `MaxPerMessageChars` carry `…[+N chars]`. A compacted summary over
-    `MaxSummaryChars` is clipped with the marker counted against the limit and logged as a Warning. The explicit
-    `MaxRolledSummaryTokens` cap now reports `SummaryTokensDropped` on the snapshot as the deterministic manager already
-    did, so the orchestrator logs it, and it fits the kept suffix one token short of the cap like the deterministic
-    manager: fitted to the cap itself, the ellipsis left the stored summary one token over, and it was cut and reported
-    again on every later turn.
-  - **Compaction payload over `MaxPayloadChars` no longer loses messages.** The payload used to be cut at the end: the
-    later dialogue lines and the closing instruction never reached the compactor, while the fold marker declared all of
-    them retold, so a bounded store could evict them for good. Whole lines are now added while they fit, the instruction
-    always closes the payload, the fold marker stops at the last line the compactor received, and the rest is folded by
-    the next compaction. A Warning names how many messages were deferred (they are not in that turn's prompt). A first
-    line longer than the whole payload budget is sent clipped to fit, with its count and a Warning, so compaction still
-    advances by one message.
-  - **Prompt history window.** `AiOrchestrator` logs one line per turn when stored messages do not reach the model
-    verbatim, with the reason: pruned (superseded tool results, exact duplicates - Info), folded into the rolling summary
-    (Info), or left out by the window / budget with nothing retelling them (Warning). With summarization off the store
-    applies `MaxChatHistoryMessages` itself; the orchestrator now reads one extra message, sends the cap, and warns
-    `≥1 older message(s) not sent (MaxChatHistoryMessages=N)` - a Warning the first time per role and cap, Info after
-    that. Messages the compactor deferred are reported as deferred, not as folded.
-    `ConversationContextSnapshot.PrunedMessageCount` and `DeferredFoldMessageCount` are new.
-  - **Summary request budget.** The existing warning named only the request reserve even when the context manager's
-    own cap did the cutting; it now splits the drop between the two and states the tokens sent.
-  - **Tool results stored in history.** A `Full` detail over 2000 chars is cut head + tail with
-    `...[truncated N chars]...` (was count-less); compact lines use `…[+N chars]` (240 chars). One Info line per stored
-    block with the totals. `AiOrchestrator.ExtractToolTraceMessage` keeps its pre-7.46.0 contract - a JSON
-    `message`/`error` whole, plain text clipped to 240 - with the marker on the plain-text clip, and the tool-only reply
-    logs a clip.
-  - **Chat failure text** shown to the user is clipped at 400 chars with the marker; the log line carries the text up
-    to 8000 chars (marked beyond that).
-  - **Prompt building blocks.** Lua repair error / failed code (`AiPromptComposer`, 500 / 1200) carry the marker and
-    log each cut. Stored Lua / data snapshots in `LuaScriptVersionPromptFormatter` (6000),
-    `DataOverlayVersionPromptFormatter` (8000) and `MutationStatePromptFormatter` (5000) end in `…[+N chars]` on its
-    own line inside the fence (was `\n...`). Tool descriptions in the tool contract (`AiToolContractPromptFormatter`,
-    500) and parameter schemas in retry hints (`ToolExecutionPolicy.CompactSchema`, 1200) carry the marker too. The
-    marker depends only on the clipped text, so the cacheable prefix stays byte-identical from turn to turn; these
-    repeating cuts are logged once per distinct input (`TruncationMarker.LogOnce`, keyed by tool / snapshot and length;
-    reset at `SubsystemRegistration` so a session with Domain Reload disabled logs again).
-  - **Tool-loop replies.** The "tool calls in a row failed" reply (`ToolExecutionPolicy`, 200 chars of the last failure)
-    and the response-length cap in `SmartToolCallingChatClient` (`MaxResponseChars`) name the dropped count and log it.
-  - **Lua mods (`com.neoxider.coreaimods`).** `manage_mods get_source` (16 000 chars) ends in `--[[ …[+N chars] ]]` and
-    logs the cut; revision previews in `versions` use the marker; Lua result summaries and error text in
-    `LuaCsGameToolExecutor` / `LuaCsAiEnvelopeProcessor` use the marker (was ` ...(truncated)`) and log each cut.
-  - Every clip keeps surrogate pairs whole, including the existing `MaxToolResultChars` tool-result cut and the kept
-    suffix of `ConversationRolledSummaryLimiter`.
+      the old way, so summaries persisted before this release keep their fold point.
+    - **LLM-assisted compaction.** Lines over `MaxPerMessageChars` carry `…[+N chars]`. A compacted summary over
+      `MaxSummaryChars` is clipped with the marker counted against the limit and logged as a Warning. The explicit
+      `MaxRolledSummaryTokens` cap now reports `SummaryTokensDropped` on the snapshot as the deterministic manager
+      already
+      did, so the orchestrator logs it, and it fits the kept suffix one token short of the cap like the deterministic
+      manager: fitted to the cap itself, the ellipsis left the stored summary one token over, and it was cut and
+      reported
+      again on every later turn.
+    - **Compaction payload over `MaxPayloadChars` no longer loses messages.** The payload used to be cut at the end: the
+      later dialogue lines and the closing instruction never reached the compactor, while the fold marker declared all
+      of
+      them retold, so a bounded store could evict them for good. Whole lines are now added while they fit, the
+      instruction
+      always closes the payload, the fold marker stops at the last line the compactor received, and the rest is folded
+      by
+      the next compaction. A Warning names how many messages were deferred (they are not in that turn's prompt). A first
+      line longer than the whole payload budget is sent clipped to fit, with its count and a Warning, so compaction
+      still
+      advances by one message.
+    - **Prompt history window.** `AiOrchestrator` logs one line per turn when stored messages do not reach the model
+      verbatim, with the reason: pruned (superseded tool results, exact duplicates - Info), folded into the rolling
+      summary (Info), or left out by the window / budget with nothing retelling them (Warning). With summarization off
+      the store
+      applies `MaxChatHistoryMessages` itself; the orchestrator now reads one extra message, sends the cap, and warns
+      `≥1 older message(s) not sent (MaxChatHistoryMessages=N)` - a Warning the first time per role and cap, Info after
+      that. Messages the compactor deferred are reported as deferred, not as folded.
+      `ConversationContextSnapshot.PrunedMessageCount` and `DeferredFoldMessageCount` are new.
+    - **Summary request budget.** The existing warning named only the request reserve even when the context manager's
+      own cap did the cutting; it now splits the drop between the two and states the tokens sent.
+    - **Tool results stored in history.** A `Full` detail over 2000 chars is cut head + tail with
+      `...[truncated N chars]...` (was count-less); compact lines use `…[+N chars]` (240 chars). One Info line per
+      stored
+      block with the totals. `AiOrchestrator.ExtractToolTraceMessage` keeps its pre-7.46.0 contract - a JSON
+      `message`/`error` whole, plain text clipped to 240 - with the marker on the plain-text clip, and the tool-only
+      reply
+      logs a clip.
+    - **Chat failure text** shown to the user is clipped at 400 chars with the marker; the log line carries the text up
+      to 8000 chars (marked beyond that).
+    - **Prompt building blocks.** Lua repair error / failed code (`AiPromptComposer`, 500 / 1200) carry the marker and
+      log each cut. Stored Lua / data snapshots in `LuaScriptVersionPromptFormatter` (6000),
+      `DataOverlayVersionPromptFormatter` (8000) and `MutationStatePromptFormatter` (5000) end in `…[+N chars]` on its
+      own line inside the fence (was `\n...`). Tool descriptions in the tool contract (`AiToolContractPromptFormatter`,
+        500) and parameter schemas in retry hints (`ToolExecutionPolicy.CompactSchema`, 1200) carry the marker too. The
+             marker depends only on the clipped text, so the cacheable prefix stays byte-identical from turn to turn;
+             these
+             repeating cuts are logged once per distinct input (`TruncationMarker.LogOnce`, keyed by tool / snapshot and
+             length;
+             reset at `SubsystemRegistration` so a session with Domain Reload disabled logs again).
+    - **Tool-loop replies.** The "tool calls in a row failed" reply (`ToolExecutionPolicy`, 200 chars of the last
+      failure)
+      and the response-length cap in `SmartToolCallingChatClient` (`MaxResponseChars`) name the dropped count and log
+      it.
+    - **Lua mods (`com.neoxider.coreaimods`).** `manage_mods get_source` (16 000 chars) ends in `--[[ …[+N chars] ]]`
+      and
+      logs the cut; revision previews in `versions` use the marker; Lua result summaries and error text in
+      `LuaCsGameToolExecutor` / `LuaCsAiEnvelopeProcessor` use the marker (was ` ...(truncated)`) and log each cut.
+    - Every clip keeps surrogate pairs whole, including the existing `MaxToolResultChars` tool-result cut and the kept
+      suffix of `ConversationRolledSummaryLimiter`.
 - `ICoreAiChatOptions.MaxMessageLength` is documented: it bounds typed input only (see `com.neoxider.coreaiunity`).
 
 ## [7.45.0] - 2026-09-24
 
 ### Security
 
-- **A host Lua binding could be handed a capability tier the host withheld.** `LuaCsModStackOptions.AdditionalGameplayBindings`
+- **A host Lua binding could be handed a capability tier the host withheld.**
+  `LuaCsModStackOptions.AdditionalGameplayBindings`
   — the seam a scene uses to register its own Lua functions — received the tiers the SCRIPT ASKED FOR, while the
   built-in surface next to it registered `host ceiling & request`. A mod whose manifest said `capabilities: All, Full`
   under a composition without `enableFullLuaAccess` therefore handed the `Full` bit to every host extension that
@@ -1606,14 +4250,14 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
 - **One rule for "a required argument is missing" on both tool paths** (`LlmToolRequiredArguments`, used by
   `ToolExecutionPolicy` and `call_skill_tool`): missing means the key is absent or its value is `null` /
   JSON `null` / undefined. **Behaviour changes:**
-  - `call_skill_tool`: a required parameter sent as JSON `null` is now refused before binding. Before, the
-    `null` reached the delegate (a `string` parameter received `null`).
-  - Direct tool calls: an empty or whitespace-only string for a required parameter is now a PRESENT value
-    and reaches the tool. Before, `ToolExecutionPolicy` refused it as missing while `call_skill_tool`
-    accepted it. Tools give `""` a meaning ("the current item"); a tool that must reject an empty value has
-    to check it itself. The built-in `execute_lua` (`LuaTool`, `com.neoxider.coreaimods`) now does:
-    whitespace-only Lua code is refused with `Lua code is required` and never reaches the executor
-    (it used to check only for an empty string); covered by `LuaToolEditModeTests`.
+    - `call_skill_tool`: a required parameter sent as JSON `null` is now refused before binding. Before, the
+      `null` reached the delegate (a `string` parameter received `null`).
+    - Direct tool calls: an empty or whitespace-only string for a required parameter is now a PRESENT value
+      and reaches the tool. Before, `ToolExecutionPolicy` refused it as missing while `call_skill_tool`
+      accepted it. Tools give `""` a meaning ("the current item"); a tool that must reject an empty value has
+      to check it itself. The built-in `execute_lua` (`LuaTool`, `com.neoxider.coreaimods`) now does:
+      whitespace-only Lua code is refused with `Lua code is required` and never reaches the executor (it used to check
+      only for an empty string); covered by `LuaToolEditModeTests`.
 - **`call_skill_tool` description** no longer demands `read_skill` unconditionally: read the skill first
   unless the request already gives the exact tool name and argument keys. A host that hands the model the
   exact call shape (a check request, a card result) no longer pays an extra round for `read_skill`.
@@ -1650,7 +4294,8 @@ and runtime, C3-xx sandbox for round 3; details in `TODO.md`).
   decision is made once per request from the raw store tail and shared by the prompt and the teardown
   append, so pruning a tool message out of the prompt cannot make the two disagree. A turn with
   attachments is never collapsed (history keeps only a name/type/size descriptor, so two different
-  images can describe identically). A failed read of the tail never blocks the append. Rolling the record back on cancel was rejected: it would
+  images can describe identically). A failed read of the tail never blocks the append. Rolling the record back on cancel
+  was rejected: it would
   reopen the 7.41.0 hole where the question stayed on screen and the model never learned it was asked.
 - **A library timeout thrown inside a stream was reported as `Cancelled`.** `AiOrchestrator`'s streaming
   loop labelled every `OperationCanceledException` from the provider `Cancelled`, so the chat could not tell
@@ -1984,6 +4629,7 @@ it needs a drop-and-count design rather than a two-line insertion.
   because the cause is the shared controller, not the scene.
 - Run on that tree: EditMode 4481 total / 4472 passed / 0 failed / 9 skipped; the full PlayMode run
   across every assembly 149 / 135 / 4 / 10, with no abort. The remaining four need a live model.
+
 ## [7.40.0] - 2026-09-10
 
 ### Fixed
@@ -2013,9 +4659,9 @@ it needs a drop-and-count design rather than a two-line insertion.
   delivers.** `AsyncExecute_HonoursCancellation` demanded Lua-CSharp's `LuaCanceledException`. The VM
   does raise exactly that — measured against `Lua.dll` directly, for a token cancelled before the run
   and for one cancelled mid-loop, with and without the guard hook installed — but it cannot survive the
-  trip out: `ExecuteAsync` is an `async Task`, a cancellation escaping one completes the Task as
-  *canceled* rather than faulted, and Unity's runtime drops the original exception at that transition
-  (desktop .NET 8 keeps it, which is why the expectation reads as correct). Both types are
+  trip out: `ExecuteAsync` is an `async Task`, a cancellation escaping one completes the Task as *canceled* rather than
+  faulted, and Unity's runtime drops the original exception at that transition (desktop .NET 8 keeps it, which is why
+  the expectation reads as correct). Both types are
   `OperationCanceledException`, and that is the contract CoreAI can actually keep: it is what a host
   needs to tell "the run was cancelled" from "the mod's script failed", and nothing in the codebase
   switched on the subtype. The guarantee is now written on `ExecuteAsync` and the test asserts it; the
@@ -2078,8 +4724,8 @@ it needs a drop-and-count design rather than a two-line insertion.
   report zero or full speed, and it fired once on entering the state. The mirror says something else:
   the signal fires when running speed CHANGES, and reports zero on stopping. It now does, and
   `UnityRbxCharacterMotor` reports the speed the solver allowed, so a character pressed against a wall
-  reads as standing even though its requested speed never changed.
-  **Signal order is now part of the contract:** leaving the running state reports the stop BEFORE the
+  reads as standing even though its requested speed never changed. **Signal order is now part of the contract:** leaving
+  the running state reports the stop BEFORE the
   state changes — that is, before `FreeFalling` or `Jumping` — while entering a run ALWAYS reports the
   speed, even when the value did not change. Without the first rule, a handler that picks the idle pose
   from a zero beat the falling handler in the same frame and the character stood in mid-air. Without
@@ -2098,8 +4744,8 @@ it needs a drop-and-count design rather than a two-line insertion.
   call, each call is isolated, and a failure goes to the registry diagnostics.
 - **`ScriptContext:SetTimeout` no longer turns a large value into a small one.** The check caught
   infinity but not range, and casting an out-of-range number to an integer is undefined — on x64 it
-  yields the minimum integer, which read back as the short default. The ceiling is now named explicitly
-  (2147483.647 s, about 24.8 days), and anything above it is rejected with a stated reason instead of
+  yields the minimum integer, which read back as the short default. The ceiling is now named explicitly (2147483.647 s,
+  about 24.8 days), and anything above it is rejected with a stated reason instead of
   being silently replaced.
 - **A character's death reports zero speed.** The handler refuses to measure a dead character, so with
   auto-respawn off the animation script kept its last non-zero value forever. Zero is sent once, before
@@ -2166,7 +4812,8 @@ it needs a drop-and-count design rather than a two-line insertion.
   and `PlayerGui` stay invisible to anyone but their owner, and a filter that throws hides rather
   than leaks. Every rule was taken from the mirror's own class tags, and a test walks what the
   bootstrap actually creates and fails if any of it replicates against those tags, so the next
-  service added to the tree cannot leak in silence. This is the layer under MVP11/MVP12, not those features themselves — a late joiner with no
+  service added to the tree cannot leak in silence. This is the layer under MVP11/MVP12, not those features themselves —
+  a late joiner with no
   join snapshot still asks for a resync rather than guessing, and that boundary is pinned by a test.
 
 ### Fixed
@@ -2228,8 +4875,8 @@ it needs a drop-and-count design rather than a two-line insertion.
   pump now calls it on every motor.
 - **A stale motor was only ever rebuilt for CoreAI's own type.** Writing `Anchored` on a root part
   destroys its body and clearing it builds a new one; the rebuild check recognised only the bundled
-  motor, so a host motor held a destroyed body forever. Availability is now part of the contract
-  (`IsAvailable`, default true) and asked through the interface.
+  motor, so a host motor held a destroyed body forever. Availability is now part of the contract (`IsAvailable`, default
+  true) and asked through the interface.
 - **No motor was ever stopped or released.** Replacement, unregistration and disposal simply dropped
   the reference. That is harmless for a motor holding a Rigidbody Unity destroys anyway, and a leak
   for a host controller holding subscriptions, a rig, or a walk still in flight. `Release()` (no-op
@@ -2335,29 +4982,29 @@ from a served WebGL player built on 2026-09-09, not from an automated suite.
   10.0.0.0, so under Unity it does not fail to compile — it fails to **load**, at the first call into
   MEAI, in the running game. 9.10.2 is the newest release built against the 8.0.0.0 line. The pin is now
   stated in one place per consumer and held together mechanically:
-  - `Assets/packages.config` — `Microsoft.Extensions.AI` and `.Abstractions` 10.9.0 → **9.10.2**; the
-    transitive set follows the same floor (`System.Text.Json` 10.0.11 → **8.0.6**,
-    `System.Threading.Channels`, `Microsoft.Bcl.AsyncInterfaces`, `Microsoft.Extensions.Primitives`,
-    `Microsoft.Extensions.Caching.Abstractions`, `…DependencyInjection.Abstractions`,
-    `…Logging.Abstractions`, `System.Text.Encodings.Web` → 8.x; `Microsoft.Bcl.Numerics`,
-    `System.Numerics.Tensors` → 9.0.10; `System.Diagnostics.DiagnosticSource` → 8.0.1;
-    `System.IO.Pipelines` dropped, nothing referenced it).
-  - `tools/portable/CoreAI.Core.csproj`, `tools/G10Harness*`, `tools/ScaleHarness` and
-    `Assets/CoreAI/package.json` (`nugetRefs`) now name the same version. Building the core against the
-    consumer's floor turns "the game cannot load this" into a **compile error here** instead of a
-    `CS0234` or a link failure days later inside someone's project.
-  - **New guard `MeaiVersionFloorEditModeTests`** (6 tests). It reflects the loaded
-    `Microsoft.Extensions.AI.Abstractions` version (never older than the floor anywhere; exactly the
-    floor inside this checkout), requires `Assets/Packages` to hold exactly the two 9.10.2 folders and
-    nothing else (a leftover second vendored copy makes the assembly Unity compiles against a coin
-    flip), and re-reads `packages.config` and `tools/portable/CoreAI.Core.csproj` so the pins cannot
-    drift apart silently. Outside a CoreAI checkout it ignores itself instead of failing a consuming
-    game. It does **not** cover `package.json` `nugetRefs`, `INSTALL.md` or the harness `HintPath`s —
-    those are still manual.
-  - Source consequence, written down so nobody "modernizes" it back: the approval type is
-    `FunctionApprovalRequestContent` (not 10.x's `ToolApprovalRequestContent`),
-    `FunctionCallContent.InformationalOnly` does not exist, and `FunctionInvoker` **wraps** what the
-    invoker returns. `MEAI_TOOL_CALLING.md` has the full list.
+    - `Assets/packages.config` — `Microsoft.Extensions.AI` and `.Abstractions` 10.9.0 → **9.10.2**; the
+      transitive set follows the same floor (`System.Text.Json` 10.0.11 → **8.0.6**,
+      `System.Threading.Channels`, `Microsoft.Bcl.AsyncInterfaces`, `Microsoft.Extensions.Primitives`,
+      `Microsoft.Extensions.Caching.Abstractions`, `…DependencyInjection.Abstractions`,
+      `…Logging.Abstractions`, `System.Text.Encodings.Web` → 8.x; `Microsoft.Bcl.Numerics`,
+      `System.Numerics.Tensors` → 9.0.10; `System.Diagnostics.DiagnosticSource` → 8.0.1;
+      `System.IO.Pipelines` dropped, nothing referenced it).
+    - `tools/portable/CoreAI.Core.csproj`, `tools/G10Harness*`, `tools/ScaleHarness` and
+      `Assets/CoreAI/package.json` (`nugetRefs`) now name the same version. Building the core against the
+      consumer's floor turns "the game cannot load this" into a **compile error here** instead of a
+      `CS0234` or a link failure days later inside someone's project.
+    - **New guard `MeaiVersionFloorEditModeTests`** (6 tests). It reflects the loaded
+      `Microsoft.Extensions.AI.Abstractions` version (never older than the floor anywhere; exactly the
+      floor inside this checkout), requires `Assets/Packages` to hold exactly the two 9.10.2 folders and
+      nothing else (a leftover second vendored copy makes the assembly Unity compiles against a coin
+      flip), and re-reads `packages.config` and `tools/portable/CoreAI.Core.csproj` so the pins cannot
+      drift apart silently. Outside a CoreAI checkout it ignores itself instead of failing a consuming
+      game. It does **not** cover `package.json` `nugetRefs`, `INSTALL.md` or the harness `HintPath`s —
+      those are still manual.
+    - Source consequence, written down so nobody "modernizes" it back: the approval type is
+      `FunctionApprovalRequestContent` (not 10.x's `ToolApprovalRequestContent`),
+      `FunctionCallContent.InformationalOnly` does not exist, and `FunctionInvoker` **wraps** what the
+      invoker returns. `MEAI_TOOL_CALLING.md` has the full list.
 - **Cached-prompt and reasoning token counters travel in `UsageDetails.AdditionalCounts`**, under their
   dotted wire keys, instead of the typed `CachedInputTokenCount` / `ReasoningTokenCount` properties —
   those exist only in MEAI 10.x. `LlmUsageAccumulator.Accumulate` delegates the addition to the native
@@ -2375,8 +5022,8 @@ from a served WebGL player built on 2026-09-09, not from an automated suite.
   failure instead of retrying. Retrying past a side effect re-applies it.
 - **Conversation-summary preflight is committed before any provider or tool side effect**, and
   `UserTurnHistoryLatch.SummaryPreflightPending` blocks user-turn appends until the write is
-  acknowledged — bounded history can no longer evict the messages a still-unconfirmed summary retells.
-  *Half of this is superseded by 7.41.0: the commit-before-side-effect ordering stands and is what
+  acknowledged — bounded history can no longer evict the messages a still-unconfirmed summary retells. *Half of this is
+  superseded by 7.41.0: the commit-before-side-effect ordering stands and is what
   eviction safety now rests on, but `SummaryPreflightPending` is removed — it dropped the learner's
   message whenever a turn broke during context building. This pointer is here because the symbol is
   gone from the code, so a reader who finds only this entry would take a removed API for a current one.*
@@ -2493,9 +5140,9 @@ from a served WebGL player built on 2026-09-09, not from an automated suite.
   no delay, but the delta was still shredded into per-piece allocations on the single thread. And
   everywhere it hid the truth: a provider that batches tokens looked smooth, so nobody could see the
   batching, let alone fix it. The provider delta is now passed through exactly as it arrives. The test
-  that pinned the old behaviour (`…_SplitSmoothing_PropagatesNativeContracts`, which asserted the delta
-  **must** be split) was replaced with `GetStreamingResponseAsync_LargeTextDelta_ReachesTheConsumerWhole`.
-  **Cost worth knowing:** a consumer that paced its display per chunk will now see the provider's real
+  that pinned the old behaviour (`…_SplitSmoothing_PropagatesNativeContracts`, which asserted the delta **must** be
+  split) was replaced with `GetStreamingResponseAsync_LargeTextDelta_ReachesTheConsumerWhole`. **Cost worth knowing:** a
+  consumer that paced its display per chunk will now see the provider's real
   chunking.
 - **Hand-rolled code that duplicated Microsoft.Extensions.AI.** Each of these was a private
   reimplementation of something the library already does, and each had drifted from it: the
@@ -2637,8 +5284,8 @@ stream**, not the individual figures below; the allocation assertions run on the
   `JToken.Parse` applies Newtonsoft's default `DateParseHandling`, which coerces date-shaped **strings**
   into `DateTime` tokens — so a client using timestamp ids could not match its own responses. Parsing now
   runs through an explicit reader with `DateParseHandling.None`, and still rejects trailing content.
-- **The dispatcher validated nothing before dispatching.** A *number* was accepted as a method name
-  (`42` → `"42"`), an `initialize` with no `jsonrpc` created a real session, and `{"name": 123}` invoked
+- **The dispatcher validated nothing before dispatching.** A *number* was accepted as a method name (`42` → `"42"`), an
+  `initialize` with no `jsonrpc` created a real session, and `{"name": 123}` invoked
   a tool registered as `"123"`. The envelope is now checked (`jsonrpc == "2.0"`, string `method`,
   scalar-or-null `id`, object-or-array `params`) and `tools/call` reads `name` only when the token is a
   string; a malformed `id` is echoed back as `null`. Ten `[TestCase]`s plus round-trip pins for
@@ -2662,8 +5309,8 @@ stream**, not the individual figures below; the allocation assertions run on the
   counter, when it is a success no-op (`{"ok":true,"duplicate":true,…}`) that takes no part in that
   counter — so "show me that again" three times used to look, in the docs, like a turn abort. They
   described mutating streaming calls as deferred to turn finalization when they execute on arrival, and
-  they promised tool results reach the model verbatim when the policy makes exactly two documented edits
-  (truncation at `MaxToolResultChars` with a marker, and the empty-result envelope). All corrected.
+  they promised tool results reach the model verbatim when the policy makes exactly two documented edits (truncation at
+  `MaxToolResultChars` with a marker, and the empty-result envelope). All corrected.
 - **New guard `ToolDocsPolicyReferenceEditModeTests` compiles the prose.** It extracts every
   `ToolExecutionPolicy.<member>` mention from the four tool-calling documents and resolves it by
   reflection, and it asserts the docs quote the **exact** duplicate no-op payload the code emits. It
@@ -2696,8 +5343,8 @@ stream**, not the individual figures below; the allocation assertions run on the
   encoders, by design, not by omission.** The closure audit (MVP2 finding 2) found the claim that
   they were "the same component" was structurally false — `HttpService` uses `LuaCsRbxJson`,
   remotes use `LuaCsRbxNetworkCodec` — and asked for a decision rather than a test that papers over
-  it. The decision: keep them separate, and pin the boundary with a contract test
-  (`RbxJsonContractEditModeTests`, 654 lines) so a future change to either encoder's round-trip
+  it. The decision: keep them separate, and pin the boundary with a contract test (`RbxJsonContractEditModeTests`, 654
+  lines) so a future change to either encoder's round-trip
   behavior is caught instead of silently diverging further.
 - **A failed tool-argument binding is now proven structurally, before the tool body ever runs.**
   `ToolExecutionPolicy.TryBindArgumentsStructurally` round-trips each declared parameter's raw value
@@ -2715,8 +5362,8 @@ stream**, not the individual figures below; the allocation assertions run on the
   `RunContinuationsAsynchronously` is posted nowhere and never resumes — a silent permanent hang.
   `CompleteAsync` is also no longer `async` all the way through: the compiler puts an async method's
   own task into the `Canceled` state (not `Faulted`) when its body throws
-  `LlmOperationTimeoutException`, and a caller that re-observes an already-completed `Canceled` task
-  (rather than awaiting it live) is not guaranteed the exact exception type back on every runtime. It
+  `LlmOperationTimeoutException`, and a caller that re-observes an already-completed `Canceled` task (rather than
+  awaiting it live) is not guaranteed the exact exception type back on every runtime. It
   now runs detached against an explicit `TaskCompletionSource`, whose `TrySetException` always
   produces a `Faulted` task that replays the exact exception. A bounded ~20 ms real-time grace window
   also now gives a cooperative inner operation a genuine chance to finish its own cancellation unwind
@@ -2733,11 +5380,11 @@ stream**, not the individual figures below; the allocation assertions run on the
   cites each stance by name; before this, criterion 15 had nothing a reviewer could point at.
 - **The conversion-lint text heuristic was widened, closing both escapes the closure audit
   named.** `Mvp1ConversionLintEditModeTests` now also catches `float s = RbxSpace.MetersPerStud; x
-  * s;` — a variable aliasing the constant a few statements before the arithmetic, tracked by brace
+    * s;` — a variable aliasing the constant a few statements before the arithmetic, tracked by brace
   depth rather than by line — and the scale-arithmetic check (not the raw-literal one, which stays
   Runtime-only on purpose: a bare `0.28` has unrelated legitimate meanings outside it) now also
   scans `Assets/CoreAI.Demos` and `Assets/CoreAiUnity`, both of which reference `RbxSpace` but were
-  previously unscanned.
+      previously unscanned.
 
 ### Notes
 
@@ -2751,8 +5398,8 @@ stream**, not the individual figures below; the allocation assertions run on the
   `FileTokenCalibrationStore` rewrite, cross-instance path locking, a new portable test project and
   a CI job) is exactly the shape of change where a compile break or a main-thread deadlock hides
   until the next full run.
-- A follow-up review round on this same commit found further defects in the character pipeline
-  (join-time spawn ordering, `RespawnTime` having no consumer, the motor stepping on the wrong pump,
+- A follow-up review round on this same commit found further defects in the character pipeline (join-time spawn
+  ordering, `RespawnTime` having no consumer, the motor stepping on the wrong pump,
   and a skill-text gap for agents); all four are fixed — see the Added/Changed entries above. The
   same round found a broader main-thread-deadlock guard gap in the EditMode test assembly, tracked
   and being closed separately, outside this entry.
@@ -2760,8 +5407,8 @@ stream**, not the individual figures below; the allocation assertions run on the
 ## [7.35.0] - 2026-09-06
 
 Release following the MVP1, MVP2 and MVP2.5 closure audit (its open findings are items in `TODO.md`).
-Three independent checkers verified each criterion against a green run, not against the source.
-**Honest verdict: MVP1 is closed, MVP2 is not, MVP8 (and therefore MVP2.5) is not.** Below is what was fixed;
+Three independent checkers verified each criterion against a green run, not against the source. **Honest verdict: MVP1
+is closed, MVP2 is not, MVP8 (and therefore MVP2.5) is not.** Below is what was fixed;
 what remains is named in TODO and in the audit by name.
 
 ### Added
@@ -2774,7 +5421,8 @@ what remains is named in TODO and in the audit by name.
   the legacy signatures, the modern ones take only the delta.
 - **The render phase does not run where nothing is rendered** — new `IRbxRuntimeTopology.RendersFrames`.
   The gate is exactly this one, not `IsClient`: a solo CoreAI process renders and is the
-  server at the same time, while `IsClient` there is intentionally false, so a gate on it would silently kill the per-frame
+  server at the same time, while `IsClient` there is intentionally false, so a gate on it would silently kill the
+  per-frame
   handler in every solo game. This is covered by a guard test.
 - **`Players.CharacterAutoLoads`, `Players.RespawnTime`, `Players.MaxPlayers`.** All three were listed in
   the plan as shipped but were actually missing — not a stub, but "not a member", which an author
@@ -2927,12 +5575,12 @@ what remains is named in TODO and in the audit by name.
 - **Intent gateway (MVP12).** A single place where a client's request to change the world is judged — because
   a second path means a second place to forget a check, and checks forgotten here stay invisible until
   somebody exploits them. The order is strict, and on any denial the world state
-  stays untouched: the sender is taken from what the bridge stamped, not from a packet field;
-  **an unrestricted actor is denied** — host writes are born in the server process and never travel as intents,
+  stays untouched: the sender is taken from what the bridge stamped, not from a packet field; **an unrestricted actor is
+  denied** — host writes are born in the server process and never travel as intents,
   so a forged host identifier can only lead to a denial, never to
   privilege escalation; the intent budget lives in a separate bucket (an intent costs a world mutation plus fan-out —
-  far more expensive than a RemoteEvent call); size; a host grant for exactly this action and exactly this target;
-  **a world ACL that the grant does not extend** — a client with rights to a Workspace subtree still cannot
+  far more expensive than a RemoteEvent call); size; a host grant for exactly this action and exactly this target; **a
+  world ACL that the grant does not extend** — a client with rights to a Workspace subtree still cannot
   tear down a host-protected singleton or somebody else's owned instance; a mutation envelope making
   a retry idempotent and a stale revision a denial.
 - Application is factored into a delegate, while value decoding lives one layer up: this way the whole check
@@ -2983,15 +5631,15 @@ what remains is named in TODO and in the audit by name.
 ### Added
 
 - **Write-rights registry (MVP12).** `WriteGrantLedger` — what the host uses to let a specific client
-  change the world: scope (a single instance / a subtree / the whole world), an action set
-  (property, attribute, tag, reparent, creation, deletion), expiry and revocation. "May write" is not
+  change the world: scope (a single instance / a subtree / the whole world), an action set (property, attribute, tag,
+  reparent, creation, deletion), expiry and revocation. "May write" is not
   a property of a person but a permission for a target, granted by someone at some moment, and it can be taken away;
   a boolean flag on the actor would not answer "for what exactly", would never expire, and would leave nothing
   to examine when a damaged world needs explaining.
   Scope resolves against the **live** tree: a part moved out of a subtree stops being
   writable that very instant. Permission from the grant-time snapshot would leave the client with access to
-  what the host already took back.
-  **There is no host in the registry.** It holds all rights because its writes never enter the client
+  what the host already took back. **There is no host in the registry.** It holds all rights because its writes never
+  enter the client
   path at all — they are born in the server process under an unrestricted context from composition. There is no
   "host" row to forge and no `IsHost` field on the wire; the absence of a special case is itself
   the security property. Only an unrestricted actor can grant and revoke, and such a context
@@ -3027,8 +5675,8 @@ what remains is named in TODO and in the audit by name.
   exist, and it is exactly that binding the sender resolution trusts.
 - **`IRbxActorIdentitySource`.** `Player.UserId` no longer has to be a session counter: the admitted
   identity comes from admission and is the same on every join. Without it, any script saving by
-  `UserId` would write to a new key on every visit and silently lose player data. A host without a source
-  (solo, loopback, tests) keeps the old counter — single-player keeps working with zero
+  `UserId` would write to a new key on every visit and silently lose player data. A host without a source (solo,
+  loopback, tests) keeps the old counter — single-player keeps working with zero
   configuration.
 
 ## [7.25.0] - 2026-09-05
@@ -3132,8 +5780,8 @@ what remains is named in TODO and in the audit by name.
 
 - **`Humanoid` and a built-in character motor (MVP8, slice 8.6).** Health clamped to
   `[0, MaxHealth]`, `WalkSpeed` 16 studs/s, `JumpPower` 50, `JumpHeight` 7.2, `UseJumpPower`,
-  `TakeDamage` (negative heals), `MoveTo`, `GetState`, `Humanoid.Jump = true`; `Died` signals
-  (exactly once — the dead stay dead), `HealthChanged`, `MoveToFinished`, `Running`,
+  `TakeDamage` (negative heals), `MoveTo`, `GetState`, `Humanoid.Jump = true`; `Died` signals (exactly once — the dead
+  stay dead), `HealthChanged`, `MoveToFinished`, `Running`,
   `Jumping`, `FreeFalling`, `StateChanged`. The `MoveTo` timeout is eight seconds of **scaled**
   time: while paused the world cannot "give up" on the player's behalf.
   Movement is done by a motor behind the `IRbxCharacterMotor` interface; in the box — `UnityRbxCharacterMotor`.
@@ -3147,7 +5795,8 @@ what remains is named in TODO and in the audit by name.
 
 ### Notes
 
-- There is no passive regeneration in the class and there never will be: the mirror says directly that it is introduced by a **script**
+- There is no passive regeneration in the class and there never will be: the mirror says directly that it is introduced
+  by a **script**
   placed into the character, and it is disabled by an empty script named `Health`. Regeneration baked into the class
   would make this documented opt-out impossible.
 
@@ -3182,7 +5831,8 @@ what remains is named in TODO and in the audit by name.
 
 ### Fixed
 
-- The `WorldRoot:Raycast` and `Workspace.Gravity` stubs were removed, and the "not yet implemented" probes moved from tests
+- The `WorldRoot:Raycast` and `Workspace.Gravity` stubs were removed, and the "not yet implemented" probes moved from
+  tests
   to live examples (`HumanoidStateType`, `RunService:BindToRenderStep`) rather than deleted:
   a test that fails on success is fixed by moving, not by cutting.
 
@@ -3191,8 +5841,8 @@ what remains is named in TODO and in the audit by name.
 ### Added
 
 - **`Players`/`Player` in full (MVP8, slice 8.3).** `GetPlayerByUserId`, `GetPlayerFromCharacter`,
-  `Kick` (reason `CreatorKick`), `Name`/`DisplayName` via the `IRbxPlayerProfileProvider` port
-  (a synthetic profile by default), the empty `Backpack`/`PlayerGui`/`PlayerScripts` containers
+  `Kick` (reason `CreatorKick`), `Name`/`DisplayName` via the `IRbxPlayerProfileProvider` port (a synthetic profile by
+  default), the empty `Backpack`/`PlayerGui`/`PlayerScripts` containers
   Roblox creates on join. Everything beyond the slice — ban APIs, appearance loading,
   the social graph — stayed a loud stub marked "not planned": a silent `nil`
   instead of a platform answer is worse than an honest refusal.
@@ -3210,8 +5860,8 @@ what remains is named in TODO and in the audit by name.
 - **The `PlayerRemoving` handler could not read the leaving player.** The mirror describes this
   event directly as the place where player data is saved to a `GlobalDataStore` — with
   `player.UserId` as the key. Signals in CoreAI are deferred, so by the time the handler runs the `Player` is already
-  destroyed, and only a "tombstone" allowed reading it — covering exactly three members
-  (`Name`/`ClassName`/`Parent`). The canonical "save on exit" handler failed on its very first
+  destroyed, and only a "tombstone" allowed reading it — covering exactly three members (`Name`/`ClassName`/`Parent`).
+  The canonical "save on exit" handler failed on its very first
   line, and since a callback error goes to the mod's error stream rather than outward, it looked like
   "the handler wrote nothing". Now the tombstone allows **any read** — but still only on the instance
   handed to the handler, and read-only: writes, method calls
@@ -3267,8 +5917,8 @@ what remains is named in TODO and in the audit by name.
 - **The live scenario names the cause, not the symptom.** A failure used to look like "expected 40
   parts, got 0". Now a dedicated check catches "the model made zero calls" and directly
   distinguishes two identical-looking failures: a weak model wrote the call as prose, or the tools never
-  reached the request — those are different investigations.
-  **Prose-call parsing was deliberately not added:** a tool call is a protocol, and a guessing
+  reached the request — those are different investigations. **Prose-call parsing was deliberately not added:** a tool
+  call is a protocol, and a guessing
   error would execute something the model never asked for.
 - **Per-role MCP residency defaults.** `McpToolResidencyPolicies.Lean(...)`: permanently resident are
   `read_skill` and `memory` — without them the agent cannot even start looking for the rest — and a role pins
@@ -3323,8 +5973,8 @@ what remains is named in TODO and in the audit by name.
   came out negative: three identical runs at one hundred actors gave −45.6, −70.4 and −93.3 MB/min against
   a +1 budget. The noise exceeded the threshold 3–48x, and the sign was unstable.
   The gate now stands on two reproducible numbers: retained memory (both window ends taken
-  after a full collection with finalizer drain — 0.13 MB spread) and allocations per actor per frame
-  (**0.00 bytes** spread). The slope remains in the report for reference and decides nothing anymore.
+  after a full collection with finalizer drain — 0.13 MB spread) and allocations per actor per frame (**0.00 bytes**
+  spread). The slope remains in the report for reference and decides nothing anymore.
 - **Chat intake denied a hundred actors because of a 64-slot default.** `MaxPending` is a hard
   refusal, not backpressure: an actor past the limit is turned away before any work. On a synchronous
   burst of one hundred actors, 96 of 600 requests were refused.
@@ -3347,8 +5997,8 @@ what remains is named in TODO and in the audit by name.
 - **Two hundred actors pass the 60 Hz frame budget, the memory gate and the chat gate**: 400 requests offered,
   400 served, zero refusals, p95 end-to-end latency 1346 ms against a 5000 budget. Before these fixes not a
   single ladder rung passed, including twenty actors.
-  The 4 ms budget at two hundred still does not hold (median 7.37 ms) — that is a 240 Hz-level goal.
-  **This is the CoreAI limit, not a deployed system's**: the rig runs a fake provider with a 100 ms delay,
+  The 4 ms budget at two hundred still does not hold (median 7.37 ms) — that is a 240 Hz-level goal. **This is the
+  CoreAI limit, not a deployed system's**: the rig runs a fake provider with a 100 ms delay,
   while measurement on a real one showed p95 17.4–38.5 s on a single lane. No player-count claims may be made
   publicly from these numbers. Analysis — `dev-docs/CAPACITY_UNBLOCKED_2026-09-05.md`.
 
@@ -3367,10 +6017,10 @@ what remains is named in TODO and in the audit by name.
   what it may call.
 - **MCP tools can be made dynamic instead of permanently resident.** Every tool
   is now either `Native` (as before, in `tools/list`) or `Dynamic` — not in the list, reachable via the
-  `coreai_tools` broker (`list` / `describe` / `call`). Two override channels: the host policy
-  (a function) and the `COREAI_MCP_NATIVE` / `COREAI_MCP_DYNAMIC` variables. Priority: explicit NATIVE >
-  explicit DYNAMIC > host policy > default.
-  **The default is unchanged**: a composition configuring nothing behaves as before.
+  `coreai_tools` broker (`list` / `describe` / `call`). Two override channels: the host policy (a function) and the
+  `COREAI_MCP_NATIVE` / `COREAI_MCP_DYNAMIC` variables. Priority: explicit NATIVE >
+  explicit DYNAMIC > host policy > default. **The default is unchanged**: a composition configuring nothing behaves as
+  before.
   Measured on a real composition: `tools/list` — **9,324 bytes vs 768** with all dynamic,
   down 91.8%. Hiding from the list saves context; it is **not access control**: a tool
   called by name directly still works.
@@ -3380,8 +6030,8 @@ what remains is named in TODO and in the audit by name.
 - **Half the per-frame garbage in the signal phase.** Every signal firing created a new stream
   record: at twenty actors that is 1200 creations per second for handlers that never
   yield. Records of finished handlers are now returned to a pool with a full reset of
-  every field — one mod's state cannot leak into another. A failed handler's record is
-  **not** returned to the pool, and the generation counter deliberately keeps growing: otherwise a stale
+  every field — one mod's state cannot leak into another. A failed handler's record is **not** returned to the pool, and
+  the generation counter deliberately keeps growing: otherwise a stale
   timeout record could wake somebody else's tenant. The pool does not count toward the emergency thread cap.
   Measured: 103.1 → 51.3 KB per frame at 20 actors, 263.6 → 132.0 at 50.
 
@@ -3426,7 +6076,8 @@ what remains is named in TODO and in the audit by name.
   guarded execution hands over a `LuaCsGuardExecutionRecord`: steps charged, ticks, whether execution ran
   to completion and which budget tripped — steps, timeout or memory. Without an observer the path does not change
   at all: one field read and one null check, no allocations.
-  The trip kind is written by the hook itself at throw time, not by parsing the error text — a forged `error()` from a mod
+  The trip kind is written by the hook itself at throw time, not by parsing the error text — a forged `error()` from a
+  mod
   cannot swap the classification.
 - **The seam gives a lower bound, not an exact counter, and that is pinned by a test.** The hook fires once per
   `HookInstructionBatch` instructions and charges the whole batch, so a body shorter than the batch honestly
@@ -3551,8 +6202,8 @@ on first use of a material would make the cost proportional to the scene — rec
 
 ### Fixed
 
-- **Rbx parts received no direct light at all.** The project renders Forward+
-  (`Assets/Settings/PC_Renderer.asset`, `m_RenderingMode: 2`), and URP 17 in this mode serves the main
+- **Rbx parts received no direct light at all.** The project renders Forward+ (`Assets/Settings/PC_Renderer.asset`,
+  `m_RenderingMode: 2`), and URP 17 in this mode serves the main
   light through the clustered light loop — the pass must declare
   `#pragma multi_compile _ _CLUSTER_LIGHT_LOOP`, as the URP package's own `Lit.shader` does.
   `RbxTexturedSurface`, `RbxProceduralSurface` and `RbxProceduralTransparent` lacked this line,
@@ -3573,7 +6224,8 @@ on first use of a material would make the cost proportional to the scene — rec
 ### Changed
 
 - **The CC0 material catalog was rebuilt: sixteen of thirty-six sets replaced.** Each
-  `Enum.Material` was photographed in a separate frame on three shapes (slab, cylinder, sphere) and inspected; the verdict
+  `Enum.Material` was photographed in a separate frame on three shapes (slab, cylinder, sphere) and inspected; the
+  verdict
   rested both on source measurement (albedo spread and normal-map deviation) and on the render itself.
   Worst cases: `Leather037` with an albedo spread of 0.37 out of 255 — effectively a flat fill;
   `Fabric081C` at 0.77; `Snow015` — white mossy stone instead of snow; `RoofingTiles013A` — a grid of
@@ -3637,8 +6289,8 @@ a Unity-layer change). No core changes of its own in this release.
   repeated at the same frequency and the whole scene read as flat. Now stone and soil get
   a large tile (Rock 18, Ground 16, Cobblestone 14), masonry a medium one (Brick and Slate 10, Limestone and
   Granite 12), metal and fabric a small one (Metal 3.5, Foil 3, Leather 3.5, Fabric 4); relief is boosted where
-  it exists (Cobblestone 1.5, DiamondPlate 1.5, CrackedLava 1.5, Rock 1.4) and muted on smooth surfaces
-  (Marble 0.55, Plaster 0.8, Metal 0.85). `Part.Color` influence also became a material property:
+  it exists (Cobblestone 1.5, DiamondPlate 1.5, CrackedLava 1.5, Rock 1.4) and muted on smooth surfaces (Marble 0.55,
+  Plaster 0.8, Metal 0.85). `Part.Color` influence also became a material property:
   metal and basalt tint weakly (0.45–0.55) so color does not eat the texture, fabric, carpet and plastic
   — almost fully (0.85–0.95), `Neon` and `ForceField` entirely. The manual tuning of the packaged
   CC0 catalog (Wood 10, WoodPlanks 8, Brick 10, Cobblestone 14, Metal 3.5, Grass 7 tiles; their
@@ -3658,8 +6310,8 @@ a Unity-layer change). No core changes of its own in this release.
   genuinely suspends (the pre-mutation autosave goes through `UniTask.Yield`), and the continuations
   after it were written with `ConfigureAwait(false)` and left for a nonexistent thread pool.
   All seven `ConfigureAwait(false)` in `LuaTool`, `LuaCsGameToolExecutor` and `DelegateLlmTool` were removed.
-  That alone is not enough: the first continuation after the tool body belongs to MEAI
-  (`AIFunctionFactory` awaits the delegate task with `ConfigureAwait(false)` inside the binary). The new
+  That alone is not enough: the first continuation after the tool body belongs to MEAI (`AIFunctionFactory` awaits the
+  delegate task with `ConfigureAwait(false)` inside the binary). The new
   `MeaiToolTaskBridge.Publish(task)` completes the task handed to MEAI with the
   `SynchronizationContext` cleared, and the MEAI continuation runs inline on the same call stack;
   `execute_lua` and `manage_mods` publish their result through the bridge. Host async delegates in
@@ -3707,8 +6359,8 @@ host-recovery envelope).
   mutating `manage_mods`, `RbxWorldRuntimeSessionController` with zero-await session replacement and
   rollback. Tools `save_world` / `load_world` (loading only via host confirmation or the
   Hub page → World Loads). Document: `Docs/CoreAIMods/WORLD_PACKAGE.md`.
-- **All 45 `Enum.Material` have a runtime mapping**: six hybrid entries on ambientCG CC0 textures
-  (Brick, Wood, WoodPlanks, Grass, Cobblestone, Metal) with seamless object box-projection,
+- **All 45 `Enum.Material` have a runtime mapping**: six hybrid entries on ambientCG CC0 textures (Brick, Wood,
+  WoodPlanks, Grass, Cobblestone, Metal) with seamless object box-projection,
   the rest procedural; an invalid id yields a visible magenta fallback, not Unity's pink
   shader. `Part.Color` tints the material via `MaterialPropertyBlock`, as in Roblox; Neon without
   its own palette — its glow equals `Part.Color`. The `ProceduralMaterialsShowcase` judging rig
@@ -3743,8 +6395,8 @@ host-recovery envelope).
 - Before a confirmed world load, a safety `load_world-pre` autosave of the current world is written
   with the same confirmed-durability rule; if it fails, the load is declined and the live world is
   untouched.
-- `tools/ScaleHarness` — a reproducible 20/50/100/200-actor ladder through the combat composition
-  (orchestrator, `ModScheduler`, one Lua mod per actor, loopback remotes, ACL/quotas) with a frozen
+- `tools/ScaleHarness` — a reproducible 20/50/100/200-actor ladder through the combat composition (orchestrator,
+  `ModScheduler`, one Lua mod per actor, loopback remotes, ACL/quotas) with a frozen
   load and a `dev-docs/SCALE_CHARACTERIZATION.md` report: on the host, 100 actors fit into a
   4 ms frame and 200 into 16 ms, but the chat gate starts refusing at 100 actors, and ~4.5 KB/actor/frame
   of allocations fail the heap budget already at 20 — both defects in progress, no "200 players" claim.
@@ -3787,8 +6439,8 @@ host-recovery envelope).
   `AUX`, `NUL`, `COM1-9`, `LPT1-9`, with or without extension, case-insensitive).
 - The ambientCG loader table: 20 ids pointed at the wrong surface (`Sandstone=Rock035` — black
   cave rock, `DiamondPlate=MetalPlates006` — decorative panels, etc.); replaced with
-  API-verified ids, `Foil` added. After a visual pass over all 46 rig slots
-  (front and grazing angle, 2K): `Slate` → `Rock022` (layered slate instead of mossy stone),
+  API-verified ids, `Foil` added. After a visual pass over all 46 rig slots (front and grazing angle, 2K): `Slate` →
+  `Rock022` (layered slate instead of mossy stone),
   `Rock` → `Rock028` added, `Salt` returned to procedural (ambientCG has no salt; concrete did not
   read as salt). Total: 36 texture sets, 9 procedural, no seams and no pink shaders.
 - The ambientCG provenance `LICENSE.md` is no longer overwritten by a partial top-up: earlier sets'
@@ -3799,8 +6451,8 @@ host-recovery envelope).
 - **Online-readiness rung zero (per the architecture audit `dev-docs/ARCH_AUDIT_ONLINE_2026-09-02.md`).**
   ACL moved into an engine-free registry: `WorldAclAuthorizer` in `CoreAI.RbxApi.Instances` denies
   `SetAccessControl`, reparenting, property writes and `Destroy` by actor identity — Lua bindings
-  are no longer the only protection. Every combat world-mutation path runs under a server envelope
-  (plain and MCP `execute_lua`, the mod's main chunk, scheduler resumptions, deferred signals and
+  are no longer the only protection. Every combat world-mutation path runs under a server envelope (plain and MCP
+  `execute_lua`, the mod's main chunk, scheduler resumptions, deferred signals and
   remote handlers, cross-mod calls under the callee's actor); the AI passes no `operation_id`,
   `target_instance_id`, `expected_revision`; an operation duplicate applies once; a registry call
   without an envelope in an ACL world is denied. An inbound `SenderActorId` does not create identity: a message from
@@ -3810,7 +6462,8 @@ host-recovery envelope).
   chat freed, scheduler threads killed, limit windows and client signals removed; 200
   connect/disconnect cycles leave no state. The partial-edit regression (a mod's main chunk
   denied without an envelope — ScaleHarness failed on mod load) is closed by the red test
-  `RungZeroEnvelopeProductionPathsEditModeTests`. The flat `ILuaExecutor.ExecuteAsync(code, token)` seam used by demos and host self-tests
+  `RungZeroEnvelopeProductionPathsEditModeTests`. The flat `ILuaExecutor.ExecuteAsync(code, token)` seam used by demos
+  and host self-tests
   receives the trusted local actor's server envelope (`LuaCsModStackOptions.LocalActorResolver`),
   not a denial. Open: an envelope for host writes during world-packet restore (see `TODO.md`).
 - Lint forbids `pow()` with an unclamped base in all catalog shaders (the source of NaN blotches).
@@ -3841,7 +6494,7 @@ No core changes of its own in this release: everything below in 7.1.2 ships with
   idles exactly as long as the human thinks, and the shared limit cut them off mid-question,
   feeding the model a "Tool timed out" while the student was still reading. The only way out was
   raising the SHARED limit, i.e. removing protection from every other tool at once — which is how
-  RedoSchool ended up with 150 seconds on any tool. Now the lever is per-tool: `null` (default) — previous
+  a consumer ended up with 150 seconds on any tool. Now the lever is per-tool: `null` (default) — previous
   behavior, a positive value — its own budget, `0` or less — no limit (the same
   semantics as `0` in the shared setting). The member is declared with a default implementation, so no
   existing tool needs editing. `LlmToolBase` and `DelegateLlmTool` gained it too —
@@ -3869,7 +6522,7 @@ No core changes of its own in this release: everything below in 7.1.2 ships with
 - **`call_skill_tool` no longer refuses top-level tool calls.** A skill's instructions
   teach the model to reach tools through the wrapper, and the model generalizes the trick to the agent's own tools.
   The refusal arrived as a plain RESULT (`Tool 'X' not found.`), not an error: the model
-  apologized in text and moved on, the action never ran and never surfaced anywhere. In RedoSchool this
+  apologized in text and moved on, the action never ran and never surfaced anywhere. In the host game this
   looked like "the teacher rarely calls the quiz" — in reality it called it every time, and we refused.
   Now, on a skill-catalog miss, the name is looked up among the same role's top-level tools and
   invoked. The list arrives via callback (`CallSkillToolLlmTool.Create(skills, directToolsProvider)`),
@@ -3926,8 +6579,8 @@ what actually lies on disk.
   Two defects caught only by a real in-editor run, not by compilation nor an isolated
   harness: the coroutine seam ignored resume arguments, dropping the varargs of
   `spawn/defer/delay`; and the `true` flag from a protected resume leaked into the yield continuation, so `task.wait`
-  returned `true` instead of the actually elapsed time (R4.8 requires exactly the time).
-  **Boundaries, named honestly.** `task.wait` works at a mod chunk's top level (the chunk runs
+  returned `true` instead of the actually elapsed time (R4.8 requires exactly the time). **Boundaries, named honestly.**
+  `task.wait` works at a mod chunk's top level (the chunk runs
   as a scheduler thread, synchronously to the first yield — the same semantics R4.8 gives `task.spawn`),
   but does **not** work inside plain signal handlers: callbacks are invoked directly and are not
   scheduler threads, so `task.wait` there fails loudly and names the rung. Compatibility with the
@@ -4003,7 +6656,7 @@ what actually lies on disk.
 
 ### Fixed
 
-- **OpenAI-compatible `reasoning_content` no longer becomes the answer text.** In RedoSchool's combat base,
+- **OpenAI-compatible `reasoning_content` no longer becomes the answer text.** In a consumer's combat base,
   the model's internal train of thought was saved as the student's finished note, while the real answer
   was cut off once the budget ran out. `MeaiOpenAiChatClient.ParseResponse` now creates visible
   `TextContent` only from `message.content`; `reasoning_content`, `reasoning` and `reasoningContent`
@@ -4058,11 +6711,11 @@ what actually lies on disk.
   wording is already recorded in `MeaiOpenAiChatClient`, `AiOrchestrator`, `QueuedAiOrchestrator`,
   `LoggingLlmClientDecorator` and `FetchSseOpenAiTransport`; `ToolExecutionPolicy` was the last file
   on the LLM path where the rule was not followed. For portable hosts without a `SynchronizationContext`
-  behavior does not change: there is nothing to capture.
-  **Important for consumers:** this fix alone is not enough if a waiting tool's body delivers its
-  result via `UniTask.AsTask()`. The first continuation after the body belongs to MEAI
-  (`AIFunction.InvokeAsync` awaits with `ConfigureAwait(false)`), and MEAI ships as a binary — so
-  the host must publish the result with the `SynchronizationContext` cleared. In RedoSchool this is done in
+  behavior does not change: there is nothing to capture. **Important for consumers:** this fix alone is not enough if a
+  waiting tool's body delivers its
+  result via `UniTask.AsTask()`. The first continuation after the body belongs to MEAI (`AIFunction.InvokeAsync` awaits
+  with `ConfigureAwait(false)`), and MEAI ships as a binary — so
+  the host must publish the result with the `SynchronizationContext` cleared. A host does this in
   `ChatInteractiveAwaitChannel`.
 
 ## [7.0.4] - 2026-08-19
@@ -4077,11 +6730,12 @@ what actually lies on disk.
   after an interactive tool (a quiz card, drag-and-drop, a confirmation) the student saw
   an endless typing indicator. The same defect class was already fixed in
   `FetchSseOpenAiTransport.StreamState`. Now `ToolExecutionPolicy` waits for completion without
-  `RunContinuationsAsynchronously`, and both delays — the drain's outer grace deadline
-  (`CompleteStreamedTurnAsync`) and the per-call tool timeout (`ExecuteSingleAsync`, the very
+  `RunContinuationsAsynchronously`, and both delays — the drain's outer grace deadline (`CompleteStreamedTurnAsync`) and
+  the per-call tool timeout (`ExecuteSingleAsync`, the very
   `Error: Tool 'X' timed out after Nms`) — are scheduled by the host via the new `ILlmAsyncMarshaler.DelayAsync`
   (a `Task.Delay` default for portable hosts, Unity's
-  `UniTask.Delay(DelayType.Realtime, PlayerLoopTiming.Update)`). The residual risk is named explicitly: a host that never
+  `UniTask.Delay(DelayType.Realtime, PlayerLoopTiming.Update)`). The residual risk is named explicitly: a host that
+  never
   set `ToolInvocationMarshaler` gets `PassThroughLlmAsyncMarshaler` → `Task.Delay` → still no deadline in WebGL.
 - **Losing delays and abandoned drain tasks are observed without a scheduler.**
   `ContinueWith(..., TaskScheduler.Default)` was replaced with `await` in the shared helper: `ExecuteSynchronously`
@@ -4097,7 +6751,8 @@ what actually lies on disk.
   stay under inspection, otherwise the guard would grow blind spots). The inherited places — 12
   entries, each with a reason — still ship in the build and are handled as separate tasks; of them
   `QueuedAiOrchestrator` (3× `RunContinuationsAsynchronously`, 1× `Task.Delay`) and `LlmClientRegistry`
-  (2×) are reachable in the WebGL player, i.e. the same defect still lives there. The scanner itself, the condition evaluator,
+  (2×) are reachable in the WebGL player, i.e. the same defect still lives there. The scanner itself, the condition
+  evaluator,
   the reachability markup and the exception list are covered by planted cases: without them a broken guard
   would look like "no violations found", i.e. green. A deliberate boundary: an allowlist entry is keyed by
   the "file + primitive" pair with no counter, i.e. it covers the file wholesale for that primitive —
@@ -4153,7 +6808,8 @@ what actually lies on disk.
   Migrating from 6.x: remove `COREAI_NO_LLM` and `COREAI_NO_LUA` from all Scripting Define Symbols;
   add `COREAI_LLM` to targets needing provider-backed HTTP/MEAI/LLMUnity implementations, and `COREAI_LUA`
   to targets needing the Lua runtime. Without symbols remain portable orchestration/chat,
-  scripted/stub clients, public tool contracts and the mandatory MEAI assemblies; both symbols yield full provider + Lua runtime.
+  scripted/stub clients, public tool contracts and the mandatory MEAI assemblies; both symbols yield full provider + Lua
+  runtime.
   The old negative symbols no longer affect
   active code and are not supported as aliases.
 - **The CI matrix is now `core` / `llm` / `lua` / `full`.** Each positive define is added to all
@@ -4171,36 +6827,39 @@ what actually lies on disk.
   proxies `IAtomicAgentMemoryStore` onto the already computed scoped key and declares no foreign optional capabilities.
   This rules out carrying local memory and compacted context between successive students of one role.
 - **The queue cancellation scope gained the same identity boundary.** `QueuedAiOrchestrator` combines the logical
-  `CancellationScope` with the role's `AgentMemoryScope`; identical Teacher turns of different students no longer cancel each other.
+  `CancellationScope` with the role's `AgentMemoryScope`; identical Teacher turns of different students no longer cancel
+  each other.
   The single-argument `CancelTasks(scope)` and the compatible `CoreAi.StopAgent(scope)` now find the current identity
   via the role stored on each admitted item, so they work even when the domain scope differs from the role id.
   `IScopedAiTaskCancellation.CancelTasks(scope, roleId)` remains the explicit per-role variant.
 - **The queue remembers the student identity at enqueue time.** A sync/stream work item stores an immutable
-  `AgentMemoryScope`; the inner orchestrator launch, cancellation and `RecordUnstartedTurn` use this snapshot even if the
+  `AgentMemoryScope`; the inner orchestrator launch, cancellation and `RecordUnstartedTurn` use this snapshot even if
+  the
   host managed to switch the mutable scope provider to another student before actual execution.
 - **A failed AI turn no longer vanishes from conversation memory — including before the inner
-      orchestrator starts.** After HTTP 402, a timeout, an authority refusal, a cancellation during request assembly,
-      a stream break, an empty answer or exhausted retries on context overflow, the model's next
-      reply sees the student's original question. The production queue applies the same teardown to
-      pre-cancel, pending/claimed-before-inner cancel, cancellation-scope replacement, `CancelTasks`, queue-full
-      and `Dispose`; sync and streaming paths are supported.
+  orchestrator starts.** After HTTP 402, a timeout, an authority refusal, a cancellation during request assembly,
+  a stream break, an empty answer or exhausted retries on context overflow, the model's next
+  reply sees the student's original question. The production queue applies the same teardown to
+  pre-cancel, pending/claimed-before-inner cancel, cancellation-scope replacement, `CancelTasks`, queue-full
+  and `Dispose`; sync and streaming paths are supported.
 - **One orchestration invocation or one admitted queue item makes at most one attempt to write the
-      user turn.** Internal tool-roundtrips and post-overflow retries do not
-      duplicate the current question nor slip it into their own retry request; an interrupted stream
-      does not save a half-baked assistant answer. This is not a dedup promise for a separate external
-      retry of the same logical turn: that needs `IAgentMemoryStore` to gain a stable idempotency key.
+  user turn.** Internal tool-roundtrips and post-overflow retries do not
+  duplicate the current question nor slip it into their own retry request; an interrupted stream
+  does not save a half-baked assistant answer. This is not a dedup promise for a separate external
+  retry of the same logical turn: that needs `IAgentMemoryStore` to gain a stable idempotency key.
 - **A history-write error does not replace the failed turn's original error.** On a successful turn the
-      assistant answer is not saved separately if the matching user replica failed to write;
-      on queue teardown the original cancel, queue-full and dispose outcomes are preserved.
+  assistant answer is not saved separately if the matching user replica failed to write;
+  on queue teardown the original cancel, queue-full and dispose outcomes are preserved.
 - **The shared provider-cache prefix is separated from the personal tail.** `SystemPrompt` keeps the stable
-      role/persona instructions and the role's full canonical tool contract. Per-request system
-      instructions, the student's canonical/delta memory, filtered-tool availability and world
-      state go after history as ordered system-tail messages, so switching student or slide
-      does not rewrite the shared prefix.
+  role/persona instructions and the role's full canonical tool contract. Per-request system
+  instructions, the student's canonical/delta memory, filtered-tool availability and world
+  state go after history as ordered system-tail messages, so switching student or slide
+  does not rewrite the shared prefix.
 - **Dynamic custom headers keep one identity snapshot for the whole outer retry loop.** One logical
-      `CompleteAsync` uses identical lesson/cohort headers after a retryable result and
-      `LlmClientException`; the streaming pre-commit retry likewise does not re-snapshot the mutable provider. A new invocation
-      gets a fresh snapshot even when reusing the same `LlmCompletionRequest`.
+  `CompleteAsync` uses identical lesson/cohort headers after a retryable result and
+  `LlmClientException`; the streaming pre-commit retry likewise does not re-snapshot the mutable provider. A new
+  invocation
+  gets a fresh snapshot even when reusing the same `LlmCompletionRequest`.
 
 ### Added
 
@@ -4223,63 +6882,63 @@ what actually lies on disk.
 ### Fixed
 
 - **HTTP 402 (the provider ran out of credits) is no longer retried: the error returns on the first
-      attempt.** In a live game, one doomed request cost the student 5.4 seconds of waiting
-      (`wallMs=5373 chunks=0 | HTTP error 402`). The cause was two classification losses in a row.
-      First, `MeaiOpenAiChatClient.MapHttpStatus` did not know 402 and folded it into
-      `LlmErrorCode.ProviderError` — the generic "unknown provider error" the whole chain treats as
-      TEMPORARY. Second — and this is the main one — `RetryingStreamingLlmClientDecorator` caught the
-      transport exception and hardcoded `ErrorCode = ProviderError`, discarding both
-      `LlmClientException.ErrorCode` and `HttpStatus`: even correctly classified 401s
-      (`AuthExpired`) and 400s (`InvalidRequest`) reached the retry predicate as "temporary" and
-      were repeated. Now the decorator carries the typed code, HTTP status and `Retry-After` from the
-      exception into the terminal chunk, and a permanent refusal goes up immediately without scheduling a single
-      backoff pause.
+  attempt.** In a live game, one doomed request cost the student 5.4 seconds of waiting
+  (`wallMs=5373 chunks=0 | HTTP error 402`). The cause was two classification losses in a row.
+  First, `MeaiOpenAiChatClient.MapHttpStatus` did not know 402 and folded it into
+  `LlmErrorCode.ProviderError` — the generic "unknown provider error" the whole chain treats as
+  TEMPORARY. Second — and this is the main one — `RetryingStreamingLlmClientDecorator` caught the
+  transport exception and hardcoded `ErrorCode = ProviderError`, discarding both
+  `LlmClientException.ErrorCode` and `HttpStatus`: even correctly classified 401s (`AuthExpired`) and 400s
+  (`InvalidRequest`) reached the retry predicate as "temporary" and
+  were repeated. Now the decorator carries the typed code, HTTP status and `Retry-After` from the
+  exception into the terminal chunk, and a permanent refusal goes up immediately without scheduling a single
+  backoff pause.
 - **408 Request Timeout is classified as `Timeout`,** not as a nameless provider error —
-      the only 4xx a retry can genuinely cure (and one the transport already retried
-      by status).
+  the only 4xx a retry can genuinely cure (and one the transport already retried
+  by status).
 
 ### Added
 
 - **`LlmErrorCode.PaymentRequired` (402) and `LlmErrorCode.PermanentProviderError`** — a separate class
-      of "repeating the same request yields the same answer". Other unclassified 4xx (404 "no such
-      model", 405, 410, 451 …) now land in `PermanentProviderError` instead of `ProviderError`.
-      The retry and fallback predicates are whitelists, so the new codes are not in them and are not
-      repeated, while `ProviderError`'s meaning for existing consumers does not change: it stays
-      temporary. A 402 with a quota body is still classified as `QuotaExceeded` (the same
-      permanent-error class) so already pinned behavior does not change.
+  of "repeating the same request yields the same answer". Other unclassified 4xx (404 "no such
+  model", 405, 410, 451 …) now land in `PermanentProviderError` instead of `ProviderError`.
+  The retry and fallback predicates are whitelists, so the new codes are not in them and are not
+  repeated, while `ProviderError`'s meaning for existing consumers does not change: it stays
+  temporary. A 402 with a quota body is still classified as `QuotaExceeded` (the same
+  permanent-error class) so already pinned behavior does not change.
 - Human phrases for the new codes in `LlmErrorPresentation.ForErrorCode`. The gateway-written message
-      priority (`error.message` from the response body) is kept: the phrase the student sees
-      arrives from the backend and is not replaced by the library's.
+  priority (`error.message` from the response body) is kept: the phrase the student sees
+  arrives from the backend and is not replaced by the library's.
 
 ## [6.13.1] - 2026-07-31
 
 ### Fixed
 
 - **A mod that calls `coroutine.resume` no longer deadlocks a WebGL player.** The bundled Lua VM is
-      now stock **Lua-CSharp v0.5.6** (was a locally patched 0.5.5 build). Upstream v0.5.6 stops the
-      coroutine machinery from marshalling its continuations through `SynchronizationContext`
-      (nuskey8/Lua-CSharp#329, for the deadlock we reported as issue #327): Unity's main thread has a
-      `SynchronizationContext`, so a suspended `coroutine.yield` posted its continuation to a thread
-      that was already blocked in `GetAwaiter().GetResult()` — on desktop another thread eventually
-      picked it up, on single-threaded WASM nothing ever did and the player froze. Both sync-over-async
-      drives CoreAI relies on are affected: `LuaCsSecureEnvironment`'s guarded `coroutine.resume`
-      wrapper and `LuaCsCoroutineHandle.Resume`. Verified against all three builds outside Unity: the
-      old bundled VM leaves the resume task incomplete with one posted continuation, v0.5.6 completes
-      it synchronously with none.
-- **The local VM patch is retired.** The `NotifyTop` fix we carried on our own Lua.dll since 2026-07-10
-      (`#t` returning nil under the sandbox's instruction hook) landed upstream as
-      nuskey8/Lua-CSharp#331 and ships in v0.5.6, so the bundled binary is an unmodified upstream build
-      again — no local patch to re-apply on the next VM bump. The regression is re-verified: `#t` under
-      a count hook is 3 on the new build, nil on stock 0.5.5.
+  now stock **Lua-CSharp v0.5.6** (was a locally patched 0.5.5 build). Upstream v0.5.6 stops the
+  coroutine machinery from marshalling its continuations through `SynchronizationContext`
+  (nuskey8/Lua-CSharp#329, for the deadlock we reported as issue #327): Unity's main thread has a
+  `SynchronizationContext`, so a suspended `coroutine.yield` posted its continuation to a thread
+  that was already blocked in `GetAwaiter().GetResult()` — on desktop another thread eventually
+  picked it up, on single-threaded WASM nothing ever did and the player froze. Both sync-over-async
+  drives CoreAI relies on are affected: `LuaCsSecureEnvironment`'s guarded `coroutine.resume`
+  wrapper and `LuaCsCoroutineHandle.Resume`. Verified against all three builds outside Unity: the
+  old bundled VM leaves the resume task incomplete with one posted continuation, v0.5.6 completes
+  it synchronously with none.
+- **The local VM patch is retired.** The `NotifyTop` fix we carried on our own Lua.dll since 2026-07-10 (`#t` returning
+  nil under the sandbox's instruction hook) landed upstream as
+  nuskey8/Lua-CSharp#331 and ships in v0.5.6, so the bundled binary is an unmodified upstream build
+  again — no local patch to re-apply on the next VM bump. The regression is re-verified: `#t` under
+  a count hook is 3 on the new build, nil on stock 0.5.5.
 
 ### Changed
 
 - **Lua execution is ~25% faster across the board on the new VM.** Upstream applied a lightweight async
-      method builder to the VM internals (nuskey8/Lua-CSharp#330); measured on a tight numeric loop
-      outside Unity, raw execution went 30 ms → 22 ms and the same loop under the sandbox's guard hook
-      165 ms → 127 ms. The guard's *shape* is unchanged — an empty hook body still triples a tight loop,
-      so the cost remains the hook invocation rather than the work inside it (see
-      `dev-docs/LUA_PERF_AUDIT_v6.6_2026-07.md` §7).
+  method builder to the VM internals (nuskey8/Lua-CSharp#330); measured on a tight numeric loop
+  outside Unity, raw execution went 30 ms → 22 ms and the same loop under the sandbox's guard hook
+  165 ms → 127 ms. The guard's *shape* is unchanged — an empty hook body still triples a tight loop,
+  so the cost remains the hook invocation rather than the work inside it (see
+  `dev-docs/LUA_PERF_AUDIT_v6.6_2026-07.md` §7).
 - `IScriptEngine.EngineVersion` for the Lua-CSharp engine now reports `0.5.6`.
 
 ## [6.13.0] - 2026-07-31
@@ -4287,73 +6946,74 @@ what actually lies on disk.
 ### Changed
 
 - **The hidden `gpt-4o-mini` fallback is gone: an unset model is now either an explicit error or an
-      explicit decision of the backend.** `OpenAiHttpOptions.Model` no longer defaults to `gpt-4o-mini`,
-      and `MeaiOpenAiChatClient` no longer copies whatever the settings hand it straight into the request
-      body. It resolves the model once: a non-empty name is sent as before; an empty name under
-      `LlmExecutionMode.ServerManagedApi` OMITS the `model` key entirely (the backend owns the choice
-      there, and an empty string is not a model id any provider accepts); an empty name in any other mode
-      throws `LlmClientException(LlmErrorCode.InvalidRequest)` naming the setting to fix. The old silent
-      default was worse than a missing setting: traffic went to a model nobody selected, the invented name
-      then appeared in logs, usage history and cost telemetry as if it were real, and it steered the
-      client-side token estimator onto the `o200k` encoding of a model that never answered. Callers that
-      relied on the implicit default must now name a model — which is the point.
-      `IOpenAiHttpSettings` gained `ExecutionMode` (default-implemented as `ClientOwnedApi`) so the client
-      can tell the two empty-model cases apart; existing implementations compile unchanged.
+  explicit decision of the backend.** `OpenAiHttpOptions.Model` no longer defaults to `gpt-4o-mini`,
+  and `MeaiOpenAiChatClient` no longer copies whatever the settings hand it straight into the request
+  body. It resolves the model once: a non-empty name is sent as before; an empty name under
+  `LlmExecutionMode.ServerManagedApi` OMITS the `model` key entirely (the backend owns the choice
+  there, and an empty string is not a model id any provider accepts); an empty name in any other mode
+  throws `LlmClientException(LlmErrorCode.InvalidRequest)` naming the setting to fix. The old silent
+  default was worse than a missing setting: traffic went to a model nobody selected, the invented name
+  then appeared in logs, usage history and cost telemetry as if it were real, and it steered the
+  client-side token estimator onto the `o200k` encoding of a model that never answered. Callers that
+  relied on the implicit default must now name a model — which is the point.
+  `IOpenAiHttpSettings` gained `ExecutionMode` (default-implemented as `ClientOwnedApi`) so the client
+  can tell the two empty-model cases apart; existing implementations compile unchanged.
 
 ### Fixed
 
 - **The completion result named the model the CLIENT asked for, not the one that answered.** With a
-      router, a proxy, or `ServerManagedApi` (where the client asks for nothing at all) those are routinely
-      different models, so every usage record and cost report attributed tokens to a guess.
-      `ParseResponse` now carries the provider's `model` field into `ChatResponse.ModelId`, every SSE delta
-      stamps `ChatResponseUpdate.ModelId` from the same field, and both synthetic streaming paths (the
-      smooth re-emit of oversized deltas, and `FullResponseToSimulatedStreamingUpdates` used by WebGL
-      without native SSE and by the stream→non-stream fallback) propagate it instead of dropping it.
+  router, a proxy, or `ServerManagedApi` (where the client asks for nothing at all) those are routinely
+  different models, so every usage record and cost report attributed tokens to a guess.
+  `ParseResponse` now carries the provider's `model` field into `ChatResponse.ModelId`, every SSE delta
+  stamps `ChatResponseUpdate.ModelId` from the same field, and both synthetic streaming paths (the
+  smooth re-emit of oversized deltas, and `FullResponseToSimulatedStreamingUpdates` used by WebGL
+  without native SSE and by the stream→non-stream fallback) propagate it instead of dropping it.
 
 ## [6.12.0] - 2026-07-30
 
 ### Fixed
 
 - **"All my parts vanished and then Lua threw an error about Workspace."** When the `RbxWorldHost`
-      that owns a world is destroyed — a scene load, a domain reload during play, or leaving play
-      mode — its teardown destroys the whole DataModel, and with it every part in the world. The mod
-      stack does not go away: `LuaCsRbxApiBindings` captures the `InstanceRegistry` once at install
-      time, so scripts keep running against a registry whose scene is gone. The next `Instance.new`
-      then failed at the *parent assignment* with `PARENT_LOCKED` or `INSTANCE_DESTROYED` naming
-      Workspace, which reads as a bug in the mod's own code and says nothing about the world having
-      been torn down. The host now marks the registry detached on teardown and scripted creation
-      fails immediately with a new `WORLD_DETACHED` code that names the lost host and tells the
-      reader to reload the mods. Host-level creation (snapshot restore, service bootstrap) is
-      unaffected, so a world can still be rebuilt.
+  that owns a world is destroyed — a scene load, a domain reload during play, or leaving play
+  mode — its teardown destroys the whole DataModel, and with it every part in the world. The mod
+  stack does not go away: `LuaCsRbxApiBindings` captures the `InstanceRegistry` once at install
+  time, so scripts keep running against a registry whose scene is gone. The next `Instance.new`
+  then failed at the *parent assignment* with `PARENT_LOCKED` or `INSTANCE_DESTROYED` naming
+  Workspace, which reads as a bug in the mod's own code and says nothing about the world having
+  been torn down. The host now marks the registry detached on teardown and scripted creation
+  fails immediately with a new `WORLD_DETACHED` code that names the lost host and tells the
+  reader to reload the mods. Host-level creation (snapshot restore, service bootstrap) is
+  unaffected, so a world can still be rebuilt.
 - **The MCP server told every client the wrong version.** `serverInfo.version` in the `initialize`
-      handshake is a hand-maintained C# constant that the release tooling never touched, so it answered
-      `6.9.0` while the packages shipped `6.11.1` — the number that lands in bug reports and in a
-      client's server list. `tools/bump_version.py` now rewrites `McpServerInfo.Version` alongside every
-      `package.json`, and `--check` fails when the two disagree, so the drift cannot come back the way it
-      came (the test that caught it had been failing, correctly, for three minor versions).
+  handshake is a hand-maintained C# constant that the release tooling never touched, so it answered
+  `6.9.0` while the packages shipped `6.11.1` — the number that lands in bug reports and in a
+  client's server list. `tools/bump_version.py` now rewrites `McpServerInfo.Version` alongside every
+  `package.json`, and `--check` fails when the two disagree, so the drift cannot come back the way it
+  came (the test that caught it had been failing, correctly, for three minor versions).
 - **A refused MCP request could reach the client as a dropped connection instead of its status code.**
-      The server wrote `413`/`415`/`401` and closed immediately, without reading the request body the
-      client was still sending; the OS answered the unread body with a reset that discarded the response
-      already in flight, so the caller saw a transport error rather than "payload too large". Refusals now
-      drain the pending body first, up to 64 KB. A body bigger than that is still dropped mid-flight —
-      reading it is exactly the cost the size cap exists to refuse.
+  The server wrote `413`/`415`/`401` and closed immediately, without reading the request body the
+  client was still sending; the OS answered the unread body with a reset that discarded the response
+  already in flight, so the caller saw a transport error rather than "payload too large". Refusals now
+  drain the pending body first, up to 64 KB. A body bigger than that is still dropped mid-flight —
+  reading it is exactly the cost the size cap exists to refuse.
 
 ### Changed
 
 - **`// WHY:` comments pruned across every package (1065 → 958), and ~55 rambling ones tightened.**
-      The convention is that a WHY records something a competent reader would still ask about; it had
-      drifted into a comment on nearly every edit, which buries the few that carry a real constraint.
-      Removed were the ones restating the next line, the field name, the neighbouring `/// <summary>`,
-      or a standard .NET fact. Platform constraints (WebGL has no threads or timers, IL2CPP stripping),
-      ordering and main-thread invariants, sandbox and admission-control invariants, and third-party
-      workarounds were kept. Comments only — no code changed, verified line by line over the diff.
+  The convention is that a WHY records something a competent reader would still ask about; it had
+  drifted into a comment on nearly every edit, which buries the few that carry a real constraint.
+  Removed were the ones restating the next line, the field name, the neighbouring `/// <summary>`,
+  or a standard .NET fact. Platform constraints (WebGL has no threads or timers, IL2CPP stripping),
+  ordering and main-thread invariants, sandbox and admission-control invariants, and third-party
+  workarounds were kept. Comments only — no code changed, verified line by line over the diff.
 - **Restored 24 XML doc blocks in `MeaiOpenAiChatClient` that a previous pass had corrupted** into
-      `// WHY: / <summary>` comments, and repaired 13 double-encoded em-dashes (`\u0432\u0402"` read as Windows-1251) in three files.
+  `// WHY: / <summary>` comments, and repaired 13 double-encoded em-dashes (`\u0432\u0402"` read as Windows-1251) in
+  three files.
 - **Two mods EditMode fixtures no longer assert diagnostics through the Unity console.** Whether a CoreAI
-      `ILog` line reaches `LogAssert` depends on the process-wide `Log.Instance` and the live
-      `GameLogFilter`, both of which any earlier test in the run may change, so those expectations passed
-      or failed by test order. They now register a `RecordingLog` in the container under test and assert
-      against it directly.
+  `ILog` line reaches `LogAssert` depends on the process-wide `Log.Instance` and the live
+  `GameLogFilter`, both of which any earlier test in the run may change, so those expectations passed
+  or failed by test order. They now register a `RecordingLog` in the container under test and assert
+  against it directly.
 
 ## [6.11.1] - 2026-07-30
 
@@ -4362,22 +7022,21 @@ Documentation-only release; no portable-core code changed.
 ### Added
 
 - **`Docs/RBX_API.md`** — reference for the Roblox-style API a mod builds with (`Instance.new`, the
-      supported classes, datatype and service globals, `Part` properties, a working mod, the bundled
-      sample mods). It did not exist before, while the docs still taught the retired
-      `coreai_world_*` build API in its place.
+  supported classes, datatype and service globals, `Part` properties, a working mod, the bundled
+  sample mods). It did not exist before, while the docs still taught the retired
+  `coreai_world_*` build API in its place.
 
 ### Fixed
 
 - **`LUA_GAME_API.md` / `FIRST_MOD.md`** no longer present the classic `coreai_world_*` build
-      functions as the `WorldEdit` surface. The default composition withholds them
-      (`RegisterWorldEditBuildBindings = false`) and answers a call with `LuaApiWithheldException`;
-      both docs now lead with the Rbx API and scope the classic surface to opt-in hosts. The
-      read-only world queries are unaffected and are marked as such.
+  functions as the `WorldEdit` surface. The default composition withholds them
+  (`RegisterWorldEditBuildBindings = false`) and answers a call with `LuaApiWithheldException`;
+  both docs now lead with the Rbx API and scope the classic surface to opt-in hosts. The
+  read-only world queries are unaffected and are marked as such.
 
 ## [6.11.0] - 2026-07-29
 
-Unity-layer release; see `CoreAiUnity/CHANGELOG.md` for the notes
-(`CoreAiChatPanel.TurnStreamingBubbles`).
+Unity-layer release; see `CoreAiUnity/CHANGELOG.md` for the notes (`CoreAiChatPanel.TurnStreamingBubbles`).
 
 ## [6.10.0] - 2026-07-29
 
@@ -4415,8 +7074,8 @@ tail of failures that were silent by construction.
 - **`GameLogFilter`, `RuntimeGameLogSettings`, `GameLogDefaults`.** Portable runtime log filtering:
   `GameLogFilter` is the entry point for retuning logs while the game runs (minimum level, category
   mask, single-category toggle, snapshot, reset to the authored values). `RuntimeGameLogSettings`
-  holds the live values with lock-free reads (`Volatile` / `Interlocked`), so background threads
-  (LLM streaming) can log while another thread changes the filter.
+  holds the live values with lock-free reads (`Volatile` / `Interlocked`), so background threads (LLM streaming) can log
+  while another thread changes the filter.
 
 ### Fixed
 
@@ -4433,21 +7092,21 @@ One failure, two audiences: a sentence for the player, everything for the log.
 
 - **`LlmErrorPresentation`** (portable core, no Unity types). Turns a failed LLM call into the two
   strings it always needed:
-  - `ToUserMessage(exception)` — one readable sentence for a chat bubble. A message the BACKEND
-    authored for the player wins (parsed from `error.message` in `LlmClientException.ProviderErrorBody`),
-    because a gateway that already says "the teacher is unavailable, try again in a minute" knows the
-    product better than this library. Otherwise a phrase per `LlmErrorCode` is used — with the
-    provider's retry window folded into the `RateLimited` text.
-  - `ToDiagnosticText(exception)` — typed code, HTTP status, retry hint and the raw provider body,
-    for the log line next to the exception itself.
-  - `ExtractProviderMessage` / `StripHttpErrorPrefix` are public: hosts that render errors themselves
-    reuse the same parsing instead of string-matching `"HTTP error "`.
+    - `ToUserMessage(exception)` — one readable sentence for a chat bubble. A message the BACKEND
+      authored for the player wins (parsed from `error.message` in `LlmClientException.ProviderErrorBody`),
+      because a gateway that already says "the teacher is unavailable, try again in a minute" knows the
+      product better than this library. Otherwise a phrase per `LlmErrorCode` is used — with the
+      provider's retry window folded into the `RateLimited` text.
+    - `ToDiagnosticText(exception)` — typed code, HTTP status, retry hint and the raw provider body,
+      for the log line next to the exception itself.
+    - `ExtractProviderMessage` / `StripHttpErrorPrefix` are public: hosts that render errors themselves
+      reuse the same parsing instead of string-matching `"HTTP error "`.
 - Guardrails, all covered by `LlmErrorPresentationEditModeTests`:
-  - JSON dumps, stack traces and bodies longer than `MaxUserMessageLength` (400) are diagnostics, not
-    UI text — they fall back to the typed phrase, so a player never reads `{"error":{...}}`.
-  - **A 401 body reaches neither the player nor the log.** Providers echo the submitted key back in
-    invalid-credentials responses, so the redaction the HTTP adapters already apply to log lines now
-    applies here too (`body=[redacted auth error body]`; the bubble shows the "sign in again" phrase).
+    - JSON dumps, stack traces and bodies longer than `MaxUserMessageLength` (400) are diagnostics, not
+      UI text — they fall back to the typed phrase, so a player never reads `{"error":{...}}`.
+    - **A 401 body reaches neither the player nor the log.** Providers echo the submitted key back in
+      invalid-credentials responses, so the redaction the HTTP adapters already apply to log lines now
+      applies here too (`body=[redacted auth error body]`; the bubble shows the "sign in again" phrase).
 
 ## [6.8.3] - 2026-07-29
 
@@ -4574,8 +7233,8 @@ and Unity packages.
   shipped `Programmer.txt` had already drifted: it was missing the "answer plain questions directly —
   do NOT call `read_skill` or any tool for those" rule, the `report()/logic_*` globals list, and the
   `Forbidden: io, os, require, load, loadfile, dofile, debug` line. Every Unity host was therefore
-  running an older Programmer prompt than the code said. The eight shadowing/dead assets are deleted
-  (`PlayerChat.txt` was dead outright — the role id became `PlainChat`), leaving
+  running an older Programmer prompt than the code said. The eight shadowing/dead assets are deleted (`PlayerChat.txt`
+  was dead outright — the role id became `PlainChat`), leaving
   `DeveloperSampleAgent.txt`, which has no const. `Resources/AgentPrompts/System` is now purely the
   consumer's override slot, as its own doc comment says. A new test,
   `NoBuiltInRolePromptIsShadowedByAShippedResourceCopy`, fails if such a copy is reintroduced —
@@ -4595,10 +7254,10 @@ and Unity packages.
 
 - `dev-docs/LUA_PERF_AUDIT_v6.6_2026-07.md` — measured Lua performance audit. Two findings worth
   reading: the published Luau comparison was measured **without** the execution guard and therefore
-  understates the real gap by ~3.7×; and the guard's cost is dominated by the *number* of hook fires
-  (~600 ns per fire, the VM's async hook dispatch), not by the work inside the hook. Raising
-  `HookInstructionBatch` to 64 was measured at **1.21×** overhead (a 2.65× speedup) but deliberately
-  **not** shipped — the small batch is load-bearing for the allocation-bomb backstop. The document
+  understates the real gap by ~3.7×; and the guard's cost is dominated by the *number* of hook fires (~600 ns per fire,
+  the VM's async hook dispatch), not by the work inside the hook. Raising
+  `HookInstructionBatch` to 64 was measured at **1.21×** overhead (a 2.65× speedup) but deliberately **not** shipped —
+  the small batch is load-bearing for the allocation-bomb backstop. The document
   specifies the adaptive-batch design that would capture the win safely, and the tests it needs.
 - `dev-docs/CODE_AUDIT_v6.6_2026-07.md` — read-only audit of `CoreAIHub`, `CoreAI` and `CoreAiUnity`:
   correctness leads (a lock-ordering deadlock in `QueuedAiOrchestrator`, `OperationCanceledException`
@@ -4697,11 +7356,11 @@ per-frame hook Roblox games are built on.
 
 ### Added
 
-- **`RunService.Heartbeat` — the Roblox per-frame loop.** `game:GetService("RunService")` now resolves
-  (RunService left the MVP2 stub list) and exposes `Heartbeat`, `Stepped`, `RenderStepped` dispatching
+- **`RunService.Heartbeat` — the Roblox per-frame loop.** `game:GetService("RunService")` now resolves (RunService left
+  the MVP2 stub list) and exposes `Heartbeat`, `Stepped`, `RenderStepped` dispatching
   signals, pumped once per frame with the frame delta: `RunService.Heartbeat:Connect(function(dt) ... end)`.
-  `dt` arrives as a real Lua number, so motion scales by seconds and is smooth/frame-rate independent.
-  (`RbxRunService`, wired through the tick driver's per-frame pump.)
+  `dt` arrives as a real Lua number, so motion scales by seconds and is smooth/frame-rate independent. (`RbxRunService`,
+  wired through the tick driver's per-frame pump.)
 
 ### Changed
 
@@ -4710,9 +7369,9 @@ per-frame hook Roblox games are built on.
   Roblox. Lane Racer and Tetris 3D now move by `dt` (smooth), have correct camera framing (world +X =
   screen right, so A/D aren't mirrored), Anchored gameplay parts (no physics jitter), scatter the wreck
   on loss, and restart on R/Space. The buggy Full-tier `sample_camera_pulse` was removed.
-- **`hooks_every` no longer rejects a sub-frame interval.** A timer fires at most once per frame anyway
-  (never catches up), so a small/zero interval is a safe per-frame loop, not spam — it is clamped to 0
-  ("every frame") instead of throwing. `hooks_every`/`report`/`store_*` remain a pre-MVP stopgap; new
+- **`hooks_every` no longer rejects a sub-frame interval.** A timer fires at most once per frame anyway (never catches
+  up), so a small/zero interval is a safe per-frame loop, not spam — it is clamped to 0 ("every frame") instead of
+  throwing. `hooks_every`/`report`/`store_*` remain a pre-MVP stopgap; new
   mods should use the Roblox idioms above. (`LuaCsModRuntime`)
 
 ### Fixed
@@ -4752,8 +7411,8 @@ camera, and disable/unload cleanup).
   the car via `CameraSubject`. Ships disabled; opt in from the Mods tab.
 - **`sample_tetris3d` (Tetris 3D)** — a compact falling-block puzzle in 3D cubes: A/D move, W rotate,
   S soft-drop, full rows clear, with a visible well frame (floor + walls) and a fixed angled camera set
-  via `CameraType = Scriptable` + `CFrame.lookAt` (demonstrates full Roblox camera control — position
-  *and* angle). Ships disabled; opt in from the Mods tab.
+  via `CameraType = Scriptable` + `CFrame.lookAt` (demonstrates full Roblox camera control — position *and* angle).
+  Ships disabled; opt in from the Mods tab.
 
 All four samples parent their spawned parts under a mod-owned Folder, so disabling or deleting a sample
 removes everything it created (the runtime's instance-ownership sweep). Bundled-mod delivery is
@@ -4785,8 +7444,8 @@ with a Roblox-idiomatic mod-ownership cleanup and vision default change.
 ### Fixed
 
 - **Mod-owned instances are destroyed when the mod unloads (no leaks).** Objects a mod spawns via the Rbx
-  API (`Instance.new(...)` → `workspace`) are tagged with the mod's id in the registry; unloading the mod
-  (Disable *or* Delete — both route through `RuntimeUnload` → `ModTearingDown`(Unload)) now sweeps
+  API (`Instance.new(...)` → `workspace`) are tagged with the mod's id in the registry; unloading the mod (Disable *or*
+  Delete — both route through `RuntimeUnload` → `ModTearingDown`(Unload)) now sweeps
   `InstanceRegistry.GetOwnedBy(modId)` and `Destroy()`s each, releasing the backing GameObjects. Reload and
   quarantine intentionally do **not** sweep. (`CoreAiModsInstaller`; covered by
   `UnloadMod_DestroysInstancesTheModOwned`)
@@ -4799,8 +7458,8 @@ with a Roblox-idiomatic mod-ownership cleanup and vision default change.
 
 - **Vision support defaults to On under `Auto`.** `Auto` now assumes a model is vision-capable unless its
   name matches a known text-only utility marker (embeddings, rerankers, whisper/tts, moderation, guard),
-  so local vision models (e.g. `qwen3.5-4b-mtp`) get camera frames without a manual toggle.
-  (`VisionCapability`; test `IsEnabled_AutoDefaultsOn_ExceptUtilityModels`)
+  so local vision models (e.g. `qwen3.5-4b-mtp`) get camera frames without a manual toggle. (`VisionCapability`; test
+  `IsEnabled_AutoDefaultsOn_ExceptUtilityModels`)
 
 ### Performance
 
@@ -4830,13 +7489,13 @@ AI-Settings UX fixes — all verified live in Play Mode against a local LM Studi
   growth on repeated switches), and streamed assistant replies were never cached (switching away and back
   restored the user's turns with no answers). Store restore + welcome are now render-only, and the
   streamed reply is recorded on completion. (`CoreAiChatPanel`)
-- **The Builder role can build too.** `world_command` is now attached to both Creator and Builder
-  (Builder's system prompt tells the model to use it); registration is idempotent (no duplicate tool
+- **The Builder role can build too.** `world_command` is now attached to both Creator and Builder (Builder's system
+  prompt tells the model to use it); registration is idempotent (no duplicate tool
   name on a rebuilt/shared policy). (`WorldCommandsInstaller`)
 - **Hub AI Settings:** the fetched-model list now writes the picked model into the HTTP model field (a
   neutral first entry makes the first pick fire), the "Advanced" foldout got a visible header style, and
-  the backend Mode dropdown is not resynced while focused (so an in-progress pick is not clobbered).
-  (`HubSettingsPage`, `CoreAiHubUss.uss`)
+  the backend Mode dropdown is not resynced while focused (so an in-progress pick is not clobbered). (`HubSettingsPage`,
+  `CoreAiHubUss.uss`)
 
 ### Docs
 
@@ -4853,11 +7512,11 @@ Bug-fix pass on the FullAccess demo and chat, from live-testing the Roblox/Lua m
 ### Fixed
 
 - **Chat turn timeout no longer accumulates over consecutive tool calls.** The chat request timeout
-  (`LlmRequestTimeoutSeconds`) was a single deadline over the whole multi-step turn
-  (LLM → tool calls → LLM → …), so a turn that made several quick tool calls in a row was cancelled even
+  (`LlmRequestTimeoutSeconds`) was a single deadline over the whole multi-step turn (LLM → tool calls → LLM → …), so a
+  turn that made several quick tool calls in a row was cancelled even
   though every individual request was fast. It is now an **idle / no-progress** deadline: each streamed
-  chunk (streaming path) and each `OnToolCallStarted`/`OnToolCallCompleted` for the turn's role
-  (non-streaming path) re-arms it, so only a genuine stall times out. Per-request transport/decorator
+  chunk (streaming path) and each `OnToolCallStarted`/`OnToolCallCompleted` for the turn's role (non-streaming path)
+  re-arms it, so only a genuine stall times out. Per-request transport/decorator
   timeouts are unchanged. (`CoreAiChatService`)
 - **Switching the chat agent/role no longer wipes the conversation.** Switching Programmer → Creator →
   back cleared the transcript because the panel reloaded only from the per-role persisted store, which the
@@ -4910,8 +7569,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   raw C# SSE parser change also flows to the WebGL fetch transport.
 - **Token budget**: `RoutingLlmClient` estimates usage when the server returns none, so the Token Budget
   Hub page and statistics populate instead of reading zero.
-- **Long sessions**: history budget no longer collapses to an unlimited branch
-  (`AiOrchestrator`/`AgentSessionInspector`), so summarization/budgeting stays in effect.
+- **Long sessions**: history budget no longer collapses to an unlimited branch (`AiOrchestrator`/
+  `AgentSessionInspector`), so summarization/budgeting stays in effect.
 - **`Instance:Clone()`** now deep-copies BasePart part-sink state (Size/CFrame/Color/Anchored/Shape) onto
   the clone's fresh id, instead of resetting the copy to Part defaults.
 - **FullAccessDemo invisible spawns**: `RobloxWorldHost` is wired into the mods lifetime scope.
@@ -4982,12 +7641,12 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 - Hub **AI Settings → Vision → Detect**: a self-probe sends the model a synthetic image and reads back
   the answer to decide whether it can actually see, then sets the Vision gate accordingly — so Auto
   works even for a vision model the name heuristic misses. (`VisionSelfProbe`)
-- Hub **sub-tabs**: a reusable `HubSubTabView` / `HubSubTabPage` groups several pages under one top tab.
-  **Settings / Token Budget / Statistics** are now sub-tabs of a single **AI Settings** tab, keeping the
+- Hub **sub-tabs**: a reusable `HubSubTabView` / `HubSubTabPage` groups several pages under one top tab. **Settings /
+  Token Budget / Statistics** are now sub-tabs of a single **AI Settings** tab, keeping the
   top tab bar short; new sub-tab groupings are one registration.
 - Hub **Lua mod editor** now renders **Lua syntax highlighting** in the inline editor (keywords,
-  strings, numbers, comments) while keeping the field editable, including the `goto` keyword.
-  (`LuaSyntaxHighlighter`, `LuaTokenizer`)
+  strings, numbers, comments) while keeping the field editable, including the `goto` keyword. (`LuaSyntaxHighlighter`,
+  `LuaTokenizer`)
 - Full Access demo now **self-heals a failing mod on its first runtime error**: a `CoreAiLuaModAutoRepair`
   component is wired into the demo Hub with the repair threshold lowered to one consecutive error, so a
   broken mod is handed back to the Programmer to fix without waiting for a streak.
@@ -4996,10 +7655,10 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 
 ### Changed
 
-- **The Programmer builds the world Roblox-style only.** The low-level `coreai_world_*` build APIs
-  (`spawn` / `change` / `set_color` / `destroy` / `spawn_batch`) are no longer bound for persistent mods
-  or the one-off `execute_lua` executor; world building goes through the Rbx surface
-  (`Instance.new('Part')`, `game` / `workspace`, `Vector3` / `CFrame` / `Color3`). The read-only queries
+- **The Programmer builds the world Roblox-style only.** The low-level `coreai_world_*` build APIs (`spawn` / `change` /
+  `set_color` / `destroy` / `spawn_batch`) are no longer bound for persistent mods
+  or the one-off `execute_lua` executor; world building goes through the Rbx surface (`Instance.new('Part')`, `game` /
+  `workspace`, `Vector3` / `CFrame` / `Color3`). The read-only queries
   `coreai_world_find` / `coreai_world_pos` / `coreai_world_exists` remain, and the `WorldEdit` capability
   still gates the Rbx surface. Prompts, tool descriptions, the Lua Modding skill and the gallery example
   Lua were updated to match. (`RegisterWorldEditBuildBindings`)
@@ -5007,8 +7666,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   instead of two separate top tabs, keeping the tab bar compact. (`HubModsPages`)
 
 - Hub **API-profiles endpoint editor** redesigned: field visibility is applied on first render (HTTP
-  endpoints no longer show LLMUnity-only fields), an **Advanced** foldout hides secondary fields
-  (Endpoint ID, context window, ports, slots, secret reference, LLMUnity options), text fields carry
+  endpoints no longer show LLMUnity-only fields), an **Advanced** foldout hides secondary fields (Endpoint ID, context
+  window, ports, slots, secret reference, LLMUnity options), text fields carry
   placeholder hints, LLMUnity endpoints pick their model from a **GGUF dropdown**, an empty context
   window now means **no limit**, and endpoints are managed through a **list with a per-row Remove**
   instead of a picker plus one ambiguous Remove button.
@@ -5137,7 +7796,10 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   LM Studio / `COREAI_TEST_BASE_URL`): three scenarios through the production factory + bindings +
   `execute_lua` executor; self-skips when no endpoint is served.
 
-- Roblox API MVP1 wiring: `CoreAiModsInstaller` now installs `RobloxApi` on the production mod stack (headless in-memory by default, or bound to the `RobloxWorldHost` scene host when present), so the Roblox globals (`Vector3`/`CFrame`/`Color3`/`Enum`/`Instance.new`/`game`/`workspace`) are available and the persistent runtime + one-off `execute_lua` executor share one `InstanceRegistry` world.
+- Roblox API MVP1 wiring: `CoreAiModsInstaller` now installs `RobloxApi` on the production mod stack (headless in-memory
+  by default, or bound to the `RobloxWorldHost` scene host when present), so the Roblox globals (`Vector3`/`CFrame`/
+  `Color3`/`Enum`/`Instance.new`/`game`/`workspace`) are available and the persistent runtime + one-off `execute_lua`
+  executor share one `InstanceRegistry` world.
 
 - Roblox API MVP1 (materialization slice): `CoreAI.RobloxApi.Binding` Unity-adapter assembly
   (`Assets/CoreAIMods/Runtime/RobloxApi/Binding/`) with `InstanceGameObjectBinder` implementing
@@ -5163,14 +7825,14 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   (`Assets/CoreAIMods/Runtime/RobloxApi/Instances/`, `noEngineReferences: true`, zero references):
   `InstanceRegistry` as the single identity owner (roadmap §3.3 — `InstanceId` ↔ future Mirror
   `netId` ↔ CoreAI world name reconcile in one `InstanceRecord`, with the `OriginTag` ownership
-  ledger `mod:`/`console:`/`ai:`), a monotonic id allocator partitioned by the top authority bit
-  (server- vs locally-assigned; a wire-contract guard rejects locally-assigned ids), the Roblox
+  ledger `mod:`/`console:`/`ai:`), a monotonic id allocator partitioned by the top authority bit (server- vs
+  locally-assigned; a wire-contract guard rejects locally-assigned ids), the Roblox
   `Instance` member core (`Name`/`Parent` with hierarchy validation, `FindFirstChild*` + ancestor
   trio, `GetChildren`/`GetDescendants`, `IsA` over a data-driven `ClassCatalog` for the MVP1 class
   set, `Clone` per R6.5, `Destroy` per R6.2 with `PARENT_LOCKED`/`INSTANCE_DESTROYED`,
   `GetFullName`, attributes per R6.7, tags per R6.8 on the CollectionService-substrate
-  `InstanceTagStore`), `RbxDataModel` with ServiceProvider `GetService`/`FindService` semantics
-  (exact Roblox `X is not a valid Service name` on unknown names; planned services raise
+  `InstanceTagStore`), `RbxDataModel` with ServiceProvider `GetService`/`FindService` semantics (exact Roblox
+  `X is not a valid Service name` on unknown names; planned services raise
   phase-naming loud stubs), stable-id `InstanceTreeSnapshot` serialization for the MVP3 world
   file, the `IInstanceBackingBinder` seam (D5) with an in-memory fake (the Unity GameObject
   binder lands with the world-binding task), inert MVP2 signal hook points, and the §5.2.7
@@ -5221,8 +7883,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   forward; quaternion conjugation `(-x, -y, z, w)`), position/rotation/CFrame/velocity/direction/
   size/acceleration conversions both ways, plus an internal test-only scale reset hook for
   dual-scale EditMode runs.
-- EditMode test suite under `Tests/EditMode/RobloxApi/Datatypes/`: CFrame golden fixtures
-  (chirality, lookAt fallback, nested composition), `RobloxSpace` round-trip property tests at
+- EditMode test suite under `Tests/EditMode/RobloxApi/Datatypes/`: CFrame golden fixtures (chirality, lookAt fallback,
+  nested composition), `RobloxSpace` round-trip property tests at
   0.28 and 1:1 plus scale-config and `z = -z` fixtures, deterministic-Random tests, and the
   architecture-fitness tests keeping the Datatypes Domain engine-free and `RobloxSpace` the only
   conversion point (D2 lint rule).
@@ -5230,9 +7892,9 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   existing `.lua` importer, both producing a plain `TextAsset`), a custom `TextAsset` inspector that
   renders highlighted read-only source for `.lua`/`.luau`/`.lua.txt` assets (falling back to a plain
   text view for every other `TextAsset`), and a standalone `CoreAI/Lua Script Viewer` window with a file
-  picker, drag-and-drop, a font-size slider, and copy-path/reveal actions. The lexer
-  (`CoreAI.LuaAssets.LuaTokenizer`) and rich-text formatter are pure C# with no engine/editor dependency
-  (`Assets/CoreAIMods/Runtime/LuaAssets`) so a future in-game console can reuse them; they classify
+  picker, drag-and-drop, a font-size slider, and copy-path/reveal actions. The lexer (`CoreAI.LuaAssets.LuaTokenizer`)
+  and rich-text formatter are pure C# with no engine/editor dependency (`Assets/CoreAIMods/Runtime/LuaAssets`) so a
+  future in-game console can reuse them; they classify
   keywords, strings (short/long/backtick interpolation), `--`/`--[[ ]]` comments, numbers (hex,
   exponent, underscore separators), function calls, Roblox/Luau globals (`game`/`workspace`/`task`/...),
   and — best-effort — Luau type-annotation colons vs. method-call colons. Very large sources are capped
@@ -5285,8 +7947,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   `IValueMarshaller`, `IScriptFunctionRegistry` (+ `ScriptCallContext`/`ScriptCallResult` var-args
   shape), `IScriptTable`, `IScriptCoroutine`, `IExecutionBudget`/`ExecutionBudget`,
   `IScriptExecutionGuard`, `ScriptRuntimeException` + type-based
-  `ScriptExecutionErrors.IsMemoryBudgetTrip`. The Lua-CSharp classes
-  (`LuaCsApiRegistry`/`LuaCsSecureEnvironment`/`LuaCsExecutionGuard`/`LuaCsCoroutineHandle`/
+  `ScriptExecutionErrors.IsMemoryBudgetTrip`. The Lua-CSharp classes (`LuaCsApiRegistry`/`LuaCsSecureEnvironment`/
+  `LuaCsExecutionGuard`/`LuaCsCoroutineHandle`/
   `LuaCsCoroutineRunner`, moved from `Runtime/Sandbox` with their GUIDs) plus new
   `LuaCsScriptEngine`/`LuaCsScriptState`/`LuaCsValueMarshaller`/`LuaCsScriptTable`/
   `LuaCsScriptExecutionGuard`/`LuaCsScriptCoroutine` adapters under `Runtime/Scripting/LuaCs`
@@ -5308,12 +7970,12 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   closure; the API stays parser-agnostic so Loretta can be swapped in after an IL2CPP/WebGL smoke
   test). Plain Lua passes through untouched via a trigger scan; malformed input never throws —
   the original source returns with line/column Error diagnostics; deletions re-emit newlines so
-  runtime error lines match the author's source. Side-effecting compound targets
-  (`t[key()] += 1`) capture temps to evaluate exactly once. EditMode coverage: 93 tests —
+  runtime error lines match the author's source. Side-effecting compound targets (`t[key()] += 1`) capture temps to
+  evaluate exactly once. EditMode coverage: 93 tests —
   per-construct rewrites, strings/comments immunity, contextual keywords as identifiers,
   malformed-input passthrough, determinism, line preservation, six original Roblox-style corpus
-  scripts parse-gated through the bundled Lua-CSharp VM, and semantic execution checks
-  (associativity, floor rounding, continue flow in every loop kind, falsy if-expressions).
+  scripts parse-gated through the bundled Lua-CSharp VM, and semantic execution checks (associativity, floor rounding,
+  continue flow in every loop kind, falsy if-expressions).
 
 ### Changed
 
@@ -5391,8 +8053,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 
 - **`AllToolCalls_MemoryTool_WriteAppendClear` no longer fails when the model clears memory correctly.** The
   test asserted the `clear` tool REMOVED the store entry (`!store.TryLoad(...)`), but the memory tool's
-  `clear` action EMPTIES the document (`MemoryMutationPlan.Change("")`) and keeps the record by design
-  ("clear empties memory"). So the run failed even though `HasCompletedMemoryAction("clear")` already proved
+  `clear` action EMPTIES the document (`MemoryMutationPlan.Change("")`) and keeps the record by design ("clear empties
+  memory"). So the run failed even though `HasCompletedMemoryAction("clear")` already proved
   the model emitted and completed the real `memory(action=clear)` call and the document was empty. It now
   asserts "no entry OR empty content", matching the documented clear semantics; the misleading "model
   responded with text instead" warning is corrected (the model DID call the tool).
@@ -5400,8 +8062,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 ### Verified (live model behavior — LM Studio, reference model `qwen3.5-4b-mtp`)
 
 - Ran a representative subset of the LlmVerification PlayMode suite against a live OpenAI-compatible endpoint:
-  tool-calling, custom agents (ToolsOnly / ToolsAndChat / ChatOnly / WithAction), skill self-service
-  (read-then-use), skill-tool proxy, skill tool discovery, memory write/append/clear, and the `execute_lua`
+  tool-calling, custom agents (ToolsOnly / ToolsAndChat / ChatOnly / WithAction), skill self-service (read-then-use),
+  skill-tool proxy, skill tool discovery, memory write/append/clear, and the `execute_lua`
   Lua-authoring pipeline (the model writes correct sandbox-scoped Lua) — all pass. The tool-call/skill design
   is sound: a 4B model handles the full surface correctly, and the tool contract explicitly guards against
   narration-instead-of-action. (Z.AI had no balance and no spark/opencode OpenAI endpoint was available, so
@@ -5515,8 +8177,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   ancestor A that was still executing higher in the call chain: the wrapper overwrote A's live guard hook,
   native resume rejected A (non-suspended) without running, and the `finally` nulled A's hook — leaving A
   unguarded when control unwound (an unbounded-loop/allocation DoS bypass). Arming is now gated on
-  `LuaState.CanResume` (suspended-and-resumable): any resume of a state already executing in the call chain
-  (self, ancestor, or the main thread) is non-suspended, so its existing guard hook is never touched.
+  `LuaState.CanResume` (suspended-and-resumable): any resume of a state already executing in the call chain (self,
+  ancestor, or the main thread) is non-suspended, so its existing guard hook is never touched.
 
 ## 5.8.5 - Fifth re-audit: complete the coroutine guard (allocation budget, self-resume, error fidelity) (2026-07-13)
 
@@ -5554,8 +8216,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 
 - **Allocation-guard debounce no longer ratchets the ceiling.** The forced-GC confirmation watermark was set
   to the garbage-inclusive cheap heap reading, so a transient collectible spike inflated the next-confirm
-  threshold and could let a mod retain live memory meaningfully above budget without re-confirmation
-  (fail-open). The watermark is now capped at the budget, bounding overshoot to a single step.
+  threshold and could let a mod retain live memory meaningfully above budget without re-confirmation (fail-open). The
+  watermark is now capped at the budget, bounding overshoot to a single step.
 - **HTTP-error redaction scoped to 401.** 403 (forbidden / permission / geo-block / model-access) responses
   are diagnostic, not credential echoes, so their provider message and log body are kept (truncated) rather
   than fully blanked and mislabeled; only 401 (invalid credentials, which can echo the key) is redacted.
@@ -5622,8 +8284,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   now defaults to false, and imported/shared/rehydrated mods never derive the Full (reflection) tier from
   their own header — Full requires an explicit host opt-in. Documented in `LUA_ACCESS_MODES.md`.
 - **LLM prompt/response content is gated behind `LogLlmInput`/`LogLlmOutput` in the logging decorator**
-  (was logged unconditionally, ignoring the flags the HTTP client already honored); non-sensitive metadata
-  (traceId, role, char counts, tokens, budget) still logs. Provider HTTP error bodies are truncated in logs
+  (was logged unconditionally, ignoring the flags the HTTP client already honored); non-sensitive metadata (traceId,
+  role, char counts, tokens, budget) still logs. Provider HTTP error bodies are truncated in logs
   and 401/403 bodies are never logged (an auth body can echo the submitted key).
 - **Audit hash chain no longer overstated as tamper-evident.** The default unkeyed SHA-256 chain is an
   integrity checksum (accidental corruption / truncation / reordering), not proof against the party that
@@ -5705,8 +8367,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   duplicated messages no longer fold to the wrong spot), and whitespace-only messages are never stamped
   as the watermark.
 - **Summarization-off no longer disables overflow recovery or pruning.** With
-  `EnableConversationHistorySummarization=false`, context-overflow retries shrink the history budget
-  (was: byte-identical oversized retries) and `EnableContextPruning`/`MaxRetainedToolResultMessages`
+  `EnableConversationHistorySummarization=false`, context-overflow retries shrink the history budget (was:
+  byte-identical oversized retries) and `EnableContextPruning`/`MaxRetainedToolResultMessages`
   still apply.
 - **`ConversationRolledSummaryMaxTokens = 0` means unlimited again** (the documented contract); the
   2048 cap remains only as the interface's default value for fresh installs.
@@ -5736,12 +8398,12 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 - **Rolling summary converges.** Already-folded prefixes are detected (watermark in the *stored* summary
   only — the visible summary stays the clean LLM output within `MaxSummaryChars`) and never re-folded, so
   the summary stops accumulating duplicate bullets; failed overflow retries no longer persist summary
-  changes; retries respect `EnableConversationHistorySummarization=false`; the cap default is 2048 tokens
-  (was 0 = unbounded) and trimming keeps the newest content, evicting the oldest.
+  changes; retries respect `EnableConversationHistorySummarization=false`; the cap default is 2048 tokens (was 0 =
+  unbounded) and trimming keeps the newest content, evicting the oldest.
 - **`memory(action=clear)` wipes only the memory document** (versioned, revertible); chat history,
   transcripts, and prior versions survive — the model can no longer erase the user's conversation record.
-- **Agent-memory scope keys are injective.** Distinct raw scope values that sanitize to the same text
-  (`a.b` vs `a/b`) get a stable hash suffix — no more cross-user memory/history sharing; unset and
+- **Agent-memory scope keys are injective.** Distinct raw scope values that sanitize to the same text (`a.b` vs `a/b`)
+  get a stable hash suffix — no more cross-user memory/history sharing; unset and
   clean values keep their legacy on-disk keys (no data migration for the default case).
 - **Role files stop growing without bound**: chat history and transcripts are trimmed on write to
   configurable caps (were only trimmed on read).
@@ -5754,8 +8416,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 ### Fixed (2026-07-11 audit wave)
 
 - **SSE connect phase honors `TransportTimeoutSeconds`.** `HttpClientOpenAiTransport` now bounds the
-  headers-not-yet-received phase of `OpenSseResponseStreamAsync` with the configured transport timeout
-  (the linked CTS is disposed once headers arrive, so the streaming body itself stays unbounded); a backend
+  headers-not-yet-received phase of `OpenSseResponseStreamAsync` with the configured transport timeout (the linked CTS
+  is disposed once headers arrive, so the streaming body itself stays unbounded); a backend
   that accepts the socket but never answers fails fast instead of eating the whole turn budget.
 - **Lua sandbox: nested guarded calls can no longer disarm the outer guard.** `LuaCsExecutionGuard` keeps a
   per-`LuaState` stack of installed hooks; leaving a nested `mods_call` restores the caller's hook instead of
@@ -5909,8 +8571,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   `component_command`, `execute_lua`, `call_skill_tool`, and streamed mutating calls deferred to
   turn completion so mutations never overlap and cross-turn echoes become structured
   `{ok, duplicate}` no-ops before side effects.
-- **Orchestrator backpressure (F-10):** `AiOrchestrationQueueOptions.MaxPending` admission cap
-  (default 64) with `AiOrchestrationQueueFullException`, binary-search insertion instead of
+- **Orchestrator backpressure (F-10):** `AiOrchestrationQueueOptions.MaxPending` admission cap (default 64) with
+  `AiOrchestrationQueueFullException`, binary-search insertion instead of
   per-enqueue re-sort, and a Dispose contract that cancels in-flight work and completes all
   pending tasks/streams.
 - **Version retention (F-11):** new `VersionRetentionPolicy` bounds Lua-script and data-overlay
@@ -5971,8 +8633,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 
 - **`AgentMemoryPolicy.AddSkillForRole(roleId, skill)`** - attaches an on-demand skill catalog to
   ANY role (built-in or custom), not only AgentBuilder-assembled agents. First skill registers the
-  `read_skill` / `call_skill_tool` meta-tools once over a live `MutableSkillCatalog`; later skills
-  (even mid-session) are immediately readable; a same-name skill replaces the previous one.
+  `read_skill` / `call_skill_tool` meta-tools once over a live `MutableSkillCatalog`; later skills (even mid-session)
+  are immediately readable; a same-name skill replaces the previous one.
 - **Built-in "Lua Modding" skill for the Programmer role.** The system prompt keeps the
   survival-minimum API list and points at `read_skill('Lua Modding')`; the skill returns the full
   ~9.5 KB reference: every sandbox API family with signatures, timers/input/persistence/cross-mod
@@ -5986,7 +8648,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
   invisible `Console.WriteLine`; `LuaExecutionGuard` documents its real guarantee (no CLR-call
   preemption); `LuaApiRegistry` builds `CallbackFunction`s eagerly from the owning script and
   caches `ParameterInfo[]` per registration.
-- **Semver:** major (5.0), lockstep with **`com.neoxider.coreaiunity` 5.0.0** - the on-demand skills platform for built-in roles.
+- **Semver:** major (5.0), lockstep with **`com.neoxider.coreaiunity` 5.0.0** - the on-demand skills platform for
+  built-in roles.
 
 ## 4.20.0 - hooks_on('tick') alias; {id=...} table coercion for numeric params (2026-07-04)
 
@@ -6004,12 +8667,34 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 
 ## 4.19.0 - WebGL Full Lua fixed; real 429 retry windows; tool-error accounting (2026-07-04)
 
-- **WebGL Full Lua fixed (the "RuntimeError: null function" player crash).** Root cause via a development-build stack trace: MoonSharp's `Script` static ctor loads resources through reflection (`UnityAssetsScriptLoader.LoadResourcesWithReflection` -> `Resources.LoadAll`), and IL2CPP stripped those reflection-only UnityEngine members, so the invoke jumped to a null method pointer and halted the whole wasm player. Fix: preserve `UnityEngine.Resources` + `UnityEngine.TextAsset` in `Assets/link.xml`. Verified live in a browser: the staged diagnostic (Script ctor -> sandbox -> host callback -> `unity_find` -> `unity_set_scale`) passes, and a real model turn found and scaled the demo cube via Full Lua.
-- **429 retry now waits the provider's REAL window.** On WebGL, fetch cannot read `Retry-After` (CORS), so the single transient retry used a 2s formula and always landed inside a still-closed TPM window, wasting the whole rescue chain. `ResolveRateLimitBackoffMs` now parses the window from the error body ("Please try again in 14.017s" - Groq format, minutes+seconds, capped 20s, +250ms margin), and `BuildHttpException` surfaces it as `RetryAfterSeconds` on the typed error.
-- **Tool-error accounting: partial success is progress.** The consecutive-error abort (3 strikes) now counts only ALL-failed batches/turns; a 4-of-5-successful spawn batch no longer pushes a run toward "max consecutive tool errors reached" (sequential, parallel and streamed paths).
-- **Failed tool calls stay retryable verbatim.** Duplicate/echo signatures register only after a batch/turn that made progress; previously a transiently-failed call could never be retried with identical (correct) args - the pre-execution registration suppressed exactly the retry the error feedback asked for.
-- **Tool loop parity upgrades (audit close-out).** History trimming now applies to the STREAMING tool loop too (shared `ToolCallHistoryTrimmer`; assistant/tool pairs never orphaned; default `maxToolCallHistoryMessages` is 20, 0 = unlimited). At the roundtrip cap or max-errors guard the model gets ONE final tools-disabled summarization turn instead of empty/canned text. Argument type-conversion failures feed the compact schema back to the model. Deterministic `tool_call_id` synthesis when a provider omits ids (same id on echo and reply); parse-error calls echo the model's raw argument string, not internal markers. Intra-batch/intra-turn identical calls all execute ("spawn tree x3" works; only the cross-turn echo guard remains). Non-streaming turns report whole-turn summed usage (`LlmUsageAccumulator`).
-- **Tool-result wire hardening.** A `System.Text.Json.JsonElement` result can no longer reach the model as Newtonsoft's `{"ValueKind":N}` reflection garbage - the wire builder emits the element's actual JSON/string.
+- **WebGL Full Lua fixed (the "RuntimeError: null function" player crash).** Root cause via a development-build stack
+  trace: MoonSharp's `Script` static ctor loads resources through reflection
+  (`UnityAssetsScriptLoader.LoadResourcesWithReflection` -> `Resources.LoadAll`), and IL2CPP stripped those
+  reflection-only UnityEngine members, so the invoke jumped to a null method pointer and halted the whole wasm player.
+  Fix: preserve `UnityEngine.Resources` + `UnityEngine.TextAsset` in `Assets/link.xml`. Verified live in a browser: the
+  staged diagnostic (Script ctor -> sandbox -> host callback -> `unity_find` -> `unity_set_scale`) passes, and a real
+  model turn found and scaled the demo cube via Full Lua.
+- **429 retry now waits the provider's REAL window.** On WebGL, fetch cannot read `Retry-After` (CORS), so the single
+  transient retry used a 2s formula and always landed inside a still-closed TPM window, wasting the whole rescue chain.
+  `ResolveRateLimitBackoffMs` now parses the window from the error body ("Please try again in 14.017s" - Groq format,
+  minutes+seconds, capped 20s, +250ms margin), and `BuildHttpException` surfaces it as `RetryAfterSeconds` on the typed
+  error.
+- **Tool-error accounting: partial success is progress.** The consecutive-error abort (3 strikes) now counts only
+  ALL-failed batches/turns; a 4-of-5-successful spawn batch no longer pushes a run toward "max consecutive tool errors
+  reached" (sequential, parallel and streamed paths).
+- **Failed tool calls stay retryable verbatim.** Duplicate/echo signatures register only after a batch/turn that made
+  progress; previously a transiently-failed call could never be retried with identical (correct) args - the
+  pre-execution registration suppressed exactly the retry the error feedback asked for.
+- **Tool loop parity upgrades (audit close-out).** History trimming now applies to the STREAMING tool loop too (shared
+  `ToolCallHistoryTrimmer`; assistant/tool pairs never orphaned; default `maxToolCallHistoryMessages` is 20, 0 =
+  unlimited). At the roundtrip cap or max-errors guard the model gets ONE final tools-disabled summarization turn
+  instead of empty/canned text. Argument type-conversion failures feed the compact schema back to the model.
+  Deterministic `tool_call_id` synthesis when a provider omits ids (same id on echo and reply); parse-error calls echo
+  the model's raw argument string, not internal markers. Intra-batch/intra-turn identical calls all execute ("spawn tree
+  x3" works; only the cross-turn echo guard remains). Non-streaming turns report whole-turn summed usage
+  (`LlmUsageAccumulator`).
+- **Tool-result wire hardening.** A `System.Text.Json.JsonElement` result can no longer reach the model as Newtonsoft's
+  `{"ValueKind":N}` reflection garbage - the wire builder emits the element's actual JSON/string.
 
 ## 4.18.4 - transient-HTTP chain: request -> retry -> non-streaming fallback -> typed error (2026-07-04)
 
@@ -6071,8 +8756,8 @@ surface. Plus the reasoning/think-block streaming fix and a per-frame allocation
 
 ### Runtime backend switching cross-reference (2026-07-03)
 
-- **Docs:** `LLM_ROUTING.md` now cross-references the host-side runtime backend switching feature
-  (`CoreAiBackend` in `com.neoxider.coreaiunity`) from the execution-modes section. The portable
+- **Docs:** `LLM_ROUTING.md` now cross-references the host-side runtime backend switching feature (`CoreAiBackend` in
+  `com.neoxider.coreaiunity`) from the execution-modes section. The portable
   core is unchanged — switching is implemented entirely in the Unity host package on top of the
   existing `ILlmClientRegistry` legacy-fallback contract.
 
@@ -6202,8 +8887,8 @@ turn finishes.
 - **`SseToolCallAccumulator.DrainCompleted()`** — while a streamed response is still arriving, any
   pending tool call whose accumulated argument JSON is already a complete object (string/escape-aware
   brace scan, trailing junk rejected) is emitted as a `FunctionCallContent` immediately and removed
-  from the pending set. Calls with malformed/truncated JSON never drain early; they still finalize
-  (with the parse-error marker) at end of stream.
+  from the pending set. Calls with malformed/truncated JSON never drain early; they still finalize (with the parse-error
+  marker) at end of stream.
 - **`ToolExecutionPolicy.StreamedTurn`** (`BeginStreamedTurn` / `ExecuteStreamedAsync` /
   `CompleteStreamedTurn`) — executes calls one by one as they arrive while preserving the exact
   batch semantics of `ExecuteBatchAsync`: intra-turn duplicate suppression (same trace message),
@@ -6253,8 +8938,8 @@ turn finishes.
   `LUA_GAME_API.md` was updated to match the current Unity world-command surface and to call out
   per-axis scale for meter-accurate objects.
 - **Optional per-request system-prompt override** (`AiTaskRequest.SystemPrompt`). When set, the prompt
-  composer uses it as the role's base prompt while still prepending the universal prefix; empty = unchanged
-  (the registered role prompt). Lets a caller give a task-specific system prompt on a shared role.
+  composer uses it as the role's base prompt while still prepending the universal prefix; empty = unchanged (the
+  registered role prompt). Lets a caller give a task-specific system prompt on a shared role.
 - **Native tool schemas are self-describing.** On the native tool-calling path the JSON schema is generated
   from the C# delegate signature, so parameter descriptions reach the model ONLY via
   `[System.ComponentModel.Description]` attributes — the `ParametersSchema` string only feeds the text path.
@@ -6275,8 +8960,8 @@ turn finishes.
   caps the loop. Wired end-to-end through `LlmCompletionRequest` → `SmartToolCallingChatClient`.
 - **Default cap raised 10 → 20**, and the built-in **Programmer** and **Creator** roles now default to
   `0` (unlimited) since they routinely need many tool roundtrips per turn (code iterate / full build).
-- **Clearer stop message.** When the cap is hit, the warning now names the role, the cap, its source
-  (global vs per-agent/per-call), and exactly how to raise or disable it.
+- **Clearer stop message.** When the cap is hit, the warning now names the role, the cap, its source (global vs
+  per-agent/per-call), and exactly how to raise or disable it.
 - **Honest throughput metric.** `GenerationTokensPerSecond` is documented and labeled as **provider-call**
   tok/s (prefill + decode), not decode-only — it reads lower than LM Studio, which excludes prefill. True
   decode-only timing needs TTFT (streaming-only); see the new test and `TOKENS_PER_SEC_FIX_PLAN.md`.
@@ -6307,8 +8992,8 @@ turn finishes.
 - **Model name on every scene/castle screenshot.** The baked header now leads with the model id (long
   hyphenated ids wrap onto two lines and shrink to fit) above the scenario/score/verdict line, so each
   hero image is self-identifying.
-- **Recognizable castles.** The G6 free-build prompt now hands the model an explicit coordinate blueprint
-  (corner towers, perimeter walls with a gateway gap, central keep, flags) and invites extra decorations,
+- **Recognizable castles.** The G6 free-build prompt now hands the model an explicit coordinate blueprint (corner
+  towers, perimeter walls with a gateway gap, central keep, flags) and invites extra decorations,
   and the output-token budget is raised, so even small local models produce a clean square castle instead
   of scattered cubes.
 
@@ -6348,8 +9033,8 @@ turn finishes.
   dimension it depends on — a partial (single-group) run marks the affected roles 'Not assessed' instead
   of over-claiming — and the headline overall reflects agentic roles only, so a chatty model cannot inflate
   it through the NPC score.
-- **Efficiency scoring.** The benchmark adds a gated efficiency bonus for fewer tokens and less time
-  (split token/time, base score must be >=90, capped at 20), reports honest generation tokens/sec from
+- **Efficiency scoring.** The benchmark adds a gated efficiency bonus for fewer tokens and less time (split token/time,
+  base score must be >=90, capped at 20), reports honest generation tokens/sec from
   completion tokens only, uses per-scenario timeouts and per-scenario medians over repetitions, retries
   transient/crash failures, and excludes environment failures from the model score.
 - **Self-explanatory scene screenshots.** World scenarios render a real Unity screenshot with a baked
@@ -6484,8 +9169,8 @@ orchestration/context, memory/skills, and Lua-execution clusters; the items belo
   `OperationCanceledException` (rethrow) and non-retryable exceptions (structured `Ok=false` result)
   inside the exception-retry loop, matching the result-based loop instead of letting a raw exception
   escape `CompleteAsync`.
-- **Order-independent duplicate tool-call detection.** `ToolExecutionPolicy` canonicalizes argument keys
-  (sorted) before hashing the call signature, so the same call re-emitted with a different key order is
+- **Order-independent duplicate tool-call detection.** `ToolExecutionPolicy` canonicalizes argument keys (sorted) before
+  hashing the call signature, so the same call re-emitted with a different key order is
   recognized as a duplicate.
 - **Token-calibration fixes.** The streaming path no longer double-feeds the calibration EMA (the
   redundant `RecordTokenObservation` after `SanitizeAndPublish` was removed), and
@@ -6513,7 +9198,9 @@ orchestration/context, memory/skills, and Lua-execution clusters; the items belo
 
 ## 4.10.2 - 2026-06-21
 
-- Version aligned with `com.neoxider.coreaiunity` (the packages are kept in lockstep with identical versions). There were no functional core changes; this release's changes were in the Unity layer (see `CoreAiUnity/CHANGELOG.md`: chat tool-call notification display fix and EditMode test fixes).
+- Version aligned with `com.neoxider.coreaiunity` (the packages are kept in lockstep with identical versions). There
+  were no functional core changes; this release's changes were in the Unity layer (see `CoreAiUnity/CHANGELOG.md`: chat
+  tool-call notification display fix and EditMode test fixes).
 
 ## 4.10.0 - 2026-06-20
 
@@ -6569,8 +9256,8 @@ orchestration/context, memory/skills, and Lua-execution clusters; the items belo
   (default **`true`**): `IsSupported` now honors the setting on the WebGL player instead of a hard block.
   Added `SecureLuaEnvironment.TryRunSelfTest(out report)` for a player-side sandbox self-test.
 - **Audit hardening (core).** Sandbox now caps `string.format` output (allocation-bomb parity with
-  `string.rep`). `LuaModRuntime` adds a global per-tick event-dispatch budget on top of the per-mod cap
-  (bounds worst-case main-thread stall with many mods; surplus carries over, never dropped). Lua
+  `string.rep`). `LuaModRuntime` adds a global per-tick event-dispatch budget on top of the per-mod cap (bounds
+  worst-case main-thread stall with many mods; surplus carries over, never dropped). Lua
   world-transaction state is reset/aborted on every top-level run (`ILuaTransactionScope`) so an aborted
   `coreai_world_begin` cannot leak buffered commands into the next script. The streaming SSE tool-call
   accumulator keys parallel calls by index and **surfaces** malformed/truncated argument JSON instead of
@@ -6657,10 +9344,14 @@ orchestration/context, memory/skills, and Lua-execution clusters; the items belo
 
 ## 4.4.0 - 2026-06-15
 
-> Context management overhaul (Claude Code / Cline / Kilo-grade): prefix/tail placement, threshold compaction, tool-result policy, API-token calibration, bounded overflow recovery, context pruning, world-state tail, deterministic prefix, prompt-cache verification + tool-call/memory fixes. See entries below.
+> Context management overhaul (Claude Code / Cline / Kilo-grade): prefix/tail placement, threshold compaction,
+> tool-result policy, API-token calibration, bounded overflow recovery, context pruning, world-state tail, deterministic
+> prefix, prompt-cache verification + tool-call/memory fixes. See entries below.
 
-- **Agent memory clear regression fix.** The memory tool `clear` action now removes the role key instead of saving an empty versioned row.
-- **Tool result memory defaults.** Built-in `Programmer` and `CoreMechanicAI` now default to `ToolResultMemoryPolicy.Full`; other built-in roles keep `CompactSummary`.
+- **Agent memory clear regression fix.** The memory tool `clear` action now removes the role key instead of saving an
+  empty versioned row.
+- **Tool result memory defaults.** Built-in `Programmer` and `CoreMechanicAI` now default to
+  `ToolResultMemoryPolicy.Full`; other built-in roles keep `CompactSummary`.
 - **Prompt-cache usage verification.** Added cache read/write token counters to LLM completion/stream
   results, `LlmUsageRecord`, `LlmUsageReported`, and turn diagnostics, with MEAI
   `UsageDetails.AdditionalCounts` parsing for provider cache counters.
@@ -6699,7 +9390,9 @@ orchestration/context, memory/skills, and Lua-execution clusters; the items belo
   last-resort context-budget defaults now use `131072` tokens instead of `8192`; per-role
   `RoleMemoryConfig.ContextTokens` defaults to `0`, meaning inherit the global
   `ICoreAISettings.ContextWindowTokens` unless a role explicitly overrides it.
-- **Agent session inspector Edit Mode snapshots.** `AgentSessionInspector` can now build a read-only best-effort snapshot from serialized settings/prompts/policy inputs and marks live request-only fields as `(unavailable in Edit Mode)`.
+- **Agent session inspector Edit Mode snapshots.** `AgentSessionInspector` can now build a read-only best-effort
+  snapshot from serialized settings/prompts/policy inputs and marks live request-only fields as
+  `(unavailable in Edit Mode)`.
 - **Conditional tool contract prompt.** Native tool-calling backends now receive the minimal
   `## Tool Contract` guidance while text-shaped/local backends keep the full `Available tools`,
   schema, and JSON-call prompt block.
@@ -6718,75 +9411,115 @@ orchestration/context, memory/skills, and Lua-execution clusters; the items belo
 - **Lua mod runtime errors are observable.** `LuaModRuntime` now raises `ModHandlerErrored` when an
   active mod's hook or timer fails during `Tick`, allowing hosts to route asynchronous mod failures
   into repair or telemetry flows instead of only logging and incrementing `ErrorCount`.
-- **TMP-safe strings.** Decorative Unicode glyphs in user-visible strings were replaced with ASCII where the default TMP/WebGL font cannot render them; prompt-context ellipses (`…`) used in conversation-summary budget math were deliberately kept as single characters so the `MaxSummaryChars` accounting and its EditMode coverage stay correct.
-- **English-only docs.** Remaining Russian text in `Assets/CoreAI/Docs` was translated to English and the `_RU` doc mirrors were removed.
+- **TMP-safe strings.** Decorative Unicode glyphs in user-visible strings were replaced with ASCII where the default
+  TMP/WebGL font cannot render them; prompt-context ellipses (`…`) used in conversation-summary budget math were
+  deliberately kept as single characters so the `MaxSummaryChars` accounting and its EditMode coverage stay correct.
+- **English-only docs.** Remaining Russian text in `Assets/CoreAI/Docs` was translated to English and the `_RU` doc
+  mirrors were removed.
 
 ## [4.2.0] - 2026-06-13
 
-- **Full-tier member visibility split.** `CoreAiFullUnityLuaRuntimeBindings` now exposes only **public** members by default; non-public access is an explicit opt-in (`allowNonPublicMembers` ctor flag). The reflection member cache is keyed by visibility so public-only and private-enabled bindings never collide.
-- **Full Lua Mode guidance.** The built-in Programmer prompt and `execute_lua` metadata now document the diagnostic-first Full workflow: inspect with one-shot Lua, read `Success` / `Output` / `Error`, then use `manage_mods` for persistent hook/timer behavior. The guidance explicitly forbids invented Lua APIs such as `game.enemies`, `game.create`, and `GameObject.Find`.
-- **Release sync.** `com.neoxider.coreai` is bumped to `4.2.0` to stay version-aligned with the Unity package's mod-driven Unit Forge / Full Access demos and the optional-module editor tool.
+- **Full-tier member visibility split.** `CoreAiFullUnityLuaRuntimeBindings` now exposes only **public** members by
+  default; non-public access is an explicit opt-in (`allowNonPublicMembers` ctor flag). The reflection member cache is
+  keyed by visibility so public-only and private-enabled bindings never collide.
+- **Full Lua Mode guidance.** The built-in Programmer prompt and `execute_lua` metadata now document the
+  diagnostic-first Full workflow: inspect with one-shot Lua, read `Success` / `Output` / `Error`, then use `manage_mods`
+  for persistent hook/timer behavior. The guidance explicitly forbids invented Lua APIs such as `game.enemies`,
+  `game.create`, and `GameObject.Find`.
+- **Release sync.** `com.neoxider.coreai` is bumped to `4.2.0` to stay version-aligned with the Unity package's
+  mod-driven Unit Forge / Full Access demos and the optional-module editor tool.
 
 ## [4.1.0] - 2026-06-12
 
-- **Lua mod lifecycle metadata for host managers.** `LuaModRuntime.ModSourceUnloaded` now reports the unloaded source and capability tier, allowing host UIs to move a mod from active to saved/inactive state without losing source code.
-- **Release sync.** `com.neoxider.coreai` is bumped to `4.1.0` so the portable core and Unity package stay version-aligned for the new wave auto-battler mod-management demo.
+- **Lua mod lifecycle metadata for host managers.** `LuaModRuntime.ModSourceUnloaded` now reports the unloaded source
+  and capability tier, allowing host UIs to move a mod from active to saved/inactive state without losing source code.
+- **Release sync.** `com.neoxider.coreai` is bumped to `4.1.0` so the portable core and Unity package stay
+  version-aligned for the new wave auto-battler mod-management demo.
 
 ## [4.0.8] - 2026-06-12
 
-- **Lua mod host persistence hooks.** `LuaModRuntime` now raises `ModSourceLoaded` after successful `LoadMod`/`ReloadMod` and `ModSourceUnloaded` after `UnloadMod`, including automatic unloads. The runtime still does not autoload arbitrary mod source by itself; hosts and demo scenes can now persist their selected mod set without coupling that policy into the generic Lua runtime.
+- **Lua mod host persistence hooks.** `LuaModRuntime` now raises `ModSourceLoaded` after successful `LoadMod`/
+  `ReloadMod` and `ModSourceUnloaded` after `UnloadMod`, including automatic unloads. The runtime still does not
+  autoload arbitrary mod source by itself; hosts and demo scenes can now persist their selected mod set without coupling
+  that policy into the generic Lua runtime.
 
 ## [4.0.7] - 2026-06-12
 
-- **Release sync.** `com.neoxider.coreai` is bumped to `4.0.7` so portable CoreAI and `com.neoxider.coreaiunity` remain version-aligned. Unity-side LiveMechanics persistence and docs changes are listed in the Unity package changelog.
+- **Release sync.** `com.neoxider.coreai` is bumped to `4.0.7` so portable CoreAI and `com.neoxider.coreaiunity` remain
+  version-aligned. Unity-side LiveMechanics persistence and docs changes are listed in the Unity package changelog.
 
 ## [4.0.4] - 2026-06-12
 
-- **Lua tool contract accuracy.** `execute_lua` metadata no longer advertises scene-specific helper globals such as `create_item()` as if they were always available. The tool now points Programmer agents at the real generic rule-slot APIs (`logic_list`, `logic_define`, `logic_reset`, `report`) and includes a working `loot_formula` example for live-mechanics edits.
-- **MoonSharp callback guidance.** `manage_mods` metadata now shows valid Lua callback syntax for `hooks_on('event', function(...) ... end)` and `hooks_every(seconds, function() ... end)`, preventing invalid `hooks_on('event') function() ... end` mod code.
+- **Lua tool contract accuracy.** `execute_lua` metadata no longer advertises scene-specific helper globals such as
+  `create_item()` as if they were always available. The tool now points Programmer agents at the real generic rule-slot
+  APIs (`logic_list`, `logic_define`, `logic_reset`, `report`) and includes a working `loot_formula` example for
+  live-mechanics edits.
+- **MoonSharp callback guidance.** `manage_mods` metadata now shows valid Lua callback syntax for
+  `hooks_on('event', function(...) ... end)` and `hooks_every(seconds, function() ... end)`, preventing invalid
+  `hooks_on('event') function() ... end` mod code.
 
 ## [4.0.3] - 2026-06-12
 
-- **Tool schema repair feedback.** `ToolExecutionPolicy` now validates required arguments from each tool's `ParametersSchema` before invoking the MEAI function binding. Malformed calls such as `manage_mods` with `{}` now return a normal failed tool result that names the missing `action` argument and includes the expected JSON schema, so the Programmer can retry with corrected arguments instead of receiving a low-level `AIFunctionFactory` exception.
+- **Tool schema repair feedback.** `ToolExecutionPolicy` now validates required arguments from each tool's
+  `ParametersSchema` before invoking the MEAI function binding. Malformed calls such as `manage_mods` with `{}` now
+  return a normal failed tool result that names the missing `action` argument and includes the expected JSON schema, so
+  the Programmer can retry with corrected arguments instead of receiving a low-level `AIFunctionFactory` exception.
 
 ## [4.0.2] - 2026-06-12
 
-- **Tool-only chat failure fallback.** `AiOrchestrator` now preserves terminal `ExecutedToolCalls` from streaming completions and turns empty tool-only responses into an explicit tool status message. Failed `Programmer` tool turns now surface the real tool error, for example `manage_mods 'load' failed: attempt to index a function value`, instead of running structured validation and showing `Response is empty or whitespace`.
-- **Tool trace diagnostics.** `LlmToolCallTrace` now carries a short `Detail` string for failed native, missing, unknown, duplicate, and timeout tool calls so UI fallbacks and logs can report the actual failure cause.
+- **Tool-only chat failure fallback.** `AiOrchestrator` now preserves terminal `ExecutedToolCalls` from streaming
+  completions and turns empty tool-only responses into an explicit tool status message. Failed `Programmer` tool turns
+  now surface the real tool error, for example `manage_mods 'load' failed: attempt to index a function value`, instead
+  of running structured validation and showing `Response is empty or whitespace`.
+- **Tool trace diagnostics.** `LlmToolCallTrace` now carries a short `Detail` string for failed native, missing,
+  unknown, duplicate, and timeout tool calls so UI fallbacks and logs can report the actual failure cause.
 
 ## [4.0.1] - 2026-06-12
 
-- **Chat source history for tool roles.** `AiOrchestrator` now enables short-term chat history for requests with `SourceTag = "Chat"` even when the target role defaults to history-off (for example `Programmer`). The global role policy is not mutated and disk persistence stays off unless the role explicitly enables it, so non-chat Lua/repair tasks remain isolated while chat panels keep session instructions such as response language.
+- **Chat source history for tool roles.** `AiOrchestrator` now enables short-term chat history for requests with
+  `SourceTag = "Chat"` even when the target role defaults to history-off (for example `Programmer`). The global role
+  policy is not mutated and disk persistence stays off unless the role explicitly enables it, so non-chat Lua/repair
+  tasks remain isolated while chat panels keep session instructions such as response language.
 
 ## [4.0.0] - 2026-06-12
 
-Major release: Lua as a second game language (production-ready), capability tiers, Full opt-in mode, LLM mod tools, demo scenes, and performance hardening.
+Major release: Lua as a second game language (production-ready), capability tiers, Full opt-in mode, LLM mod tools, demo
+scenes, and performance hardening.
 
 ### Breaking / API
 
-- **`LuaCapabilities.All` no longer includes `Full`.** Full reflection access requires explicit `LuaCapabilities.Full` (host opt-in via `CoreAILifetimeScope.enableFullLuaAccess` or per-mod caps).
-- **`ICapabilityScopedLuaBindings`** — binding providers can gate APIs by capability tier; `AggregatingGameLuaRuntimeBindings` implements it.
-- **`GameLuaBindingsExtensibility.Register(bindings, requiredCapabilities)`** — extensions declare minimum capability flags.
-- **`CoreAiPrefabRegistryAsset.OnValidate`** — invalidates internal prefab cache when edited (fixes stale MCP/asset patches).
+- **`LuaCapabilities.All` no longer includes `Full`.** Full reflection access requires explicit `LuaCapabilities.Full`
+  (host opt-in via `CoreAILifetimeScope.enableFullLuaAccess` or per-mod caps).
+- **`ICapabilityScopedLuaBindings`** — binding providers can gate APIs by capability tier;
+  `AggregatingGameLuaRuntimeBindings` implements it.
+- **`GameLuaBindingsExtensibility.Register(bindings, requiredCapabilities)`** — extensions declare minimum capability
+  flags.
+- **`CoreAiPrefabRegistryAsset.OnValidate`** — invalidates internal prefab cache when edited (fixes stale MCP/asset
+  patches).
 
 ### Lua runtime & security
 
 - **`LuaLogicSlots`**, **`LuaModRuntime`** (atomic reload, consecutive error budget, capability-scoped game APIs).
 - **`LuaModsLlmTool` (`manage_mods`)** — list/get_source/load/reload/unload; `LuaModRuntime.TryGetModSource`.
-- **`GameLuaToolExecutor` + DI** — `execute_lua` / `manage_mods` registered for built-in **Programmer** role in `WorldCommandsInstaller`.
-- **`CoreAiFullUnityLuaRuntimeBindings`** — Full-tier `unity_*` reflection APIs (allow-all; planned blacklist documented).
+- **`GameLuaToolExecutor` + DI** — `execute_lua` / `manage_mods` registered for built-in **Programmer** role in
+  `WorldCommandsInstaller`.
+- **`CoreAiFullUnityLuaRuntimeBindings`** — Full-tier `unity_*` reflection APIs (allow-all; planned blacklist
+  documented).
 - Scene whitelist: **`luaAllowedScenes`** on `CoreAILifetimeScope` → `coreai_world_load_scene`.
 - Sandbox: rate limits, output caps, capability fail-closed for restricted mods.
-- `LuaApiRegistry` now exposes callbacks through MoonSharp `CallbackFunction` wrappers, so host validation failures surface to Lua as `ScriptRuntimeException` instead of leaking raw CLR exceptions.
+- `LuaApiRegistry` now exposes callbacks through MoonSharp `CallbackFunction` wrappers, so host validation failures
+  surface to Lua as `ScriptRuntimeException` instead of leaking raw CLR exceptions.
 
 ### World commands
 
-- **`ICoreAiCustomWorldCommandHandler`** + `CoreAiWorldCommandExecutor.RegisterCustomHandler` — extend world actions from game code.
+- **`ICoreAiCustomWorldCommandHandler`** + `CoreAiWorldCommandExecutor.RegisterCustomHandler` — extend world actions
+  from game code.
 - **`set_color`** uses **`MaterialPropertyBlock`** (fixes material instance leak).
 
 ### Demos (`Assets/CoreAI.Demos/`)
 
-- LuaMods, WorldCommands, Skills, LiveMechanics (LLM + chat). FullAccess: controller + README at this release; `FullAccessDemo.unity` scene + PlayMode smoke completed in a later release (done).
+- LuaMods, WorldCommands, Skills, LiveMechanics (LLM + chat). FullAccess: controller + README at this release;
+  `FullAccessDemo.unity` scene + PlayMode smoke completed in a later release (done).
 
 ### Performance
 
@@ -6795,153 +9528,231 @@ Major release: Lua as a second game language (production-ready), capability tier
 
 ### Diagnostics
 
-- CoreAiUnity runtime: direct `Debug.*` replaced with **`IGameLogger` / `GameLoggerUnscopedFallback`** (`CoreAi.cs`, chat panels, `LuaCoroutineRunner.SetLogger`, etc.).
+- CoreAiUnity runtime: direct `Debug.*` replaced with **`IGameLogger` / `GameLoggerUnscopedFallback`** (`CoreAi.cs`,
+  chat panels, `LuaCoroutineRunner.SetLogger`, etc.).
 
 ### Docs
 
-- `LUA_GAME_API.md`, `LUA_BEST_PRACTICES_RU.md`, `MOONSHARP_NATIVE_APIS_RU.md`, `LUA_ACCESS_MODES.md`, demo READMEs, perf review.
+- `LUA_GAME_API.md`, `LUA_BEST_PRACTICES_RU.md`, `MOONSHARP_NATIVE_APIS_RU.md`, `LUA_ACCESS_MODES.md`, demo READMEs,
+  perf review.
 
 ## [v3.2.0] - 2026-06-11
 
 ### API design
 
-- **`RoleId`** — strongly-typed agent role identifier (`readonly struct`, ordinal equality, `IsBuiltIn`, statics for all built-in roles like `RoleId.SmartChat`). Implicitly convertible to/from `string`, so it works with every existing API (`AgentBuilder`, `AiTaskRequest.RoleId`, `CoreAi.AskAsync`) without overloads. Inline `"SmartChat"` literals in the runtime replaced with `BuiltInAgentRoleIds.SmartChat`.
-- **`AskWithCallback` replaces `Ask` as the fire-and-forget convenience.** The primary idiom is awaitable `AskAsync`; the callback overload is now explicitly named `AskWithCallback(message, onDone?, priority)`. The old `Ask(...)` remains as an `[Obsolete]` alias.
+- **`RoleId`** — strongly-typed agent role identifier (`readonly struct`, ordinal equality, `IsBuiltIn`, statics for all
+  built-in roles like `RoleId.SmartChat`). Implicitly convertible to/from `string`, so it works with every existing API
+  (`AgentBuilder`, `AiTaskRequest.RoleId`, `CoreAi.AskAsync`) without overloads. Inline `"SmartChat"` literals in the
+  runtime replaced with `BuiltInAgentRoleIds.SmartChat`.
+- **`AskWithCallback` replaces `Ask` as the fire-and-forget convenience.** The primary idiom is awaitable `AskAsync`;
+  the callback overload is now explicitly named `AskWithCallback(message, onDone?, priority)`. The old `Ask(...)`
+  remains as an `[Obsolete]` alias.
 
 ### Lua sandbox
 
-- **Generation rate limit (runaway-loop guard).** New `LuaGenerationRateLimiter` (sliding window, default 20/60 s, injectable clock/limits, `maxPerWindow <= 0` disables) wired into `LuaAiEnvelopeProcessor`: both envelope executions and scheduled Programmer repair generations consume slots. A saturated window fails the envelope with a `Lua rate limit exceeded` message and skips repair scheduling, so a failing script cannot spin a generate→fail→repair loop against the LLM. Per-script instruction/time budgets (`InstructionLimitDebugger`) unchanged.
+- **Generation rate limit (runaway-loop guard).** New `LuaGenerationRateLimiter` (sliding window, default 20/60 s,
+  injectable clock/limits, `maxPerWindow <= 0` disables) wired into `LuaAiEnvelopeProcessor`: both envelope executions
+  and scheduled Programmer repair generations consume slots. A saturated window fails the envelope with a
+  `Lua rate limit exceeded` message and skips repair scheduling, so a failing script cannot spin a generate→fail→repair
+  loop against the LLM. Per-script instruction/time budgets (`InstructionLimitDebugger`) unchanged.
 
 ### Diagnostics
 
-- **`TokenBudgetTextFormatter`** — pure (UnityEngine-free) text layer extracted from the Unity token-budget overlay: `FormatTokens` / `FormatCost` / `FormatLoad` (+ `nearLimit` flag) render the same diagnostic strings for any UI (IMGUI overlay, custom UGUI panels, logs). Covered by new EditMode tests.
+- **`TokenBudgetTextFormatter`** — pure (UnityEngine-free) text layer extracted from the Unity token-budget overlay:
+  `FormatTokens` / `FormatCost` / `FormatLoad` (+ `nearLimit` flag) render the same diagnostic strings for any UI (IMGUI
+  overlay, custom UGUI panels, logs). Covered by new EditMode tests.
 
 ## [v3.1.0] - 2026-06-10
 
 ### Reliability
 
-- **Retry backoff now uses full jitter.** `LoggingLlmClientDecorator` retry delays are drawn uniformly from `[0, base]` where base is the previous exponential `min(2 * 2^attempt, 30)` seconds, so fleets of agents no longer retry in lockstep after a mass 429 (thundering-herd fix). Explicit `Retry-After` headers still take precedence. Delay computation is exposed as `ComputeBackoffBase` / `ComputeBackoffDelay` for testability.
-- **Tool-name repair metric.** `ToolExecutionPolicy.ToolNameRepairCount` (process-wide, `Interlocked`) counts casing repairs performed by `TryRepairToolName`, making systemic prompt degradation observable; `ResetToolNameRepairCount()` for test/session resets.
-- **Retry error-feedback reclaimed from history.** After a fully-failed tool-call batch is retried successfully, `SmartToolCallingChatClient` removes the obsolete error-feedback message pairs (assistant tool-call + tool result, removed as whole pairs so the history stays OpenAI-valid) instead of letting them consume tokens until the general trim. Partially-failed batches are kept, since their successful results may still inform the model.
+- **Retry backoff now uses full jitter.** `LoggingLlmClientDecorator` retry delays are drawn uniformly from `[0, base]`
+  where base is the previous exponential `min(2 * 2^attempt, 30)` seconds, so fleets of agents no longer retry in
+  lockstep after a mass 429 (thundering-herd fix). Explicit `Retry-After` headers still take precedence. Delay
+  computation is exposed as `ComputeBackoffBase` / `ComputeBackoffDelay` for testability.
+- **Tool-name repair metric.** `ToolExecutionPolicy.ToolNameRepairCount` (process-wide, `Interlocked`) counts casing
+  repairs performed by `TryRepairToolName`, making systemic prompt degradation observable; `ResetToolNameRepairCount()`
+  for test/session resets.
+- **Retry error-feedback reclaimed from history.** After a fully-failed tool-call batch is retried successfully,
+  `SmartToolCallingChatClient` removes the obsolete error-feedback message pairs (assistant tool-call + tool result,
+  removed as whole pairs so the history stays OpenAI-valid) instead of letting them consume tokens until the general
+  trim. Partially-failed batches are kept, since their successful results may still inform the model.
 
 ### Lua sandbox
 
-- **Two escape vectors closed.** `StripRiskyGlobals` now also removes `string.dump` (MoonSharp implements it — compiled-bytecode leak; nilling it in the shared string table also blocks `('x'):dump()`) and `collectgarbage` (heap/timing oracle stub).
-- New escape-vector EditMode tests: `string.dump` (direct and via string metatable), `coroutine.close`, `collectgarbage`, `getmetatable('')`, `rawget`/`_G` bypass attempts.
+- **Two escape vectors closed.** `StripRiskyGlobals` now also removes `string.dump` (MoonSharp implements it —
+  compiled-bytecode leak; nilling it in the shared string table also blocks `('x'):dump()`) and `collectgarbage`
+  (heap/timing oracle stub).
+- New escape-vector EditMode tests: `string.dump` (direct and via string metatable), `coroutine.close`,
+  `collectgarbage`, `getmetatable('')`, `rawget`/`_G` bypass attempts.
 
 ### Agent memory
 
-- **Off-main-thread async I/O.** `FileConversationSummaryStore` gains `LoadSummaryAsync` / `SaveSummaryAsync` / `ClearSummaryAsync` that run file I/O on the thread pool, serialized with the sync paths via a per-store `SemaphoreSlim`. Atomic tmp-file write semantics unchanged; `ConfigureAwait(false)` throughout; WebGL falls back to inline execution (no threads).
+- **Off-main-thread async I/O.** `FileConversationSummaryStore` gains `LoadSummaryAsync` / `SaveSummaryAsync` /
+  `ClearSummaryAsync` that run file I/O on the thread pool, serialized with the sync paths via a per-store
+  `SemaphoreSlim`. Atomic tmp-file write semantics unchanged; `ConfigureAwait(false)` throughout; WebGL falls back to
+  inline execution (no threads).
 
 ### Diagnostics
 
-- New `TokenBudgetCalculator` (pure, testable) backing the Unity-side token-budget overlay: tokens/request, optional $/session from configurable per-1K prices, rolling-window request-load aggregation.
+- New `TokenBudgetCalculator` (pure, testable) backing the Unity-side token-budget overlay: tokens/request, optional $
+  /session from configurable per-1K prices, rolling-window request-load aggregation.
 
 ## [v3.0.0] - 2026-06-10
 
 ### Major — Lua/MoonSharp is now an optional module
 
-- **`COREAI_NO_LUA` scripting define.** Defining `COREAI_NO_LUA` compiles the entire Lua sandbox out of both `CoreAI.Core` and `CoreAI.Source`, exactly mirroring the existing `COREAI_NO_LLM` opt-out convention. Core orchestration, LLM, chat, and agent memory build and run with no MoonSharp usage; with the define set you may also remove the `org.moonsharp.moonsharp` package.
-- Whole-file guarded under `#if !COREAI_NO_LUA`: `SecureLuaEnvironment`, `LuaCoroutineHandle`, `LuaApiRegistry`, `LuaExecutionGuard`, `InstructionLimitDebugger`, `LuaAiEnvelopeProcessor` (Core) and `LuaCoroutineRunner` (Source).
-- **Graceful no-op when disabled.** `CorePortableInstaller` and `WorldCommandsInstaller` skip Lua registrations under the define; `WorldCommandsInstaller` falls back to the Core-side `CoreDefaultLuaRuntimeBindings` / `NullLuaExecutionObserver` so the DI graph still resolves. `AiGameCommandRouter`'s `LuaAiEnvelopeProcessor` dependency is compiled out (no longer a hard constructor dependency) so command routing degrades to world-command execution only.
-- Lua/MoonSharp EditMode and PlayMode tests are guarded so both build configurations compile. Verified: default build (Lua on) and `COREAI_NO_LUA` build both compile with zero errors.
+- **`COREAI_NO_LUA` scripting define.** Defining `COREAI_NO_LUA` compiles the entire Lua sandbox out of both
+  `CoreAI.Core` and `CoreAI.Source`, exactly mirroring the existing `COREAI_NO_LLM` opt-out convention. Core
+  orchestration, LLM, chat, and agent memory build and run with no MoonSharp usage; with the define set you may also
+  remove the `org.moonsharp.moonsharp` package.
+- Whole-file guarded under `#if !COREAI_NO_LUA`: `SecureLuaEnvironment`, `LuaCoroutineHandle`, `LuaApiRegistry`,
+  `LuaExecutionGuard`, `InstructionLimitDebugger`, `LuaAiEnvelopeProcessor` (Core) and `LuaCoroutineRunner` (Source).
+- **Graceful no-op when disabled.** `CorePortableInstaller` and `WorldCommandsInstaller` skip Lua registrations under
+  the define; `WorldCommandsInstaller` falls back to the Core-side `CoreDefaultLuaRuntimeBindings` /
+  `NullLuaExecutionObserver` so the DI graph still resolves. `AiGameCommandRouter`'s `LuaAiEnvelopeProcessor` dependency
+  is compiled out (no longer a hard constructor dependency) so command routing degrades to world-command execution only.
+- Lua/MoonSharp EditMode and PlayMode tests are guarded so both build configurations compile. Verified: default build
+  (Lua on) and `COREAI_NO_LUA` build both compile with zero errors.
 
 ### Reliability hardening (code audit follow-up)
 
-- **`HttpClientOpenAiTransport` — socket-exhaustion fix.** Replaced per-request `new HttpClient` (disposed every call, sockets stuck in `TIME_WAIT`) with shared `Lazy<HttpClient>` instances over an `HttpClientHandler`. Per-request timeouts are now enforced via a linked `CancellationTokenSource` instead of mutating the shared client's `Timeout`; streaming no longer disposes the shared client. (`HttpClientHandler` is used rather than `SocketsHttpHandler` so the transport stays valid on Unity's .NET Standard 2.0 profile.)
-- **Crash-safe atomic JSON writes.** `FileAgentMemoryStore` (4 write sites) and `FileConversationSummaryStore` now write to a `.tmp` file and `File.Replace`/`File.Move` into place, so a crash mid-write can no longer corrupt agent memory or conversation summaries.
-- **`LuaCoroutineHandle.Kill()` — real termination.** Replaced the empty `try/catch` (which only set `_disposed`) with a forced yield via MoonSharp `Coroutine.AutoYieldCounter`, plus typed exception handling; `_disposed` guarantees the coroutine is no longer resumable.
+- **`HttpClientOpenAiTransport` — socket-exhaustion fix.** Replaced per-request `new HttpClient` (disposed every call,
+  sockets stuck in `TIME_WAIT`) with shared `Lazy<HttpClient>` instances over an `HttpClientHandler`. Per-request
+  timeouts are now enforced via a linked `CancellationTokenSource` instead of mutating the shared client's `Timeout`;
+  streaming no longer disposes the shared client. (`HttpClientHandler` is used rather than `SocketsHttpHandler` so the
+  transport stays valid on Unity's .NET Standard 2.0 profile.)
+- **Crash-safe atomic JSON writes.** `FileAgentMemoryStore` (4 write sites) and `FileConversationSummaryStore` now write
+  to a `.tmp` file and `File.Replace`/`File.Move` into place, so a crash mid-write can no longer corrupt agent memory or
+  conversation summaries.
+- **`LuaCoroutineHandle.Kill()` — real termination.** Replaced the empty `try/catch` (which only set `_disposed`) with a
+  forced yield via MoonSharp `Coroutine.AutoYieldCounter`, plus typed exception handling; `_disposed` guarantees the
+  coroutine is no longer resumable.
 
 ### Fixes
 
-- **`CoreAIFacade` portable-Core regression.** Removed a `[RuntimeInitializeOnLoadMethod(SubsystemRegistration)]` (`UnityEngine`) attribute that had been added to the UnityEngine-free `CoreAI.Core` assembly and broke its compilation. The Play Mode / domain-reload static reset of `CoreAIAgent` now lives in the Unity layer (`CoreAi.Invalidate()` calls `CoreAIAgent.Reset()`).
-- **`AgentConfigExtensions.AskAsync` validation order.** Role-registration validation now runs *before* the orchestrator-null check, so an unregistered role reports the clear `role not registered` error regardless of whether the orchestrator is initialized yet (the 2.6.5 fail-fast test previously never compiled and so never caught this).
-- Timeout now surfaces as `OperationCanceledException` without an inner `TimeoutException` (HTTP transport change above).
+- **`CoreAIFacade` portable-Core regression.** Removed a `[RuntimeInitializeOnLoadMethod(SubsystemRegistration)]`
+  (`UnityEngine`) attribute that had been added to the UnityEngine-free `CoreAI.Core` assembly and broke its
+  compilation. The Play Mode / domain-reload static reset of `CoreAIAgent` now lives in the Unity layer
+  (`CoreAi.Invalidate()` calls `CoreAIAgent.Reset()`).
+- **`AgentConfigExtensions.AskAsync` validation order.** Role-registration validation now runs *before* the
+  orchestrator-null check, so an unregistered role reports the clear `role not registered` error regardless of whether
+  the orchestrator is initialized yet (the 2.6.5 fail-fast test previously never compiled and so never caught this).
+- Timeout now surfaces as `OperationCanceledException` without an inner `TimeoutException` (HTTP transport change
+  above).
 
 ### Core policy registration safety (carried from 2.6.5 dev)
 
-- `AgentBuilder.Build()` applies role configuration to `CoreAIAgent.Policy` when policy is already initialized; `BuildDetached()` for policy-free construction.
+- `AgentBuilder.Build()` applies role configuration to `CoreAIAgent.Policy` when policy is already initialized;
+  `BuildDetached()` for policy-free construction.
 - `AgentConfigExtensions` fail-fast coverage for unregistered roles; `CoreAi.SetResolver` edit-mode coverage.
 
 ### Semver
 
-- **Major bump to `3.0.0`** (lockstep with `com.neoxider.coreaiunity` `3.0.0`): Lua becoming an optional, compile-out module is a structural change to how the packages are consumed.
+- **Major bump to `3.0.0`** (lockstep with `com.neoxider.coreaiunity` `3.0.0`): Lua becoming an optional, compile-out
+  module is a structural change to how the packages are consumed.
 
 ## [v2.6.5] - 2026-06-10
 
 ### Policy registration and orchestration safety
 
-- Tightened `AgentBuilder` API so `Build()` now applies role config to `CoreAIAgent.Policy` by default; added `BuildDetached()` for detached construction without global side effects.
+- Tightened `AgentBuilder` API so `Build()` now applies role config to `CoreAIAgent.Policy` by default; added
+  `BuildDetached()` for detached construction without global side effects.
 - Added `AgentMemoryPolicy.HasRole(string roleId)` for explicit role-registration checks.
-- Added explicit role validation in `AgentConfigExtensions.AskAsync(...)` so unregistered roles fail fast with a clear `role not registered` error instead of implicit fallback behavior.
+- Added explicit role validation in `AgentConfigExtensions.AskAsync(...)` so unregistered roles fail fast with a clear
+  `role not registered` error instead of implicit fallback behavior.
 
 ## [v2.6.4] - 2026-06-06
 
 ### Lockstep patch with CoreAI Unity
 
-- Bumped `com.neoxider.coreai` to `2.6.4` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching versions.
-- No portable runtime behavior change; the backend-managed authorization, streaming tool-loop completion, and chat collapse idempotency fixes live in `com.neoxider.coreaiunity`.
+- Bumped `com.neoxider.coreai` to `2.6.4` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching
+  versions.
+- No portable runtime behavior change; the backend-managed authorization, streaming tool-loop completion, and chat
+  collapse idempotency fixes live in `com.neoxider.coreaiunity`.
 
 ## [v2.6.3] - 2026-06-01
 
 ### Chat options parity with CoreAI Unity
 
-- Bumped `com.neoxider.coreai` to `2.6.3` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching versions.
-- Added portable chat options `EnableStopGeneration` and `ShowClearButton`. Unity consumes these through `CoreAiChatConfig` / `CoreAiChatPanel`; the portable package remains Unity-free.
-- Defaults preserve existing behavior: stop generation is enabled and the clear button is shown unless a host explicitly disables them.
+- Bumped `com.neoxider.coreai` to `2.6.3` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching
+  versions.
+- Added portable chat options `EnableStopGeneration` and `ShowClearButton`. Unity consumes these through
+  `CoreAiChatConfig` / `CoreAiChatPanel`; the portable package remains Unity-free.
+- Defaults preserve existing behavior: stop generation is enabled and the clear button is shown unless a host explicitly
+  disables them.
+
 ## [v2.6.2] - 2026-06-01
 
 ### Lockstep patch with CoreAI Unity
 
-- Bumped `com.neoxider.coreai` to `2.6.2` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching versions.
-- Portable package metadata documents the WebGL streaming continuation fix; the runtime and verification changes for WebGL chat Stop/recovery live in `com.neoxider.coreaiunity`.
+- Bumped `com.neoxider.coreai` to `2.6.2` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching
+  versions.
+- Portable package metadata documents the WebGL streaming continuation fix; the runtime and verification changes for
+  WebGL chat Stop/recovery live in `com.neoxider.coreaiunity`.
 
 ## [v2.6.0] - 2026-05-29
 
 ### WebGL streaming and Lua platform guard
 
-- Bumped `com.neoxider.coreai` to `2.6.0` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching minor versions.
-- `MeaiOpenAiChatClient` now treats OpenAI-style `data: [DONE]` SSE frames as terminal stream sentinels. WebGL native streaming can finish promptly without waiting for the browser connection to close.
-- `SecureLuaEnvironment` now exposes an explicit platform support guard. WebGL player builds report Lua as unsupported before MoonSharp can initialize reflection-heavy loader paths that crash IL2CPP/WebGL.
-- `LuaAiEnvelopeProcessor` now publishes a controlled Lua failure when the runtime is unavailable instead of constructing the sandbox on unsupported platforms.
-- Updated Lua sandbox documentation to state that Lua is temporarily unavailable on WebGL and to describe the supported future restoration paths.
+- Bumped `com.neoxider.coreai` to `2.6.0` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching minor
+  versions.
+- `MeaiOpenAiChatClient` now treats OpenAI-style `data: [DONE]` SSE frames as terminal stream sentinels. WebGL native
+  streaming can finish promptly without waiting for the browser connection to close.
+- `SecureLuaEnvironment` now exposes an explicit platform support guard. WebGL player builds report Lua as unsupported
+  before MoonSharp can initialize reflection-heavy loader paths that crash IL2CPP/WebGL.
+- `LuaAiEnvelopeProcessor` now publishes a controlled Lua failure when the runtime is unavailable instead of
+  constructing the sandbox on unsupported platforms.
+- Updated Lua sandbox documentation to state that Lua is temporarily unavailable on WebGL and to describe the supported
+  future restoration paths.
 
 ## [v2.5.4] - 2026-05-29
 
 ### Lockstep patch with CoreAI Unity
 
-- Bumped `com.neoxider.coreai` to `2.5.4` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching versions.
-- No portable runtime behavior change; the WebGL SSE cancellation and Editor Play Mode main-thread marshaling hardening live in `com.neoxider.coreaiunity`.
+- Bumped `com.neoxider.coreai` to `2.5.4` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching
+  versions.
+- No portable runtime behavior change; the WebGL SSE cancellation and Editor Play Mode main-thread marshaling hardening
+  live in `com.neoxider.coreaiunity`.
 
 ## [v2.5.3] - 2026-05-27
 
 ### Lockstep patch with CoreAI Unity
 
-- Bumped `com.neoxider.coreai` to `2.5.3` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching versions.
+- Bumped `com.neoxider.coreai` to `2.5.3` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching
+  versions.
 - No portable runtime behavior change; the Unity fixes live in `com.neoxider.coreaiunity`.
 
 ## [v2.5.1] - 2026-05-25
 
 ### Lockstep patch with CoreAI Unity
 
-- Bumped `com.neoxider.coreai` to `2.5.1` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching versions.
-- Added portable `IAIFunctionLlmTool` / `IAIFunctionsLlmTool` contracts so Unity MEAI binding can discover tool functions without reflection duck typing.
+- Bumped `com.neoxider.coreai` to `2.5.1` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching
+  versions.
+- Added portable `IAIFunctionLlmTool` / `IAIFunctionsLlmTool` contracts so Unity MEAI binding can discover tool
+  functions without reflection duck typing.
 
 ## [v2.5.0] - 2026-05-24
 
 ### Version Parity With CoreAI Unity
 
-- Bumped `com.neoxider.coreai` to `2.5.0` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching versions.
+- Bumped `com.neoxider.coreai` to `2.5.0` so portable CoreAI and `com.neoxider.coreaiunity` publish with matching
+  versions.
 - Updated the Unity package dependency contract to `com.neoxider.coreai` `2.5.0`.
-- No additional portable runtime behavior change beyond the release-train alignment for the Unity ScriptableObject wrapper and options/snapshot work.
+- No additional portable runtime behavior change beyond the release-train alignment for the Unity ScriptableObject
+  wrapper and options/snapshot work.
 
 ## [v2.4.0] - 2026-05-24
 
 ### Portable Options and Snapshot Contracts
 
-- Added Unity-free runtime options/snapshots for Unity-authored configuration: `CoreAiChatOptions`, `CoreAISettingsOptions`, `OpenAiHttpOptions`, `GameLogSettingsOptions`, `AiPermissionsOptions`, `AgentPromptsDefinition`, and `SkillSetDefinition`.
-- Moved Unity-free logging contracts (`GameLogFeature`, `GameLogLevel`, `IGameLogSettings`) into the portable CoreAI package.
-- Preserved the rule that `Assets/CoreAI` has no `UnityEngine` dependency; Unity-specific authoring stays in `com.neoxider.coreaiunity`.
+- Added Unity-free runtime options/snapshots for Unity-authored configuration: `CoreAiChatOptions`,
+  `CoreAISettingsOptions`, `OpenAiHttpOptions`, `GameLogSettingsOptions`, `AiPermissionsOptions`,
+  `AgentPromptsDefinition`, and `SkillSetDefinition`.
+- Moved Unity-free logging contracts (`GameLogFeature`, `GameLogLevel`, `IGameLogSettings`) into the portable CoreAI
+  package.
+- Preserved the rule that `Assets/CoreAI` has no `UnityEngine` dependency; Unity-specific authoring stays in
+  `com.neoxider.coreaiunity`.
 
 ### Migration Notes
 
@@ -6952,66 +9763,89 @@ Major release: Lua as a second game language (production-ready), capability tier
 
 ### LLMUnity Text-Mode Tool Calling
 
-Local GGUF models (Qwen3.5-4B via LLMUnity/llama.cpp) output tool calls as plain text instead of native `FunctionCallContent`. This release ensures the full SkillSet pipeline works end-to-end on text-only backends.
+Local GGUF models (Qwen3.5-4B via LLMUnity/llama.cpp) output tool calls as plain text instead of native
+`FunctionCallContent`. This release ensures the full SkillSet pipeline works end-to-end on text-only backends.
 
 #### `LlmToolCallTextExtractor`
 
-- **Function-call syntax fallback** — `read_skill("Alchemy")`, `read_skill(Crafting)`, `call_skill_tool("tool", '{"args":"..."}')` are now parsed into `Match` objects. Matches only when the entire trimmed response looks like a function call (prose with parentheses is ignored).
-- **`arguments_json` key** — `LooksLikeToolCallJson` and `TryExtract` now accept `"arguments_json"` as an alternative to `"arguments"` (Qwen3.5 emits this non-standard key).
-- **String-value args re-parsing** — when `"arguments_json"` contains a serialized JSON string (e.g. `"{\"skill_name\":\"Alchemy\"}"`), the value is re-parsed into a proper JSON object before extraction.
+- **Function-call syntax fallback** — `read_skill("Alchemy")`, `read_skill(Crafting)`,
+  `call_skill_tool("tool", '{"args":"..."}')` are now parsed into `Match` objects. Matches only when the entire trimmed
+  response looks like a function call (prose with parentheses is ignored).
+- **`arguments_json` key** — `LooksLikeToolCallJson` and `TryExtract` now accept `"arguments_json"` as an alternative to
+  `"arguments"` (Qwen3.5 emits this non-standard key).
+- **String-value args re-parsing** — when `"arguments_json"` contains a serialized JSON string (e.g.
+  `"{\"skill_name\":\"Alchemy\"}"`), the value is re-parsed into a proper JSON object before extraction.
 
 #### `ToolExecutionPolicy`
 
-- **JObject → string normalization** — `ExecuteSingleAsync` now normalizes `Newtonsoft.Json.Linq.JObject` and `JArray` values in `FunctionCallContent.Arguments` to JSON strings before calling `AIFunction.InvokeAsync`. This is the **single chokepoint** for all tool calls (native, text-extracted, function-call syntax), ensuring MEAI delegates with `string` parameters never receive raw Newtonsoft tokens.
+- **JObject → string normalization** — `ExecuteSingleAsync` now normalizes `Newtonsoft.Json.Linq.JObject` and `JArray`
+  values in `FunctionCallContent.Arguments` to JSON strings before calling `AIFunction.InvokeAsync`. This is the
+  **single chokepoint** for all tool calls (native, text-extracted, function-call syntax), ensuring MEAI delegates with
+  `string` parameters never receive raw Newtonsoft tokens.
 
 #### `CallSkillToolLlmTool`
 
-- **`InvokeDelegateWithJson`** — when a delegate parameter expects `System.String` but the JSON token is `JObject`/`JArray`, serialize to `Formatting.None` string instead of throwing `InvalidCastException`.
+- **`InvokeDelegateWithJson`** — when a delegate parameter expects `System.String` but the JSON token is `JObject`/
+  `JArray`, serialize to `Formatting.None` string instead of throwing `InvalidCastException`.
 
 #### `SmartToolCallingChatClient` / `MeaiLlmClient`
 
-- **`NormalizeJTokenValues`** helper — converts `JObject`/`JArray` values in argument dictionaries to JSON strings, applied in both streaming and non-streaming text extraction paths.
+- **`NormalizeJTokenValues`** helper — converts `JObject`/`JArray` values in argument dictionaries to JSON strings,
+  applied in both streaming and non-streaming text extraction paths.
 - **`IsValidToolCallJson`** (streaming) — now accepts `"arguments_json"` key.
 
 ## [v2.3.0] — 2026-05-08
 
 ### Dual-Backend with Auto-Fallback
 
-- **`FallbackLlmClientDecorator`** — new decorator wrapping primary + secondary `ILlmClient`. When the primary backend fails (exception, `BackendUnavailable`, `RateLimited`, `Timeout`, `ProviderError`, `ContextLengthExceeded`), the request is automatically retried on the secondary. User cancellation (`OperationCanceledException`) is never retried.
-- **Streaming fallback** — if the primary streaming enumerator throws on the first chunk, the decorator falls back to secondary streaming transparently.
+- **`FallbackLlmClientDecorator`** — new decorator wrapping primary + secondary `ILlmClient`. When the primary backend
+  fails (exception, `BackendUnavailable`, `RateLimited`, `Timeout`, `ProviderError`, `ContextLengthExceeded`), the
+  request is automatically retried on the secondary. User cancellation (`OperationCanceledException`) is never retried.
+- **Streaming fallback** — if the primary streaming enumerator throws on the first chunk, the decorator falls back to
+  secondary streaming transparently.
 - **`FallbackCount`** property — tracks how many times the secondary was invoked.
 
 ### Inspector: Fallback Backend
 
 - **`CoreAISettingsAsset`** — new **🔄 Fallback Backend (secondary)** section:
-  - `enableFallbackBackend` — master toggle.
-  - `secondaryApiBaseUrl` — secondary HTTP endpoint.
-  - `secondaryApiKey` — secondary API key.
-  - `secondaryModelName` — secondary model identifier.
+    - `enableFallbackBackend` — master toggle.
+    - `secondaryApiBaseUrl` — secondary HTTP endpoint.
+    - `secondaryApiKey` — secondary API key.
+    - `secondaryModelName` — secondary model identifier.
 - **`HasValidFallbackBackend`** computed property — true when toggle is on AND URL + model are set.
-- **`LlmPipelineInstaller`** — when `HasValidFallbackBackend` is true, the primary `ILlmClient` is wrapped in `FallbackLlmClientDecorator` with a secondary `OpenAiChatLlmClient` built from `SecondarySettingsAdapter`.
+- **`LlmPipelineInstaller`** — when `HasValidFallbackBackend` is true, the primary `ILlmClient` is wrapped in
+  `FallbackLlmClientDecorator` with a secondary `OpenAiChatLlmClient` built from `SecondarySettingsAdapter`.
 
 ### Tests
 
-- 5 new EditMode tests: `Fallback_PrimarySucceeds_SecondaryNotCalled`, `Fallback_PrimaryFails_SecondaryIsCalled`, `Fallback_PrimaryReturnsRetryableError_SecondaryIsCalled`, `Fallback_Cancellation_DoesNotFallback`, `Fallback_MultipleFails_CounterIncrements`.
+- 5 new EditMode tests: `Fallback_PrimarySucceeds_SecondaryNotCalled`, `Fallback_PrimaryFails_SecondaryIsCalled`,
+  `Fallback_PrimaryReturnsRetryableError_SecondaryIsCalled`, `Fallback_Cancellation_DoesNotFallback`,
+  `Fallback_MultipleFails_CounterIncrements`.
 
 ## [v2.2.0] — 2026-05-08
 
 ### Tool Call History Truncation
 
-- **`MaxToolCallHistoryMessages`** (default 20) — `SmartToolCallingChatClient` now trims the oldest tool call message pairs (Assistant + Tool result) from the MEAI message list during long tool-calling loops. Prevents unbounded context growth within a single request.
+- **`MaxToolCallHistoryMessages`** (default 20) — `SmartToolCallingChatClient` now trims the oldest tool call message
+  pairs (Assistant + Tool result) from the MEAI message list during long tool-calling loops. Prevents unbounded context
+  growth within a single request.
 - When the count exceeds the limit, the oldest pairs are removed while preserving system and user messages.
-- Setting exposed in `ICoreAISettings`, `CoreAISettings` static proxy, and `CoreAISettingsAsset` Inspector (🛡️ Resilience & Safety). `0` = no limit.
+- Setting exposed in `ICoreAISettings`, `CoreAISettings` static proxy, and `CoreAISettingsAsset` Inspector (🛡️
+  Resilience & Safety). `0` = no limit.
 
 ### Rate Limiter Metrics
 
-- **`RateLimiterMetrics`** struct — snapshot of rate limiter state: `MaxRequestsPerWindow`, `WindowSeconds`, `AcceptedInWindow`, `TotalRejected`.
-- **`IInGameLlmChatService.GetRateLimiterMetrics()`** — exposes sliding-window rate limiter diagnostics for dashboard / UI display.
+- **`RateLimiterMetrics`** struct — snapshot of rate limiter state: `MaxRequestsPerWindow`, `WindowSeconds`,
+  `AcceptedInWindow`, `TotalRejected`.
+- **`IInGameLlmChatService.GetRateLimiterMetrics()`** — exposes sliding-window rate limiter diagnostics for dashboard /
+  UI display.
 - `InGameLlmChatService` now tracks `TotalRejected` count.
 
 ### Tool-Level Retry (clarification)
 
-- `maxConsecutiveErrors` already works globally across all tools in `ToolExecutionPolicy`. Per-tool granularity is unnecessary for the current architecture — the global counter resets on any successful execution, which handles mixed-tool scenarios correctly.
+- `maxConsecutiveErrors` already works globally across all tools in `ToolExecutionPolicy`. Per-tool granularity is
+  unnecessary for the current architecture — the global counter resets on any successful execution, which handles
+  mixed-tool scenarios correctly.
 
 ## [v2.1.0] — 2026-05-08
 
@@ -7021,22 +9855,26 @@ Four runtime guardrails to prevent context overflow, infinite hang-loops, and ru
 
 #### New settings (`ICoreAISettings` / `CoreAISettings` / Inspector)
 
-| Setting | Default | Location |
-|---------|---------|----------|
-| **`MaxToolResultChars`** | `8000` | `ToolExecutionPolicy` — soft-truncates tool result strings before they re-enter the LLM context window. |
-| **`DefaultToolTimeoutMs`** | `30000` | `ToolExecutionPolicy` — wraps each tool invocation in a linked `CancellationTokenSource`; if the tool (e.g. HTTP call) hangs, the timeout fires and returns an error result instead of blocking forever. |
-| **`MaxResponseChars`** | `0` (disabled) | `SmartToolCallingChatClient` — when > 0, truncates final assistant text to prevent runaway generation. |
-| **`MaxToolCallRoundtrips`** | `10` | `SmartToolCallingChatClient` — hard cap on tool-calling loop iterations; prevents infinite recursive tool calling. |
+| Setting                     | Default        | Location                                                                                                                                                                                                 |
+|-----------------------------|----------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **`MaxToolResultChars`**    | `8000`         | `ToolExecutionPolicy` — soft-truncates tool result strings before they re-enter the LLM context window.                                                                                                  |
+| **`DefaultToolTimeoutMs`**  | `30000`        | `ToolExecutionPolicy` — wraps each tool invocation in a linked `CancellationTokenSource`; if the tool (e.g. HTTP call) hangs, the timeout fires and returns an error result instead of blocking forever. |
+| **`MaxResponseChars`**      | `0` (disabled) | `SmartToolCallingChatClient` — when > 0, truncates final assistant text to prevent runaway generation.                                                                                                   |
+| **`MaxToolCallRoundtrips`** | `10`           | `SmartToolCallingChatClient` — hard cap on tool-calling loop iterations; prevents infinite recursive tool calling.                                                                                       |
 
 #### Design
 
-- **Centralized enforcement.** Timeout + truncation live in `ToolExecutionPolicy` (covers native + text-extracted calls); roundtrip + response limits live in `SmartToolCallingChatClient`.
-- **Zero breaking changes.** All features are additive with safe defaults; existing agents behave identically unless settings are overridden.
-- **Inspector integration.** All four settings exposed in **CoreAISettingsAsset** under **🛡️ Resilience & Safety** foldout with tooltips and min-value constraints.
+- **Centralized enforcement.** Timeout + truncation live in `ToolExecutionPolicy` (covers native + text-extracted
+  calls); roundtrip + response limits live in `SmartToolCallingChatClient`.
+- **Zero breaking changes.** All features are additive with safe defaults; existing agents behave identically unless
+  settings are overridden.
+- **Inspector integration.** All four settings exposed in **CoreAISettingsAsset** under **🛡️ Resilience & Safety**
+  foldout with tooltips and min-value constraints.
 
 #### Tests
 
-- **`ResilienceFeaturesEditModeTests`** — 8 tests validating truncation, timeout, and roundtrip limits independently of LLM backends.
+- **`ResilienceFeaturesEditModeTests`** — 8 tests validating truncation, timeout, and roundtrip limits independently of
+  LLM backends.
 
 #### Documentation
 
@@ -7047,24 +9885,32 @@ Four runtime guardrails to prevent context overflow, infinite hang-loops, and ru
 
 ### Major — Skill-Based Tool Orchestration
 
-Introduces **`SkillSet`** — named groups of tools with dedicated prompt instructions, inspired by the **Microsoft Semantic Kernel `KernelPlugin`** pattern. Skills reduce context bloat by injecting only the active skill's instructions into the system prompt at request time.
+Introduces **`SkillSet`** — named groups of tools with dedicated prompt instructions, inspired by the **Microsoft
+Semantic Kernel `KernelPlugin`** pattern. Skills reduce context bloat by injecting only the active skill's instructions
+into the system prompt at request time.
 
 #### New public API
 
-- **`SkillSet`** (`CoreAI.Ai`) — immutable container: `Name`, `Instructions` (prompt text), `Tools` (`IReadOnlyList<ILlmTool>`), `ToolNames` (cached `string[]` for `AllowedToolNames`).
-  - Constructor: `new SkillSet(name, instructions, params ILlmTool[] tools)`.
-  - `FromFile(name, filePath, tools)` — load instructions from a `.txt` / `.md` file on disk.
-  - `FromTextContent(name, text, tools)` — load instructions from pre-loaded text (e.g. Unity `TextAsset.text`).
-  - `MergeToolNames(params SkillSet[])` — combine multiple skills into one allowlist.
-  - `BuildActiveInstructions(params SkillSet[])` — compose `## Skill: {Name}` prompt sections from active skills.
-- **`AgentBuilder.WithSkill(SkillSet)`** / **`WithSkills(params SkillSet[])`** — register skill tools and instructions in the fluent builder. Tools are added to the agent's tool list; skills are stored on `AgentConfig.Skills`.
+- **`SkillSet`** (`CoreAI.Ai`) — immutable container: `Name`, `Instructions` (prompt text), `Tools`
+  (`IReadOnlyList<ILlmTool>`), `ToolNames` (cached `string[]` for `AllowedToolNames`).
+    - Constructor: `new SkillSet(name, instructions, params ILlmTool[] tools)`.
+    - `FromFile(name, filePath, tools)` — load instructions from a `.txt` / `.md` file on disk.
+    - `FromTextContent(name, text, tools)` — load instructions from pre-loaded text (e.g. Unity `TextAsset.text`).
+    - `MergeToolNames(params SkillSet[])` — combine multiple skills into one allowlist.
+    - `BuildActiveInstructions(params SkillSet[])` — compose `## Skill: {Name}` prompt sections from active skills.
+- **`AgentBuilder.WithSkill(SkillSet)`** / **`WithSkills(params SkillSet[])`** — register skill tools and instructions
+  in the fluent builder. Tools are added to the agent's tool list; skills are stored on `AgentConfig.Skills`.
 - **`AgentConfig.Skills`** (`IReadOnlyList<SkillSet>`) — skills registered via `WithSkill`. Null when no skills.
-- **Skill runtime context provider** (internal at the time) — previously injected only the matching skills' instructions into the system prompt. Current builds keep the lightweight skill catalog in the stable system prefix and load full instructions through `read_skill`.
+- **Skill runtime context provider** (internal at the time) — previously injected only the matching skills' instructions
+  into the system prompt. Current builds keep the lightweight skill catalog in the stable system prefix and load full
+  instructions through `read_skill`.
 
 #### Design
 
-- **Zero orchestrator changes.** Uses existing `AllowedToolNames` + `FilterToolsForRequest()` for tool filtering and existing `IAgentRuntimeContextProvider` + `AiPromptComposer.AppendRuntimeContext()` for instruction injection.
-- **Zero new dependencies.** Pattern inspired by Semantic Kernel's `KernelPlugin`, implemented purely on CoreAI's existing abstractions.
+- **Zero orchestrator changes.** Uses existing `AllowedToolNames` + `FilterToolsForRequest()` for tool filtering and
+  existing `IAgentRuntimeContextProvider` + `AiPromptComposer.AppendRuntimeContext()` for instruction injection.
+- **Zero new dependencies.** Pattern inspired by Semantic Kernel's `KernelPlugin`, implemented purely on CoreAI's
+  existing abstractions.
 - **Backwards compatible.** Agents without skills behave identically to v1.x.
 
 #### Usage example
@@ -7100,86 +9946,125 @@ await orch.RunTaskAsync(new AiTaskRequest {
 
 #### Tests
 
-- **`SkillSetEditModeTests`** — tests covering: SkillSet construction, instruction injection, per-request filtering, MergeToolNames, and AgentBuilder.WithSkill integration.
+- **`SkillSetEditModeTests`** — tests covering: SkillSet construction, instruction injection, per-request filtering,
+  MergeToolNames, and AgentBuilder.WithSkill integration.
 
 ### Semver
 
-- **`2.0.0`** with **`com.neoxider.coreaiunity` `2.0.0`**. Major bump — new public API surface (`SkillSet`, `AgentConfig.Skills`, `AgentBuilder.WithSkill/WithSkills`).
+- **`2.0.0`** with **`com.neoxider.coreaiunity` `2.0.0`**. Major bump — new public API surface (`SkillSet`,
+  `AgentConfig.Skills`, `AgentBuilder.WithSkill/WithSkills`).
 
 ## [v1.7.5] — 2026-05-05
 
 ### Lockstep with coreaiunity 1.7.5 (Unity-only)
 
-- **Semver:** **`1.7.5`** with **`com.neoxider.coreaiunity` `1.7.5`**. No portable **`CoreAI.Core`** API changes — Unity release adds optional chat tool-call UI and renames **`CoreAISettingsAsset`** temperature override field to **`enableTemperatureOverriding`** (see Unity changelog).
+- **Semver:** **`1.7.5`** with **`com.neoxider.coreaiunity` `1.7.5`**. No portable **`CoreAI.Core`** API changes — Unity
+  release adds optional chat tool-call UI and renames **`CoreAISettingsAsset`** temperature override field to
+  **`enableTemperatureOverriding`** (see Unity changelog).
 
 ## [v1.7.4] — 2026-05-05
 
 ### Lockstep with coreaiunity 1.7.4 (Unity-only)
 
-- **Semver:** **`1.7.4`** with **`com.neoxider.coreaiunity` `1.7.4`**. No portable **`CoreAI.Core`** API changes — Unity release documents LLMUnity runtime host defaults (see Unity changelog).
+- **Semver:** **`1.7.4`** with **`com.neoxider.coreaiunity` `1.7.4`**. No portable **`CoreAI.Core`** API changes — Unity
+  release documents LLMUnity runtime host defaults (see Unity changelog).
 
 ## [v1.7.3] — 2026-05-05
 
 ### Streaming request option (lockstep with coreaiunity 1.7.3)
 
-- **`LlmCompletionRequest.BufferFullStreamingIterationWhenToolsDeclared`** — optional **`bool?`**. When **`Tools`** is non-empty: **`true`** buffers the full assistant iteration before emitting any **`LlmStreamChunk.Text`**; **`null`**/**`false`** (default) keeps the **hybrid JSON hold** (stream only the prefix that cannot be part of incomplete text-shaped tool JSON, then hold until balanced **`{...}`** closes). Intended as an escape hatch for exotic delta fragmentation; Unity **`MeaiLlmClient`** implements both modes.
+- **`LlmCompletionRequest.BufferFullStreamingIterationWhenToolsDeclared`** — optional **`bool?`**. When **`Tools`** is
+  non-empty: **`true`** buffers the full assistant iteration before emitting any **`LlmStreamChunk.Text`**; **`null`**/
+  **`false`** (default) keeps the **hybrid JSON hold** (stream only the prefix that cannot be part of incomplete
+  text-shaped tool JSON, then hold until balanced **`{...}`** closes). Intended as an escape hatch for exotic delta
+  fragmentation; Unity **`MeaiLlmClient`** implements both modes.
 - **Semver:** **`1.7.3`** with **`com.neoxider.coreaiunity` `1.7.3`**.
 
 ## [v1.7.2] — 2026-05-05
 
 ### Lockstep with coreaiunity 1.7.2 (WebGL)
 
-- **Semver:** **`1.7.2`** with **`com.neoxider.coreaiunity` `1.7.2`**. No portable **`CoreAI.Core`** API changes — Unity **`CoreAiPersistFs.jslib`** now runs **`FS.syncfs`** single-flight (queues coalesced follow-up) so concurrent **`CoreAi_PersistFsSync`** calls from **`FileAgentMemoryStore`** no longer trigger Emscripten’s *“2 FS.syncfs operations in flight”* warning or related WebGL stalls.
+- **Semver:** **`1.7.2`** with **`com.neoxider.coreaiunity` `1.7.2`**. No portable **`CoreAI.Core`** API changes — Unity
+  **`CoreAiPersistFs.jslib`** now runs **`FS.syncfs`** single-flight (queues coalesced follow-up) so concurrent
+  **`CoreAi_PersistFsSync`** calls from **`FileAgentMemoryStore`** no longer trigger Emscripten’s *“2 FS.syncfs
+  operations in flight”* warning or related WebGL stalls.
 
 ## [v1.7.1] — 2026-05-05
 
 ### Lockstep & tests
 
-- **Semver:** **`1.7.1`** with **`com.neoxider.coreaiunity` `1.7.1`**. No portable API changes — Unity EditMode adds **`FailedCompletion_BackendUnavailable_RetriesAndSucceeds`** for **`LoggingLlmClientDecorator`** (result-based **`BackendUnavailable`** retry, same as **`RateLimited`** in v1.7.0).
+- **Semver:** **`1.7.1`** with **`com.neoxider.coreaiunity` `1.7.1`**. No portable API changes — Unity EditMode adds
+  **`FailedCompletion_BackendUnavailable_RetriesAndSucceeds`** for **`LoggingLlmClientDecorator`** (result-based
+  **`BackendUnavailable`** retry, same as **`RateLimited`** in v1.7.0).
 
 ## [v1.7.0] — 2026-05-05
 
 ### Streaming — `LlmStreamChunk` marker for buffered Meai iterations
 
-- **`LlmStreamChunk`** — **`BufferedStreamingNoToolBinding`** plus optional **`BufferedStreamingUseToolProgressHint`**. **`MeaiLlmClient.CompleteStreamingAsync`** yields marker chunks for unbound iterations, hybrid JSON hold, native tool deltas, and text-shaped tool execute (host chat: short **`StreamingToolProgressHint`** vs animated dots — see **`com.neoxider.coreaiunity` ≥ 1.7.0**).
-- **Sampling temperature:** **`ICoreAISettings.OverrideTemperature`** (default **off**). When off, **`MeaiOpenAiChatClient`** omits the JSON **`temperature`** field and **`MeaiLlmClient`** does not set MEAI **`ChatOptions.Temperature`** (HTTP + LLMUnity use backend defaults). When on, **`AiOrchestrator`** sets **`LlmCompletionRequest.SendTemperature`** and sends **`ICoreAISettings.Temperature`**. **`LlmCompletionRequest.SendTemperature`** is also set for LLM-assisted compaction. **`ConfigureHttpApi`** enables the override flag so programmatic HTTP setup still sends temperature.
-- **HTTP retries:** **`LoggingLlmClientDecorator`** now retries **`LlmCompletionResult`** with **`RateLimited`** / **`BackendUnavailable`** (same backoff as for **`LlmClientException`**). Previously only thrown exceptions retried; **`MeaiLlmClient`** converts HTTP errors to failed results, so 429 produced no **`LLM ↺`** lines and no second attempt. Default **`ICoreAISettings.MaxLlmRequestRetries`** / asset field is **1** retry (minimum clamp **1**).
+- **`LlmStreamChunk`** — **`BufferedStreamingNoToolBinding`** plus optional **`BufferedStreamingUseToolProgressHint`**.
+  **`MeaiLlmClient.CompleteStreamingAsync`** yields marker chunks for unbound iterations, hybrid JSON hold, native tool
+  deltas, and text-shaped tool execute (host chat: short **`StreamingToolProgressHint`** vs animated dots — see
+  **`com.neoxider.coreaiunity` ≥ 1.7.0**).
+- **Sampling temperature:** **`ICoreAISettings.OverrideTemperature`** (default **off**). When off,
+  **`MeaiOpenAiChatClient`** omits the JSON **`temperature`** field and **`MeaiLlmClient`** does not set MEAI
+  **`ChatOptions.Temperature`** (HTTP + LLMUnity use backend defaults). When on, **`AiOrchestrator`** sets
+  **`LlmCompletionRequest.SendTemperature`** and sends **`ICoreAISettings.Temperature`**.
+  **`LlmCompletionRequest.SendTemperature`** is also set for LLM-assisted compaction. **`ConfigureHttpApi`** enables the
+  override flag so programmatic HTTP setup still sends temperature.
+- **HTTP retries:** **`LoggingLlmClientDecorator`** now retries **`LlmCompletionResult`** with **`RateLimited`** /
+  **`BackendUnavailable`** (same backoff as for **`LlmClientException`**). Previously only thrown exceptions retried;
+  **`MeaiLlmClient`** converts HTTP errors to failed results, so 429 produced no **`LLM ↺`** lines and no second
+  attempt. Default **`ICoreAISettings.MaxLlmRequestRetries`** / asset field is **1** retry (minimum clamp **1**).
 
 ## [v1.6.19] — 2026-05-05
 
 ### Lockstep with coreaiunity 1.6.19 (Unity-only)
 
-- **Semver:** **`1.6.19`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity **`CoreAILifetimeScope`** registers **`FileAgentMemoryStore`** on WebGL player so chat history and agent memory JSON persist (with existing **`CoreAi_PersistFsSync`** after writes).
+- **Semver:** **`1.6.19`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity **`CoreAILifetimeScope`** registers **`FileAgentMemoryStore`** on WebGL player so chat history and
+  agent memory JSON persist (with existing **`CoreAi_PersistFsSync`** after writes).
 
 ## [v1.6.18] — 2026-05-04
 
 ### Lockstep with coreaiunity 1.6.18 (Unity-only)
 
-- **Semver:** **`1.6.18`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity **`FetchSseOpenAiTransport`** uses synchronous **`TaskCompletionSource`** continuations + true async **`ReadAsync`** so WebGL single-threaded awaits no longer park forever on a non-existent thread pool, and **`Stream.Read`** no longer blocks the JS event loop while waiting for fetch chunks.
+- **Semver:** **`1.6.18`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity **`FetchSseOpenAiTransport`** uses synchronous **`TaskCompletionSource`** continuations + true async
+  **`ReadAsync`** so WebGL single-threaded awaits no longer park forever on a non-existent thread pool, and
+  **`Stream.Read`** no longer blocks the JS event loop while waiting for fetch chunks.
 
 ## [v1.6.17] — 2026-05-04
 
 ### Lockstep with coreaiunity 1.6.17 (Unity-only)
 
-- **Semver:** **`1.6.17`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity **`FetchSseOpenAiTransport`** + **`CoreAiSseFetch.jslib`** now await the real **`fetch`** response status before returning, so **`MeaiOpenAiChatClient`** sees the actual HTTP code instead of the default **`HTTP 0`** that was masking CORS / network errors as transport failures.
+- **Semver:** **`1.6.17`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity **`FetchSseOpenAiTransport`** + **`CoreAiSseFetch.jslib`** now await the real **`fetch`** response
+  status before returning, so **`MeaiOpenAiChatClient`** sees the actual HTTP code instead of the default **`HTTP 0`**
+  that was masking CORS / network errors as transport failures.
 
 ## [v1.6.16] — 2026-05-04
 
 ### Lockstep with coreaiunity 1.6.16 (Unity-only)
 
-- **Semver:** **`1.6.16`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity WebGL **`fetch`** default **`credentials: 'omit'`** for SSE (OpenRouter + CORS `*`).
+- **Semver:** **`1.6.16`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity WebGL **`fetch`** default **`credentials: 'omit'`** for SSE (OpenRouter + CORS `*`).
 
 ## [v1.6.15] — 2026-05-04
 
 ### Lockstep with coreaiunity 1.6.15 (Unity-only)
 
-- **Semver:** **`1.6.15`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity **`CoreAISettingsAssetEditor`** moves WebGL streaming toggles under **Advanced**.
+- **Semver:** **`1.6.15`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity **`CoreAISettingsAssetEditor`** moves WebGL streaming toggles under **Advanced**.
 
 ## [v1.6.8] — 2026-05-03
 
 ### Orchestration — scope cancel and `Task.IsCanceled`
 
-- **`QueuedAiOrchestrator`** — handle **`TaskCanceledException`** explicitly (before **`OperationCanceledException`**) in **`RunOneAsync`** and **`RunOneStreamingAsync`**. When the inner **`RunTaskAsync` / `RunStreamingAsync`** await completes with **`TaskCanceledException`** (e.g. **`TaskCompletionSource.TrySetCanceled()`** on a gate task), the queued task must complete as **canceled**, not **faulted**; **`CancelTasks`** on an active scoped task then reports **`Task.IsCanceled == true`** as expected by **`QueuedAiOrchestratorEditModeTests`**.
+- **`QueuedAiOrchestrator`** — handle **`TaskCanceledException`** explicitly (before **`OperationCanceledException`**)
+  in **`RunOneAsync`** and **`RunOneStreamingAsync`**. When the inner **`RunTaskAsync` / `RunStreamingAsync`** await
+  completes with **`TaskCanceledException`** (e.g. **`TaskCompletionSource.TrySetCanceled()`** on a gate task), the
+  queued task must complete as **canceled**, not **faulted**; **`CancelTasks`** on an active scoped task then reports
+  **`Task.IsCanceled == true`** as expected by **`QueuedAiOrchestratorEditModeTests`**.
 
 ### Semver
 
@@ -7189,25 +10074,33 @@ await orch.RunTaskAsync(new AiTaskRequest {
 
 ### Lockstep with coreaiunity 1.6.7 (Unity-only)
 
-- **Semver:** **`1.6.7`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity **`MeaiLlmClient`** incremental streaming + tests.
+- **Semver:** **`1.6.7`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity **`MeaiLlmClient`** incremental streaming + tests.
 
 ## [v1.6.6] — 2026-05-03
 
 ### Lockstep with coreaiunity 1.6.6 (Unity-only)
 
-- **Semver:** **`1.6.6`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity chat streaming UI thread hop + clear button UXML.
+- **Semver:** **`1.6.6`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity chat streaming UI thread hop + clear button UXML.
 
 ## [v1.6.5] — 2026-05-03
 
 ### Lockstep with coreaiunity 1.6.5 (Unity-only)
 
-- **Semver:** **`1.6.5`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity chat WebGL streaming gate alignment (**`CoreAiChatService`** / **`CoreAiChatPanel`**).
+- **Semver:** **`1.6.5`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity chat WebGL streaming gate alignment (**`CoreAiChatService`** / **`CoreAiChatPanel`**).
 
 ## [v1.6.4] — 2026-05-03
 
 ### WebGL browser — OpenAI-compatible HTTP headers vs public API CORS
 
-- **`MeaiOpenAiChatClient.BuildTransportHeaders`** — when **`UNITY_WEBGL && !UNITY_EDITOR`**, omit **`X-Request-Id`**, **`Idempotency-Key`**, **`X-Coreai-Role`**, **`X-Tenant-Id`**, **`X-User-Id`**, and **`X-Session-Id`** (and skip the same names from **`IRequestHeaderProvider.GetHeaders()`**), so **`fetch`** preflight to gateways with a narrow **`Access-Control-Allow-Headers`** list (e.g. **openrouter.ai**) is not rejected before the POST runs. Trace and idempotency remain visible in **`LoggingLlmClientDecorator`** / **`RoutingLlmClient`** logs on the client; use a **same-origin proxy** or a backend that whitelists these headers when you need them on the wire in WebGL.
+- **`MeaiOpenAiChatClient.BuildTransportHeaders`** — when **`UNITY_WEBGL && !UNITY_EDITOR`**, omit **`X-Request-Id`**,
+  **`Idempotency-Key`**, **`X-Coreai-Role`**, **`X-Tenant-Id`**, **`X-User-Id`**, and **`X-Session-Id`** (and skip the
+  same names from **`IRequestHeaderProvider.GetHeaders()`**), so **`fetch`** preflight to gateways with a narrow
+  **`Access-Control-Allow-Headers`** list (e.g. **openrouter.ai**) is not rejected before the POST runs. Trace and
+  idempotency remain visible in **`LoggingLlmClientDecorator`** / **`RoutingLlmClient`** logs on the client; use a
+  **same-origin proxy** or a backend that whitelists these headers when you need them on the wire in WebGL.
 
 ### Semver
 
@@ -7217,41 +10110,63 @@ await orch.RunTaskAsync(new AiTaskRequest {
 
 ### Lockstep with coreaiunity 1.6.3 (Unity-only)
 
-- **Semver:** **`1.6.3`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes — Unity host **`CoreAILifetimeScope`** registers **`FileAgentMemoryStore` in Editor even when the active build target is WebGL** (`#if !UNITY_WEBGL || UNITY_EDITOR`).
+- **Semver:** **`1.6.3`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour
+  changes — Unity host **`CoreAILifetimeScope`** registers **`FileAgentMemoryStore` in Editor even when the active build
+  target is WebGL** (`#if !UNITY_WEBGL || UNITY_EDITOR`).
 
 ## [v1.6.2] — 2026-05-03
 
 ### Lockstep with coreaiunity 1.6.2
 
-- **Semver:** lockstep **`1.6.2`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime behaviour changes in this drop (Unity: marshaler mirror + CraftingMemory / chat persistence tests + **`MaxRolledSummaryTokens`** deterministic compaction EditMode coverage — see Unity changelog).
+- **Semver:** lockstep **`1.6.2`** with **`com.neoxider.coreaiunity`**. No portable **`CoreAI.Core`** API or runtime
+  behaviour changes in this drop (Unity: marshaler mirror + CraftingMemory / chat persistence tests +
+  **`MaxRolledSummaryTokens`** deterministic compaction EditMode coverage — see Unity changelog).
 
 ## [v1.6.1] — 2026-05-03
 
 ### Chat history summarization controls (host settings)
 
-- **`ICoreAISettings`** — **`EnableConversationHistorySummarization`** (default true), **`ConversationHistoryRecentTokenBudgetOverride`**, **`ConversationRolledSummaryMaxTokens`** (default interface implementations preserve legacy stubs).
-- **`AiOrchestrator`** — applies the above when building **`ConversationContextBuildArgs`**; **`UnlimitedHistoryTokenBudget`** when summarization is disabled.
-- **`ConversationContextBuildArgs.MaxRolledSummaryTokens`** — forwarded from settings; **`ConversationRolledSummaryLimiter`** truncates rolled summary text by **`ITokenEstimator`**.
-- **`DeterministicConversationContextManager`** / **`LlmAssistedConversationContextManager`** — apply the rolled-summary cap before **`SaveSummary`** and when returning a stored-only snapshot.
+- **`ICoreAISettings`** — **`EnableConversationHistorySummarization`** (default true),
+  **`ConversationHistoryRecentTokenBudgetOverride`**, **`ConversationRolledSummaryMaxTokens`** (default interface
+  implementations preserve legacy stubs).
+- **`AiOrchestrator`** — applies the above when building **`ConversationContextBuildArgs`**;
+  **`UnlimitedHistoryTokenBudget`** when summarization is disabled.
+- **`ConversationContextBuildArgs.MaxRolledSummaryTokens`** — forwarded from settings;
+  **`ConversationRolledSummaryLimiter`** truncates rolled summary text by **`ITokenEstimator`**.
+- **`DeterministicConversationContextManager`** / **`LlmAssistedConversationContextManager`** — apply the rolled-summary
+  cap before **`SaveSummary`** and when returning a stored-only snapshot.
 
 ### Semver
 
-- Lockstep **`1.6.1`** with **`com.neoxider.coreaiunity`** (Unity: **`CoreAISettingsAsset`** fields + custom inspector foldout **Chat history summarization**; docs **`COREAI_SETTINGS.md`**).
+- Lockstep **`1.6.1`** with **`com.neoxider.coreaiunity`** (Unity: **`CoreAISettingsAsset`** fields + custom inspector
+  foldout **Chat history summarization**; docs **`COREAI_SETTINGS.md`**).
 
 ## [v1.6.0] — 2026-05-03
 
 ### Minor release — server-managed protocol, ambient LLM context, WebGL SSE bridge
 
-- **`LlmCompletionRequest.IdempotencyKey`** — optional; when empty, **`MeaiLlmClient`** assigns one key per request **instance** so decorator retries (e.g. **`RefreshOnUnauthorizedDecorator`**) reuse the same HTTP **`Idempotency-Key`**.
-- **`IOpenAiHttpSettings`** — **`IRequestHeaderProvider? HeaderProvider`** for optional extra headers (defaults **`null`** on adapters until needed).
-- **`LlmRequestContext`** — portable `AsyncLocal` ambient frame carrying `AgentRoleId`/`TraceId`/`IdempotencyKey`. **`MeaiLlmClient`** populates it on every `CompleteAsync`/`CompleteStreamingAsync` from `LlmCompletionRequest`; HTTP transports read it during header assembly without having to plumb the request through MEAI's `IChatClient` seam. Use `LlmRequestContext.Begin(...)` / `Scope` for nested manual frames.
-- **`LlmAuthContextRegistry`** — portable static for `ILlmAuthContextProvider`. **`MeaiOpenAiChatClient`** emits **`X-Tenant-Id`** / **`X-User-Id`** / **`X-Session-Id`** from the registered provider on server-managed requests.
-- **`MeaiOpenAiChatClient.BuildTransportHeaders`** — emits `Idempotency-Key` / `X-Request-Id` / `X-Coreai-Role` from `LlmRequestContext.Current`, then auth headers from `LlmAuthContextRegistry`, then any extra headers from **`IOpenAiHttpSettings.HeaderProvider`**. Earlier sources win; **`HeaderProvider`** idempotency/request-id only fill missing slots.
-- **Documentation** — **`LLM_ROUTING.md`** entitlement contracts; **`SERVER_MANAGED_PROTOCOL.md`** wire contract and CORS/SSE checklist.
+- **`LlmCompletionRequest.IdempotencyKey`** — optional; when empty, **`MeaiLlmClient`** assigns one key per request
+  **instance** so decorator retries (e.g. **`RefreshOnUnauthorizedDecorator`**) reuse the same HTTP
+  **`Idempotency-Key`**.
+- **`IOpenAiHttpSettings`** — **`IRequestHeaderProvider? HeaderProvider`** for optional extra headers (defaults
+  **`null`** on adapters until needed).
+- **`LlmRequestContext`** — portable `AsyncLocal` ambient frame carrying `AgentRoleId`/`TraceId`/`IdempotencyKey`.
+  **`MeaiLlmClient`** populates it on every `CompleteAsync`/`CompleteStreamingAsync` from `LlmCompletionRequest`; HTTP
+  transports read it during header assembly without having to plumb the request through MEAI's `IChatClient` seam. Use
+  `LlmRequestContext.Begin(...)` / `Scope` for nested manual frames.
+- **`LlmAuthContextRegistry`** — portable static for `ILlmAuthContextProvider`. **`MeaiOpenAiChatClient`** emits
+  **`X-Tenant-Id`** / **`X-User-Id`** / **`X-Session-Id`** from the registered provider on server-managed requests.
+- **`MeaiOpenAiChatClient.BuildTransportHeaders`** — emits `Idempotency-Key` / `X-Request-Id` / `X-Coreai-Role` from
+  `LlmRequestContext.Current`, then auth headers from `LlmAuthContextRegistry`, then any extra headers from
+  **`IOpenAiHttpSettings.HeaderProvider`**. Earlier sources win; **`HeaderProvider`** idempotency/request-id only fill
+  missing slots.
+- **Documentation** — **`LLM_ROUTING.md`** entitlement contracts; **`SERVER_MANAGED_PROTOCOL.md`** wire contract and
+  CORS/SSE checklist.
 
 ### Semver
 
-- Lockstep **`1.6.0`** with **`com.neoxider.coreaiunity`** (Unity: WebGL fetch SSE, **`RefreshOnUnauthorizedDecorator`** hardening, **`LlmClientRegistry`** wrapping, validators — see Unity changelog).
+- Lockstep **`1.6.0`** with **`com.neoxider.coreaiunity`** (Unity: WebGL fetch SSE, **`RefreshOnUnauthorizedDecorator`**
+  hardening, **`LlmClientRegistry`** wrapping, validators — see Unity changelog).
 
 ## [v1.5.29] — 2026-05-03
 
@@ -7263,9 +10178,11 @@ await orch.RunTaskAsync(new AiTaskRequest {
 
 ### Remove legacy `PlayerChat` built-in role id
 
-- **`BuiltInAgentRoleIds.PlayerChat`** removed — use **`PlainChat`** (simple chat, no MemoryTool by default) or **`SmartChat`** (chat + MemoryTool + persisted history).
+- **`BuiltInAgentRoleIds.PlayerChat`** removed — use **`PlainChat`** (simple chat, no MemoryTool by default) or
+  **`SmartChat`** (chat + MemoryTool + persisted history).
 - **`BuiltInAgentSystemPromptTexts.PlayerChat`** removed; prompts live under **`PlainChat`** / **`SmartChat`** only.
-- **`CompositeRoleStructuredResponsePolicy`** routes **`PlainChat`** and **`SmartChat`** through **`PlayerChatResponsePolicy`** (free-form text).
+- **`CompositeRoleStructuredResponsePolicy`** routes **`PlainChat`** and **`SmartChat`** through
+  **`PlayerChatResponsePolicy`** (free-form text).
 - **`InGameLlmChatService`** uses **`SmartChat`** for system prompt + **`AgentRoleId`**.
 - Demo / defaults: **`CoreAiChatConfig`** default **`RoleId`** is **`SmartChat`** (Unity package).
 - **Semver:** lockstep **`1.5.28`** with **`com.neoxider.coreaiunity`**.
@@ -7275,10 +10192,11 @@ await orch.RunTaskAsync(new AiTaskRequest {
 ### Built-in chat role split: PlainChat + SmartChat
 
 - **`BuiltInAgentRoleIds`** — added **`PlainChat`** and **`SmartChat`** built-in role IDs.
-- **`BuiltInDefaultAgentSystemPromptProvider`** + **`BuiltInAgentSystemPromptTexts`** — new default system prompts for both chat roles.
+- **`BuiltInDefaultAgentSystemPromptProvider`** + **`BuiltInAgentSystemPromptTexts`** — new default system prompts for
+  both chat roles.
 - **`AgentMemoryPolicy`** defaults:
-  - **`PlainChat`**: persisted chat history ON, `MemoryTool` OFF.
-  - **`SmartChat`**: persisted chat history ON, `MemoryTool` ON (`append`).
+    - **`PlainChat`**: persisted chat history ON, `MemoryTool` OFF.
+    - **`SmartChat`**: persisted chat history ON, `MemoryTool` ON (`append`).
 - **`LlmConversationalRolePolicy`** treats both **`PlainChat`** and **`SmartChat`** as conversational user-facing roles.
 - **Semver:** lockstep **`1.5.27`** with **`com.neoxider.coreaiunity`**.
 
@@ -7286,73 +10204,110 @@ await orch.RunTaskAsync(new AiTaskRequest {
 
 ### HTTP SSE (`HttpClient`) — keep client until body is read
 
-- **`HttpClientOpenAiTransport.OpenSseResponseStreamAsync`** no longer wraps **`HttpClient`** in **`using`** for the streaming path. Returning from the method disposed **`HttpClient`** immediately, which **canceled** the open SSE request (`The request was aborted: The request was canceled.`, `chunks=0`). **`OpenAiHttpSseOpenResult`** now owns **`HttpClient`** and disposes it **after** the content stream and **`HttpResponseMessage`**.
+- **`HttpClientOpenAiTransport.OpenSseResponseStreamAsync`** no longer wraps **`HttpClient`** in **`using`** for the
+  streaming path. Returning from the method disposed **`HttpClient`** immediately, which **canceled** the open SSE
+  request (`The request was aborted: The request was canceled.`, `chunks=0`). **`OpenAiHttpSseOpenResult`** now owns
+  **`HttpClient`** and disposes it **after** the content stream and **`HttpResponseMessage`**.
 - **Semver:** lockstep **`1.5.26`** with **`com.neoxider.coreaiunity`**.
 
 ## [v1.5.25] — 2026-05-01
 
 ### WebGL-safe HTTP LLM — pluggable transport
 
-- **`IOpenAiHttpTransport`**, **`OpenAiHttpPostRequest`**, **`OpenAiHttpPostResult`**, **`OpenAiHttpSseOpenResult`** — portable HTTP surface for **`/chat/completions`** without **`UnityEngine`** in the contract.
-- **`HttpClientOpenAiTransport`** — default **`System.Net.Http`** implementation (SSE + non-stream); honors **`MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory`** in the Editor.
-- **`MeaiOpenAiChatClient`** — requires **`IOpenAiHttpTransport`**; convenience ctor **`(settings, log)`** when **`!UNITY_WEBGL || UNITY_EDITOR`**. When **`SupportsSseStreaming`** is false, **`GetStreamingResponseAsync`** uses full JSON completion and **simulated** **`ChatResponseUpdate`** yields.
-- **Semver:** lockstep **`1.5.25`** with **`com.neoxider.coreaiunity`** (Unity: **`UnityWebRequestOpenAiTransport`**, WebGL scene guard, docs, tests).
+- **`IOpenAiHttpTransport`**, **`OpenAiHttpPostRequest`**, **`OpenAiHttpPostResult`**, **`OpenAiHttpSseOpenResult`** —
+  portable HTTP surface for **`/chat/completions`** without **`UnityEngine`** in the contract.
+- **`HttpClientOpenAiTransport`** — default **`System.Net.Http`** implementation (SSE + non-stream); honors
+  **`MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory`** in the Editor.
+- **`MeaiOpenAiChatClient`** — requires **`IOpenAiHttpTransport`**; convenience ctor **`(settings, log)`** when
+  **`!UNITY_WEBGL || UNITY_EDITOR`**. When **`SupportsSseStreaming`** is false, **`GetStreamingResponseAsync`** uses
+  full JSON completion and **simulated** **`ChatResponseUpdate`** yields.
+- **Semver:** lockstep **`1.5.25`** with **`com.neoxider.coreaiunity`** (Unity: **`UnityWebRequestOpenAiTransport`**,
+  WebGL scene guard, docs, tests).
 
 ## [v1.5.24] — 2026-05-01
 
 ### OpenAI-compatible HTTP streaming (SSE) — local server compatibility
 
-- **`MeaiOpenAiChatClient`** — SSE lines accept **`data:`** with or without a space after the colon (LM Studio / llama.cpp variants). **`ExtractDeltaUpdate`** falls back to **`choices[0].message`** and **`choices[0].text`** when **`delta.content`** is empty so streamed replies are not dropped.
-- **Diagnostics** — log **HTTP status** and **Content-Type** immediately after response headers; **Warn** when the stream ends with **zero** parsed deltas (empty or non–OpenAI-shaped chunks).
+- **`MeaiOpenAiChatClient`** — SSE lines accept **`data:`** with or without a space after the colon (LM Studio /
+  llama.cpp variants). **`ExtractDeltaUpdate`** falls back to **`choices[0].message`** and **`choices[0].text`** when
+  **`delta.content`** is empty so streamed replies are not dropped.
+- **Diagnostics** — log **HTTP status** and **Content-Type** immediately after response headers; **Warn** when the
+  stream ends with **zero** parsed deltas (empty or non–OpenAI-shaped chunks).
 - **Edit Mode** — extra **`MeaiOpenAiChatClientSseEditModeTests`** cases for `data:` variants and message-only chunks.
-- **Semver:** lockstep **`1.5.24`** with **`com.neoxider.coreaiunity`** (Unity package: fullscreen chat option in **`CoreAiChatConfig`**).
+- **Semver:** lockstep **`1.5.24`** with **`com.neoxider.coreaiunity`** (Unity package: fullscreen chat option in
+  **`CoreAiChatConfig`**).
 
 ## [v1.5.23] — 2026-05-01
 
 ### OpenAI-compatible MEAI HTTP — portable `HttpClient`
 
-- **`MeaiOpenAiChatClient`** — moved to **`CoreAI.Infrastructure.Llm`** in portable **`CoreAI.Core`**: **`System.Net.Http.HttpClient`** for non-streaming and SSE (no **UnityEngine** / **UnityWebRequest**). **`await`** without **`ConfigureAwait(false)`** so synchronization context is preserved when the host sets one (e.g. Unity / WebGL main thread).
-- **`IOpenAiHttpSettings`**, **`OpenAiHttpConstants`** — live next to the client in portable Core (Unity layer re-exports or implements the same settings surface).
-- **`UNITY_EDITOR`:** **`MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory`** — optional **`HttpClient`** factory for EditMode tests with **`HttpMessageHandler`** mocks (**must be cleared after tests**).
-- **Semver:** lockstep **`1.5.23`** with **`com.neoxider.coreaiunity`** (Unity package adds **`MeaiOpenAiChatClientHttpEditModeTests`**).
+- **`MeaiOpenAiChatClient`** — moved to **`CoreAI.Infrastructure.Llm`** in portable **`CoreAI.Core`**:
+  **`System.Net.Http.HttpClient`** for non-streaming and SSE (no **UnityEngine** / **UnityWebRequest**). **`await`**
+  without **`ConfigureAwait(false)`** so synchronization context is preserved when the host sets one (e.g. Unity / WebGL
+  main thread).
+- **`IOpenAiHttpSettings`**, **`OpenAiHttpConstants`** — live next to the client in portable Core (Unity layer
+  re-exports or implements the same settings surface).
+- **`UNITY_EDITOR`:** **`MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory`** — optional **`HttpClient`** factory
+  for EditMode tests with **`HttpMessageHandler`** mocks (**must be cleared after tests**).
+- **Semver:** lockstep **`1.5.23`** with **`com.neoxider.coreaiunity`** (Unity package adds
+  **`MeaiOpenAiChatClientHttpEditModeTests`**).
 
 ## [v1.5.22] — 2026-05-01
 
 ### Lockstep packaging (`com.neoxider.coreaiunity`)
 
-- **Semver:** lockstep **`1.5.22`** with **`com.neoxider.coreaiunity`**. No portable **CoreAI.Core** API or behavior change; **v1.5.22** composition fix (**`RegisterCorePortable` / `IAgentMemoryStore`**) ships in the Unity package only.
+- **Semver:** lockstep **`1.5.22`** with **`com.neoxider.coreaiunity`**. No portable **CoreAI.Core** API or behavior
+  change; **v1.5.22** composition fix (**`RegisterCorePortable` / `IAgentMemoryStore`**) ships in the Unity package
+  only.
 
 ## [v1.5.21] — 2026-05-01
 
 ### Portable Core — JSON + API hygiene
 
-- **`FileConversationSummaryStore`** — serializes with **Newtonsoft.Json** only; **`System.Text.Json`** removed from **`CoreAI.Core`** asmdef precompiled references.
-- **`LlmStructuredPayloadSanitizer`** — JSON/markdown fence helpers moved out of **`ProgrammerLuaResponseParser`** (renamed from duplicate **`LlmResponseSanitizer`** type in **`CoreAI.Ai`**); **`CoreAI.Infrastructure.Llm.LlmResponseSanitizer`** remains for system-prompt echo stripping.
+- **`FileConversationSummaryStore`** — serializes with **Newtonsoft.Json** only; **`System.Text.Json`** removed from
+  **`CoreAI.Core`** asmdef precompiled references.
+- **`LlmStructuredPayloadSanitizer`** — JSON/markdown fence helpers moved out of **`ProgrammerLuaResponseParser`**
+  (renamed from duplicate **`LlmResponseSanitizer`** type in **`CoreAI.Ai`**);
+  **`CoreAI.Infrastructure.Llm.LlmResponseSanitizer`** remains for system-prompt echo stripping.
 - **`Log.Instance`** backing field is **`volatile`** for safer multi-threaded reads after composition.
-- **`AgentConfigExtensions.Ask`** — fire-and-forget uses **`Task`** (`RunAskFireAndForgetAsync`) instead of **`async void`**.
-- **Semver:** lockstep **`1.5.21`** with **`com.neoxider.coreaiunity`** (Unity changelog lists WebGL/chat/composition changes).
+- **`AgentConfigExtensions.Ask`** — fire-and-forget uses **`Task`** (`RunAskFireAndForgetAsync`) instead of
+  **`async void`**.
+- **Semver:** lockstep **`1.5.21`** with **`com.neoxider.coreaiunity`** (Unity changelog lists WebGL/chat/composition
+  changes).
 
 ## [v1.5.20] — 2026-05-01
 
 ### Lockstep packaging (WebGL host composition)
 
-- **Semver:** lockstep **`1.5.20`** with **`com.neoxider.coreaiunity`**. No portable **CoreAI.Core** API or **`FileConversationSummaryStore`** implementation change; **`CoreAILifetimeScope`** WebGL registration lives in the Unity package (**`InMemoryConversationSummaryStore`** instead of file-backed summaries).
+- **Semver:** lockstep **`1.5.20`** with **`com.neoxider.coreaiunity`**. No portable **CoreAI.Core** API or
+  **`FileConversationSummaryStore`** implementation change; **`CoreAILifetimeScope`** WebGL registration lives in the
+  Unity package (**`InMemoryConversationSummaryStore`** instead of file-backed summaries).
 
 ## [v1.5.19] — 2026-05-01
 
 ### Agent memory — LLM compaction contract (documentation)
 
-- **`LlmAssistedConversationContextManager`** — XML `<remarks>` state that the orchestrator’s **main** system prompt (role instructions, universal prefix, memory, tool contract) is **never** included in the auxiliary compaction `LlmCompletionRequest`; only transcript-related text goes into **`UserPayload`**, **`ChatHistory`** stays **null**, and **`LlmContextCompactionOptions.SystemPrompt`** supplies the summarizer instructions.
-- **`LlmContextCompactionOptions.SystemPrompt`** — property docs clarify it is **compaction-only**, not the primary role system string.
-- **Semver:** lockstep **`1.5.19`** with **`com.neoxider.coreaiunity`** (Unity package ships Edit/Play tests and settings docs for the same contract).
+- **`LlmAssistedConversationContextManager`** — XML `<remarks>` state that the orchestrator’s **main** system prompt
+  (role instructions, universal prefix, memory, tool contract) is **never** included in the auxiliary compaction
+  `LlmCompletionRequest`; only transcript-related text goes into **`UserPayload`**, **`ChatHistory`** stays **null**,
+  and **`LlmContextCompactionOptions.SystemPrompt`** supplies the summarizer instructions.
+- **`LlmContextCompactionOptions.SystemPrompt`** — property docs clarify it is **compaction-only**, not the primary role
+  system string.
+- **Semver:** lockstep **`1.5.19`** with **`com.neoxider.coreaiunity`** (Unity package ships Edit/Play tests and
+  settings docs for the same contract).
 
 ## [v1.5.18] — 2026-04-30
 
 ### Offline / stub UX and chat failures (portable Core)
 
-- **`LlmConversationalRolePolicy`** — classifies roles that should get **short user-facing** replies in **stub/offline** flows (e.g. **`PlainChat`**, **`SmartChat`**, **`AINpc`**, ids containing **`teacher` / mentor / tutor`**, names ending with **`chat`**, excluding **`Merchant`**).
-- **`StubLlmClient`** — conversational roles return **`[stub] Offline — LLM unavailable (stub).`** instead of echoing **`UserPayload`** or emitting JSON **`ApplyWaveModifier`** for custom ids like **`Teacher`**.
-- **`AiOrchestrator.RunTaskAsync`** — when **`AiTaskRequest.SourceTag`** is **`Chat`**, LLM failure / empty result / authority denied returns a **short printable message** (error text or default) instead of **`null`**, so **`CoreAiChatService`** can show text in the bubble. Non-chat callers still get **`null`** on failure.
+- **`LlmConversationalRolePolicy`** — classifies roles that should get **short user-facing** replies in **stub/offline**
+  flows (e.g. **`PlainChat`**, **`SmartChat`**, **`AINpc`**, ids containing **`teacher` / mentor / tutor
+  `**, names ending with **`chat`**, excluding **`Merchant`**).
+- **`StubLlmClient`** — conversational roles return **`[stub] Offline — LLM unavailable (stub).`** instead of echoing
+  **`UserPayload`** or emitting JSON **`ApplyWaveModifier`** for custom ids like **`Teacher`**.
+- **`AiOrchestrator.RunTaskAsync`** — when **`AiTaskRequest.SourceTag`** is **`Chat`**, LLM failure / empty result /
+  authority denied returns a **short printable message** (error text or default) instead of **`null`**, so
+  **`CoreAiChatService`** can show text in the bubble. Non-chat callers still get **`null`** on failure.
 - **Semver:** lockstep **`1.5.18`** with **`com.neoxider.coreaiunity`**.
 
 ## [v1.5.17] — 2026-04-30
@@ -7360,20 +10315,30 @@ await orch.RunTaskAsync(new AiTaskRequest {
 ### Lockstep packaging (Unity — `UnityMainThreadLlmAsyncMarshaler`)
 
 - **Semver:** lockstep **`1.5.17`** with **`com.neoxider.coreaiunity`** — no portable **CoreAI.Core** API change.
-- **`UnityMainThreadLlmAsyncMarshaler`:** **`Application.isPlaying`** is **never** read from non–script-main threads (`ManagedThreadId` vs **`onBeforeRender`** mirror). Avoids **`get_isPlaying` / AggregateException** on MEAI **`Task`/thread-pool paths** (`UnityMainThreadLlmAsyncMarshalerEditModeTests.InvokeAsync_WhenNotPlaying_CompletesUnderMainThreadWait_FromThreadPool`).
+- **`UnityMainThreadLlmAsyncMarshaler`:** **`Application.isPlaying`** is **never** read from non–script-main threads
+  (`ManagedThreadId` vs **`onBeforeRender`** mirror). Avoids **`get_isPlaying` / AggregateException** on MEAI **`Task`
+  /thread-pool paths**
+  (`UnityMainThreadLlmAsyncMarshalerEditModeTests.InvokeAsync_WhenNotPlaying_CompletesUnderMainThreadWait_FromThreadPool`).
 
 ## [v1.5.16] — 2026-04-30
 
 ### Lockstep packaging (Unity — `UnityMainThreadLlmAsyncMarshaler`)
 
 - **Semver:** lockstep **`1.5.16`** with **`com.neoxider.coreaiunity`** — no portable **CoreAI.Core** API change.
-- **`UnityMainThreadLlmAsyncMarshaler`** (Unity package): **`Application.isPlaying`** is not reliably readable from MEAI continuation **threads** (**main thread / `UnityException`**). Use a **`Application.onBeforeRender`** **mirror**: **edit-time / unknown** ⇒ same **inline** path as **`!playing`** (**`ToolCallExtractionParityEditModeTests`**); **mirror says Editor Play Mode** ⇒ **`UniTask.SwitchToMainThread`** (keeps **`UnityMainThreadLlmAsyncMarshalerPlayModeTests`** valid in the Editor).
+- **`UnityMainThreadLlmAsyncMarshaler`** (Unity package): **`Application.isPlaying`** is not reliably readable from MEAI
+  continuation **threads** (**main thread / `UnityException`**). Use a **`Application.onBeforeRender`** **mirror**:
+  **edit-time / unknown** ⇒ same **inline** path as **`!playing`** (**`ToolCallExtractionParityEditModeTests`**);
+  **mirror says Editor Play Mode** ⇒ **`UniTask.SwitchToMainThread`** (keeps
+  **`UnityMainThreadLlmAsyncMarshalerPlayModeTests`** valid in the Editor).
 
 ## [v1.5.15] — 2026-04-30
 
 ### LLM — `SmartToolCallingChatClient` native tool calls vs MEAI **10.x** `ChatMessage.Contents`
 
-- **`FlattenAssistantContents`** — walks assistant turns using non-generic **`IList`** contents (MEAI **`ChatMessage.Contents`**), instead of LINQ **`SelectMany(... ?? Enumerable.Empty<AIContent>())`**, which could yield **no** **`FunctionCallContent`** items → false “text-only” exits and **premature consecutive-error stops** (`EditMode` **`SmartToolCallingChatClientEditModeTests`** regressions).
+- **`FlattenAssistantContents`** — walks assistant turns using non-generic **`IList`** contents (MEAI
+  **`ChatMessage.Contents`**), instead of LINQ **`SelectMany(... ?? Enumerable.Empty<AIContent>())`**, which could yield
+  **no** **`FunctionCallContent`** items → false “text-only” exits and **premature consecutive-error stops** (`EditMode`
+  **`SmartToolCallingChatClientEditModeTests`** regressions).
 - **`ConcatenateAssistantTextContents`** — enumerates **`Contents`** via **`object`** for the same **IList** contract.
 - **Semver:** lockstep **`1.5.15`** with **`com.neoxider.coreaiunity`**.
 
@@ -7381,37 +10346,50 @@ await orch.RunTaskAsync(new AiTaskRequest {
 
 ### Lockstep + API clarity (behavior in Unity package)
 
-- **Semver:** lockstep **`1.5.14`** with **`com.neoxider.coreaiunity`** — no new portable **CoreAI.Core** symbols; **Edit Mode** `UnityMainThreadLlmAsyncMarshaler` bypass (**`UNITY_EDITOR`**, **`!Application.isPlaying`**) and regression tests live in the Unity package.
-- **Docs / XML:** **`CoreAi`** static entrypoint comments — **non-streaming** chat is async via **`await`** only; discourage **`.Result` / `.Wait()`** on Unity’s managed **main thread**.
+- **Semver:** lockstep **`1.5.14`** with **`com.neoxider.coreaiunity`** — no new portable **CoreAI.Core** symbols;
+  **Edit Mode** `UnityMainThreadLlmAsyncMarshaler` bypass (**`UNITY_EDITOR`**, **`!Application.isPlaying`**) and
+  regression tests live in the Unity package.
+- **Docs / XML:** **`CoreAi`** static entrypoint comments — **non-streaming** chat is async via **`await`** only;
+  discourage **`.Result` / `.Wait()`** on Unity’s managed **main thread**.
 
 ## [v1.5.13] — 2026-04-30
 
 ### Verification & docs (lockstep packaging)
 
-- **Edit Mode:** **`LlmAsyncMarshalerEditModeTests`**, **`ToolExecutionPolicyEditModeTests.ExecuteSingle_UsesToolInvocationMarshaler_WhenProvided`**, **`CoreAISettingsToolMarshalerEditModeTests`**.
-- **Docs (Unity monorepo):** **`ARCHITECTURE.md`**, **`COREAI_SETTINGS.md`**, **`DEVELOPER_GUIDE.md`**, **`Assets/CoreAiUnity/Tests/PlayMode/README.md`** — document **`ToolInvocationMarshaler`** + HTTP main-thread semantics.
+- **Edit Mode:** **`LlmAsyncMarshalerEditModeTests`**,
+  **`ToolExecutionPolicyEditModeTests.ExecuteSingle_UsesToolInvocationMarshaler_WhenProvided`**,
+  **`CoreAISettingsToolMarshalerEditModeTests`**.
+- **Docs (Unity monorepo):** **`ARCHITECTURE.md`**, **`COREAI_SETTINGS.md`**, **`DEVELOPER_GUIDE.md`**,
+  **`Assets/CoreAiUnity/Tests/PlayMode/README.md`** — document **`ToolInvocationMarshaler`** + HTTP main-thread
+  semantics.
 - **Semver:** lockstep **`1.5.13`** with **`com.neoxider.coreaiunity`** (no portable API change).
 
 ## [v1.5.12] — 2026-04-30
 
 ### LLM / tools — Unity thread safety (portable hook)
 
-- **`ILlmAsyncMarshaler`** + **`PassThroughLlmAsyncMarshaler`** — host can marshal MEAI **`AIFunction.InvokeAsync`** before Unity-only tool bodies run.
-- **`ICoreAISettings.ToolInvocationMarshaler`** (default: pass-through) — **`ToolExecutionPolicy`** wraps each native tool call.
+- **`ILlmAsyncMarshaler`** + **`PassThroughLlmAsyncMarshaler`** — host can marshal MEAI **`AIFunction.InvokeAsync`**
+  before Unity-only tool bodies run.
+- **`ICoreAISettings.ToolInvocationMarshaler`** (default: pass-through) — **`ToolExecutionPolicy`** wraps each native
+  tool call.
 - **Semver:** lockstep **`1.5.12`** with **`com.neoxider.coreaiunity`**.
 
 ## [v1.5.11] — 2026-05-01
 
 ### Meta
 
-- **Semver:** lockstep **`1.5.11`** with **`com.neoxider.coreaiunity`** — no portable **CoreAI.Core** API change in this tag; sibling Unity package reorganizes Play Mode tests into **`FastNoLlm`**, **`LlmVerification`**, and **`Scenarios`** assemblies (`Assets/CoreAiUnity/Tests/PlayMode/`).
+- **Semver:** lockstep **`1.5.11`** with **`com.neoxider.coreaiunity`** — no portable **CoreAI.Core** API change in this
+  tag; sibling Unity package reorganizes Play Mode tests into **`FastNoLlm`**, **`LlmVerification`**, and
+  **`Scenarios`** assemblies (`Assets/CoreAiUnity/Tests/PlayMode/`).
 
 ## [v1.5.10] — 2026-05-01
 
 ### Version alignment
 
-- **`com.neoxider.coreai` 1.5.10** is released in lockstep with **`com.neoxider.coreaiunity` 1.5.10** so UPM projects can pin the same version on both packages.
-- **Portable Core** (`Assets/CoreAI`): no additional API or behavior changes in this tag beyond the version bump; Unity-side fixes and tooling live in the Unity package changelog.
+- **`com.neoxider.coreai` 1.5.10** is released in lockstep with **`com.neoxider.coreaiunity` 1.5.10** so UPM projects
+  can pin the same version on both packages.
+- **Portable Core** (`Assets/CoreAI`): no additional API or behavior changes in this tag beyond the version bump;
+  Unity-side fixes and tooling live in the Unity package changelog.
 
 #### Package **`1.5.10`**.
 
@@ -7419,16 +10397,20 @@ await orch.RunTaskAsync(new AiTaskRequest {
 
 ### Release alignment
 
-- **`com.neoxider.coreai`** and **`com.neoxider.coreaiunity`** use the **same semver (1.5.9)** in this monorepo drop so UPM consumers can pin one version mentally.
+- **`com.neoxider.coreai`** and **`com.neoxider.coreaiunity`** use the **same semver (1.5.9)** in this monorepo drop so
+  UPM consumers can pin one version mentally.
 
 ### WebGL / IL2CPP — LLM + orchestration continuation hygiene
 
 Single-threaded Unity player loop: avoid unnecessary **SyncContext-captured** continuations in the hot path.
 
-- **`SmartToolCallingChatClient.GetResponseAsync`** — remove per-iteration **`Task.Yield()`**; add **`ConfigureAwait(false)`** on **`_innerClient.GetResponseAsync`** and **`policy.ExecuteBatchAsync`**.
-- **`AiOrchestrator.RunTaskAsync`** — **`ConfigureAwait(false)`** on primary **`_llm.CompleteAsync`** (structured retry already had it).
+- **`SmartToolCallingChatClient.GetResponseAsync`** — remove per-iteration **`Task.Yield()`**; add
+  **`ConfigureAwait(false)`** on **`_innerClient.GetResponseAsync`** and **`policy.ExecuteBatchAsync`**.
+- **`AiOrchestrator.RunTaskAsync`** — **`ConfigureAwait(false)`** on primary **`_llm.CompleteAsync`** (structured retry
+  already had it).
 - **`QueuedAiOrchestrator.RunOneAsync`** — **`ConfigureAwait(false)`** on **`_inner.RunTaskAsync`**.
-- **`LuaTool.ExecuteAsync`**, **`ScriptedLlmClient` streaming** — **`ConfigureAwait(false)`** / **`Task.Delay(0)`** instead of bare **`Task.Yield()`**.
+- **`LuaTool.ExecuteAsync`**, **`ScriptedLlmClient` streaming** — **`ConfigureAwait(false)`** / **`Task.Delay(0)`**
+  instead of bare **`Task.Yield()`**.
 - **`GameConfigTool`**, **`InventoryTool`** — **`ConfigureAwait`** on inner **`await`**s for consistency.
 
 #### Package **`1.5.9`**.
@@ -7437,7 +10419,9 @@ Single-threaded Unity player loop: avoid unnecessary **SyncContext-captured** co
 
 ### LLM — MEAI assistant text helper
 
-- **`SmartToolCallingChatClient.ConcatenateAssistantTextContents(ChatResponse)`** — joins all **`TextContent`** parts in **`response.Messages`**. Used by **`com.neoxider.coreaiunity`** **`MeaiLlmClient.CompleteAsync`** when **`ChatResponse.Text`** is empty but messages still hold text (provider / MEAI shape differences).
+- **`SmartToolCallingChatClient.ConcatenateAssistantTextContents(ChatResponse)`** — joins all **`TextContent`** parts in
+  **`response.Messages`**. Used by **`com.neoxider.coreaiunity`** **`MeaiLlmClient.CompleteAsync`** when
+  **`ChatResponse.Text`** is empty but messages still hold text (provider / MEAI shape differences).
 
 #### Package **`1.5.6`**.
 
@@ -7445,29 +10429,38 @@ Single-threaded Unity player loop: avoid unnecessary **SyncContext-captured** co
 
 ### Architecture Refactoring — 3 Improvements
 
-Continuation of the v1.5.4 audit. Addresses remaining deferred items: code deduplication, stale preprocessor guards, and orchestrator decomposition.
+Continuation of the v1.5.4 audit. Addresses remaining deferred items: code deduplication, stale preprocessor guards, and
+orchestrator decomposition.
 
 #### ARCH-6: Request Builder Extraction
 
-- 🏗 **`AiOrchestrator.BuildCompletionRequest`** — extracted `LlmCompletionRequest` construction into a single private method. Eliminates 3x copy-paste between `RunTaskAsync` (main invocation), `RunTaskAsync` (structured retry), and `RunStreamingAsync`. Adding a new field to `LlmCompletionRequest` now requires updating exactly one method instead of three.
+- 🏗 **`AiOrchestrator.BuildCompletionRequest`** — extracted `LlmCompletionRequest` construction into a single private
+  method. Eliminates 3x copy-paste between `RunTaskAsync` (main invocation), `RunTaskAsync` (structured retry), and
+  `RunStreamingAsync`. Adding a new field to `LlmCompletionRequest` now requires updating exactly one method instead of
+  three.
 
 #### ARCH-7: Remove Stale `#if UNITY` from Portable Interfaces
 
-- 🏗 **`ILlmClient.CompleteStreamingAsync`** — removed `#if UNITY_2021_3_OR_NEWER` guard around the Default Interface Method (DIM) fallback. The package minimum is `unity: 6000.0` which fully supports C# 8 DIM and `IAsyncEnumerable`. The streaming interface is now unconditionally available for non-Unity .NET test runners and pure .NET hosts.
+- 🏗 **`ILlmClient.CompleteStreamingAsync`** — removed `#if UNITY_2021_3_OR_NEWER` guard around the Default Interface
+  Method (DIM) fallback. The package minimum is `unity: 6000.0` which fully supports C# 8 DIM and `IAsyncEnumerable`.
+  The streaming interface is now unconditionally available for non-Unity .NET test runners and pure .NET hosts.
 - 🏗 **`IAiOrchestrationService.RunStreamingAsync`** — same removal of stale `#if UNITY_2021_3_OR_NEWER` guard.
 
 #### ARCH-3 (partial): Post-Processing Extraction
 
-- 🏗 **`AiOrchestrator.SanitizeAndPublish`** — extracted shared post-processing logic into a single private method: tool-call JSON sanitization (defense-in-depth strip), chat history persistence (`AppendChatMessage`), and game command publishing (`ApplyAiGameCommand`). Both `RunTaskAsync` and `RunStreamingAsync` now call this method instead of duplicating ~35 lines each.
+- 🏗 **`AiOrchestrator.SanitizeAndPublish`** — extracted shared post-processing logic into a single private method:
+  tool-call JSON sanitization (defense-in-depth strip), chat history persistence (`AppendChatMessage`), and game command
+  publishing (`ApplyAiGameCommand`). Both `RunTaskAsync` and `RunStreamingAsync` now call this method instead of
+  duplicating ~35 lines each.
 
 #### Metrics
 
-| Metric | Before | After |
-|--------|--------|-------|
-| `AiOrchestrator.cs` lines | 803 | 751 |
-| `LlmCompletionRequest` construction sites | 3 | 1 |
-| Post-processing duplication sites | 2 | 1 |
-| `#if UNITY` in portable Core | 2 | 0 |
+| Metric                                    | Before | After |
+|-------------------------------------------|--------|-------|
+| `AiOrchestrator.cs` lines                 | 803    | 751   |
+| `LlmCompletionRequest` construction sites | 3      | 1     |
+| Post-processing duplication sites         | 2      | 1     |
+| `#if UNITY` in portable Core              | 2      | 0     |
 
 #### Package **`1.5.5`**.
 
@@ -7475,26 +10468,45 @@ Continuation of the v1.5.4 audit. Addresses remaining deferred items: code dedup
 
 ### Comprehensive Audit — 8 Bug Fixes + 6 Architectural Improvements
 
-Full code audit of CoreAI.Core covering orchestration, LLM pipeline, tool calling, memory, routing, streaming, and sandbox subsystems.
+Full code audit of CoreAI.Core covering orchestration, LLM pipeline, tool calling, memory, routing, streaming, and
+sandbox subsystems.
 
 #### Bug Fixes
 
-- 🐛 **BUG-1: `QueuedAiOrchestrator` deadlock risk** — merged `_scopeLock` into `_queueLock` (now a single `_lock`) to eliminate inconsistent lock ordering between `CancelTasks`/`Enqueue` (which nested `_scopeLock` inside `_queueLock`) and `ReleaseScopeToken` (which took `_scopeLock` independently).
-- 🐛 **BUG-2: CTS Dispose-after-Cancel race** — `activeToCancel?.Cancel()` in `QueuedAiOrchestrator.Enqueue` and `CancelTasks` now guarded with `SafeCancel` (catches `ObjectDisposedException`) to handle the race with concurrent `ReleaseScopeToken.Dispose()`.
-- 🐛 **BUG-3: `ClientLimitedLlmClientDecorator` counter drift** — `_requestCount` now decrements back when the limit is exceeded, so rejected requests don't permanently consume quota.
-- 🐛 **BUG-4: `InGameLlmChatService` orphan responses** — split single `_lock` into `_historyLock` and `_rateLock`. History snapshot and append are atomic relative to `ClearHistory()`. Rate limiting no longer contends with history operations.
-- 🐛 **BUG-5: `ToolExecutionPolicy` false positive tool failures** — replaced `string.Contains("\"Success\":false")` with `JObject.Parse`-based detection via `IsToolResultSuccess()`. Falls back to string heuristic only for non-JSON results.
-- 🐛 **BUG-6: `LlmToolCallTextExtractor.StripCodeBlocks` offset safety** — added `Debug.Assert(result.Length == text.Length)` to catch offset desync if regex behavior changes.
-- 🐛 **BUG-7: `MemoryTool.ExecuteAsync` unnecessary state machine** — removed `async` keyword from fully synchronous method. Returns `Task.FromResult` directly, eliminating overhead.
-- 🐛 **BUG-8: `SmartToolCallingChatClient` streaming tool-calling bypass** — added runtime warning log when streaming is used with registered tools. Documents that tool-calling loop, duplicate detection, and consecutive error protection are bypassed in streaming mode.
+- 🐛 **BUG-1: `QueuedAiOrchestrator` deadlock risk** — merged `_scopeLock` into `_queueLock` (now a single `_lock`) to
+  eliminate inconsistent lock ordering between `CancelTasks`/`Enqueue` (which nested `_scopeLock` inside `_queueLock`)
+  and `ReleaseScopeToken` (which took `_scopeLock` independently).
+- 🐛 **BUG-2: CTS Dispose-after-Cancel race** — `activeToCancel?.Cancel()` in `QueuedAiOrchestrator.Enqueue` and
+  `CancelTasks` now guarded with `SafeCancel` (catches `ObjectDisposedException`) to handle the race with concurrent
+  `ReleaseScopeToken.Dispose()`.
+- 🐛 **BUG-3: `ClientLimitedLlmClientDecorator` counter drift** — `_requestCount` now decrements back when the limit is
+  exceeded, so rejected requests don't permanently consume quota.
+- 🐛 **BUG-4: `InGameLlmChatService` orphan responses** — split single `_lock` into `_historyLock` and `_rateLock`.
+  History snapshot and append are atomic relative to `ClearHistory()`. Rate limiting no longer contends with history
+  operations.
+- 🐛 **BUG-5: `ToolExecutionPolicy` false positive tool failures** — replaced `string.Contains("\"Success\":false")` with
+  `JObject.Parse`-based detection via `IsToolResultSuccess()`. Falls back to string heuristic only for non-JSON results.
+- 🐛 **BUG-6: `LlmToolCallTextExtractor.StripCodeBlocks` offset safety** — added
+  `Debug.Assert(result.Length == text.Length)` to catch offset desync if regex behavior changes.
+- 🐛 **BUG-7: `MemoryTool.ExecuteAsync` unnecessary state machine** — removed `async` keyword from fully synchronous
+  method. Returns `Task.FromResult` directly, eliminating overhead.
+- 🐛 **BUG-8: `SmartToolCallingChatClient` streaming tool-calling bypass** — added runtime warning log when streaming is
+  used with registered tools. Documents that tool-calling loop, duplicate detection, and consecutive error protection
+  are bypassed in streaming mode.
 
 #### Architectural Improvements
 
-- 🏗 **ARCH-1: `CoreAISettings` thread safety** — added `_lock` around `Instance` getter/setter and `ResetOverrides()` to prevent torn reads from parallel test runners or async continuations.
-- 🏗 **ARCH-2: `CoreAIAgent` thread safety** — static properties now backed by `volatile` fields to prevent torn reads when `Initialize` is called from Unity main thread and properties are accessed from ThreadPool continuations.
-- 🏗 **ARCH-4: `AgentMemoryPolicy` thread safety** — added `_lock` to all dictionary/set operations (`_roleConfigs`, `_customTools`, `_runtimeContextProviders`, `_additionalSystemPrompts`, `_overrideUniversalPrefix`, `_streamingOverrides`). Prevents dictionary corruption from concurrent coroutine/async access.
-- 🏗 **ARCH-5: `QueuedAiOrchestrator` `IDisposable`** — implements `IDisposable` to clean up `CancellationTokenSource` objects in `_scopeTokens` on shutdown. Safe for double-dispose.
-- 🏗 **ARCH-9: `InMemoryAiOrchestrationMetrics` bounded storage** — added `MaxRoles = 256` cap with least-used eviction to prevent unbounded per-role dictionary growth from dynamically generated roleIds.
+- 🏗 **ARCH-1: `CoreAISettings` thread safety** — added `_lock` around `Instance` getter/setter and `ResetOverrides()` to
+  prevent torn reads from parallel test runners or async continuations.
+- 🏗 **ARCH-2: `CoreAIAgent` thread safety** — static properties now backed by `volatile` fields to prevent torn reads
+  when `Initialize` is called from Unity main thread and properties are accessed from ThreadPool continuations.
+- 🏗 **ARCH-4: `AgentMemoryPolicy` thread safety** — added `_lock` to all dictionary/set operations (`_roleConfigs`,
+  `_customTools`, `_runtimeContextProviders`, `_additionalSystemPrompts`, `_overrideUniversalPrefix`,
+  `_streamingOverrides`). Prevents dictionary corruption from concurrent coroutine/async access.
+- 🏗 **ARCH-5: `QueuedAiOrchestrator` `IDisposable`** — implements `IDisposable` to clean up `CancellationTokenSource`
+  objects in `_scopeTokens` on shutdown. Safe for double-dispose.
+- 🏗 **ARCH-9: `InMemoryAiOrchestrationMetrics` bounded storage** — added `MaxRoles = 256` cap with least-used eviction
+  to prevent unbounded per-role dictionary growth from dynamically generated roleIds.
 - 📝 **TODO.md** — updated version header, marked 4 completed items from this audit.
 
 #### Package **`1.5.4`**.
@@ -7503,12 +10515,27 @@ Full code audit of CoreAI.Core covering orchestration, LLM pipeline, tool callin
 
 ### LLM-assisted context compaction (portable)
 
-- **`LlmAssistedConversationContextManager`** — optional auxiliary `ILlmClient.CompleteAsync` to fold evicted history into a rolling summary (Kilocode-style); sync **`BuildSnapshot`** remains deterministic via **`DeterministicConversationContextManager`**.
-- **`IAsyncConversationContextManager.BuildSnapshotAsync`** — **`AiOrchestrator`** now awaits this path when building chat history (including streaming), passing the orchestration trace id for compaction logs.
-- **`ICoreAISettings.EnableLlmContextCompaction`** (default false) — **`RegisterCorePortable`** wires **`ConversationContextManagerFactories.Create(...)`** so Unity can enable LLM compaction from **`CoreAISettingsAsset`** without moving logic out of Core.
-- **`SelectingConversationContextManager`** — when global compaction is enabled, each request selects LLM vs deterministic rollup using **`ConversationContextBuildArgs.UseLlmContextCompaction`** (from **`AgentMemoryPolicy.RoleMemoryConfig.UseLlmContextCompaction`**, gated by **`ICoreAISettings`**).
-- **`RoleMemoryConfig.UseLlmContextCompaction`** — defaults true for **`AgentBuilder`** agents and built-in **`Creator`**, **`Analyzer`**, **`AINpc`**, **`PlainChat`**, **`SmartChat`**, **`Merchant`**, **`CoreMechanicAI`**; built-in **`Programmer`** defaults false (deterministic truncation/summary only). **`AgentBuilder.WithLlmContextCompaction(bool)`** and **`AgentMemoryPolicy.ConfigureLlmContextCompaction`** override per role.
-- **`AgentBuilder`** — **`Build()`** logs non-fatal **`Log.Instance`** warnings for common misconfigurations (empty system prompt for custom roles, tool modes without tools, LLM compaction requested while the global gate is off, etc.). Use **`SuppressBuildWarnings`** to silence in tests, or **`ValidateOnBuild()`** / **`AgentBuilderIssue`** for assertions. **`BuiltInAgentRoleIds.IsBuiltIn`** helps skip “missing prompt” noise for stock roles. **`WithSystemPrompt`** XML docs now spell out the three prompt layers and point to **`DEVELOPER_GUIDE.md`**.
+- **`LlmAssistedConversationContextManager`** — optional auxiliary `ILlmClient.CompleteAsync` to fold evicted history
+  into a rolling summary (Kilocode-style); sync **`BuildSnapshot`** remains deterministic via
+  **`DeterministicConversationContextManager`**.
+- **`IAsyncConversationContextManager.BuildSnapshotAsync`** — **`AiOrchestrator`** now awaits this path when building
+  chat history (including streaming), passing the orchestration trace id for compaction logs.
+- **`ICoreAISettings.EnableLlmContextCompaction`** (default false) — **`RegisterCorePortable`** wires
+  **`ConversationContextManagerFactories.Create(...)`** so Unity can enable LLM compaction from
+  **`CoreAISettingsAsset`** without moving logic out of Core.
+- **`SelectingConversationContextManager`** — when global compaction is enabled, each request selects LLM vs
+  deterministic rollup using **`ConversationContextBuildArgs.UseLlmContextCompaction`** (from
+  **`AgentMemoryPolicy.RoleMemoryConfig.UseLlmContextCompaction`**, gated by **`ICoreAISettings`**).
+- **`RoleMemoryConfig.UseLlmContextCompaction`** — defaults true for **`AgentBuilder`** agents and built-in
+  **`Creator`**, **`Analyzer`**, **`AINpc`**, **`PlainChat`**, **`SmartChat`**, **`Merchant`**, **`CoreMechanicAI`**;
+  built-in **`Programmer`** defaults false (deterministic truncation/summary only).
+  **`AgentBuilder.WithLlmContextCompaction(bool)`** and **`AgentMemoryPolicy.ConfigureLlmContextCompaction`** override
+  per role.
+- **`AgentBuilder`** — **`Build()`** logs non-fatal **`Log.Instance`** warnings for common misconfigurations (empty
+  system prompt for custom roles, tool modes without tools, LLM compaction requested while the global gate is off,
+  etc.). Use **`SuppressBuildWarnings`** to silence in tests, or **`ValidateOnBuild()`** / **`AgentBuilderIssue`** for
+  assertions. **`BuiltInAgentRoleIds.IsBuiltIn`** helps skip “missing prompt” noise for stock roles.
+  **`WithSystemPrompt`** XML docs now spell out the three prompt layers and point to **`DEVELOPER_GUIDE.md`**.
 
 #### Package **`1.5.3`**.
 
@@ -7516,12 +10543,28 @@ Full code audit of CoreAI.Core covering orchestration, LLM pipeline, tool callin
 
 ### Context budget, compaction, and transcripts (portable core)
 
-- **Budget & estimation** — portable `ContextBudget`, `ContextBudgetRequest`, `IContextBudgetPolicy` (`DefaultContextBudgetPolicy`), and `ITokenEstimator` (`HeuristicTokenEstimator`, ~chars/4). `AiOrchestrator` allocates a `HistoryTokenBudget` from role/context window minus completion reserve and estimated system/user/tool-contract size, fed into `IConversationContextManager.BuildSnapshot` via `ConversationContextBuildArgs`.
-- **Persisted summaries** — portable `InMemoryConversationSummaryStore` (process lifetime, per role) is the default backing store for deterministic compaction; `FileConversationSummaryStore` (System.IO + System.Text.Json) for cross-launch persistence under a host-supplied directory. **`RegisterCorePortable`** registers the in-memory implementation unless the host passes **`suppressDefaultConversationSummaryStore: true`** after registering its own `IConversationSummaryStore` (Unity **`CoreAILifetimeScope`** registers `FileConversationSummaryStore` at `%persistentDataPath%/CoreAI/ConversationSummaries` this way). **`AiOrchestrator`** without DI uses **`InMemoryConversationSummaryStore`** instead of **`NullConversationSummaryStore`**. Use **`NullConversationSummaryStore`** only when tests need no accumulation.
-- **Context overflow retry** — new `LlmErrorCode.ContextLengthExceeded`. HTTP mapping in `MeaiOpenAiChatClient` (413 + common overload phrases) and provider code mapping in `LlmProviderError`. `AiOrchestrator.RunTaskAsync` may **`CompleteAsync` once more** at `ContextBudgetRequest.ContextRetryLevel = 1` (halved history budget) via `IConversationCompactionCoordinator`.
+- **Budget & estimation** — portable `ContextBudget`, `ContextBudgetRequest`, `IContextBudgetPolicy`
+  (`DefaultContextBudgetPolicy`), and `ITokenEstimator` (`HeuristicTokenEstimator`, ~chars/4). `AiOrchestrator`
+  allocates a `HistoryTokenBudget` from role/context window minus completion reserve and estimated
+  system/user/tool-contract size, fed into `IConversationContextManager.BuildSnapshot` via
+  `ConversationContextBuildArgs`.
+- **Persisted summaries** — portable `InMemoryConversationSummaryStore` (process lifetime, per role) is the default
+  backing store for deterministic compaction; `FileConversationSummaryStore` (System.IO + System.Text.Json) for
+  cross-launch persistence under a host-supplied directory. **`RegisterCorePortable`** registers the in-memory
+  implementation unless the host passes **`suppressDefaultConversationSummaryStore: true`** after registering its own
+  `IConversationSummaryStore` (Unity **`CoreAILifetimeScope`** registers `FileConversationSummaryStore` at
+  `%persistentDataPath%/CoreAI/ConversationSummaries` this way). **`AiOrchestrator`** without DI uses
+  **`InMemoryConversationSummaryStore`** instead of **`NullConversationSummaryStore`**. Use
+  **`NullConversationSummaryStore`** only when tests need no accumulation.
+- **Context overflow retry** — new `LlmErrorCode.ContextLengthExceeded`. HTTP mapping in `MeaiOpenAiChatClient` (413 +
+  common overload phrases) and provider code mapping in `LlmProviderError`. `AiOrchestrator.RunTaskAsync` may
+  **`CompleteAsync` once more** at `ContextBudgetRequest.ContextRetryLevel = 1` (halved history budget) via
+  `IConversationCompactionCoordinator`.
 - **`LlmCompletionRequest.ContextWindowTokens`** is now populated from orchestration.
-- **`AgentTurnTrace`** adds `HistoryTokenBudget` / `ChatHistoryMessageCount`; portable `ConversationHistoryBudgetApplied` messaging DTO added.
-- **Transcript hooks** — `ConversationEntry`, `IConversationTranscriptStore`, `NullConversationTranscriptStore`; `FileAgentMemoryStore` implements transcript persistence (`transcriptEntriesJson`) plus migration from flat chat.
+- **`AgentTurnTrace`** adds `HistoryTokenBudget` / `ChatHistoryMessageCount`; portable
+  `ConversationHistoryBudgetApplied` messaging DTO added.
+- **Transcript hooks** — `ConversationEntry`, `IConversationTranscriptStore`, `NullConversationTranscriptStore`;
+  `FileAgentMemoryStore` implements transcript persistence (`transcriptEntriesJson`) plus migration from flat chat.
 
 #### Package **`1.5.2`**.
 
@@ -7529,18 +10572,34 @@ Full code audit of CoreAI.Core covering orchestration, LLM pipeline, tool callin
 
 ### WebGL Stability: Retry + Timeout + Error Propagation
 
-Critical fixes for WebGL (Emscripten) production stability. Eliminates LLM pipeline hangs and silent failures in single-threaded environments.
+Critical fixes for WebGL (Emscripten) production stability. Eliminates LLM pipeline hangs and silent failures in
+single-threaded environments.
 
 #### Retry Multiplier Fix
-- **`AiOrchestrator.RunTaskAsync`** — removed the `for (attempt...)` retry loop. The orchestrator now invokes `_llm.CompleteAsync` exactly **once**. Network-level retries (HTTP 429/5xx, exponential backoff) remain exclusively in `LoggingLlmClientDecorator`, eliminating the `M × N` retry multiplier bug where orchestrator retries × decorator retries caused up to `2 × 3 = 6` redundant requests on a single failure.
+
+- **`AiOrchestrator.RunTaskAsync`** — removed the `for (attempt...)` retry loop. The orchestrator now invokes
+  `_llm.CompleteAsync` exactly **once**. Network-level retries (HTTP 429/5xx, exponential backoff) remain exclusively in
+  `LoggingLlmClientDecorator`, eliminating the `M × N` retry multiplier bug where orchestrator retries × decorator
+  retries caused up to `2 × 3 = 6` redundant requests on a single failure.
 
 #### WebGL-Compatible Timeouts
-- **`AiOrchestrator.RunTaskAsync` / `RunStreamingAsync`** — removed all `CancellationTokenSource.CancelAfter()` calls. These relied on `System.Threading.Timer`, which is non-functional in WebGL's Emscripten runtime (single-threaded, no native timer callbacks), causing indefinite hangs on timeout.
-- **`LoggingLlmClientDecorator.CompleteAsync` / `CompleteStreamingAsync`** — same removal of `CancelAfter` and linked `CancellationTokenSource` wrapping. `cancellationToken` from the caller is passed through directly.
-- **`CoreAiChatService`** — timeout responsibility now lives here, using **`CancelAfterSlim`** from `Cysharp.Threading.Tasks` (UniTask). This mechanism is based on Unity's `PlayerLoop` and is fully compatible with WebGL's execution model. Both `SendMessageAsync` and `SendMessageStreamingAsync` create a linked `CancellationTokenSource` with `CancelAfterSlim(TimeSpan)` when `LlmRequestTimeoutSeconds > 0`.
+
+- **`AiOrchestrator.RunTaskAsync` / `RunStreamingAsync`** — removed all `CancellationTokenSource.CancelAfter()` calls.
+  These relied on `System.Threading.Timer`, which is non-functional in WebGL's Emscripten runtime (single-threaded, no
+  native timer callbacks), causing indefinite hangs on timeout.
+- **`LoggingLlmClientDecorator.CompleteAsync` / `CompleteStreamingAsync`** — same removal of `CancelAfter` and linked
+  `CancellationTokenSource` wrapping. `cancellationToken` from the caller is passed through directly.
+- **`CoreAiChatService`** — timeout responsibility now lives here, using **`CancelAfterSlim`** from
+  `Cysharp.Threading.Tasks` (UniTask). This mechanism is based on Unity's `PlayerLoop` and is fully compatible with
+  WebGL's execution model. Both `SendMessageAsync` and `SendMessageStreamingAsync` create a linked
+  `CancellationTokenSource` with `CancelAfterSlim(TimeSpan)` when `LlmRequestTimeoutSeconds > 0`.
 
 #### Error Propagation
-- **`CoreAiChatService.SendMessageAsync`** — removed the `catch (Exception)` block that silently swallowed errors and returned `null`. Exceptions now propagate to `CoreAiChatPanel`, which already has a `catch (Exception ex)` block that displays the error message to the user (e.g., "Error: Connection refused") instead of showing a generic "No response." message.
+
+- **`CoreAiChatService.SendMessageAsync`** — removed the `catch (Exception)` block that silently swallowed errors and
+  returned `null`. Exceptions now propagate to `CoreAiChatPanel`, which already has a `catch (Exception ex)` block that
+  displays the error message to the user (e.g., "Error: Connection refused") instead of showing a generic "No response."
+  message.
 
 #### Package version **`1.5.1`**.
 
@@ -7551,17 +10610,22 @@ Critical fixes for WebGL (Emscripten) production stability. Eliminates LLM pipel
 Migrated core LLM pipeline classes into `CoreAI.Core` (portable, `noEngineReferences: true`):
 
 #### Moved from `CoreAI.Source` → `CoreAI.Core`
+
 - **`LoggingLlmClientDecorator`** — `IGameLogger` → `ILog`, `RoutingLlmClient` type-check → `ILlmPreflightAnnotator`.
-- **`ToolExecutionPolicy`** — `IGameLogger` → `ILog`, `GlobalMessagePipe` → `IToolCallEventPublisher`, `CoreAi.NotifyToolExecuted` → `IToolExecutionNotifier`.
+- **`ToolExecutionPolicy`** — `IGameLogger` → `ILog`, `GlobalMessagePipe` → `IToolCallEventPublisher`,
+  `CoreAi.NotifyToolExecuted` → `IToolExecutionNotifier`.
 - **`SmartToolCallingChatClient`** — `IGameLogger` → `ILog`, portable `LlmToolCallTextExtractor`.
 - **`ClientLimitedLlmClientDecorator`** — already portable, moved for consistency.
 
 #### New portable abstractions
+
 - **`IToolCallEventPublisher`** + `NullToolCallEventPublisher` — lifecycle events without MessagePipe dependency.
-- **`IToolExecutionNotifier`** + `NullToolExecutionNotifier` — subscriber notification without `CoreAi` static dependency.
+- **`IToolExecutionNotifier`** + `NullToolExecutionNotifier` — subscriber notification without `CoreAi` static
+  dependency.
 - **`ILlmPreflightAnnotator`** — replaces hard type-check against `RoutingLlmClient`.
 
 #### Documentation
+
 - Updated `ARCHITECTURE.md`, `STREAMING_ARCHITECTURE.md`, `DEVELOPER_GUIDE.md` to reflect the adapter chain.
 
 - Package version **`1.5.0`**.
@@ -7572,52 +10636,79 @@ Migrated core LLM pipeline classes into `CoreAI.Core` (portable, `noEngineRefere
 
 Two production resilience features for robust LLM orchestration.
 
-- ✨ **`ToolExecutionPolicy.TryRepairToolName`** — case-insensitive tool name repair before `AIFunction` resolution. Model writes `MEMORY` → system silently maps to `memory`. Empty tool list → passthrough (backwards compatible). Unknown tool → structured error with available names for self-correction.
-- ✨ **`LoggingLlmClientDecorator` HTTP retry** — retries `RateLimited` (429) and `BackendUnavailable` (5xx) with `Retry-After` header or exponential backoff (2s→4s→8s→16s→30s cap). `maxHttpRetryAttempts` injected from `ICoreAISettings.MaxLlmRequestRetries`.
-- ✨ **`MeaiOpenAiChatClient.BuildHttpException`** — parses `Retry-After-Ms` (ms precision, Azure/LiteLLM) with priority over `Retry-After` (seconds).
+- ✨ **`ToolExecutionPolicy.TryRepairToolName`** — case-insensitive tool name repair before `AIFunction` resolution.
+  Model writes `MEMORY` → system silently maps to `memory`. Empty tool list → passthrough (backwards compatible).
+  Unknown tool → structured error with available names for self-correction.
+- ✨ **`LoggingLlmClientDecorator` HTTP retry** — retries `RateLimited` (429) and `BackendUnavailable` (5xx) with
+  `Retry-After` header or exponential backoff (2s→4s→8s→16s→30s cap). `maxHttpRetryAttempts` injected from
+  `ICoreAISettings.MaxLlmRequestRetries`.
+- ✨ **`MeaiOpenAiChatClient.BuildHttpException`** — parses `Retry-After-Ms` (ms precision, Azure/LiteLLM) with priority
+  over `Retry-After` (seconds).
 - ✨ **`ComputeBackoff(attempt)`** — exponential backoff helper: `2^(attempt+1)` capped at 30s.
-- 🧪 **EditMode:** `TryRepairToolName` (5 tests), `ExecuteSingle` repair (2 tests), `ComputeBackoff` curve, text-extraction edge cases (4 tests).
-- 🧪 **PlayMode:** `ToolNameRepairPlayModeTests` — 3 hybrid scripted+real-LLM tests for repair, self-correction, and mixed-case text prefix.
+- 🧪 **EditMode:** `TryRepairToolName` (5 tests), `ExecuteSingle` repair (2 tests), `ComputeBackoff` curve,
+  text-extraction edge cases (4 tests).
+- 🧪 **PlayMode:** `ToolNameRepairPlayModeTests` — 3 hybrid scripted+real-LLM tests for repair, self-correction, and
+  mixed-case text prefix.
 - 🔧 Package version **`1.4.0`**; align `com.neoxider.coreaiunity` to **`1.4.0`**.
 
 ## [v1.3.0] — 2026-04-30
 
 ### Portable text-extractor + tool-call diagnostic surface
 
-- ✨ **`CoreAI.Ai.LlmToolCallTextExtractor`** — engine-agnostic helper that extracts (`TryExtract`) or strips (`StripForDisplay`) embedded tool-call JSON from assistant text. Same brace-counted, code-block-aware logic that the Unity-side streaming pipeline used internally, now portable so the orchestrator and any other consumer can apply identical rules at boundary points.
-- ✨ **`LlmToolCallTrace`** struct in `CoreAI.Ai` — `(Name, Success, DurationMs, Source)` record for one tool call. Source is `native` / `text` / `duplicate` / `missing`.
-- ✨ **`LlmCompletionResult.ExecutedToolCalls`** + **`LlmStreamChunk.ExecutedToolCalls`** — non-empty when the turn invoked tools. Stream propagates the list on the `IsDone` chunk; non-streaming on the result. Used by Unity-side `LoggingLlmClientDecorator` to render `tools=[name(ok,12ms)]` on every `LLM ◀` line.
-- 🛡 **`AiOrchestrator`** runs `LlmToolCallTextExtractor.StripForDisplay` on the assistant text before persisting to chat history or publishing `ApplyAiGameCommand`, both for sync and streaming paths. Logs a warning if the strip changed anything (defense-in-depth — should be a no-op once Unity-side extraction succeeds).
+- ✨ **`CoreAI.Ai.LlmToolCallTextExtractor`** — engine-agnostic helper that extracts (`TryExtract`) or strips
+  (`StripForDisplay`) embedded tool-call JSON from assistant text. Same brace-counted, code-block-aware logic that the
+  Unity-side streaming pipeline used internally, now portable so the orchestrator and any other consumer can apply
+  identical rules at boundary points.
+- ✨ **`LlmToolCallTrace`** struct in `CoreAI.Ai` — `(Name, Success, DurationMs, Source)` record for one tool call.
+  Source is `native` / `text` / `duplicate` / `missing`.
+- ✨ **`LlmCompletionResult.ExecutedToolCalls`** + **`LlmStreamChunk.ExecutedToolCalls`** — non-empty when the turn
+  invoked tools. Stream propagates the list on the `IsDone` chunk; non-streaming on the result. Used by Unity-side
+  `LoggingLlmClientDecorator` to render `tools=[name(ok,12ms)]` on every `LLM ◀` line.
+- 🛡 **`AiOrchestrator`** runs `LlmToolCallTextExtractor.StripForDisplay` on the assistant text before persisting to chat
+  history or publishing `ApplyAiGameCommand`, both for sync and streaming paths. Logs a warning if the strip changed
+  anything (defense-in-depth — should be a no-op once Unity-side extraction succeeds).
 - Package version **`1.3.0`**; align `com.neoxider.coreaiunity` to **`1.3.0`**.
 
 ## [v1.2.1] — 2026-04-29
 
 ### AllowedToolNames semantics + streaming facade
 
-- **Breaking (narrow):** `AiTaskRequest.AllowedToolNames` / `LlmCompletionRequest`: **`null`** still means “do not filter role tools”; a **non-null empty array** now means “attach **no** tools” (chat-only allowlist), matching lesson-slot “no quiz/dnd this turn” use cases.
-- `AiOrchestrator.FilterToolsForRequest` implements the above; docs updated (`LLM_ROUTING.md`, `LESSON_ORCHESTRATION.md`, `AiTaskRequest` XML).
-- **`CoreAi.StreamChunksAsync(AiTaskRequest, CancellationToken)`** (Unity façade) forwards to `CoreAiChatService.SendMessageStreamingAsync` so hosts can pass `AllowedToolNames` / `ForcedToolMode` on the same code path as `RunTaskAsync`.
-- **Tests:** `RunTaskAsync_EmptyAllowedToolNames_SendsNoTools`, `RunStreamingAsync_UsesSameToolFiltering_AsRunTaskAsync`.
-- **EditMode:** `CoreServicesInstallerEditModeTests` — no invalid `GlobalMessagePipe.SetProvider(null)` in TearDown (MessagePipe does not support null).
+- **Breaking (narrow):** `AiTaskRequest.AllowedToolNames` / `LlmCompletionRequest`: **`null`** still means “do not
+  filter role tools”; a **non-null empty array** now means “attach **no** tools” (chat-only allowlist), matching
+  lesson-slot “no quiz/dnd this turn” use cases.
+- `AiOrchestrator.FilterToolsForRequest` implements the above; docs updated (`LLM_ROUTING.md`,
+  `LESSON_ORCHESTRATION.md`, `AiTaskRequest` XML).
+- **`CoreAi.StreamChunksAsync(AiTaskRequest, CancellationToken)`** (Unity façade) forwards to
+  `CoreAiChatService.SendMessageStreamingAsync` so hosts can pass `AllowedToolNames` / `ForcedToolMode` on the same code
+  path as `RunTaskAsync`.
+- **Tests:** `RunTaskAsync_EmptyAllowedToolNames_SendsNoTools`,
+  `RunStreamingAsync_UsesSameToolFiltering_AsRunTaskAsync`.
+- **EditMode:** `CoreServicesInstallerEditModeTests` — no invalid `GlobalMessagePipe.SetProvider(null)` in TearDown
+  (MessagePipe does not support null).
 
 Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 
 ## [v1.2.0] — 2026-04-29
 
-### RedoSchool lesson/practice orchestration APIs
+### Lesson/practice orchestration APIs for a consumer
 
-- Added per-role runtime context providers on `AgentMemoryPolicy` so lesson slots can inject context without UI prompt-spaghetti.
+- Added per-role runtime context providers on `AgentMemoryPolicy` so lesson slots can inject context without UI
+  prompt-spaghetti.
 - Added `AllowedToolNames` filtering and chat-only tool suppression on `AiTaskRequest`/`LlmCompletionRequest`.
-- Added `ILlmToolCallHistory`, `ScriptedLlmClient`, `LlmToolResultEnvelope`, and `IAgentTurnTraceSink` for deterministic tests, structured tool results, and diagnostics.
+- Added `ILlmToolCallHistory`, `ScriptedLlmClient`, `LlmToolResultEnvelope`, and `IAgentTurnTraceSink` for deterministic
+  tests, structured tool results, and diagnostics.
 - Package version **`1.2.0`**; aligned with `com.neoxider.coreaiunity` **`1.2.0`**.
 
 ## [v1.1.0] — 2026-04-29
 
 ### Portable LLM routing and policy contracts
 
-- ✨ **Portable routing model** — added `LlmRouteProfile`, `LlmRouteRule`, `LlmRouteTable`, `ILlmRouteResolver`, and `LlmRouteResolver` under `CoreAI.Core`; `LlmExecutionMode.Stub` is now an alias for offline deterministic responses.
-- ✨ **Portable registry and policy contracts** — added `ILlmClientRegistry`, `ILlmAuthContextProvider`, `ILlmEntitlementPolicy`, `LlmEntitlementDecision`, `ILlmUsageSink`, and `LlmUsageRecord`.
-- ✨ **Provider error DTO** — added `LlmProviderError` for stable backend/provider codes such as `quota_exceeded`, `subscription_required`, `model_not_allowed`, and `rate_limited`.
+- ✨ **Portable routing model** — added `LlmRouteProfile`, `LlmRouteRule`, `LlmRouteTable`, `ILlmRouteResolver`, and
+  `LlmRouteResolver` under `CoreAI.Core`; `LlmExecutionMode.Stub` is now an alias for offline deterministic responses.
+- ✨ **Portable registry and policy contracts** — added `ILlmClientRegistry`, `ILlmAuthContextProvider`,
+  `ILlmEntitlementPolicy`, `LlmEntitlementDecision`, `ILlmUsageSink`, and `LlmUsageRecord`.
+- ✨ **Provider error DTO** — added `LlmProviderError` for stable backend/provider codes such as `quota_exceeded`,
+  `subscription_required`, `model_not_allowed`, and `rate_limited`.
 - 📝 **Docs:** added `Assets/CoreAI/Docs/LLM_ROUTING.md`.
 - 🔧 Package version **`1.1.0`**; aligned with `com.neoxider.coreaiunity` **`1.1.0`**.
 
@@ -7631,9 +10722,12 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 
 ### Long context and tool-call identity
 
-- ✨ **Conversation context management** — added portable `IConversationContextManager`, `ConversationContextSnapshot`, and `IConversationSummaryStore` contracts for long-running chat history compaction.
-- ✨ **Deterministic summary fallback** — `DeterministicConversationContextManager` keeps recent messages in chat history and moves older turns into a `## Conversation Summary` system section without requiring an extra LLM call.
-- ✨ **Tool-call identity** — added `LlmToolCallInfo` with `CallId`, `TraceId`, role, tool name, and sanitized arguments. Tool lifecycle events now expose `Info` while preserving `ToolName` and `ArgumentsJson` accessors.
+- ✨ **Conversation context management** — added portable `IConversationContextManager`, `ConversationContextSnapshot`,
+  and `IConversationSummaryStore` contracts for long-running chat history compaction.
+- ✨ **Deterministic summary fallback** — `DeterministicConversationContextManager` keeps recent messages in chat history
+  and moves older turns into a `## Conversation Summary` system section without requiring an extra LLM call.
+- ✨ **Tool-call identity** — added `LlmToolCallInfo` with `CallId`, `TraceId`, role, tool name, and sanitized arguments.
+  Tool lifecycle events now expose `Info` while preserving `ToolName` and `ArgumentsJson` accessors.
 - 🔧 Package version **`1.0.2`**; aligned with `com.neoxider.coreaiunity` **`1.0.2`**.
 
 ## [v1.0.1] — 2026-04-28
@@ -7641,123 +10735,183 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 ### Production runtime extension points
 
 - ✨ **LLM usage telemetry** — added portable `LlmUsageReported` contract for token accounting and quota integrations.
-- ✨ **Typed LLM errors** — `LlmErrorCode`, `LlmClientException`, and structured error fields on completion/stream chunks let UI and retry code handle quota, auth, rate-limit, timeout, and backend failures without parsing strings.
-- ✨ **Runtime prompt context** — `IAiPromptContextProvider` lets projects append per-request context to prompts without mutating static role configuration.
-- ✨ **Scoped memory contracts** — `AgentMemoryScope`, `IAgentMemoryScopeProvider`, and `ScopedAgentMemoryStoreDecorator` allow user/session/topic isolation while preserving role-only keys by default.
-- ✨ **Tool lifecycle events** — added portable `LlmToolCallStarted`, `LlmToolCallCompleted`, and `LlmToolCallFailed` contracts for diagnostics and gameplay integrations.
+- ✨ **Typed LLM errors** — `LlmErrorCode`, `LlmClientException`, and structured error fields on completion/stream chunks
+  let UI and retry code handle quota, auth, rate-limit, timeout, and backend failures without parsing strings.
+- ✨ **Runtime prompt context** — `IAiPromptContextProvider` lets projects append per-request context to prompts without
+  mutating static role configuration.
+- ✨ **Scoped memory contracts** — `AgentMemoryScope`, `IAgentMemoryScopeProvider`, and `ScopedAgentMemoryStoreDecorator`
+  allow user/session/topic isolation while preserving role-only keys by default.
+- ✨ **Tool lifecycle events** — added portable `LlmToolCallStarted`, `LlmToolCallCompleted`, and `LlmToolCallFailed`
+  contracts for diagnostics and gameplay integrations.
 - 🔧 Package version **`1.0.1`**; aligned with `com.neoxider.coreaiunity` **`1.0.1`**.
 
 ## [v1.0.0] — 2026-04-28
 
 ### Stable LLM mode contracts
 
-- ✨ **`LlmExecutionMode`** — portable public mode contract for `Auto`, `LocalModel`, `ClientOwnedApi`, `ClientLimited`, `ServerManagedApi`, and `Offline`.
-- ✨ **LLM routing events** — added portable `LlmBackendSelected`, `LlmRequestStarted`, and `LlmRequestCompleted` message contracts for Unity MessagePipe integration without adding MessagePipe dependencies to `CoreAI.Core`.
+- ✨ **`LlmExecutionMode`** — portable public mode contract for `Auto`, `LocalModel`, `ClientOwnedApi`, `ClientLimited`,
+  `ServerManagedApi`, and `Offline`.
+- ✨ **LLM routing events** — added portable `LlmBackendSelected`, `LlmRequestStarted`, and `LlmRequestCompleted` message
+  contracts for Unity MessagePipe integration without adding MessagePipe dependencies to `CoreAI.Core`.
 - 🔧 Package version **`1.0.0`**; aligned with `com.neoxider.coreaiunity` **`1.0.0`**.
 
 ## [v0.25.14] — 2026-04-27
 
 ### Release
 
-- 🔧 Version **0.25.14**; release train aligned with `com.neoxider.coreaiunity` **0.25.14** (see Unity package changelog for `CoreAiChatPanel` UX fixes).
+- 🔧 Version **0.25.14**; release train aligned with `com.neoxider.coreaiunity` **0.25.14** (see Unity package changelog
+  for `CoreAiChatPanel` UX fixes).
 
 ## [v0.25.13] — 2026-04-27
 
 ### MEAI tool argument binding
 
-- 🐛 **`CompatibilityLlmTool` native argument binding** — the MEAI executor parameter is now named `ingredients`, matching the JSON schema. Valid model calls such as `{"ingredients":["Fire","Earth"]}` no longer fail before reaching the tool with a missing `ingredientsObj` argument.
-- 🧪 **EditMode coverage:** added an `AIFunction.InvokeAsync` regression for `check_compatibility` using the public `ingredients` argument name.
-- 📝 **`MEAI_TOOL_CALLING.md`** — documents that .NET `AIFunction` parameter names must match `ILlmTool.ParametersSchema` property names.
+- 🐛 **`CompatibilityLlmTool` native argument binding** — the MEAI executor parameter is now named `ingredients`,
+  matching the JSON schema. Valid model calls such as `{"ingredients":["Fire","Earth"]}` no longer fail before reaching
+  the tool with a missing `ingredientsObj` argument.
+- 🧪 **EditMode coverage:** added an `AIFunction.InvokeAsync` regression for `check_compatibility` using the public
+  `ingredients` argument name.
+- 📝 **`MEAI_TOOL_CALLING.md`** — documents that .NET `AIFunction` parameter names must match `ILlmTool.ParametersSchema`
+  property names.
 - 🔧 Version **`0.25.13`**; `com.neoxider.coreaiunity` aligned to **`0.25.13`**.
 
 ## [v0.25.12] — 2026-04-27
 
 ### Queue scheduling hardening
 
-- 🐛 **`QueuedAiOrchestrator` latest-wins scopes** — `CancellationScope` now cancels older active and pending work as soon as a newer task with the same scope is enqueued, including streaming tasks.
-- 🐛 **Queue fairness and cancellation** — equal priorities are FIFO, streaming and non-streaming tasks share one effective priority order, and pending tasks observe external cancellation before they start.
-- 🧪 **EditMode coverage:** queue tests now cover priority ordering, FIFO tie-breaking, active and pending scope cancellation, pending external cancellation, `CancelTasks(scope)`, and shared sync/stream priority.
+- 🐛 **`QueuedAiOrchestrator` latest-wins scopes** — `CancellationScope` now cancels older active and pending work as
+  soon as a newer task with the same scope is enqueued, including streaming tasks.
+- 🐛 **Queue fairness and cancellation** — equal priorities are FIFO, streaming and non-streaming tasks share one
+  effective priority order, and pending tasks observe external cancellation before they start.
+- 🧪 **EditMode coverage:** queue tests now cover priority ordering, FIFO tie-breaking, active and pending scope
+  cancellation, pending external cancellation, `CancelTasks(scope)`, and shared sync/stream priority.
 - 🔧 Version **`0.25.12`**; `com.neoxider.coreaiunity` aligned to **`0.25.12`**.
 
 ## [v0.25.11] — 2026-04-27
 
 ### Tool contract hardening
 
-- ✨ **`AiOrchestrator` tool contract injection** — roles with registered tools now get a compact `## Tool Contract` block in the system prompt that lists available tools, schemas, and rules: call tools through the tool interface when requested, pass required arguments structurally, and do not claim registered tools are unavailable. This nudges local models toward real tool calls without weakening tests.
-- 🐛 **Structured retry keeps tool context** — the structured-response retry path now preserves `Tools`, `ChatHistory`, `ForcedToolMode`, `RequiredToolName`, and `MaxOutputTokens` from the original request instead of retrying with text-only context.
-- 🧪 **EditMode coverage:** orchestrator regression test verifies that tool-enabled roles receive the tool contract, required-tool hint, and parameter schema in `LlmCompletionRequest.SystemPrompt`.
+- ✨ **`AiOrchestrator` tool contract injection** — roles with registered tools now get a compact `## Tool Contract`
+  block in the system prompt that lists available tools, schemas, and rules: call tools through the tool interface when
+  requested, pass required arguments structurally, and do not claim registered tools are unavailable. This nudges local
+  models toward real tool calls without weakening tests.
+- 🐛 **Structured retry keeps tool context** — the structured-response retry path now preserves `Tools`, `ChatHistory`,
+  `ForcedToolMode`, `RequiredToolName`, and `MaxOutputTokens` from the original request instead of retrying with
+  text-only context.
+- 🧪 **EditMode coverage:** orchestrator regression test verifies that tool-enabled roles receive the tool contract,
+  required-tool hint, and parameter schema in `LlmCompletionRequest.SystemPrompt`.
 - 🔧 Version **`0.25.11`**; `com.neoxider.coreaiunity` aligned to **`0.25.11`**.
 
 ## [v0.25.10] — 2026-04-27
 
 ### Agent memory policy defaults
 
-- 🔧 **`AgentMemoryPolicy.RoleMemoryConfig` constructor** — default `persistChatHistory` is now **`false`**. Built-in agent roles that use only the two-argument form (`MemoryTool` + default action) therefore do **not** imply cross-session chat persistence when `WithChatHistory` is off (matches the role table in docs and `AgentBuilderChatHistoryEditModeTests`). **`PlainChat`** / **`SmartChat`** still set `persistChatHistory: true` explicitly in the policy constructor.
+- 🔧 **`AgentMemoryPolicy.RoleMemoryConfig` constructor** — default `persistChatHistory` is now **`false`**. Built-in
+  agent roles that use only the two-argument form (`MemoryTool` + default action) therefore do **not** imply
+  cross-session chat persistence when `WithChatHistory` is off (matches the role table in docs and
+  `AgentBuilderChatHistoryEditModeTests`). **`PlainChat`** / **`SmartChat`** still set `persistChatHistory: true`
+  explicitly in the policy constructor.
 - 🔧 Version **`0.25.10`**; `com.neoxider.coreaiunity` aligned to **`0.25.10`**.
 
 ## [v0.25.9] — 2026-04-27
 
 ### Per-agent MaxOutputTokens (additive)
 
-- ✨ **`AgentBuilder.WithMaxOutputTokens(int? tokens)`** — persistent per-agent response token cap for roles that should stay short (NPC chat) or intentionally verbose (planners) without setting the limit on every call.
-- ✨ **`AgentMemoryPolicy.RoleMemoryConfig.MaxOutputTokens`** + **`SetMaxOutputTokens(roleId, int?)`** — policy-level storage for the per-role override. `null` / non-positive values clear the override.
-- 🔧 **Priority via orchestrator:** `AiTaskRequest.MaxOutputTokens` (per-call) → `AgentBuilder.WithMaxOutputTokens` / policy (per-agent) → `ICoreAISettings.MaxTokens` (global fallback in the Unity LLM client) → provider default. Direct `LlmCompletionRequest.MaxOutputTokens` remains the highest priority when calling an `ILlmClient` directly.
-- 🧪 **EditMode coverage:** orchestrator tests for per-agent forwarding, per-call override priority, and unset role fallback.
-- 🔧 Version bumped to **`0.25.9`** so `com.neoxider.coreai` and `com.neoxider.coreaiunity` publish with matching package versions.
+- ✨ **`AgentBuilder.WithMaxOutputTokens(int? tokens)`** — persistent per-agent response token cap for roles that should
+  stay short (NPC chat) or intentionally verbose (planners) without setting the limit on every call.
+- ✨ **`AgentMemoryPolicy.RoleMemoryConfig.MaxOutputTokens`** + **`SetMaxOutputTokens(roleId, int?)`** — policy-level
+  storage for the per-role override. `null` / non-positive values clear the override.
+- 🔧 **Priority via orchestrator:** `AiTaskRequest.MaxOutputTokens` (per-call) → `AgentBuilder.WithMaxOutputTokens` /
+  policy (per-agent) → `ICoreAISettings.MaxTokens` (global fallback in the Unity LLM client) → provider default. Direct
+  `LlmCompletionRequest.MaxOutputTokens` remains the highest priority when calling an `ILlmClient` directly.
+- 🧪 **EditMode coverage:** orchestrator tests for per-agent forwarding, per-call override priority, and unset role
+  fallback.
+- 🔧 Version bumped to **`0.25.9`** so `com.neoxider.coreai` and `com.neoxider.coreaiunity` publish with matching package
+  versions.
 
 ## [v0.25.4] — 2026-04-27
 
 ### ✨ Unified MaxTokens fallback (additive)
 
-- ✨ **`ICoreAISettings.MaxTokens`** — new interface property with **default-implementation `=> 0`** (DIM, C# 8+); existing implementers (test stubs etc.) compile unchanged. Semantics: `0` / negative = "not set, fallback skipped"; positive = global LLM response token cap that the Unity layer back-fills uniformly into **both** backends (HTTP via `MeaiOpenAiChatClient` and local GGUF via `LlmUnityMeaiChatClient`).
-- ✨ **`AiTaskRequest.MaxOutputTokens`** (`int?`) — per-call override, symmetric with `ForcedToolMode`/`RequiredToolName`. Forwarded by `AiOrchestrator.RunTaskAsync`, `RunStreamingAsync`, and the structured-retry path into `LlmCompletionRequest.MaxOutputTokens`.
-- 🔧 **Priority**: `LlmCompletionRequest.MaxOutputTokens` (per-request direct client call) → `AiTaskRequest.MaxOutputTokens` (per-call via orchestrator) → `ICoreAISettings.MaxTokens` (global fallback) → provider default. Previously `CoreAISettings.MaxTokens` was a read-only getter with no consumer — visible in the inspector but never applied.
-- 🧪 **`MaxTokensFallbackEditModeTests`** — 4 tests covering: settings-default fallback, per-request override, settings=0 leaves provider default, streaming path applies the same fallback.
+- ✨ **`ICoreAISettings.MaxTokens`** — new interface property with **default-implementation `=> 0`** (DIM, C# 8+);
+  existing implementers (test stubs etc.) compile unchanged. Semantics: `0` / negative = "not set, fallback skipped";
+  positive = global LLM response token cap that the Unity layer back-fills uniformly into **both** backends (HTTP via
+  `MeaiOpenAiChatClient` and local GGUF via `LlmUnityMeaiChatClient`).
+- ✨ **`AiTaskRequest.MaxOutputTokens`** (`int?`) — per-call override, symmetric with `ForcedToolMode`/
+  `RequiredToolName`. Forwarded by `AiOrchestrator.RunTaskAsync`, `RunStreamingAsync`, and the structured-retry path
+  into `LlmCompletionRequest.MaxOutputTokens`.
+- 🔧 **Priority**: `LlmCompletionRequest.MaxOutputTokens` (per-request direct client call) →
+  `AiTaskRequest.MaxOutputTokens` (per-call via orchestrator) → `ICoreAISettings.MaxTokens` (global fallback) → provider
+  default. Previously `CoreAISettings.MaxTokens` was a read-only getter with no consumer — visible in the inspector but
+  never applied.
+- 🧪 **`MaxTokensFallbackEditModeTests`** — 4 tests covering: settings-default fallback, per-request override, settings=0
+  leaves provider default, streaming path applies the same fallback.
 - 🔧 Version bumped to **`0.25.4`** (minor — additive public API). `coreaiunity 0.25.8 → coreai 0.25.4`.
 
 ## [v0.25.7] — 2026-04-27
 
 ### Release sync with `com.neoxider.coreaiunity 0.25.7`
 
-- 🔧 **`com.neoxider.coreai`** stays at **`0.25.3`** — no public **`CoreAI.Core`** API changes. Unity-only release: Editor `CoreAISettings` bootstrap, PlayMode recall on 5xx, `TROUBLESHOOTING`. Details: `Assets/CoreAiUnity/CHANGELOG.md` (0.25.7).
+- 🔧 **`com.neoxider.coreai`** stays at **`0.25.3`** — no public **`CoreAI.Core`** API changes. Unity-only release:
+  Editor `CoreAISettings` bootstrap, PlayMode recall on 5xx, `TROUBLESHOOTING`. Details:
+  `Assets/CoreAiUnity/CHANGELOG.md` (0.25.7).
 
 ## [v0.25.3] — 2026-04-26
 
 ### Release sync with `com.neoxider.coreaiunity 0.25.3`
 
 - 🔧 Package version bumped to `0.25.3`. Manifest dependency `coreaiunity 0.25.3 → coreai 0.25.3`.
-- ✅ No **`CoreAI.Core`** public API changes — Unity-layer release only. Details: `Assets/CoreAiUnity/CHANGELOG.md` (0.25.3: chat hotkeys C/Esc, `Update` + poll when UITK has no focus, `FocusController` fix, `OnCollapsedStateChanged` hook, UXML/tooltips).
+- ✅ No **`CoreAI.Core`** public API changes — Unity-layer release only. Details: `Assets/CoreAiUnity/CHANGELOG.md`
+  (0.25.3: chat hotkeys C/Esc, `Update` + poll when UITK has no focus, `FocusController` fix, `OnCollapsedStateChanged`
+  hook, UXML/tooltips).
 
 ## [v0.25.2] — 2026-04-26
 
 ### Release sync with `com.neoxider.coreaiunity 0.25.2`
 
 - 🔧 Package version bumped to `0.25.2`. Manifest dependency `coreaiunity 0.25.2 → coreai 0.25.2`.
-- ✅ No `CoreAI.Core` public API changes — release sync only. See CoreAI Unity CHANGELOG 0.25.2 (UXML emoji cleanup + new `Docs/STREAMING_WEBGL_TODO.md` with a plan to fix WebGL SSE streaming in `OpenAiChatLlmClient.CompleteStreamingAsync`).
+- ✅ No `CoreAI.Core` public API changes — release sync only. See CoreAI Unity CHANGELOG 0.25.2 (UXML emoji cleanup + new
+  `Docs/STREAMING_WEBGL_TODO.md` with a plan to fix WebGL SSE streaming in
+  `OpenAiChatLlmClient.CompleteStreamingAsync`).
 
 ## [v0.25.1] — 2026-04-26
 
 ### Release sync — version alignment with `com.neoxider.coreaiunity 0.25.1`
 
-- 🔧 Package version bumped to `0.25.1` to align with `com.neoxider.coreaiunity 0.25.1` (two WebGL/input fixes — see below).
+- 🔧 Package version bumped to `0.25.1` to align with `com.neoxider.coreaiunity 0.25.1` (two WebGL/input fixes — see
+  below).
 - 🔧 Manifest dependency `com.neoxider.coreaiunity` now requires `com.neoxider.coreai 0.25.1` (was `0.25.0`).
-- ✅ **No breaking changes to `CoreAI.Core` API** — pure release sync. Existing code using `LlmToolChoiceMode`, `AiTaskRequest.ForcedToolMode`, orchestrator, etc. continues to work.
+- ✅ **No breaking changes to `CoreAI.Core` API** — pure release sync. Existing code using `LlmToolChoiceMode`,
+  `AiTaskRequest.ForcedToolMode`, orchestrator, etc. continues to work.
 
 ### CoreAI Unity 0.25.1 release context (what actually changed in the Unity layer)
 
-- 🐛 **WebGL TextField focus persistence** — `CoreAiChatPanel` keeps `WebGLInput.captureAllKeyboardInput = false` every frame (Update watchdog under `#if UNITY_WEBGL && !UNITY_EDITOR`). Fixes the “focus lasts one frame then drops” symptom in WebGL builds.
-- 🐛 **Both Unity input systems** — `OrchestrationDashboard` no longer crashes with `Active Input Handling = Input System Package (New)`. `CoreAI.Source.asmdef` declares a soft dependency on `Unity.InputSystem` via `versionDefines` (`COREAI_HAS_INPUT_SYSTEM`).
+- 🐛 **WebGL TextField focus persistence** — `CoreAiChatPanel` keeps `WebGLInput.captureAllKeyboardInput = false` every
+  frame (Update watchdog under `#if UNITY_WEBGL && !UNITY_EDITOR`). Fixes the “focus lasts one frame then drops” symptom
+  in WebGL builds.
+- 🐛 **Both Unity input systems** — `OrchestrationDashboard` no longer crashes with
+  `Active Input Handling = Input System Package (New)`. `CoreAI.Source.asmdef` declares a soft dependency on
+  `Unity.InputSystem` via `versionDefines` (`COREAI_HAS_INPUT_SYSTEM`).
 - Details: `Assets/CoreAiUnity/CHANGELOG.md` (0.25.1 entry).
 
 ## [v0.25.0] — 2026-04-26
 
 ### Forced Tool Mode — deterministic tool selection per request
 
-- ✨ **`LlmToolChoiceMode` enum** (`CoreAI.Ai`): `Auto` (default, model decides), `RequireAny` (provider must emit at least one tool call from the available set), `RequireSpecific` (provider must call a named tool — uses `RequiredToolName`), `None` (text-only response, tool calls forbidden).
-- ✨ **`AiTaskRequest.ForcedToolMode` + `RequiredToolName`** — application-layer code (intent classifiers, retry pipelines) can now request guaranteed tool emission for a single call without changing the agent definition. Default is `Auto`, so existing behaviour is preserved.
-- ✨ **`LlmCompletionRequest.ForcedToolMode` + `RequiredToolName`** — propagated 1-to-1 through `AiOrchestrator.RunTaskAsync`, `RunStreamingAsync` and the structured-retry path; LLM adapters in the Unity layer translate this to provider-native tool-choice (Microsoft.Extensions.AI `ChatOptions.ToolMode`).
-- 🔧 **Streaming multi-round tool loop is unchanged** — `ForcedToolMode` only applies to the first iteration of a streaming session; after the first tool result is fed back, the model is reset to `Auto` so it can finalise with text instead of being pinned into an infinite tool-call loop.
-- 🧪 **Tests:** new `ForcedToolModeEditModeTests` validate `LlmCompletionRequest`/`AiTaskRequest` plumbing and orchestrator forwarding.
+- ✨ **`LlmToolChoiceMode` enum** (`CoreAI.Ai`): `Auto` (default, model decides), `RequireAny` (provider must emit at
+  least one tool call from the available set), `RequireSpecific` (provider must call a named tool — uses
+  `RequiredToolName`), `None` (text-only response, tool calls forbidden).
+- ✨ **`AiTaskRequest.ForcedToolMode` + `RequiredToolName`** — application-layer code (intent classifiers, retry
+  pipelines) can now request guaranteed tool emission for a single call without changing the agent definition. Default
+  is `Auto`, so existing behaviour is preserved.
+- ✨ **`LlmCompletionRequest.ForcedToolMode` + `RequiredToolName`** — propagated 1-to-1 through
+  `AiOrchestrator.RunTaskAsync`, `RunStreamingAsync` and the structured-retry path; LLM adapters in the Unity layer
+  translate this to provider-native tool-choice (Microsoft.Extensions.AI `ChatOptions.ToolMode`).
+- 🔧 **Streaming multi-round tool loop is unchanged** — `ForcedToolMode` only applies to the first iteration of a
+  streaming session; after the first tool result is fed back, the model is reset to `Auto` so it can finalise with text
+  instead of being pinned into an infinite tool-call loop.
+- 🧪 **Tests:** new `ForcedToolModeEditModeTests` validate `LlmCompletionRequest`/`AiTaskRequest` plumbing and
+  orchestrator forwarding.
 
 ### Release sync
 
@@ -7768,98 +10922,128 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 ### Release sync
 
 - 🔧 Version bumped to `0.24.2` to match `com.neoxider.coreaiunity` `0.24.2`.
-- 🔧 Synced Unity-layer hardening: HTTP error response body logging in `MeaiOpenAiChatClient` (both non-streaming and SSE paths), `ToolExecutionPolicy.maxConsecutiveErrors` clamped to `Math.Max(1, value)`.
+- 🔧 Synced Unity-layer hardening: HTTP error response body logging in `MeaiOpenAiChatClient` (both non-streaming and SSE
+  paths), `ToolExecutionPolicy.maxConsecutiveErrors` clamped to `Math.Max(1, value)`.
 
 ## [v0.24.0] — 2026-04-26
 
 ### Streaming tool-calling hardening (release sync)
 
 - 🔧 Version bumped to `0.24.0` to match `com.neoxider.coreaiunity` `0.24.0`.
-- 🔧 Synced Unity-layer hardening: `ToolExecutionPolicy` (shared duplicate detection / error tracking), pattern-aware text JSON parser with multi-tool and code-block protection, native SSE `delta.tool_calls` parsing, stop/clear race condition fix.
+- 🔧 Synced Unity-layer hardening: `ToolExecutionPolicy` (shared duplicate detection / error tracking), pattern-aware
+  text JSON parser with multi-tool and code-block protection, native SSE `delta.tool_calls` parsing, stop/clear race
+  condition fix.
 
 ## [v0.23.3] — 2026-04-26
 
 ### Release sync
 
 - 🔧 Version bumped to `0.23.3` to match `com.neoxider.coreaiunity` `0.23.3`.
-- 🔧 Synced Unity-layer reliability update: idempotent `CoreAIGameEntryPoint` startup guard prevents duplicate CoreAI initialization in scenes with accidental double composition.
-- 🧪 Synced test coverage additions in Unity host: `CoreAIGameEntryPointEditModeTests` and additional streaming/tool-cycle guards in `MeaiLlmClientEditModeTests`.
+- 🔧 Synced Unity-layer reliability update: idempotent `CoreAIGameEntryPoint` startup guard prevents duplicate CoreAI
+  initialization in scenes with accidental double composition.
+- 🧪 Synced test coverage additions in Unity host: `CoreAIGameEntryPointEditModeTests` and additional
+  streaming/tool-cycle guards in `MeaiLlmClientEditModeTests`.
 
 ## [v0.23.2] — 2026-04-26
 
 ### Release sync
 
-- 🔧 Version bumped to `0.23.2` to match `com.neoxider.coreaiunity` `0.23.2` (includes non-stream HTTP cancellation fix used by Chat stop / Esc).
+- 🔧 Version bumped to `0.23.2` to match `com.neoxider.coreaiunity` `0.23.2` (includes non-stream HTTP cancellation fix
+  used by Chat stop / Esc).
 
 ## [v0.23.1] — 2026-04-26
 
 ### Release sync
 
-- 🔧 Version bumped to `0.23.1` to match `com.neoxider.coreaiunity` `0.23.1` and ensure downstream projects resolve the latest reliability fixes.
+- 🔧 Version bumped to `0.23.1` to match `com.neoxider.coreaiunity` `0.23.1` and ensure downstream projects resolve the
+  latest reliability fixes.
 
 ## [v0.23.0] — 2026-04-25
 
 ### Agent Control API UI
+
 - ✨ **Chat UI updated.** `CoreAiChatPanel` adds a stop control that interrupts agent generation.
-- ✨ **Default clear behavior.** The clear control in `CoreAiChatPanel` clears the UI and short-term chat history (`CoreAi.ClearContext(roleId, true, false)`). Full reset (including long-term memory) uses `ClearChat(clearChatHistory: true, clearLongTermMemory: true)`.
+- ✨ **Default clear behavior.** The clear control in `CoreAiChatPanel` clears the UI and short-term chat history
+  (`CoreAi.ClearContext(roleId, true, false)`). Full reset (including long-term memory) uses
+  `ClearChat(clearChatHistory: true, clearLongTermMemory: true)`.
 - 🔧 `com.neoxider.coreai` / `com.neoxider.coreaiunity` package versions aligned.
-- 🔧 Release synced with the Unity layer for streaming + tool calling (`MeaiLlmClient` single-cycle: tool JSON suppressed in UI, tools run inside the same streaming pipeline).
-- 🔧 For tool roles (`AgentMode.ToolsAndChat`, `AgentMode.ToolsOnly`) streaming is enabled per-role by default; `ChatOnly` still follows global/explicit overrides.
-- 🔧 PlayMode reliability synced: stricter HTTP stream cancellation plus stabilized `Streaming_CancellationToken_StopsStream` and `MemoryTool_AppendsMemory`.
+- 🔧 Release synced with the Unity layer for streaming + tool calling (`MeaiLlmClient` single-cycle: tool JSON suppressed
+  in UI, tools run inside the same streaming pipeline).
+- 🔧 For tool roles (`AgentMode.ToolsAndChat`, `AgentMode.ToolsOnly`) streaming is enabled per-role by default;
+  `ChatOnly` still follows global/explicit overrides.
+- 🔧 PlayMode reliability synced: stricter HTTP stream cancellation plus stabilized
+  `Streaming_CancellationToken_StopsStream` and `MemoryTool_AppendsMemory`.
 
 ## [v0.22.0] — 2026-04-25
 
 ### Agent Control API — Full Lifecycle Management
 
-- ✨ **Granular context clearing.** `CoreAi.ClearContext(string roleId, bool clearChatHistory, bool clearLongTermMemory)` — separate flags for chat history vs long-term memory (`MemoryTool`).
-- ✨ **Tool invocation hook.** `CoreAi.OnToolExecuted` — global `ToolExecutedHandler(roleId, toolName, arguments, result)` for reactive integration (audio, VFX, analytics). Subscriber exceptions do not break the LLM pipeline.
-- ✨ **`CoreAi.NotifyToolExecuted`** — internal hook invoked from `SmartToolCallingChatClient` after each successful tool call.
-- ⚠️ **Breaking:** `SmartToolCallingChatClient` constructor now requires `roleId` (`string`) before `maxConsecutiveErrors`.
+- ✨ **Granular context clearing.**
+  `CoreAi.ClearContext(string roleId, bool clearChatHistory, bool clearLongTermMemory)` — separate flags for chat
+  history vs long-term memory (`MemoryTool`).
+- ✨ **Tool invocation hook.** `CoreAi.OnToolExecuted` — global
+  `ToolExecutedHandler(roleId, toolName, arguments, result)` for reactive integration (audio, VFX, analytics).
+  Subscriber exceptions do not break the LLM pipeline.
+- ✨ **`CoreAi.NotifyToolExecuted`** — internal hook invoked from `SmartToolCallingChatClient` after each successful tool
+  call.
+- ⚠️ **Breaking:** `SmartToolCallingChatClient` constructor now requires `roleId` (`string`) before
+  `maxConsecutiveErrors`.
 
 ### Release sync
 
-- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.22.0** (Unity-layer release: `CoreAiChatPanel` stop via `Esc` and send-button stop state + tooltip). No portable-core API changes.
+- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.22.0** (Unity-layer release: `CoreAiChatPanel` stop via `Esc`
+  and send-button stop state + tooltip). No portable-core API changes.
 
 ## [v0.21.9] — 2026-04-25
 
 ### Agent Control API
-- ✨ **Stop + clear APIs.** `IAiOrchestrationService` adds `CancelTasks(string cancellationScope)`. `CoreAi` adds `CoreAi.StopAgent(string roleId)` and `CoreAi.ClearContext(string roleId)` for cancelling in-flight LLM work and clearing chat history.
+
+- ✨ **Stop + clear APIs.** `IAiOrchestrationService` adds `CancelTasks(string cancellationScope)`. `CoreAi` adds
+  `CoreAi.StopAgent(string roleId)` and `CoreAi.ClearContext(string roleId)` for cancelling in-flight LLM work and
+  clearing chat history.
 
 ## [v0.21.8] — 2026-04-25
 
 ### Release sync
 
-- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.8** (Unity layer: LLMUnity preprocessor guard refactor, automatic `COREAI_HAS_LLMUNITY` via `versionDefines`, fixes `CS0246` when LLMUnity is absent). No portable-core changes.
+- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.8** (Unity layer: LLMUnity preprocessor guard refactor,
+  automatic `COREAI_HAS_LLMUNITY` via `versionDefines`, fixes `CS0246` when LLMUnity is absent). No portable-core
+  changes.
 
 ## [v0.21.7] — 2026-04-23
 
 ### Release sync
 
-- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.7** (Unity layer: `CoreAiChatPanel` FAB collapse, auto-collapse on small screens, `PlayerPrefs` persistence). No portable-core changes.
+- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.7** (Unity layer: `CoreAiChatPanel` FAB collapse,
+  auto-collapse on small screens, `PlayerPrefs` persistence). No portable-core changes.
 
 ## [v0.21.6] — 2026-04-23
 
 ### Release sync
 
-- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.6** (Unity layer: removed forced `InputField` focus hacks in `CoreAiChatPanel`, WebGL caret flicker / lost keys fix). No portable-core changes.
+- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.6** (Unity layer: removed forced `InputField` focus hacks in
+  `CoreAiChatPanel`, WebGL caret flicker / lost keys fix). No portable-core changes.
 
 ## [v0.21.4] — 2026-04-23
 
 ### Release sync
 
-- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.4** (Unity layer: WebGL input focus hardening in `CoreAiChatPanel`). No portable-core changes.
+- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.4** (Unity layer: WebGL input focus hardening in
+  `CoreAiChatPanel`). No portable-core changes.
 
 ## [v0.21.3] — 2026-04-23
 
 ### Release sync
 
-- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.3** (Unity layer: `CoreAiChatPanel` WebGL focus/typing stability). No portable-core changes.
+- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.3** (Unity layer: `CoreAiChatPanel` WebGL focus/typing
+  stability). No portable-core changes.
 
 ## [v0.21.2] — 2026-04-23
 
 ### Release sync
 
-- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.2** (Unity layer: `TextField` focus fix in `CoreAiChatPanel` after sending a message). No portable-core changes.
+- 🔧 Version aligned with `com.neoxider.coreaiunity` **0.21.2** (Unity layer: `TextField` focus fix in `CoreAiChatPanel`
+  after sending a message). No portable-core changes.
 
 ## [v0.21.1] — 2026-04-23
 
@@ -7871,195 +11055,259 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 
 ### Orchestrator streaming
 
-- ✨ **`IAiOrchestrationService.RunStreamingAsync(AiTaskRequest, CancellationToken)`** — new interface member (C# 8 DIM fallback calls `RunTaskAsync` and yields one final chunk with `IsDone=true`).
-- ✨ **`AiOrchestrator.RunStreamingAsync`** — real streaming implementation. Same path as `RunTaskAsync` (prompt composer, authority, memory, tools, structured validation) but emits chunks as they arrive and publishes `ApplyAiGameCommand` only after the stream completes. Shared request build logic moved to private `BuildRequest`.
-- ✨ **Structured validation** runs on the fully accumulated text after streaming ends. On failure, emits a terminal `LlmStreamChunk` with `Error = "structured validation failed: ..."` (no automatic stream retry — caller decides).
-- 📚 **`RunStreamingAsync` contract** warns: any wrapper over `IAiOrchestrationService` (queue, logging, timeout, authority) must override this method explicitly or the DIM fallback silently disables streaming.
+- ✨ **`IAiOrchestrationService.RunStreamingAsync(AiTaskRequest, CancellationToken)`** — new interface member (C# 8 DIM
+  fallback calls `RunTaskAsync` and yields one final chunk with `IsDone=true`).
+- ✨ **`AiOrchestrator.RunStreamingAsync`** — real streaming implementation. Same path as `RunTaskAsync` (prompt
+  composer, authority, memory, tools, structured validation) but emits chunks as they arrive and publishes
+  `ApplyAiGameCommand` only after the stream completes. Shared request build logic moved to private `BuildRequest`.
+- ✨ **Structured validation** runs on the fully accumulated text after streaming ends. On failure, emits a terminal
+  `LlmStreamChunk` with `Error = "structured validation failed: ..."` (no automatic stream retry — caller decides).
+- 📚 **`RunStreamingAsync` contract** warns: any wrapper over `IAiOrchestrationService` (queue, logging, timeout,
+  authority) must override this method explicitly or the DIM fallback silently disables streaming.
 
 ## [v0.20.3] — 2026-04-23
 
 ### Streaming pipeline — end-to-end visibility fix
-- 🐛 **Critical: streaming was invisible in the UI.** `ILlmClient.CompleteStreamingAsync()` has a default interface implementation that falls back to `CompleteAsync()` and emits the whole answer as **one** terminal chunk after generation. Wrappers that did not override the method hid real streaming. Fixed in `CoreAiUnity` (see its CHANGELOG).
-- 📝 `ILlmClient.CompleteStreamingAsync()` docs now warn that decorators (logging, routing, timeouts) **must** override streaming explicitly or the DIM fallback kills streaming.
+
+- 🐛 **Critical: streaming was invisible in the UI.** `ILlmClient.CompleteStreamingAsync()` has a default interface
+  implementation that falls back to `CompleteAsync()` and emits the whole answer as **one** terminal chunk after
+  generation. Wrappers that did not override the method hid real streaming. Fixed in `CoreAiUnity` (see its CHANGELOG).
+- 📝 `ILlmClient.CompleteStreamingAsync()` docs now warn that decorators (logging, routing, timeouts) **must** override
+  streaming explicitly or the DIM fallback kills streaming.
 
 ## [v0.20.2] — 2026-04-23
 
 ### Streaming Configuration
-- ✨ **`ICoreAISettings.EnableStreaming`** — global switch for LLM response streaming (SSE for HTTP API, callback queue for LLMUnity). Default `true`.
-- ✨ **`AgentBuilder.WithStreaming(bool)`** — per-agent override of the global flag (e.g. chat NPC forced streaming vs strict JSON parser / tool-only non-streaming).
-- ✨ **`AgentMemoryPolicy.SetStreamingEnabled(roleId, bool?)`** and **`IsStreamingEnabled(roleId, fallback)`** — per-role override storage and effective flag resolution.
+
+- ✨ **`ICoreAISettings.EnableStreaming`** — global switch for LLM response streaming (SSE for HTTP API, callback queue
+  for LLMUnity). Default `true`.
+- ✨ **`AgentBuilder.WithStreaming(bool)`** — per-agent override of the global flag (e.g. chat NPC forced streaming vs
+  strict JSON parser / tool-only non-streaming).
+- ✨ **`AgentMemoryPolicy.SetStreamingEnabled(roleId, bool?)`** and **`IsStreamingEnabled(roleId, fallback)`** — per-role
+  override storage and effective flag resolution.
 - ✨ **`AgentConfig.EnableStreaming`** (`bool?`) — nullable override propagated to policy via `ApplyToPolicy()`.
-- 🔧 **Precedence** (highest to lowest): UI (`CoreAiChatConfig.EnableStreaming`) → per-agent (`AgentBuilder.WithStreaming`) → global (`CoreAISettings.EnableStreaming`).
+- 🔧 **Precedence** (highest to lowest): UI (`CoreAiChatConfig.EnableStreaming`) → per-agent
+  (`AgentBuilder.WithStreaming`) → global (`CoreAISettings.EnableStreaming`).
 
 ## [v0.20.1] — 2026-04-23
 
 ### Streaming Robustness
 
-- ✨ **`ThinkBlockStreamFilter`** (`CoreAI.Ai`) — reusable stateful filter that strips `<think>...</think>` from the LLM stream. Unlike regex, handles tags split across chunks (common with DeepSeek / Qwen).
-  - `ProcessChunk(string)` — process a chunk, return only visible text.
-  - `Flush()` — end the stream (return trailing text if the model cut off mid-response).
-  - `Reset()` — reuse the same instance.
+- ✨ **`ThinkBlockStreamFilter`** (`CoreAI.Ai`) — reusable stateful filter that strips `<think>...</think>` from the LLM
+  stream. Unlike regex, handles tags split across chunks (common with DeepSeek / Qwen).
+    - `ProcessChunk(string)` — process a chunk, return only visible text.
+    - `Flush()` — end the stream (return trailing text if the model cut off mid-response).
+    - `Reset()` — reuse the same instance.
 
 ### Streaming API
-- 📝 **Stream contract:** `ILlmClient.CompleteStreamingAsync()` always ends with a final chunk `IsDone=true` (even on empty model output) so callers can close the UI reliably.
-- 📚 `ILlmClient.CompleteStreamingAsync()` docs note implementations should run on Unity’s main thread (`UnityWebRequest`).
+
+- 📝 **Stream contract:** `ILlmClient.CompleteStreamingAsync()` always ends with a final chunk `IsDone=true` (even on
+  empty model output) so callers can close the UI reliably.
+- 📚 `ILlmClient.CompleteStreamingAsync()` docs note implementations should run on Unity’s main thread
+  (`UnityWebRequest`).
 
 ## [v0.20.0] — 2026-04-23
 
 ### Streaming API
+
 - ✨ **`LlmStreamChunk`** — stream chunk type with `Text`, `IsDone`, `Error`, and usage stats.
-- ✨ **`ILlmClient.CompleteStreamingAsync()`** — new interface member returning `IAsyncEnumerable<LlmStreamChunk>`. Default implementation falls back to `CompleteAsync()` with a single chunk.
-- ✨ **`MeaiLlmClient.CompleteStreamingAsync()`** — real streaming via `IChatClient.GetStreamingResponseAsync()` with `<think>` filtering.
+- ✨ **`ILlmClient.CompleteStreamingAsync()`** — new interface member returning `IAsyncEnumerable<LlmStreamChunk>`.
+  Default implementation falls back to `CompleteAsync()` with a single chunk.
+- ✨ **`MeaiLlmClient.CompleteStreamingAsync()`** — real streaming via `IChatClient.GetStreamingResponseAsync()` with
+  `<think>` filtering.
 
 ### 3-Layer Prompt Architecture
-- 🔧 **Bug fix:** `AgentBuilder.WithSystemPrompt()` did not register prompts in `IAgentSystemPromptProvider`, so AgentBuilder prompts were ignored and AiOrchestrator always used ManifestProvider.
+
+- 🔧 **Bug fix:** `AgentBuilder.WithSystemPrompt()` did not register prompts in `IAgentSystemPromptProvider`, so
+  AgentBuilder prompts were ignored and AiOrchestrator always used ManifestProvider.
 - ✨ **Three-layer system prompt** in `AiPromptComposer.GetSystemPrompt()`:
-  - **Layer 1:** `CoreAISettings.universalSystemPromptPrefix` — shared rules for all agents
-  - **Layer 2:** Base prompt from ManifestProvider / ResourcesProvider (`.txt` assets)
-  - **Layer 3:** Extra prompt from `AgentBuilder.WithSystemPrompt()` (via `AgentMemoryPolicy`)
+    - **Layer 1:** `CoreAISettings.universalSystemPromptPrefix` — shared rules for all agents
+    - **Layer 2:** Base prompt from ManifestProvider / ResourcesProvider (`.txt` assets)
+    - **Layer 3:** Extra prompt from `AgentBuilder.WithSystemPrompt()` (via `AgentMemoryPolicy`)
 - 🔧 **`AgentBuilder.Build()`** — no longer appends `universalPrefix` (handled in `AiPromptComposer`)
 - 🔧 **`AgentConfig.ApplyToPolicy()`** — registers system prompt via `policy.SetAdditionalSystemPrompt()`
-- ✨ **`AgentMemoryPolicy.SetAdditionalSystemPrompt()` / `TryGetAdditionalSystemPrompt()`** — stores AgentBuilder extra prompts
-- ✨ **`AgentBuilder.WithOverrideUniversalPrefix()`** — disable `universalPrefix` per role (parsers, validators, fully custom prompts)
-- ✨ **`AgentMemoryPolicy.SetOverrideUniversalPrefix()` / `IsUniversalPrefixOverridden()`** — per-role universal prefix control
+- ✨ **`AgentMemoryPolicy.SetAdditionalSystemPrompt()` / `TryGetAdditionalSystemPrompt()`** — stores AgentBuilder extra
+  prompts
+- ✨ **`AgentBuilder.WithOverrideUniversalPrefix()`** — disable `universalPrefix` per role (parsers, validators, fully
+  custom prompts)
+- ✨ **`AgentMemoryPolicy.SetOverrideUniversalPrefix()` / `IsUniversalPrefixOverridden()`** — per-role universal prefix
+  control
 
 ### Breaking Changes
-- **`AiPromptComposer` constructor** — optional `AgentMemoryPolicy` and `ICoreAISettings` parameters (backward compatible with `= null`)
+
+- **`AiPromptComposer` constructor** — optional `AgentMemoryPolicy` and `ICoreAISettings` parameters (backward
+  compatible with `= null`)
 - **`universalPrefix`** now applies to all roles by default (opt out with `.WithOverrideUniversalPrefix()`)
 
 ## [v0.19.3] — 2026-04-22
 
 ### Prompt Optimization
-- 🔧 **Removed duplicate tool-calling rules** from all seven built-in agent prompts (C# constants + `.txt` resources). Saves ~100–150 tokens per request — rules already live in `UniversalSystemPromptPrefix`.
+
+- 🔧 **Removed duplicate tool-calling rules** from all seven built-in agent prompts (C# constants + `.txt` resources).
+  Saves ~100–150 tokens per request — rules already live in `UniversalSystemPromptPrefix`.
 - 📝 **Prompt wording:** added response length limits for AiNpc (1–3 sentences) and built-in chat roles (1–5 sentences).
-- 🔧 **Native tool calling:** dropped legacy manual JSON tool-formatting guidance from `Agent.cs` and `AllToolCallsPlayModeTests.cs`; samples and tests use native `MEAI` function calling.
+- 🔧 **Native tool calling:** dropped legacy manual JSON tool-formatting guidance from `Agent.cs` and
+  `AllToolCallsPlayModeTests.cs`; samples and tests use native `MEAI` function calling.
 
 ### Editor UX
+
 - ✨ **`CoreAI/Create Scene Setup`** — Unity menu action for quick scene wiring:
-  - Adds `CoreAILifetimeScope` with assigned assets
-  - Generates default assets (Settings, LogSettings, PromptsManifest, etc.)
-  - Creates `LLM` + `LLMAgent` when using LLMUnity backend (or Auto+LlmUnityFirst)
-  - Duplicate guard and Undo (Ctrl+Z)
+    - Adds `CoreAILifetimeScope` with assigned assets
+    - Generates default assets (Settings, LogSettings, PromptsManifest, etc.)
+    - Creates `LLM` + `LLMAgent` when using LLMUnity backend (or Auto+LlmUnityFirst)
+    - Duplicate guard and Undo (Ctrl+Z)
 
 ### Stability
-- 🐛 **HTTP timeout logging:** `MeaiOpenAiChatClient` — timeout/network issues downgraded from `LogError` to `LogWarning` so PlayMode tests stay green in Unity Test Runner.
-- 🐛 **PlayMode tests:** fixed `AllToolCalls_MemoryTool_WriteAppendClear` failure from conflicting text JSON prompts vs native tool calls.
-- 🛡️ **UI safety:** `try/catch` in `async void OnSendClicked` (`InGameChatPanel.cs`) to avoid silent UI crashes on network errors.
+
+- 🐛 **HTTP timeout logging:** `MeaiOpenAiChatClient` — timeout/network issues downgraded from `LogError` to `LogWarning`
+  so PlayMode tests stay green in Unity Test Runner.
+- 🐛 **PlayMode tests:** fixed `AllToolCalls_MemoryTool_WriteAppendClear` failure from conflicting text JSON prompts vs
+  native tool calls.
+- 🛡️ **UI safety:** `try/catch` in `async void OnSendClicked` (`InGameChatPanel.cs`) to avoid silent UI crashes on
+  network errors.
 
 ### Documentation
+
 - 📚 **READMEs (EN + RU)** — full dependency install guide:
-  - NuGet DLLs (Microsoft.Extensions.AI, etc.) with version table
-  - Git URL packages and transitive deps (VContainer, MoonSharp, LLMUnity, UniTask, MessagePipe)
-  - New steps: Create Scene Setup, LLM backend setup
+    - NuGet DLLs (Microsoft.Extensions.AI, etc.) with version table
+    - Git URL packages and transitive deps (VContainer, MoonSharp, LLMUnity, UniTask, MessagePipe)
+    - New steps: Create Scene Setup, LLM backend setup
 - 🔗 **Link fix:** repaired broken relative links in `README_RU.md` for GitHub repo home navigation.
 
 ## [v0.19.2] — 2026-04-14
 
 ### Changed
-- **AgentMemory:** smarter `ChatHistory` trimming before the LLM client. History is capped by message count (`MaxChatHistoryMessages`, default 30) and approximate token budget (`ContextTokens / 2`). Reduces HTTP context blow-ups and huge bills while older turns stay in JSON.
+
+- **AgentMemory:** smarter `ChatHistory` trimming before the LLM client. History is capped by message count
+  (`MaxChatHistoryMessages`, default 30) and approximate token budget (`ContextTokens / 2`). Reduces HTTP context
+  blow-ups and huge bills while older turns stay in JSON.
 - **AgentBuilder:** optional `maxChatHistoryMessages` on `.WithChatHistory()`.
 
 ## [v0.19.1] — 2026-04-14
 
 ### Fixes & Stability
-- 🐛 **Duplicate tool-call guard:** documented how `MeaiLlmClient` resets failed-call counters per session; `executedSignatures` scoping isolates each request.
+
+- 🐛 **Duplicate tool-call guard:** documented how `MeaiLlmClient` resets failed-call counters per session;
+  `executedSignatures` scoping isolates each request.
 - 🔧 **`Agent.cs` test harness:**
-  - Test phrases exposed in Inspector `[TextArea]` for live scenario tweaks and to avoid identical-prompt loops.
-  - Added `ClearMemory()` to reset history between button presses so the model does not anchor on prior mistakes.
-- 📝 **Docs:** clarified `SceneLlmAgentProvider` with `DontDestroyOnLoad` — needs an `LLMAgent` component or registered agent name.
+    - Test phrases exposed in Inspector `[TextArea]` for live scenario tweaks and to avoid identical-prompt loops.
+    - Added `ClearMemory()` to reset history between button presses so the model does not anchor on prior mistakes.
+- 📝 **Docs:** clarified `SceneLlmAgentProvider` with `DontDestroyOnLoad` — needs an `LLMAgent` component or registered
+  agent name.
 
 ## [v0.19.0] — 2026-04-10
 
 ### Crafting & Validation
 
 - ✨ **`CompatibilityChecker`** — ingredient compatibility checks for CoreMechanicAI
-  - Rules for arbitrary element counts (pairs, triples, quads, …)
-  - `CompatibilityRule.Pair()` and `CompatibilityRule.Group()` factory helpers
-  - Element groups (IronOre → Metal, WaterFlask → Water) with automatic resolution
-  - Custom validators (`ICompatibilityValidator`) for game logic
-  - Weighted scoring: rules covering more elements win
+    - Rules for arbitrary element counts (pairs, triples, quads, …)
+    - `CompatibilityRule.Pair()` and `CompatibilityRule.Group()` factory helpers
+    - Element groups (IronOre → Metal, WaterFlask → Water) with automatic resolution
+    - Custom validators (`ICompatibilityValidator`) for game logic
+    - Weighted scoring: rules covering more elements win
 - ✨ **`CompatibilityLlmTool`** — `ILlmTool` wrapper for function calling (LLM can validate before crafting)
 - ✨ **`JsonSchemaValidator`** — LLM JSON validation without external deps
-  - Required fields and types (string, number, integer, boolean, array, object)
-  - Numeric ranges (min/max) and enums
-  - Strips markdown fences (`` `json...` ``)
-  - `ToPromptDescription()` — schema blurb for system prompts
+    - Required fields and types (string, number, integer, boolean, array, object)
+    - Numeric ranges (min/max) and enums
+    - Strips markdown fences (`` `json...` ``)
+    - `ToPromptDescription()` — schema blurb for system prompts
 - 🧪 **45+ EditMode tests** for CompatibilityChecker, JsonSchemaValidator, and CompatibilityLlmTool
 
 ## [v0.18.0] — 2026-04-10
 
 ### Architecture — DI Migration
 
-- 🔧 **`CoreAISettings` → static proxy** — no longer stores independent field copies; reads delegate to DI-registered `ICoreAISettings Instance`.
-  - Direct field writes kept for backward compatibility (override wins over Instance).
-  - Added `CoreAISettings.ResetOverrides()` for tests.
-- 🔧 **`LuaAiEnvelopeProcessor`** — takes `ICoreAISettings` via constructor (optional). No longer reads `CoreAISettings.MaxLuaRepairRetries` at init.
+- 🔧 **`CoreAISettings` → static proxy** — no longer stores independent field copies; reads delegate to DI-registered
+  `ICoreAISettings Instance`.
+    - Direct field writes kept for backward compatibility (override wins over Instance).
+    - Added `CoreAISettings.ResetOverrides()` for tests.
+- 🔧 **`LuaAiEnvelopeProcessor`** — takes `ICoreAISettings` via constructor (optional). No longer reads
+  `CoreAISettings.MaxLuaRepairRetries` at init.
 - ❌ **Removed** `SyncToStaticSettings()` — replaced with `CoreAISettings.Instance = settings`.
 
 ## [v0.16.0] — 2026-04-09
 
 ### PlayMode Tools & Editor
+
 - ✨ **`SceneLlmTool`** — runtime scene inspection for the LLM:
-  - `find_objects` — find GameObjects by name/tag
-  - `get_hierarchy` — list children
-  - `get_transform` / `set_transform` — position, rotation, scale
-- ✨ **`CameraLlmTool`** — vision tool: PlayMode `capture_camera` screenshots as Base64 JPEG `dataUri` (multimodal models like LLaVA / gpt-4o).
-- 🛠 **Threading** — both tools marshal Unity API work via `UniTask.SwitchToMainThread()` to avoid MEAI background-thread crashes.
-- 🛠 **`CoreAiPrefabRegistryAsset` automation** — `OnValidate` fills `Key` from AssetDatabase GUID and syncs `Name` when prefabs are assigned in the Inspector.
+    - `find_objects` — find GameObjects by name/tag
+    - `get_hierarchy` — list children
+    - `get_transform` / `set_transform` — position, rotation, scale
+- ✨ **`CameraLlmTool`** — vision tool: PlayMode `capture_camera` screenshots as Base64 JPEG `dataUri` (multimodal models
+  like LLaVA / gpt-4o).
+- 🛠 **Threading** — both tools marshal Unity API work via `UniTask.SwitchToMainThread()` to avoid MEAI background-thread
+  crashes.
+- 🛠 **`CoreAiPrefabRegistryAsset` automation** — `OnValidate` fills `Key` from AssetDatabase GUID and syncs `Name` when
+  prefabs are assigned in the Inspector.
 
 ## [v0.15.0] — 2026-04-09
 
 ### Tool Calling Engine
-- ✨ **Robust JSON extraction** — rewrote tool-call parsing in `LlmUnityMeaiChatClient.TryParseToolCallFromText`. Fragile regex removed; brace scanning (`IndexOf('{')`) tolerates missing closing fences (\`\`\`) and braces inside string args. PlayMode `MemoryTool_AppendsMemory` passes.
-- ⚙️ **Reasoning-mode stripping** — preprocess strips `<think>...</think>` before JSON parse so “thinking aloud” (DeepSeek) does not break tool JSON.
+
+- ✨ **Robust JSON extraction** — rewrote tool-call parsing in `LlmUnityMeaiChatClient.TryParseToolCallFromText`. Fragile
+  regex removed; brace scanning (`IndexOf('{')`) tolerates missing closing fences (\`\`\`) and braces inside string
+  args. PlayMode `MemoryTool_AppendsMemory` passes.
+- ⚙️ **Reasoning-mode stripping** — preprocess strips `<think>...</think>` before JSON parse so “thinking aloud”
+  (DeepSeek) does not break tool JSON.
 
 ### Editor UX
-- ✨ **Auto plugin load** — `[InitializeOnLoadMethod]` in `CoreAIBuildMenu` generates required `ScriptableObject` assets (`CoreAiSettingsAsset`, routing manifests, permissions) under `Settings/` and `Resources/` on project load / import.
+
+- ✨ **Auto plugin load** — `[InitializeOnLoadMethod]` in `CoreAIBuildMenu` generates required `ScriptableObject` assets
+  (`CoreAiSettingsAsset`, routing manifests, permissions) under `Settings/` and `Resources/` on project load / import.
 - ✨ **Quick Settings** — **CoreAI → Settings** menu opens the global `CoreAISettings.asset` singleton.
 
 ## [v0.14.0] — 2026-04-09
+
 ### Agent Memory & Persistence
+
 - ✨ **Persistent chat history** — full dialog context survives between play sessions.
-  - `WithChatHistory(persistToDisk: true)` on `AgentBuilder` (or `RoleMemoryConfig`) enables disk persistence.
-  - Files live under `Application.persistentDataPath/CoreAI/AgentMemory/`.
-  - Orchestrator reloads JSON on restart; ephemeral fallback when disk persistence is off.
+    - `WithChatHistory(persistToDisk: true)` on `AgentBuilder` (or `RoleMemoryConfig`) enables disk persistence.
+    - Files live under `Application.persistentDataPath/CoreAI/AgentMemory/`.
+    - Orchestrator reloads JSON on restart; ephemeral fallback when disk persistence is off.
 - 🧪 PlayMode `ChatHistoryPlayModeTests` cover context restore after scene/engine “restart”.
 
 ## [v0.13.0] — 2026-04-09
+
 ### Action / Event System
-- ✨ **`DelegateLlmTool`** — generic `ILlmTool` that exposes any C# delegate (Action/Func) to the LLM via MEAI with JSON schema inferred from the signature.
+
+- ✨ **`DelegateLlmTool`** — generic `ILlmTool` that exposes any C# delegate (Action/Func) to the LLM via MEAI with JSON
+  schema inferred from the signature.
 - ✨ **`CoreAiEvents`** — tiny built-in static pub/sub bus linking agents to game code without extra deps.
 - ✨ **`AgentBuilder` extensions:**
-  - `WithAction(name, description, delegate)` — wire a method straight to the agent.
-  - `WithEventTool(name, description, hasStringPayload)` — emit triggers on `CoreAiEvents`.
+    - `WithAction(name, description, delegate)` — wire a method straight to the agent.
+    - `WithEventTool(name, description, hasStringPayload)` — emit triggers on `CoreAiEvents`.
 - 🧪 EditorMode `CoreAiEventsEditModeTests`.
 
 ## [v0.12.0] — 2026-04-08
 
 ### Architecture
+
 - **Single `ILog` logger** — collapsed the dual-logger setup
-  - `ILog` adds `Debug/Info/Warn/Error(msg, tag)`
-  - `LogTag` subsystem strings (`Core`, `Llm`, `Lua`, `Memory`, `Config`, `World`, `Metrics`, `Composition`, `MessagePipe`)
-  - `Log.Instance` static + VContainer DI both supported
-  - `NullLog` default no-op for tests / pre-DI
+    - `ILog` adds `Debug/Info/Warn/Error(msg, tag)`
+    - `LogTag` subsystem strings (`Core`, `Llm`, `Lua`, `Memory`, `Config`, `World`, `Metrics`, `Composition`,
+      `MessagePipe`)
+    - `Log.Instance` static + VContainer DI both supported
+    - `NullLog` default no-op for tests / pre-DI
 
 - **`MemoryToolAction` unification** — one enum definition
-  - Moved to `MemoryToolAction.cs`
-  - Removed duplicates from `AgentBuilder.cs` and `AgentMemoryPolicy.cs`
-  - `AgentBuilder.WithMemory(defaultAction)` now applies correctly
+    - Moved to `MemoryToolAction.cs`
+    - Removed duplicates from `AgentBuilder.cs` and `AgentMemoryPolicy.cs`
+    - `AgentBuilder.WithMemory(defaultAction)` now applies correctly
 
 ### Changed
+
 - **Core tool classes** use `ILog` tags:
-  - `MemoryTool` → `LogTag.Memory`
-  - `LuaTool` → `LogTag.Lua`
-  - `GameConfigTool` → `LogTag.Config`
-  - `InventoryTool` → `LogTag.Llm`
+    - `MemoryTool` → `LogTag.Memory`
+    - `LuaTool` → `LogTag.Lua`
+    - `GameConfigTool` → `LogTag.Config`
+    - `InventoryTool` → `LogTag.Llm`
 - `CoreAIGameEntryPoint` — `IGameLogger` → `ILog`
 - `CoreServicesInstaller` — registers `ILog` (`UnityLog`) and sets `Log.Instance`
 - `GameLoggerUnscopedFallback` — bridges `Log.Instance` before DI boots
 - Removed manual `Log.Instance` wiring from `CoreAILifetimeScope` (now in `CoreServicesInstaller`)
 
 ### Unity implementation
+
 - `UnityLog` — `ILog` impl mapping `LogTag` to `GameLogFeature` flags
 - `IGameLogger` kept for Unity layer (`FilteringGameLogger`, `GameLogSettingsAsset`)
 - Tag filtering still driven by `GameLogSettingsAsset` in the Inspector
@@ -8067,44 +11315,56 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 ## [v0.11.0] — 2026-04-07
 
 ### Added
+
 - **Universal system prompt prefix** — shared preamble for every agent
-  - `CoreAISettings.UniversalSystemPromptPrefix` static property for code-driven setup
-  - Prepended to **every** system prompt (built-in and custom)
-  - Centralizes cross-model rules without duplication
-  - `BuiltInAgentSystemPromptTexts.WithUniversalPrefix()` helper
-  - `BuiltInDefaultAgentSystemPromptProvider` applies it automatically
-  - `AgentBuilder.Build()` applies it to custom agents
-- **Global sampling temperature** — `CoreAISettings.Temperature` (default **0.1**) for all agents and both backends (LLMUnity + HTTP API)
-- **`AgentBuilder.WithTemperature(float)`** — per-agent override; `AgentConfig.Temperature` stores it (defaults to `CoreAISettings.Temperature`)
-- **`MaxToolCallIterations`** — moved from hardcode to `CoreAISettings.MaxToolCallIterations` (default 2); caps tool rounds per request; `MeaiLlmClient` reads the setting
+    - `CoreAISettings.UniversalSystemPromptPrefix` static property for code-driven setup
+    - Prepended to **every** system prompt (built-in and custom)
+    - Centralizes cross-model rules without duplication
+    - `BuiltInAgentSystemPromptTexts.WithUniversalPrefix()` helper
+    - `BuiltInDefaultAgentSystemPromptProvider` applies it automatically
+    - `AgentBuilder.Build()` applies it to custom agents
+- **Global sampling temperature** — `CoreAISettings.Temperature` (default **0.1**) for all agents and both backends
+  (LLMUnity + HTTP API)
+- **`AgentBuilder.WithTemperature(float)`** — per-agent override; `AgentConfig.Temperature` stores it (defaults to
+  `CoreAISettings.Temperature`)
+- **`MaxToolCallIterations`** — moved from hardcode to `CoreAISettings.MaxToolCallIterations` (default 2); caps tool
+  rounds per request; `MeaiLlmClient` reads the setting
 
 ## [v0.10.0] — 2026-04-06
 
 ### Added
+
 - **WorldCommand as MEAI tool call** — LLM-driven world control via function calling
-  - `IWorldCommandExecutor` — engine-agnostic contract in **CoreAI**
-  - `WorldTool.cs` — MEAI `AIFunction` (CoreAiUnity)
-  - `WorldLlmTool.cs` — `ILlmTool` wrapper (CoreAiUnity)
-  - Actions: `spawn`, `move`, `destroy`, `load_scene`, `reload_scene`, `bind_by_name`, `set_active`, `play_animation`, `show_text`, `apply_force`, `spawn_particles`, `list_objects`
-- **`list_objects`** — enumerate scene hierarchy objects (name, position, active, tag, layer, child count) with optional name filter
-- **`play_animation`** — play clips on Animator or legacy Animation via `Animator.runtimeAnimatorController.animationClips`
-- **`list_animations`** — list available clips from the AnimatorController; resolve targets by `instanceId` or `targetName`
-- **`targetName` on commands** — name-based targeting alongside `instanceId` for move/destroy/set_active/play_animation/apply_force/spawn_particles (`_instances` first, then `GameObject.Find`)
+    - `IWorldCommandExecutor` — engine-agnostic contract in **CoreAI**
+    - `WorldTool.cs` — MEAI `AIFunction` (CoreAiUnity)
+    - `WorldLlmTool.cs` — `ILlmTool` wrapper (CoreAiUnity)
+    - Actions: `spawn`, `move`, `destroy`, `load_scene`, `reload_scene`, `bind_by_name`, `set_active`, `play_animation`,
+      `show_text`, `apply_force`, `spawn_particles`, `list_objects`
+- **`list_objects`** — enumerate scene hierarchy objects (name, position, active, tag, layer, child count) with optional
+  name filter
+- **`play_animation`** — play clips on Animator or legacy Animation via
+  `Animator.runtimeAnimatorController.animationClips`
+- **`list_animations`** — list available clips from the AnimatorController; resolve targets by `instanceId` or
+  `targetName`
+- **`targetName` on commands** — name-based targeting alongside `instanceId` for
+  move/destroy/set_active/play_animation/apply_force/spawn_particles (`_instances` first, then `GameObject.Find`)
 - `WorldToolEditModeTests.cs` / `WorldCommandPlayModeTests.cs` — coverage for world tools
 - **Inspector debug logging on `CoreAISettingsAsset`**
-  - `LogLlmInput` — prompts (system/user) + tools
-  - `LogLlmOutput` — model replies + tool results
-  - `EnableHttpDebugLogging` — raw HTTP JSON
+    - `LogLlmInput` — prompts (system/user) + tools
+    - `LogLlmOutput` — model replies + tool results
+    - `EnableHttpDebugLogging` — raw HTTP JSON
 - `tool_call_id` on tool messages for LM Studio
 - Idempotent `MemoryTool.append` to stop duplicate appends when the model loops
 
 ### Changed
+
 - `MeaiOpenAiChatClient` — tool results read from `msg.Contents`
 - `MemoryTool.ExecuteAsync` — returns JSON strings for correct serialization
 - `TestAgentSetup` — adds `WorldExecutor` for PlayMode
 - Dropped `LogAssert.Expect` for connection errors in PlayMode (only when host is down)
 
 ### Fixed
+
 - Tool results were empty (`[tool]` content) — fixed `Contents` extraction
 - LM Studio 400 — required `tool_call_id` on tool messages
 - Memory append triple-writes — idempotency guard
@@ -8115,9 +11375,10 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 ## [v0.9.0] — 2026-04-06
 
 ### Added
+
 - `MeaiLlmClient` — single MEAI client for every backend
-  - `MeaiLlmClient.CreateHttp(settings, logger, memoryStore)` — HTTP API
-  - `MeaiLlmClient.CreateLlmUnity(unityAgent, logger, memoryStore)` — local GGUF
+    - `MeaiLlmClient.CreateHttp(settings, logger, memoryStore)` — HTTP API
+    - `MeaiLlmClient.CreateLlmUnity(unityAgent, logger, memoryStore)` — local GGUF
 - `MeaiOpenAiChatClient` — MEAI `IChatClient` for HTTP
 - `LlmUnityMeaiChatClient` — MEAI `IChatClient` for LLMUnity (split out)
 - `OfflineLlmClient` — deterministic canned replies per role (replaces stub)
@@ -8129,6 +11390,7 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 - `Docs/MEAI_TOOL_CALLING.md` — architecture notes
 
 ### Changed
+
 - `MeaiLlmUnityClient` / `OpenAiChatLlmClient` — thin factories delegating to `MeaiLlmClient`
 - PlayMode tests build `CoreAISettingsAsset` through the factory
 - `LlmBackendType.Stub` → `LlmBackendType.Offline`
@@ -8136,6 +11398,7 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 - Removed duplicate docs: `MEAI_FUNCTION_CALLING.md`, `README_MEAI.md`
 
 ### Architecture
+
 - Shared MEAI pipeline for HTTP + LLMUnity
 - `FunctionInvokingChatClient` handles automatic tool calling
 - No manual text parsing for tool calls
@@ -8145,6 +11408,7 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 ## [v0.8.0] — 2026-04-06
 
 ### Added
+
 - `CoreAISettingsAsset` — single ScriptableObject settings singleton
 - `IOpenAiHttpSettings` — adapter interface for HTTP settings
 - `OpenAiChatLlmClient(CoreAISettingsAsset)` constructor
@@ -8158,6 +11422,7 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 ## [v0.7.0] — 2026-04-06
 
 ### Added
+
 - Unified MEAI tool-calling format
 - `LuaTool.cs` + `LuaLlmTool.cs`
 - `InventoryTool.cs` + `InventoryLlmTool.cs`
@@ -8169,4 +11434,5 @@ Package version **`1.2.1`**; align `com.neoxider.coreaiunity` to **`1.2.2`**.
 - Merchant NPC sample with tools
 
 ### Removed
+
 - `AgentMemoryDirectiveParser` — superseded by the MEAI pipeline

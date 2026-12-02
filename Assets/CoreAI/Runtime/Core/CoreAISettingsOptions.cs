@@ -30,7 +30,7 @@ namespace CoreAI
         public string ToolContractAdditionalInstructions { get; set; } = "";
         public float Temperature { get; set; } = 0.1f;
         public bool OverrideTemperature { get; set; }
-        public LlmReasoningEffort ReasoningEffort { get; set; } = LlmReasoningEffort.Default;
+        public LlmReasoningEffort ReasoningEffort { get; set; } = LlmReasoningEffort.Medium;
         public LlmReasoningDialect ReasoningDialect { get; set; } = LlmReasoningDialect.Auto;
         public LlmReasoningEffort SecondaryReasoningEffort { get; set; } = LlmReasoningEffort.Default;
         public LlmReasoningDialect SecondaryReasoningDialect { get; set; } = LlmReasoningDialect.Auto;
@@ -39,34 +39,43 @@ namespace CoreAI
         public bool LogToolCallArguments { get; set; } = true;
         public bool LogToolCallResults { get; set; } = true;
         public bool LogMeaiToolCallingSteps { get; set; } = true;
+
+        /// <inheritdoc cref="ICoreAISettings.TraceReasoningMaxChars"/>
+        public int TraceReasoningMaxChars { get; set; } = ICoreAISettings.DefaultTraceReasoningMaxChars;
         public bool AllowDuplicateToolCalls { get; set; }
         public bool EnableStreaming { get; set; } = true;
         public int MaxTokens { get; set; } = 262144;
-        public bool EnableLlmContextCompaction { get; set; }
         public bool EnableTokenCalibration { get; set; } = CoreAISettings.DefaultEnableTokenCalibration;
         public string TokenCalibrationModelKey { get; set; } = "default";
-        public bool EnableConversationHistorySummarization { get; set; } = true;
-        public int ConversationHistoryRecentTokenBudgetOverride { get; set; }
+        /// <inheritdoc cref="ICoreAISettings.EnableConversationHistorySummarization"/>
+        public bool EnableConversationHistorySummarization { get; set; } =
+            CoreAISettings.DefaultEnableConversationHistorySummarization;
 
-        // WHY: 0 is the EXPLICIT "unlimited" opt-out, so the implicit default must be the interface's
-        // documented cap; otherwise the rolling summary was never trimmed for options-based hosts.
+        // WHY: 0 derives the budget from the window, so the implicit default must be the interface's documented
+        // 2,048-token budget; otherwise options-based hosts would get a different budget than the asset.
+        /// <inheritdoc cref="ICoreAISettings.ConversationRolledSummaryMaxTokens"/>
         public int ConversationRolledSummaryMaxTokens { get; set; } =
             ICoreAISettings.DefaultConversationRolledSummaryMaxTokens;
+
+        /// <inheritdoc cref="ICoreAISettings.ConversationCompactionRoutingProfileId"/>
+        public string ConversationCompactionRoutingProfileId { get; set; } = "";
+
+        /// <inheritdoc cref="ICoreAISettings.ConversationCompactionFallback"/>
+        public ConversationCompactionFallback ConversationCompactionFallback { get; set; } =
+            ConversationCompactionFallback.DropOldest;
 
         public float ConversationCompactionTriggerRatio { get; set; } =
             CoreAISettings.DefaultConversationCompactionTriggerRatio;
 
         public bool EnableContextPruning { get; set; } = CoreAISettings.DefaultEnableContextPruning;
 
-        public int MaxRetainedToolResultMessages { get; set; } =
-            CoreAISettings.DefaultMaxRetainedToolResultMessages;
-
         public ILlmAsyncMarshaler ToolInvocationMarshaler { get; set; } = PassThroughLlmAsyncMarshaler.Instance;
-        public int MaxToolResultChars { get; set; } = 8000;
+        public int MaxToolResultChars { get; set; }
+        public int ToolResultWarnChars { get; set; } = CoreAISettings.DefaultToolResultWarnChars;
+        public int AssumedContextWindowTokens { get; set; } = CoreAISettings.DefaultAssumedContextWindowTokens;
         public int DefaultToolTimeoutMs { get; set; } = 30000;
         public int MaxResponseChars { get; set; }
-        public int MaxToolCallRoundtrips { get; set; } = 20;
-        public int MaxToolCallHistoryMessages { get; set; } = 20; // 0 = EXPLICIT opt-out (unlimited)
+        public int MaxToolCallRoundtrips { get; set; }
         public int MaxParallelToolCalls { get; set; } = 4;
 
         // WHY: These four were never declared here, so the compiler silently bound them to the default
@@ -74,16 +83,21 @@ namespace CoreAI
         // host that had DISABLED primitive spawning got it re-enabled the moment its settings round-tripped
         // through this class, and the per-token prices reset to 0 (cost overlay shows tokens only).
         public bool AllowWorldPrimitives { get; set; } = true;
+
+        [System.Obsolete(
+            message:
+            "Read by nothing: Lua-CSharp runs on the WebGL player like on every other one, so there is no WebGL Lua switch. To ship a build without Lua, leave CoreAiModsLifetimeScope out of the scene (or build without the COREAI_LUA define); to keep mods but not AI-written Lua, leave the lua-builder tool profile off the roles.")]
         public bool EnableLuaOnWebGl { get; set; } = true;
+
         public float InputTokenPricePer1KUsd { get; set; }
         public float OutputTokenPricePer1KUsd { get; set; }
 
+        /// <inheritdoc cref="ICoreAISettings.AiModsDefaultFolder"/>
+        public string AiModsDefaultFolder { get; set; } = "";
+
         public static CoreAISettingsOptions From(ICoreAISettings source)
         {
-            if (source == null)
-            {
-                return new CoreAISettingsOptions();
-            }
+            if (source == null) return new CoreAISettingsOptions();
 
             return new CoreAISettingsOptions
             {
@@ -111,29 +125,34 @@ namespace CoreAI
                 LogToolCallArguments = source.LogToolCallArguments,
                 LogToolCallResults = source.LogToolCallResults,
                 LogMeaiToolCallingSteps = source.LogMeaiToolCallingSteps,
+                TraceReasoningMaxChars = source.TraceReasoningMaxChars,
                 AllowDuplicateToolCalls = source.AllowDuplicateToolCalls,
                 EnableStreaming = source.EnableStreaming,
                 MaxTokens = source.MaxTokens,
-                EnableLlmContextCompaction = source.EnableLlmContextCompaction,
                 EnableTokenCalibration = source.EnableTokenCalibration,
                 TokenCalibrationModelKey = source.TokenCalibrationModelKey,
                 EnableConversationHistorySummarization = source.EnableConversationHistorySummarization,
-                ConversationHistoryRecentTokenBudgetOverride = source.ConversationHistoryRecentTokenBudgetOverride,
                 ConversationRolledSummaryMaxTokens = source.ConversationRolledSummaryMaxTokens,
+                ConversationCompactionRoutingProfileId = source.ConversationCompactionRoutingProfileId,
+                ConversationCompactionFallback = source.ConversationCompactionFallback,
                 ConversationCompactionTriggerRatio = source.ConversationCompactionTriggerRatio,
                 EnableContextPruning = source.EnableContextPruning,
-                MaxRetainedToolResultMessages = source.MaxRetainedToolResultMessages,
                 ToolInvocationMarshaler = source.ToolInvocationMarshaler,
                 MaxToolResultChars = source.MaxToolResultChars,
+                ToolResultWarnChars = source.ToolResultWarnChars,
+                AssumedContextWindowTokens = source.AssumedContextWindowTokens,
                 DefaultToolTimeoutMs = source.DefaultToolTimeoutMs,
                 MaxResponseChars = source.MaxResponseChars,
                 MaxToolCallRoundtrips = source.MaxToolCallRoundtrips,
-                MaxToolCallHistoryMessages = source.MaxToolCallHistoryMessages,
                 MaxParallelToolCalls = source.MaxParallelToolCalls,
                 AllowWorldPrimitives = source.AllowWorldPrimitives,
+#pragma warning disable CS0618
+                // WHY copied although obsolete: a host that still reads it gets back the value it wrote.
                 EnableLuaOnWebGl = source.EnableLuaOnWebGl,
+#pragma warning restore CS0618
                 InputTokenPricePer1KUsd = source.InputTokenPricePer1KUsd,
-                OutputTokenPricePer1KUsd = source.OutputTokenPricePer1KUsd
+                OutputTokenPricePer1KUsd = source.OutputTokenPricePer1KUsd,
+                AiModsDefaultFolder = source.AiModsDefaultFolder ?? ""
             };
         }
     }

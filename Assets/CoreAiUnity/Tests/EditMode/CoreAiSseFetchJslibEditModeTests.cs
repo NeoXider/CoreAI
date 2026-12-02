@@ -17,7 +17,7 @@ namespace CoreAI.Tests.EditMode
                 "WebGL",
                 "CoreAiSseFetch.jslib");
 
-            return File.ReadAllText(path);
+            return File.ReadAllText(path: path);
         }
 
         [Test]
@@ -25,16 +25,16 @@ namespace CoreAI.Tests.EditMode
         {
             string js = ReadBridge();
 
-            StringAssert.Contains("function callOpen", js);
-            StringAssert.Contains("function callChunk", js);
-            StringAssert.Contains("function callDone", js);
-            StringAssert.Contains("function callError", js);
-            StringAssert.Contains("CoreAi_FetchSseSelfTest: function", js);
+            StringAssert.Contains(expected: "function callOpen", actual: js);
+            StringAssert.Contains(expected: "function callChunk", actual: js);
+            StringAssert.Contains(expected: "function callDone", actual: js);
+            StringAssert.Contains(expected: "function callError", actual: js);
+            StringAssert.Contains(expected: "CoreAi_FetchSseSelfTest: function", actual: js);
 
             Assert.AreEqual(
-                7,
-                Regex.Matches(js, @"makeDynCall\(").Count,
-                "Every direct makeDynCall should live in a safe production or WebGL self-test wrapper.");
+                expected: 7,
+                actual: Regex.Matches(input: js, pattern: @"makeDynCall\(").Count,
+                message: "Every direct makeDynCall should live in a safe production or WebGL self-test wrapper.");
         }
 
         [Test]
@@ -42,9 +42,9 @@ namespace CoreAI.Tests.EditMode
         {
             string js = ReadBridge();
 
-            StringAssert.Contains("if (msg !== 'cancelled')", js);
-            StringAssert.Contains("callError(msg, 'read-error')", js);
-            StringAssert.Contains("callError(msg, 'fetch-rejected')", js);
+            StringAssert.Contains(expected: "if (msg !== 'cancelled')", actual: js);
+            StringAssert.Contains(expected: "callError(msg, 'read-error')", actual: js);
+            StringAssert.Contains(expected: "callError(msg, 'fetch-rejected')", actual: js);
         }
 
         [Test]
@@ -52,10 +52,10 @@ namespace CoreAI.Tests.EditMode
         {
             string js = ReadBridge();
 
-            StringAssert.Contains("CoreAi_FetchSseAbort: function", js);
-            StringAssert.Contains("try {", js);
-            StringAssert.Contains("if (c && c.abort) c.abort();", js);
-            StringAssert.Contains("abort failed", js);
+            StringAssert.Contains(expected: "CoreAi_FetchSseAbort: function", actual: js);
+            StringAssert.Contains(expected: "try {", actual: js);
+            StringAssert.Contains(expected: "if (c && c.abort) c.abort();", actual: js);
+            StringAssert.Contains(expected: "abort failed", actual: js);
         }
     }
 }

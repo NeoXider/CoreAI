@@ -12,7 +12,7 @@ namespace CoreAI.Ai
         private readonly Queue<AgentTurnTrace> _traces = new();
 
         private readonly Dictionary<string, AgentTurnTrace> _latestByRole =
-            new(System.StringComparer.Ordinal);
+            new(comparer: System.StringComparer.Ordinal);
 
         private readonly int _capacity;
 
@@ -31,35 +31,26 @@ namespace CoreAI.Ai
         /// <inheritdoc />
         public void Record(AgentTurnTrace trace)
         {
-            if (trace == null)
-            {
-                return;
-            }
+            if (trace == null) return;
 
             lock (_gate)
             {
-                while (_traces.Count >= _capacity)
-                {
-                    _traces.Dequeue();
-                }
+                while (_traces.Count >= _capacity) _traces.Dequeue();
 
-                _traces.Enqueue(trace);
+                _traces.Enqueue(item: trace);
 
                 string roleId = trace.RoleId ?? "";
-                if (!_latestByRole.ContainsKey(roleId) && _latestByRole.Count >= _maxRoles)
+                if (!_latestByRole.ContainsKey(key: roleId) && _latestByRole.Count >= _maxRoles)
                 {
                     // WHY: Dynamic role IDs (e.g. per-session or per-mod agents) are otherwise unbounded, so
                     // this dictionary would grow for the lifetime of the process. Which specific role is
                     // dropped does not matter - only that cardinality stays capped - so evict any single
                     // entry rather than tracking access order for a true LRU.
                     Dictionary<string, AgentTurnTrace>.Enumerator enumerator = _latestByRole.GetEnumerator();
-                    if (enumerator.MoveNext())
-                    {
-                        _latestByRole.Remove(enumerator.Current.Key);
-                    }
+                    if (enumerator.MoveNext()) _latestByRole.Remove(key: enumerator.Current.Key);
                 }
 
-                _latestByRole[roleId] = trace;
+                _latestByRole[key: roleId] = trace;
             }
         }
 
@@ -88,7 +79,7 @@ namespace CoreAI.Ai
             string key = roleId ?? "";
             lock (_gate)
             {
-                return _latestByRole.TryGetValue(key, out trace);
+                return _latestByRole.TryGetValue(key: key, value: out trace);
             }
         }
     }

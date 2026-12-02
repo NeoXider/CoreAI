@@ -21,21 +21,25 @@ namespace CoreAI.Infrastructure.Logging
 
         private const GameLogFeature LegacyAllBeforeMetrics = LegacyAllBeforeLlm | GameLogFeature.Llm;
 
-        [Tooltip("Log categories that pass the filter; unchecked categories are dropped entirely.")]
+        [Tooltip(tooltip: "Log categories that pass the filter; unchecked categories are dropped entirely.")]
         [SerializeField]
         private GameLogFeature enabledFeatures = GameLogFeature.All;
 
-        [Tooltip("Minimum log level; Warning hides Debug and Info.")]
+        [Tooltip(tooltip: "Minimum log level; Warning hides Debug and Info.")]
         [SerializeField]
         private GameLogLevel minimumLevel = GameLogLevel.Debug;
 
-        [InspectorName("Omit [CoreAI] Prefix")]
-        [Tooltip("Removes the library prefix from Unity output. Enable when the application logging facade already identifies each message.")]
+        [InspectorName(displayName: "Omit [CoreAI] Prefix")]
+        [Tooltip(
+            tooltip:
+            "Removes the library prefix from Unity output. Enable when the application logging facade already identifies each message.")]
         [SerializeField]
         private bool omitCoreAiPrefix;
 
-        [InspectorName("Omit Feature Prefix")]
-        [Tooltip("Removes prefixes such as [Core] from messages. Enable when the application logging facade already identifies each message.")]
+        [InspectorName(displayName: "Omit Feature Prefix")]
+        [Tooltip(
+            tooltip:
+            "Removes prefixes such as [Core] from messages. Enable when the application logging facade already identifies each message.")]
         [SerializeField]
         private bool omitFeaturePrefix;
 
@@ -51,7 +55,8 @@ namespace CoreAI.Infrastructure.Logging
 
         private void OnValidate()
         {
-            if (!TryMigrateFeatures(settingsVersion, enabledFeatures, out GameLogFeature migrated))
+            if (!TryMigrateFeatures(version: settingsVersion, features: enabledFeatures,
+                    migrated: out GameLogFeature migrated))
             {
                 settingsVersion = CurrentSettingsVersion;
                 return;
@@ -60,7 +65,7 @@ namespace CoreAI.Infrastructure.Logging
             enabledFeatures = migrated;
             settingsVersion = CurrentSettingsVersion;
 #if UNITY_EDITOR
-            EditorUtility.SetDirty(this);
+            EditorUtility.SetDirty(target: this);
 #endif
         }
 
@@ -73,15 +78,9 @@ namespace CoreAI.Infrastructure.Logging
         internal static bool TryMigrateFeatures(int version, GameLogFeature features, out GameLogFeature migrated)
         {
             migrated = features;
-            if (version >= CurrentSettingsVersion)
-            {
-                return false;
-            }
+            if (version >= CurrentSettingsVersion) return false;
 
-            if (features != LegacyAllBeforeLlm && features != LegacyAllBeforeMetrics)
-            {
-                return false;
-            }
+            if (features != LegacyAllBeforeLlm && features != LegacyAllBeforeMetrics) return false;
 
             migrated = GameLogFeature.AllBuiltIn;
             return true;
@@ -90,15 +89,9 @@ namespace CoreAI.Infrastructure.Logging
         /// <inheritdoc />
         public bool ShouldLog(GameLogFeature feature, GameLogLevel level)
         {
-            if (feature == GameLogFeature.None)
-            {
-                return false;
-            }
+            if (feature == GameLogFeature.None) return false;
 
-            if ((enabledFeatures & feature) == 0)
-            {
-                return false;
-            }
+            if ((enabledFeatures & feature) == 0) return false;
 
             return level >= minimumLevel;
         }
@@ -123,10 +116,7 @@ namespace CoreAI.Infrastructure.Logging
         /// </summary>
         public void ApplyOptions(GameLogSettingsOptions options)
         {
-            if (options == null)
-            {
-                return;
-            }
+            if (options == null) return;
 
             enabledFeatures = options.EnabledFeatures;
             minimumLevel = options.MinimumLevel;

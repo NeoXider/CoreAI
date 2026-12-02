@@ -48,7 +48,7 @@ namespace CoreAI.Tests.PlayMode
             "return parts .. '|' .. table.concat(m, ',') .. '|' .. table.concat(s, ',')";
 
         [UnityTest]
-        [Timeout(300000)]
+        [Timeout(timeout: 300000)]
         public IEnumerator BundledCastleMod_CoversEveryShapeAndTwentyMaterials_AndIsPhotographed()
         {
             LogAssert.ignoreFailingMessages = true;
@@ -60,18 +60,18 @@ namespace CoreAI.Tests.PlayMode
             // frame photographs an empty scene). The camera rig is built first so RbxWorldHost picks
             // it up as Camera.main during Initialize.
             GameObject rig = BuildCameraRig();
-            GameObject worldObject = new("CastleShowcaseWorld");
+            GameObject worldObject = new(name: "CastleShowcaseWorld");
             RbxWorldHost world = worldObject.AddComponent<RbxWorldHost>();
             world.Initialize();
 
             ContainerBuilder builder = new();
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
             IObjectResolver container = builder.Build();
             ActorContext actor = container.Resolve<IActorIdentityProvider>()
-                .GetActorContext(BuiltInAgentRoleIds.Programmer);
+                .GetActorContext(roleId: BuiltInAgentRoleIds.Agent);
 
-            LuaCsModStack stack = LuaCsModRuntimeFactory.Create(new LuaCsModStackOptions
+            LuaCsModStack stack = LuaCsModRuntimeFactory.Create(options: new LuaCsModStackOptions
             {
                 Logger = GameLoggerUnscopedFallback.Instance,
                 CommandSink = new NullSink(),
@@ -89,8 +89,10 @@ namespace CoreAI.Tests.PlayMode
 
             try
             {
-                stack.Runtime.LoadMod(actor, ModId, source, LuaCapabilities.All, false);
-                Assert.IsTrue(stack.Runtime.IsLoaded(actor, ModId), "the bundled castle mod must load");
+                stack.Runtime.LoadMod(caller: actor, id: ModId, luaCode: source, capabilities: LuaCapabilities.All,
+                    persistToStore: false);
+                Assert.IsTrue(condition: stack.Runtime.IsLoaded(caller: actor, id: ModId),
+                    message: "the bundled castle mod must load");
 
                 // WHY: the binder materializes Rbx instances into GameObjects over several frames, so a
                 // capture taken right after LoadMod photographs a half-built scene. Wait until the
@@ -105,55 +107,59 @@ namespace CoreAI.Tests.PlayMode
                     materialized = current;
                 }
 
-                TestContext.WriteLine($"[CastleShowcase] materialized GameObjects={materialized}");
+                TestContext.WriteLine(value: $"[CastleShowcase] materialized GameObjects={materialized}");
 
                 Task<LuaTool.LuaResult> measure =
-                    stack.ToolExecutor.ExecuteAsync(MeasureLua, actor, CancellationToken.None);
-                while (!measure.IsCompleted)
-                {
-                    yield return null;
-                }
+                    stack.ToolExecutor.ExecuteAsync(code: MeasureLua, actorContext: actor,
+                        cancellationToken: CancellationToken.None);
+                while (!measure.IsCompleted) yield return null;
 
-                Assert.IsTrue(measure.Result.Success, $"measurement Lua failed: {measure.Result.Error}");
-                string[] fields = (measure.Result.Output ?? "").Split('|');
-                Assert.AreEqual(3, fields.Length, $"unexpected measurement output: {measure.Result.Output}");
-                int parts = int.Parse(fields[0]);
-                string[] materials = fields[1].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-                string[] shapes = fields[2].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-                TestContext.WriteLine($"[CastleShowcase] parts={parts}");
-                TestContext.WriteLine($"[CastleShowcase] materials({materials.Length})={string.Join(",", materials)}");
-                TestContext.WriteLine($"[CastleShowcase] shapes({shapes.Length})={string.Join(",", shapes)}");
+                Assert.IsTrue(condition: measure.Result.Success,
+                    message: $"measurement Lua failed: {measure.Result.Error}");
+                string[] fields = (measure.Result.Output ?? "").Split(separator: '|');
+                Assert.AreEqual(expected: 3, actual: fields.Length,
+                    message: $"unexpected measurement output: {measure.Result.Output}");
+                int parts = int.Parse(s: fields[0]);
+                string[] materials = fields[1].Split(separator: new[] { ',' },
+                    options: StringSplitOptions.RemoveEmptyEntries);
+                string[] shapes = fields[2].Split(separator: new[] { ',' },
+                    options: StringSplitOptions.RemoveEmptyEntries);
+                TestContext.WriteLine(value: $"[CastleShowcase] parts={parts}");
+                TestContext.WriteLine(
+                    value:
+                    $"[CastleShowcase] materials({materials.Length})={string.Join(separator: ",", value: materials)}");
+                TestContext.WriteLine(
+                    value: $"[CastleShowcase] shapes({shapes.Length})={string.Join(separator: ",", value: shapes)}");
 
                 Camera camera = rig.GetComponentInChildren<Camera>();
-                PlayModeCameraShot.Capture(camera, PlayModeCameraShot.ArtifactPath("castle-showcase.png"));
+                PlayModeCameraShot.Capture(camera: camera,
+                    path: PlayModeCameraShot.ArtifactPath(fileName: "castle-showcase.png"));
 
                 // A second, close frame at gate height: this is where texture tiling, normals and the
                 // Part.Color tint are actually judged.
-                camera.transform.position = new Vector3(-2.6f, 2.4f, -13.5f);
-                camera.transform.LookAt(new Vector3(0f, 2.2f, -8.4f));
+                camera.transform.position = new Vector3(x: -2.6f, y: 2.4f, z: -13.5f);
+                camera.transform.LookAt(worldPosition: new Vector3(x: 0f, y: 2.2f, z: -8.4f));
                 camera.fieldOfView = 52f;
-                PlayModeCameraShot.Capture(camera, PlayModeCameraShot.ArtifactPath("castle-showcase-detail.png"));
+                PlayModeCameraShot.Capture(camera: camera,
+                    path: PlayModeCameraShot.ArtifactPath(fileName: "castle-showcase-detail.png"));
 
-                Assert.GreaterOrEqual(parts, MinParts, "the showcase must build at least " + MinParts + " parts");
-                Assert.GreaterOrEqual(materialized, parts,
-                    $"every Rbx part must materialize as a GameObject before the frame is taken; " +
-                    $"Lua counted {parts}, the scene holds {materialized}");
-                Assert.GreaterOrEqual(materials.Length, MinDistinctMaterials,
-                    $"expected at least {MinDistinctMaterials} distinct Enum.Material values, got: {string.Join(",", materials)}");
-                Assert.AreEqual(RequiredShapes, shapes.Length,
-                    $"expected all five Enum.PartType shapes, got: {string.Join(",", shapes)}");
+                Assert.GreaterOrEqual(arg1: parts, arg2: MinParts,
+                    message: "the showcase must build at least " + MinParts + " parts");
+                Assert.GreaterOrEqual(arg1: materialized, arg2: parts,
+                    message: $"every Rbx part must materialize as a GameObject before the frame is taken; " +
+                             $"Lua counted {parts}, the scene holds {materialized}");
+                Assert.GreaterOrEqual(arg1: materials.Length, arg2: MinDistinctMaterials,
+                    message:
+                    $"expected at least {MinDistinctMaterials} distinct Enum.Material values, got: {string.Join(separator: ",", value: materials)}");
+                Assert.AreEqual(expected: RequiredShapes, actual: shapes.Length,
+                    message:
+                    $"expected all five Enum.PartType shapes, got: {string.Join(separator: ",", value: shapes)}");
             }
             finally
             {
-                if (rig != null)
-                {
-                    UnityEngine.Object.Destroy(rig);
-                }
+                if (rig != null) UnityEngine.Object.Destroy(obj: rig);
 
-                if (worldObject != null)
-                {
-                    UnityEngine.Object.Destroy(worldObject);
-                }
+                if (worldObject != null) UnityEngine.Object.Destroy(obj: worldObject);
 
                 container.Dispose();
                 LogAssert.ignoreFailingMessages = false;
@@ -165,27 +171,24 @@ namespace CoreAI.Tests.PlayMode
         {
             int count = 0;
             foreach (MeshRenderer renderer in UnityEngine.Object.FindObjectsByType<MeshRenderer>(
-                         FindObjectsSortMode.None))
-            {
+                         sortMode: FindObjectsSortMode.None))
                 // WHY: a Cylinder part keeps its mesh on a rotated child, so the renderer's own name is
                 // not the part name — walk up to the nearest ancestor the binder named.
                 for (Transform t = renderer.transform; t != null; t = t.parent)
-                {
-                    if (t.name.StartsWith("Castle", StringComparison.Ordinal))
+                    if (t.name.StartsWith(value: "Castle", comparisonType: StringComparison.Ordinal))
                     {
                         count++;
                         break;
                     }
-                }
-            }
 
             return count;
         }
 
         private static string LoadBundledSource()
         {
-            TextAsset asset = Resources.Load<TextAsset>("CoreAIMods/" + ModId);
-            Assert.IsNotNull(asset, "Resources/CoreAIMods/" + ModId + ".lua must ship with the package");
+            TextAsset asset = Resources.Load<TextAsset>(path: "CoreAIMods/" + ModId);
+            Assert.IsNotNull(anObject: asset,
+                message: "Resources/CoreAIMods/" + ModId + ".lua must ship with the package");
             return asset.text;
         }
 
@@ -203,32 +206,32 @@ namespace CoreAI.Tests.PlayMode
             // WHY: a code-built PlayMode scene has neither skybox nor ambient probe, so flat grey light
             // hid the normal maps. A sky/equator/ground gradient is what makes the relief read.
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.58f, 0.66f, 0.78f);
-            RenderSettings.ambientEquatorColor = new Color(0.42f, 0.44f, 0.46f);
-            RenderSettings.ambientGroundColor = new Color(0.24f, 0.22f, 0.2f);
+            RenderSettings.ambientSkyColor = new Color(r: 0.58f, g: 0.66f, b: 0.78f);
+            RenderSettings.ambientEquatorColor = new Color(r: 0.42f, g: 0.44f, b: 0.46f);
+            RenderSettings.ambientGroundColor = new Color(r: 0.24f, g: 0.22f, b: 0.2f);
             RenderSettings.ambientIntensity = 1f;
             RenderSettings.ambientIntensity = 1f;
-            GameObject rig = new("CastleShowcaseRig");
-            GameObject cameraObject = new("CastleShowcaseCamera");
-            cameraObject.transform.SetParent(rig.transform);
+            GameObject rig = new(name: "CastleShowcaseRig");
+            GameObject cameraObject = new(name: "CastleShowcaseCamera");
+            cameraObject.transform.SetParent(p: rig.transform);
             Camera camera = cameraObject.AddComponent<Camera>();
             camera.fieldOfView = 40f;
             camera.nearClipPlane = 0.1f;
             camera.farClipPlane = 400f;
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(0.55f, 0.71f, 0.87f);
-            camera.transform.position = new Vector3(-21f, 15f, -26f);
-            camera.transform.LookAt(new Vector3(0f, 2.6f, 0f));
+            camera.backgroundColor = new Color(r: 0.55f, g: 0.71f, b: 0.87f);
+            camera.transform.position = new Vector3(x: -21f, y: 15f, z: -26f);
+            camera.transform.LookAt(worldPosition: new Vector3(x: 0f, y: 2.6f, z: 0f));
             cameraObject.tag = "MainCamera";
 
-            GameObject lightObject = new("CastleShowcaseSun");
-            lightObject.transform.SetParent(rig.transform);
+            GameObject lightObject = new(name: "CastleShowcaseSun");
+            lightObject.transform.SetParent(p: rig.transform);
             Light sun = lightObject.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.intensity = 1.9f;
-            sun.color = new Color(1f, 0.96f, 0.9f);
+            sun.color = new Color(r: 1f, g: 0.96f, b: 0.9f);
             sun.shadows = LightShadows.Soft;
-            lightObject.transform.rotation = Quaternion.Euler(46f, -38f, 0f);
+            lightObject.transform.rotation = Quaternion.Euler(x: 46f, y: -38f, z: 0f);
             return rig;
         }
 

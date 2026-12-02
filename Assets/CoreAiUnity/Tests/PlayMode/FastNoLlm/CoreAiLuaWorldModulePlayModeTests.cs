@@ -22,20 +22,20 @@ namespace CoreAI.Tests.PlayMode
             _previousSettings = CoreAISettingsAsset.Instance;
             _settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             _settings.ConfigureOffline();
-            CoreAISettingsAsset.SetInstance(_settings);
+            CoreAISettingsAsset.SetInstance(settings: _settings);
 
-            _root = new GameObject("CoreAI Lua Module Runtime Test");
-            _root.SetActive(false);
+            _root = new GameObject(name: "CoreAI Lua Module Runtime Test");
+            _root.SetActive(value: false);
             CoreAILifetimeScope scope = _root.AddComponent<CoreAILifetimeScope>();
             typeof(CoreAILifetimeScope)
-                .GetField("coreAiSettings", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?.SetValue(scope, _settings);
+                .GetField(name: "coreAiSettings", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.SetValue(obj: scope, value: _settings);
 
-            GameObject child = new("Lua and World Commands");
-            child.transform.SetParent(_root.transform, false);
+            GameObject child = new(name: "Lua and World Commands");
+            child.transform.SetParent(parent: _root.transform, worldPositionStays: false);
             child.AddComponent<CoreAiLuaWorldModule>();
 
-            _root.SetActive(true);
+            _root.SetActive(value: true);
             CoreAi.Invalidate();
             yield return null;
         }
@@ -43,17 +43,11 @@ namespace CoreAI.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
-            if (_root != null)
-            {
-                Object.Destroy(_root);
-            }
+            if (_root != null) Object.Destroy(obj: _root);
 
-            CoreAISettingsAsset.SetInstance(_previousSettings);
+            CoreAISettingsAsset.SetInstance(settings: _previousSettings);
             CoreAi.Invalidate();
-            if (_settings != null)
-            {
-                Object.Destroy(_settings);
-            }
+            if (_settings != null) Object.Destroy(obj: _settings);
 
             yield return null;
         }
@@ -62,10 +56,10 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator ChildModule_ComposesWithRealRootScope()
         {
             CoreAILifetimeScope scope = _root.GetComponent<CoreAILifetimeScope>();
-            CoreAiLuaWorldModule module = _root.GetComponentInChildren<CoreAiLuaWorldModule>(true);
+            CoreAiLuaWorldModule module = _root.GetComponentInChildren<CoreAiLuaWorldModule>(includeInactive: true);
 
-            Assert.AreSame(module, scope.LuaWorldModule);
-            Assert.IsTrue(CoreAi.IsReady);
+            Assert.AreSame(expected: module, actual: scope.LuaWorldModule);
+            Assert.IsTrue(condition: CoreAi.IsReady);
             yield break;
         }
     }

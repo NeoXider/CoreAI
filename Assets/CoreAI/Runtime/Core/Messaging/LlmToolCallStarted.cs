@@ -7,7 +7,8 @@ namespace CoreAI.Messaging
     {
         /// <summary>Creates an immutable tool-call start event.</summary>
         public LlmToolCallStarted(string traceId, string roleId, string toolName, string argumentsJson)
-            : this(new LlmToolCallInfo(traceId, roleId, "", toolName, argumentsJson))
+            : this(info: new LlmToolCallInfo(traceId: traceId, roleId: roleId, callId: "", toolName: toolName,
+                argumentsJson: argumentsJson))
         {
         }
 

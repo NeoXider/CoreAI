@@ -22,26 +22,48 @@ namespace CoreAI.Tests.EditMode
             CapturingLlmClient firstLlm = new();
             CapturingLlmClient secondLlm = new();
 
-            AgentMemoryPolicy firstPolicy = BuildPolicy(new StubTool("z_tool"), new StubTool("a_tool"));
-            AgentMemoryPolicy secondPolicy = BuildPolicy(new StubTool("a_tool"), new StubTool("z_tool"));
+            AgentMemoryPolicy firstPolicy = BuildPolicy(new StubTool(name: "z_tool"), new StubTool(name: "a_tool"));
+            AgentMemoryPolicy secondPolicy = BuildPolicy(new StubTool(name: "a_tool"), new StubTool(name: "z_tool"));
             TestSettings firstSettings = new();
             TestSettings secondSettings = new();
 
-            AiOrchestrator first = BuildOrchestrator(firstLlm, firstPolicy, firstSettings);
-            AiOrchestrator second = BuildOrchestrator(secondLlm, secondPolicy, secondSettings);
+            AiOrchestrator first = BuildOrchestrator(llm: firstLlm, policy: firstPolicy, settings: firstSettings);
+            AiOrchestrator second = BuildOrchestrator(llm: secondLlm, policy: secondPolicy, settings: secondSettings);
 
-            await first.RunTaskAsync(new AiTaskRequest { RoleId = "Teacher", Hint = "same input" });
-            await second.RunTaskAsync(new AiTaskRequest { RoleId = "Teacher", Hint = "same input" });
+            await first.RunTaskAsync(task: new AiTaskRequest { RoleId = "Teacher", Hint = "same input" });
+            await second.RunTaskAsync(task: new AiTaskRequest { RoleId = "Teacher", Hint = "same input" });
 
-            Assert.AreEqual(firstLlm.LastRequest.SystemPrompt, secondLlm.LastRequest.SystemPrompt);
+            Assert.AreEqual(expected: firstLlm.LastRequest.SystemPrompt, actual: secondLlm.LastRequest.SystemPrompt);
             CollectionAssert.AreEqual(
-                new[] { "a_tool", "memory", "z_tool" },
-                AiToolOrder.Canonical(firstLlm.LastRequest.Tools).Select(t => t.Name).ToArray());
+                expected: new[] { "a_tool", "memory", "z_tool" },
+                actual: AiToolOrder.Canonical(tools: firstLlm.LastRequest.Tools).Select(t => t.Name).ToArray());
             CollectionAssert.AreEqual(
-                AiToolOrder.Canonical(firstLlm.LastRequest.Tools).Select(t => t.Name).ToArray(),
-                AiToolOrder.Canonical(secondLlm.LastRequest.Tools).Select(t => t.Name).ToArray());
-            AssertNoGuidOrTimestamp(firstLlm.LastRequest.SystemPrompt);
-            AssertNoGuidOrTimestamp(secondLlm.LastRequest.SystemPrompt);
+                expected: AiToolOrder.Canonical(tools: firstLlm.LastRequest.Tools).Select(t => t.Name).ToArray(),
+                actual: AiToolOrder.Canonical(tools: secondLlm.LastRequest.Tools).Select(t => t.Name).ToArray());
+            AssertNoGuidOrTimestamp(value: firstLlm.LastRequest.SystemPrompt);
+            AssertNoGuidOrTimestamp(value: secondLlm.LastRequest.SystemPrompt);
+        }
+
+        [Test]
+        public void ToolOrder_PutsTheRolesToolsFirst_AndTheRequestsOwnAfterThem_EachByName_Idempotent()
+        {
+            ILlmTool[] tools =
+            {
+                new StubTool(name: "agent_start"), new StubTool(name: "z_tool"), new StubTool(name: "a_tool"),
+                new StubTool(name: "agent_read")
+            };
+            string[] carried = { "agent_start", "agent_read" };
+
+            IReadOnlyList<ILlmTool> ordered = AiToolOrder.Of(tools: tools, requestToolNames: carried);
+
+            CollectionAssert.AreEqual(expected: new[] { "a_tool", "z_tool", "agent_read", "agent_start" },
+                actual: ordered.Select(t => t.Name).ToArray(),
+                message: "a per-request tool never sorts in between the role's tools, so it cannot move them");
+            CollectionAssert.AreEqual(expected: ordered.Select(t => t.Name).ToArray(),
+                actual: AiToolOrder.Of(tools: ordered, requestToolNames: carried).Select(t => t.Name).ToArray());
+            CollectionAssert.AreEqual(expected: new[] { "a_tool", "agent_read", "agent_start", "z_tool" },
+                actual: AiToolOrder.Canonical(tools: tools).Select(t => t.Name).ToArray(),
+                message: "without request tools every tool is the role's");
         }
 
         [Test]
@@ -53,38 +75,39 @@ namespace CoreAI.Tests.EditMode
                 "{\"properties\":{\"a\":{\"description\":\"A\",\"type\":\"number\"},\"b\":{\"description\":\"B\",\"type\":\"string\"}},\"required\":[\"b\",\"a\"],\"type\":\"object\"}";
 
             string first = AiToolContractPromptFormatter.AppendToolContract(
-                "sys",
-                new[] { new StubTool("same_tool", schemaA) },
-                new AiTaskRequest { RoleId = "Teacher" },
-                new TestSettings());
+                system: "sys",
+                tools: new[] { new StubTool(name: "same_tool", schema: schemaA) },
+                task: new AiTaskRequest { RoleId = "Teacher" },
+                settings: new TestSettings());
             string second = AiToolContractPromptFormatter.AppendToolContract(
-                "sys",
-                new[] { new StubTool("same_tool", schemaB) },
-                new AiTaskRequest { RoleId = "Teacher" },
-                new TestSettings());
+                system: "sys",
+                tools: new[] { new StubTool(name: "same_tool", schema: schemaB) },
+                task: new AiTaskRequest { RoleId = "Teacher" },
+                settings: new TestSettings());
 
-            Assert.AreEqual(first, second);
+            Assert.AreEqual(expected: first, actual: second);
             StringAssert.Contains(
+                expected:
                 "schema: {\"properties\":{\"a\":{\"description\":\"A\",\"type\":\"number\"},\"b\":{\"description\":\"B\",\"type\":\"string\"}},\"required\":[\"b\",\"a\"],\"type\":\"object\"}",
-                first);
+                actual: first);
         }
 
         [Test]
         public async Task BuildRequest_FixedInputs_ProduceIdenticalSystemPrefixWithoutGeneratedIds()
         {
-            AgentMemoryPolicy policy = BuildPolicy(new StubTool("z_tool"), new StubTool("a_tool"));
+            AgentMemoryPolicy policy = BuildPolicy(new StubTool(name: "z_tool"), new StubTool(name: "a_tool"));
             TestSettings settings = new();
             CapturingLlmClient llm = new();
-            AiOrchestrator orchestrator = BuildOrchestrator(llm, policy, settings);
+            AiOrchestrator orchestrator = BuildOrchestrator(llm: llm, policy: policy, settings: settings);
 
-            await orchestrator.RunTaskAsync(new AiTaskRequest { RoleId = "Teacher", Hint = "same input" });
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest { RoleId = "Teacher", Hint = "same input" });
             string first = llm.LastRequest.SystemPrompt;
 
-            await orchestrator.RunTaskAsync(new AiTaskRequest { RoleId = "Teacher", Hint = "same input" });
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest { RoleId = "Teacher", Hint = "same input" });
             string second = llm.LastRequest.SystemPrompt;
 
-            Assert.AreEqual(first, second);
-            AssertNoGuidOrTimestamp(first);
+            Assert.AreEqual(expected: first, actual: second);
+            AssertNoGuidOrTimestamp(value: first);
         }
 
         [Test]
@@ -94,13 +117,14 @@ namespace CoreAI.Tests.EditMode
             // native early-return, so native tool-calling roles (e.g. Creator) got no memory guidance and
             // ignored "remember the ..." tasks.
             string native = AiToolContractPromptFormatter.AppendToolContract(
-                "sys",
-                new[] { new StubTool("memory") },
-                new AiTaskRequest { RoleId = "Creator" },
-                new TestSettings(),
-                true);
+                system: "sys",
+                tools: new[] { new StubTool(name: "memory") },
+                task: new AiTaskRequest { RoleId = "Creator" },
+                settings: new TestSettings(),
+                supportsNativeToolCalling: true);
 
-            StringAssert.Contains("call the memory tool", native,
+            StringAssert.Contains(expected: "call the memory tool", actual: native,
+                message:
                 "Native tool-calling roles with the memory tool must receive the positive memory instruction.");
         }
 
@@ -108,14 +132,14 @@ namespace CoreAI.Tests.EditMode
         public void AppendToolContract_NativeToolCallingWithoutMemoryTool_OmitsMemoryImperative()
         {
             string native = AiToolContractPromptFormatter.AppendToolContract(
-                "sys",
-                new[] { new StubTool("world_command") },
-                new AiTaskRequest { RoleId = "Creator" },
-                new TestSettings(),
-                true);
+                system: "sys",
+                tools: new[] { new StubTool(name: "world_command") },
+                task: new AiTaskRequest { RoleId = "Creator" },
+                settings: new TestSettings(),
+                supportsNativeToolCalling: true);
 
-            StringAssert.DoesNotContain("call the memory tool", native,
-                "Roles without the memory tool must not receive memory guidance.");
+            StringAssert.DoesNotContain(expected: "call the memory tool", actual: native,
+                message: "Roles without the memory tool must not receive memory guidance.");
         }
 
         /// <summary>
@@ -126,12 +150,13 @@ namespace CoreAI.Tests.EditMode
         public void BuildRequestToolAvailabilityMessage_MultiFunctionWrapper_ListsItsFunctionNames()
         {
             string message = AiToolContractPromptFormatter.BuildRequestToolAvailabilityMessage(
-                new ILlmTool[] { new StubTool("greet"), new MultiFunctionStubTool() },
-                new AiTaskRequest { RoleId = "Teacher" });
+                requestTools: new ILlmTool[] { new StubTool(name: "greet"), new MultiFunctionStubTool() },
+                task: new AiTaskRequest { RoleId = "Teacher" });
 
-            StringAssert.Contains("Available tools:\n- camera_look\n- camera_list\n- greet\n",
-                message.Replace("\r\n", "\n"));
-            StringAssert.DoesNotContain("- camera\n", message.Replace("\r\n", "\n"));
+            StringAssert.Contains(expected: "Available tools:\n- camera_look\n- camera_list\n- greet\n",
+                actual: message.Replace(oldValue: "\r\n", newValue: "\n"));
+            StringAssert.DoesNotContain(expected: "- camera\n",
+                actual: message.Replace(oldValue: "\r\n", newValue: "\n"));
         }
 
         /// <summary>
@@ -143,25 +168,26 @@ namespace CoreAI.Tests.EditMode
         public void GetCallableToolNames_Wrapper_BuildsItsFunctionsOncePerInstance()
         {
             CountingWrapperTool wrapper = new();
-            ILlmTool[] tools = { new StubTool("greet"), wrapper };
+            ILlmTool[] tools = { new StubTool(name: "greet"), wrapper };
             for (int i = 0; i < 3; i++)
             {
                 AiToolContractPromptFormatter.BuildRequestToolAvailabilityMessage(
-                    tools, new AiTaskRequest { RoleId = "Teacher" });
+                    requestTools: tools, task: new AiTaskRequest { RoleId = "Teacher" });
 #if COREAI_LLM
-                _ = new CoreAI.Infrastructure.Llm.ToolExecutionPolicy(null, new TestSettings(), tools, false, "Teacher");
+                _ = new Infrastructure.Llm.ToolExecutionPolicy(logger: null, settings: new TestSettings(),
+                    originalTools: tools, allowDuplicateToolCalls: false, roleId: "Teacher");
 #endif
-                SkillSetToolResolver.RestrictToAllowedFunctions(wrapper, new[] { "camera_look" });
-                CollectionAssert.AreEqual(new[] { "camera_look", "camera_list" },
-                    SkillSetToolResolver.GetCallableToolNames(wrapper));
+                SkillSetToolResolver.RestrictToAllowedFunctions(tool: wrapper, allowed: new[] { "camera_look" });
+                CollectionAssert.AreEqual(expected: new[] { "camera_look", "camera_list" },
+                    actual: SkillSetToolResolver.GetCallableToolNames(tool: wrapper));
             }
 
-            Assert.AreEqual(1, wrapper.Enumerations);
+            Assert.AreEqual(expected: 1, actual: wrapper.Enumerations);
 
             CountingWrapperTool another = new();
-            CollectionAssert.AreEqual(new[] { "camera_look", "camera_list" },
-                SkillSetToolResolver.GetCallableToolNames(another));
-            Assert.AreEqual(1, another.Enumerations, "The cache is per instance.");
+            CollectionAssert.AreEqual(expected: new[] { "camera_look", "camera_list" },
+                actual: SkillSetToolResolver.GetCallableToolNames(tool: another));
+            Assert.AreEqual(expected: 1, actual: another.Enumerations, message: "The cache is per instance.");
         }
 
         [Test]
@@ -169,14 +195,15 @@ namespace CoreAI.Tests.EditMode
         {
             CountingWrapperTool wrapper = new() { FailuresLeft = 1 };
 
-            CollectionAssert.AreEqual(new[] { "camera_look" }, SkillSetToolResolver.GetCallableToolNames(wrapper),
-                "The functions built before the failure are still reported.");
-            CollectionAssert.AreEqual(new[] { "camera_look", "camera_list" },
-                SkillSetToolResolver.GetCallableToolNames(wrapper),
-                "A failed enumeration is not cached; the next ask builds the names again.");
-            CollectionAssert.AreEqual(new[] { "camera_look", "camera_list" },
-                SkillSetToolResolver.GetCallableToolNames(wrapper));
-            Assert.AreEqual(2, wrapper.Enumerations, "The complete enumeration is cached.");
+            CollectionAssert.AreEqual(expected: new[] { "camera_look" },
+                actual: SkillSetToolResolver.GetCallableToolNames(tool: wrapper),
+                message: "The functions built before the failure are still reported.");
+            CollectionAssert.AreEqual(expected: new[] { "camera_look", "camera_list" },
+                actual: SkillSetToolResolver.GetCallableToolNames(tool: wrapper),
+                message: "A failed enumeration is not cached; the next ask builds the names again.");
+            CollectionAssert.AreEqual(expected: new[] { "camera_look", "camera_list" },
+                actual: SkillSetToolResolver.GetCallableToolNames(tool: wrapper));
+            Assert.AreEqual(expected: 2, actual: wrapper.Enumerations, message: "The complete enumeration is cached.");
         }
 
         [Test]
@@ -184,34 +211,40 @@ namespace CoreAI.Tests.EditMode
         {
             CountingWrapperTool wrapper = new() { TimeoutOverride = 4321 };
 
-            Assert.IsNull(SkillSetToolResolver.RestrictToAllowedFunctions(wrapper, new[] { "greet" }));
-            Assert.AreSame(wrapper,
-                SkillSetToolResolver.RestrictToAllowedFunctions(wrapper, new[] { "camera_list", "camera_look" }));
+            Assert.IsNull(
+                anObject: SkillSetToolResolver.RestrictToAllowedFunctions(tool: wrapper, allowed: new[] { "greet" }));
+            Assert.AreSame(expected: wrapper,
+                actual: SkillSetToolResolver.RestrictToAllowedFunctions(tool: wrapper,
+                    allowed: new[] { "camera_list", "camera_look" }));
 
-            ILlmTool narrowed = SkillSetToolResolver.RestrictToAllowedFunctions(wrapper, new[] { "camera_list", "greet" });
+            ILlmTool narrowed =
+                SkillSetToolResolver.RestrictToAllowedFunctions(tool: wrapper,
+                    allowed: new[] { "camera_list", "greet" });
 
-            Assert.IsNotNull(narrowed);
-            Assert.AreNotSame(wrapper, narrowed);
-            Assert.AreEqual("camera", narrowed.Name);
-            Assert.AreEqual(wrapper.Description, narrowed.Description);
-            Assert.AreEqual(4321, narrowed.ToolTimeoutMsOverride);
-            Assert.IsTrue(narrowed.EndsTurn);
-            Assert.IsTrue(narrowed.IsMutating);
-            Assert.IsTrue(narrowed.AllowDuplicates);
-            CollectionAssert.AreEqual(new[] { "camera_list" }, SkillSetToolResolver.GetCallableToolNames(narrowed));
-            CollectionAssert.AreEqual(new[] { "camera_list" },
-                ((IAIFunctionsLlmTool)narrowed).CreateAIFunctions().Select(f => f.Name).ToArray());
+            Assert.IsNotNull(anObject: narrowed);
+            Assert.AreNotSame(expected: wrapper, actual: narrowed);
+            Assert.AreEqual(expected: "camera", actual: narrowed.Name);
+            Assert.AreEqual(expected: wrapper.Description, actual: narrowed.Description);
+            Assert.AreEqual(expected: 4321, actual: narrowed.ToolTimeoutMsOverride);
+            Assert.IsTrue(condition: narrowed.EndsTurn);
+            Assert.IsTrue(condition: narrowed.IsMutating);
+            Assert.IsTrue(condition: narrowed.AllowDuplicates);
+            CollectionAssert.AreEqual(expected: new[] { "camera_list" },
+                actual: SkillSetToolResolver.GetCallableToolNames(tool: narrowed));
+            CollectionAssert.AreEqual(expected: new[] { "camera_list" },
+                actual: ((IAIFunctionsLlmTool)narrowed).CreateAIFunctions().Select(f => f.Name).ToArray());
             string message = AiToolContractPromptFormatter.BuildRequestToolAvailabilityMessage(
-                new[] { narrowed }, new AiTaskRequest { RoleId = "Teacher" }).Replace("\r\n", "\n");
-            StringAssert.Contains("Available tools:\n- camera_list\n", message);
-            StringAssert.DoesNotContain("camera_look", message);
+                    requestTools: new[] { narrowed }, task: new AiTaskRequest { RoleId = "Teacher" })
+                .Replace(oldValue: "\r\n", newValue: "\n");
+            StringAssert.Contains(expected: "Available tools:\n- camera_list\n", actual: message);
+            StringAssert.DoesNotContain(expected: "camera_look", actual: message);
         }
 
         private static AgentMemoryPolicy BuildPolicy(params ILlmTool[] tools)
         {
             AgentMemoryPolicy policy = new();
-            policy.SetToolsForRole("Teacher", tools);
-            policy.SetRuntimeContextProvider("Teacher", new TraceEchoRuntimeContextProvider());
+            policy.SetToolsForRole(roleId: "Teacher", tools: tools);
+            policy.SetRuntimeContextProvider(roleId: "Teacher", provider: new TraceEchoRuntimeContextProvider());
             return policy;
         }
 
@@ -221,26 +254,27 @@ namespace CoreAI.Tests.EditMode
             TestSettings settings)
         {
             return new AiOrchestrator(
-                new TestAuthority(),
-                llm,
-                new TestSink(),
-                new TestTelemetry(),
-                new AiPromptComposer(new StaticSystemPromptProvider(), new NullUserPromptProvider(), null, null,
-                    policy, settings),
-                new TestMemoryStore(),
-                policy,
-                null,
-                null,
-                settings,
-                new LocalActorIdentityProvider("tool-contract-test"));
+                authority: new TestAuthority(),
+                llm: llm,
+                commandSink: new TestSink(),
+                telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new StaticSystemPromptProvider(),
+                    userTemplates: new NullUserPromptProvider(), luaScriptVersions: null, dataOverlayVersions: null,
+                    memoryPolicy: policy, settings: settings),
+                memoryStore: new TestMemoryStore(),
+                memoryPolicy: policy,
+                structuredPolicy: null,
+                metrics: null,
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "tool-contract-test"));
         }
 
         private static void AssertNoGuidOrTimestamp(string value)
         {
-            Assert.IsFalse(Regex.IsMatch(value ?? "", @"\b[0-9a-fA-F]{32}\b"),
-                "Generated compact GUIDs must not appear in the frozen system prefix.");
-            Assert.IsFalse(Regex.IsMatch(value ?? "", @"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}"),
-                "Timestamp-shaped values must not appear in the frozen system prefix.");
+            Assert.IsFalse(condition: Regex.IsMatch(input: value ?? "", pattern: @"\b[0-9a-fA-F]{32}\b"),
+                message: "Generated compact GUIDs must not appear in the frozen system prefix.");
+            Assert.IsFalse(condition: Regex.IsMatch(input: value ?? "", pattern: @"\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}"),
+                message: "Timestamp-shaped values must not appear in the frozen system prefix.");
         }
 
         /// <summary>
@@ -253,23 +287,31 @@ namespace CoreAI.Tests.EditMode
         {
             TruncationMarker.ResetLogOnce();
             using ContractLogCapture log = new();
-            string description = "Describes the tool. " + new string('d', 700);
-            ILlmTool[] tools = { new DescribedTool("verbose_tool", description) };
+            string description = "Describes the tool. " + new string(c: 'd', count: 700);
+            ILlmTool[] tools = { new DescribedTool(name: "verbose_tool", description: description) };
 
             string first = AiToolContractPromptFormatter.AppendToolContract(
-                "sys", tools, new AiTaskRequest { RoleId = "Teacher" }, new TestSettings());
+                system: "sys", tools: tools, task: new AiTaskRequest { RoleId = "Teacher" },
+                settings: new TestSettings());
             string second = AiToolContractPromptFormatter.AppendToolContract(
-                "sys", tools, new AiTaskRequest { RoleId = "Teacher" }, new TestSettings());
+                system: "sys", tools: tools, task: new AiTaskRequest { RoleId = "Teacher" },
+                settings: new TestSettings());
 
-            Assert.AreEqual(System.Text.Encoding.UTF8.GetBytes(first), System.Text.Encoding.UTF8.GetBytes(second),
-                "the clipped contract must be byte-identical across turns, or the prompt cache breaks");
+            Assert.AreEqual(expected: System.Text.Encoding.UTF8.GetBytes(s: first),
+                actual: System.Text.Encoding.UTF8.GetBytes(s: second),
+                message: "the clipped contract must be byte-identical across turns, or the prompt cache breaks");
             int dropped = description.Length - AiToolContractPromptFormatter.ToolDescriptionMaxChars;
             StringAssert.Contains(
-                description.Substring(0, AiToolContractPromptFormatter.ToolDescriptionMaxChars) + "…[+" + dropped + " chars]",
-                first);
-            string[] lines = log.Lines.Where(l => l.Contains("Tool 'verbose_tool' description clipped")).ToArray();
-            Assert.AreEqual(1, lines.Length, "one log line per description, not one per turn");
-            StringAssert.Contains($"{description.Length} chars total -> 500 shown, {dropped} dropped", lines[0]);
+                expected: description.Substring(startIndex: 0,
+                              length: AiToolContractPromptFormatter.ToolDescriptionMaxChars) + "…[+" + dropped +
+                          " chars]",
+                actual: first);
+            string[] lines = log.Lines.Where(l => l.Contains(value: "Tool 'verbose_tool' description clipped"))
+                .ToArray();
+            Assert.AreEqual(expected: 1, actual: lines.Length,
+                message: "one log line per description, not one per turn");
+            StringAssert.Contains(expected: $"{description.Length} chars total -> 500 shown, {dropped} dropped",
+                actual: lines[0]);
         }
 
         [Test]
@@ -278,8 +320,10 @@ namespace CoreAI.Tests.EditMode
             TruncationMarker.ResetLogOnce();
             using ContractLogCapture log = new();
 
-            Assert.AreEqual("short and sweet", AiToolContractPromptFormatter.ClipToolDescription("t", "short\nand  sweet"));
-            Assert.IsEmpty(log.Lines);
+            Assert.AreEqual(expected: "short and sweet",
+                actual: AiToolContractPromptFormatter.ClipToolDescription(toolName: "t",
+                    description: "short\nand  sweet"));
+            Assert.IsEmpty(collection: log.Lines);
         }
 
         [Test]
@@ -287,28 +331,42 @@ namespace CoreAI.Tests.EditMode
         {
             TruncationMarker.ResetLogOnce();
             using ContractLogCapture log = new();
-            string lua = "-- start\n" + new string('l', 7000);
-            string data = "{\"k\":\"" + new string('j', 9000) + "\"}";
-            LuaScriptVersionRecord luaRecord = new("script_a", lua, lua, null);
-            DataOverlayVersionRecord dataRecord = new("overlay_a", data, data, null);
+            string lua = "-- start\n" + new string(c: 'l', count: 7000);
+            string data = "{\"k\":\"" + new string(c: 'j', count: 9000) + "\"}";
+            LuaScriptVersionRecord luaRecord = new(scriptKey: "script_a", originalLua: lua, currentLua: lua,
+                history: null);
+            DataOverlayVersionRecord dataRecord = new(overlayKey: "overlay_a", originalPayload: data,
+                currentPayload: data, history: null);
 
-            string luaPrompt = LuaScriptVersionPromptFormatter.Format("script_a", luaRecord);
-            string luaPromptAgain = LuaScriptVersionPromptFormatter.Format("script_a", luaRecord);
-            string dataPrompt = DataOverlayVersionPromptFormatter.Format("overlay_a", dataRecord);
+            string luaPrompt = LuaScriptVersionPromptFormatter.Format(scriptKey: "script_a", snapshot: luaRecord);
+            string luaPromptAgain = LuaScriptVersionPromptFormatter.Format(scriptKey: "script_a", snapshot: luaRecord);
+            string dataPrompt = DataOverlayVersionPromptFormatter.Format(overlayKey: "overlay_a", snapshot: dataRecord);
             string mutationPrompt = MutationStatePromptFormatter.Format(
-                "script_a", luaRecord, new[] { "overlay_a" }, new[] { dataRecord });
+                luaKey: "script_a", luaSnapshot: luaRecord, dataKeys: new[] { "overlay_a" },
+                dataSnapshots: new[] { dataRecord });
 
-            Assert.AreEqual(luaPrompt, luaPromptAgain);
-            StringAssert.Contains(lua.Substring(0, 6000) + "\n…[+" + (lua.Length - 6000) + " chars]\n```", luaPrompt);
-            StringAssert.Contains(data.Substring(0, 8000) + "\n…[+" + (data.Length - 8000) + " chars]\n```", dataPrompt);
-            StringAssert.Contains(lua.Substring(0, 5000) + "\n…[+" + (lua.Length - 5000) + " chars]\n```", mutationPrompt);
-            StringAssert.Contains(data.Substring(0, 5000) + "\n…[+" + (data.Length - 5000) + " chars]\n```", mutationPrompt);
-            Assert.AreEqual(2, log.Lines.Count(l => l.Contains("[LuaScriptVersionPromptFormatter] 'script_a'")),
-                "original and current each log once, and the second Format call adds nothing");
-            StringAssert.Contains($"{lua.Length} chars total -> 6000 shown, {lua.Length - 6000} dropped",
-                log.Lines.First(l => l.Contains("[LuaScriptVersionPromptFormatter]")));
-            Assert.AreEqual(2, log.Lines.Count(l => l.Contains("[DataOverlayVersionPromptFormatter] 'overlay_a'")));
-            Assert.AreEqual(4, log.Lines.Count(l => l.Contains("[MutationStatePromptFormatter]")));
+            Assert.AreEqual(expected: luaPrompt, actual: luaPromptAgain);
+            StringAssert.Contains(
+                expected: lua.Substring(startIndex: 0, length: 6000) + "\n…[+" + (lua.Length - 6000) + " chars]\n```",
+                actual: luaPrompt);
+            StringAssert.Contains(
+                expected: data.Substring(startIndex: 0, length: 8000) + "\n…[+" + (data.Length - 8000) + " chars]\n```",
+                actual: dataPrompt);
+            StringAssert.Contains(
+                expected: lua.Substring(startIndex: 0, length: 5000) + "\n…[+" + (lua.Length - 5000) + " chars]\n```",
+                actual: mutationPrompt);
+            StringAssert.Contains(
+                expected: data.Substring(startIndex: 0, length: 5000) + "\n…[+" + (data.Length - 5000) + " chars]\n```",
+                actual: mutationPrompt);
+            Assert.AreEqual(expected: 2,
+                actual: log.Lines.Count(l => l.Contains(value: "[LuaScriptVersionPromptFormatter] 'script_a'")),
+                message: "original and current each log once, and the second Format call adds nothing");
+            StringAssert.Contains(expected: $"{lua.Length} chars total -> 6000 shown, {lua.Length - 6000} dropped",
+                actual: log.Lines.First(l => l.Contains(value: "[LuaScriptVersionPromptFormatter]")));
+            Assert.AreEqual(expected: 2,
+                actual: log.Lines.Count(l => l.Contains(value: "[DataOverlayVersionPromptFormatter] 'overlay_a'")));
+            Assert.AreEqual(expected: 4,
+                actual: log.Lines.Count(l => l.Contains(value: "[MutationStatePromptFormatter]")));
         }
 
         private sealed class DescribedTool : ILlmTool
@@ -337,10 +395,25 @@ namespace CoreAI.Tests.EditMode
 
             public List<string> Lines { get; } = new();
 
-            public void Debug(string message, string tag = null) => Lines.Add(message);
-            public void Info(string message, string tag = null) => Lines.Add(message);
-            public void Warn(string message, string tag = null) => Lines.Add(message);
-            public void Error(string message, string tag = null) => Lines.Add(message);
+            public void Debug(string message, string tag = null)
+            {
+                Lines.Add(item: message);
+            }
+
+            public void Info(string message, string tag = null)
+            {
+                Lines.Add(item: message);
+            }
+
+            public void Warn(string message, string tag = null)
+            {
+                Lines.Add(item: message);
+            }
+
+            public void Error(string message, string tag = null)
+            {
+                Lines.Add(item: message);
+            }
 
             public void Dispose()
             {
@@ -371,10 +444,10 @@ namespace CoreAI.Tests.EditMode
 
             public IEnumerable<Microsoft.Extensions.AI.AIFunction> CreateAIFunctions()
             {
-                yield return Microsoft.Extensions.AI.AIFunctionFactory.Create((Func<string>)(() => "looked"),
-                    new Microsoft.Extensions.AI.AIFunctionFactoryOptions { Name = "camera_look" });
-                yield return Microsoft.Extensions.AI.AIFunctionFactory.Create((Func<string>)(() => "listed"),
-                    new Microsoft.Extensions.AI.AIFunctionFactoryOptions { Name = "camera_list" });
+                yield return Microsoft.Extensions.AI.AIFunctionFactory.Create(method: (Func<string>)(() => "looked"),
+                    options: new Microsoft.Extensions.AI.AIFunctionFactoryOptions { Name = "camera_look" });
+                yield return Microsoft.Extensions.AI.AIFunctionFactory.Create(method: (Func<string>)(() => "listed"),
+                    options: new Microsoft.Extensions.AI.AIFunctionFactoryOptions { Name = "camera_list" });
             }
         }
 
@@ -398,16 +471,16 @@ namespace CoreAI.Tests.EditMode
             public IEnumerable<Microsoft.Extensions.AI.AIFunction> CreateAIFunctions()
             {
                 Enumerations++;
-                yield return Microsoft.Extensions.AI.AIFunctionFactory.Create((Func<string>)(() => "looked"),
-                    new Microsoft.Extensions.AI.AIFunctionFactoryOptions { Name = "camera_look" });
+                yield return Microsoft.Extensions.AI.AIFunctionFactory.Create(method: (Func<string>)(() => "looked"),
+                    options: new Microsoft.Extensions.AI.AIFunctionFactoryOptions { Name = "camera_look" });
                 if (FailuresLeft > 0)
                 {
                     FailuresLeft--;
-                    throw new InvalidOperationException("the second function cannot be built yet");
+                    throw new InvalidOperationException(message: "the second function cannot be built yet");
                 }
 
-                yield return Microsoft.Extensions.AI.AIFunctionFactory.Create((Func<string>)(() => "listed"),
-                    new Microsoft.Extensions.AI.AIFunctionFactoryOptions { Name = "camera_list" });
+                yield return Microsoft.Extensions.AI.AIFunctionFactory.Create(method: (Func<string>)(() => "listed"),
+                    options: new Microsoft.Extensions.AI.AIFunctionFactoryOptions { Name = "camera_list" });
             }
         }
 
@@ -420,7 +493,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 LastRequest = request;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
         }
 

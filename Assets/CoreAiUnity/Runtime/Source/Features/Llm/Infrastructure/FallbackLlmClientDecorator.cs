@@ -26,15 +26,15 @@ namespace CoreAI.Infrastructure.Llm
 
         public FallbackLlmClientDecorator(ILlmClient primary, ILlmClient secondary, ILog logger = null)
         {
-            _primary = primary ?? throw new ArgumentNullException(nameof(primary));
-            _secondary = secondary ?? throw new ArgumentNullException(nameof(secondary));
+            _primary = primary ?? throw new ArgumentNullException(paramName: nameof(primary));
+            _secondary = secondary ?? throw new ArgumentNullException(paramName: nameof(secondary));
             _logger = logger ?? NullLog.Instance;
         }
 
         /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
-            _primary.ResolveRequestSettings(request);
+            _primary.ResolveRequestSettings(request: request);
         }
 
         /// <inheritdoc />
@@ -42,10 +42,14 @@ namespace CoreAI.Infrastructure.Llm
             _primary.SupportsNativeToolCalling && _secondary.SupportsNativeToolCalling;
 
         /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget =>
+            _primary.SupportsSubAgentTokenBudget && _secondary.SupportsSubAgentTokenBudget;
+
+        /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId)
         {
-            return _primary.SupportsNativeToolCallingForRole(agentRoleId) &&
-                   _secondary.SupportsNativeToolCallingForRole(agentRoleId);
+            return _primary.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId) &&
+                   _secondary.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
         }
 
         /// <inheritdoc />
@@ -55,22 +59,24 @@ namespace CoreAI.Infrastructure.Llm
         {
             try
             {
-                LlmCompletionResult result = await _primary.CompleteAsync(request, cancellationToken);
+                LlmCompletionResult result =
+                    await _primary.CompleteAsync(request: request, cancellationToken: cancellationToken);
 
                 // WHY the token check: a primary that reports its failure as a result after the caller already
                 // cancelled must not start a second backend for an answer nobody is waiting for.
                 if (result != null &&
                     !result.Ok &&
                     !cancellationToken.IsCancellationRequested &&
-                    !HasExecutedToolCalls(result) &&
+                    !HasExecutedToolCalls(result: result) &&
                     request?.ProviderResponseState?.RetrySuppressed != true &&
-                    IsRetryableError(result.ErrorCode))
+                    IsRetryableError(code: result.ErrorCode))
                 {
                     _logger.Warn(
+                        message:
                         $"[Fallback] Primary failed ({result.ErrorCode}: {result.Error}), falling back to secondary.",
-                        LogTag.Llm);
+                        tag: LogTag.Llm);
                     FallbackCount++;
-                    return await _secondary.CompleteAsync(request, cancellationToken);
+                    return await _secondary.CompleteAsync(request: request, cancellationToken: cancellationToken);
                 }
 
                 return result;
@@ -89,7 +95,8 @@ namespace CoreAI.Infrastructure.Llm
             // (LlmCancellation.FindClientException) - so nothing is lost by not exempting it here.
             catch (Exception ex) when (cancellationToken.IsCancellationRequested)
             {
-                throw LlmCancellation.WrapAsCancellation(ex, cancellationToken, "the primary");
+                throw LlmCancellation.WrapAsCancellation(fault: ex, callerToken: cancellationToken,
+                    source: "the primary");
             }
             // WHY: A configured request deadline must not restart on a secondary endpoint.
             catch (Exception) when (request?.ProviderResponseState?.RetrySuppressed == true)
@@ -101,31 +108,32 @@ namespace CoreAI.Infrastructure.Llm
             catch (OperationCanceledException ex)
             {
                 _logger.Warn(
+                    message:
                     $"[Fallback] Primary timed out internally ({ex.GetType().Name}), falling back to secondary.",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
                 FallbackCount++;
-                return await _secondary.CompleteAsync(request, cancellationToken);
+                return await _secondary.CompleteAsync(request: request, cancellationToken: cancellationToken);
             }
             // WHY: A permanently refused request is refused for a reason the secondary backend cannot
             // undo (no credit, bad credentials, malformed body). The result-based branch above has
             // always refused to fall back on those codes; the thrown-exception branch used to fall
             // back on ANY exception, so the same failure behaved differently depending on whether the
             // adapter reported it as a result or threw it.
-            catch (LlmClientException ex) when (!IsRetryableError(ex.ErrorCode))
+            catch (LlmClientException ex) when (!IsRetryableError(code: ex.ErrorCode))
             {
                 _logger.Warn(
-                    $"[Fallback] Primary failed permanently ({ex.ErrorCode}: {ex.Message}); " +
-                    "the secondary backend cannot change that answer, so no fallback.",
-                    LogTag.Llm);
+                    message: $"[Fallback] Primary failed permanently ({ex.ErrorCode}: {ex.Message}); " +
+                             "the secondary backend cannot change that answer, so no fallback.",
+                    tag: LogTag.Llm);
                 throw;
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
                 _logger.Warn(
-                    $"[Fallback] Primary threw {ex.GetType().Name}: {ex.Message}, falling back to secondary.",
-                    LogTag.Llm);
+                    message: $"[Fallback] Primary threw {ex.GetType().Name}: {ex.Message}, falling back to secondary.",
+                    tag: LogTag.Llm);
                 FallbackCount++;
-                return await _secondary.CompleteAsync(request, cancellationToken);
+                return await _secondary.CompleteAsync(request: request, cancellationToken: cancellationToken);
             }
         }
 
@@ -149,8 +157,8 @@ namespace CoreAI.Infrastructure.Llm
             IAsyncEnumerator<LlmStreamChunk> enumerator = null;
             try
             {
-                enumerator = _primary.CompleteStreamingAsync(request, cancellationToken)
-                    .GetAsyncEnumerator(cancellationToken);
+                enumerator = _primary.CompleteStreamingAsync(request: request, cancellationToken: cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken: cancellationToken);
 
                 while (!committed)
                 {
@@ -168,7 +176,8 @@ namespace CoreAI.Infrastructure.Llm
                     // permanent refusal inside it still reaches endpoint health through the InnerException.
                     catch (Exception ex) when (cancellationToken.IsCancellationRequested)
                     {
-                        throw LlmCancellation.WrapAsCancellation(ex, cancellationToken, "the primary stream");
+                        throw LlmCancellation.WrapAsCancellation(fault: ex, callerToken: cancellationToken,
+                            source: "the primary stream");
                     }
                     // WHY: Request-local deadline evidence survives exception-to-chunk adapters without replay.
                     catch (Exception) when (request?.ProviderResponseState?.RetrySuppressed == true)
@@ -178,28 +187,31 @@ namespace CoreAI.Infrastructure.Llm
                     catch (OperationCanceledException ex)
                     {
                         _logger.Warn(
+                            message:
                             $"[Fallback] Primary streaming timed out internally before committing any content " +
                             $"({ex.GetType().Name}), falling back to secondary.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
                         primaryFailed = true;
                         break;
                     }
                     // WHY: Same rule as the error-chunk branch below - a permanent refusal is not made
                     // right by a second backend, so it propagates on the first attempt instead of
                     // paying for a second round trip that returns the same answer.
-                    catch (LlmClientException ex) when (!IsRetryableError(ex.ErrorCode))
+                    catch (LlmClientException ex) when (!IsRetryableError(code: ex.ErrorCode))
                     {
                         _logger.Warn(
+                            message:
                             $"[Fallback] Primary streaming failed permanently ({ex.ErrorCode}: {ex.Message}); " +
                             "the secondary backend cannot change that answer, so no fallback.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
                         throw;
                     }
                     catch (Exception ex)
                     {
                         _logger.Warn(
+                            message:
                             $"[Fallback] Primary streaming threw {ex.GetType().Name}: {ex.Message}, falling back to secondary.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
                         primaryFailed = true;
                         break;
                     }
@@ -207,40 +219,40 @@ namespace CoreAI.Infrastructure.Llm
                     if (!hasNext)
                     {
                         _logger.Warn(
+                            message:
                             "[Fallback] Primary streaming completed without committing any content, falling back to secondary.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
                         primaryFailed = true;
                         break;
                     }
 
                     LlmStreamChunk chunk = enumerator.Current;
-                    if (chunk == null)
-                    {
-                        continue;
-                    }
+                    if (chunk == null) continue;
 
                     if (request?.ProviderResponseState?.RetrySuppressed == true)
                     {
                         yield return chunk;
                         yield break;
                     }
+
                     // WHY: A failing chunk that carries ExecutedToolCalls is a turn in which the tool has
                     // already fired; a run on the secondary would execute it a second time. The check comes
                     // before the error code rather than after it: otherwise it rests on the chunk's producer
                     // having left ErrorCode = None - on somebody else's omission, not on a contract.
-                    if ((chunk.ErrorCode != LlmErrorCode.None || !string.IsNullOrEmpty(chunk.Error)) &&
-                        IsRetryableError(chunk.ErrorCode) &&
-                        !HasExecutedToolCalls(chunk) &&
-                        string.IsNullOrEmpty(chunk.Text))
+                    if ((chunk.ErrorCode != LlmErrorCode.None || !string.IsNullOrEmpty(value: chunk.Error)) &&
+                        IsRetryableError(code: chunk.ErrorCode) &&
+                        !HasExecutedToolCalls(chunk: chunk) &&
+                        string.IsNullOrEmpty(value: chunk.Text))
                     {
                         _logger.Warn(
+                            message:
                             $"[Fallback] Primary streaming error chunk ({chunk.ErrorCode}), falling back to secondary.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
                         primaryFailed = true;
                         break;
                     }
 
-                    if (IsCommittingChunk(chunk))
+                    if (IsCommittingChunk(chunk: chunk))
                     {
                         yield return chunk;
                         committed = true;
@@ -252,8 +264,9 @@ namespace CoreAI.Infrastructure.Llm
                         // WHY: Terminal chunk with no visible text/tool call/error: nothing was ever committed,
                         // so discard it and restart cleanly on the secondary instead of forwarding an empty end.
                         _logger.Warn(
+                            message:
                             "[Fallback] Primary streaming ended without committing any content, falling back to secondary.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
                         primaryFailed = true;
                         break;
                     }
@@ -267,20 +280,14 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     // WHY: Already streamed real content: continuing failures are no longer safe to fall back
                     // from (would duplicate output or re-run tool side effects), so let them propagate.
-                    while (await enumerator.MoveNextAsync())
-                    {
-                        yield return enumerator.Current;
-                    }
+                    while (await enumerator.MoveNextAsync()) yield return enumerator.Current;
 
                     yield break;
                 }
             }
             finally
             {
-                if (enumerator != null)
-                {
-                    await enumerator.DisposeAsync();
-                }
+                if (enumerator != null) await enumerator.DisposeAsync();
             }
 
             if (primaryFailed)
@@ -289,19 +296,18 @@ namespace CoreAI.Infrastructure.Llm
                 // exactly like a failed primary; the caller's token is what tells the two apart.
                 cancellationToken.ThrowIfCancellationRequested();
                 FallbackCount++;
-                await foreach (LlmStreamChunk chunk in _secondary.CompleteStreamingAsync(request, cancellationToken))
-                {
+                await foreach (LlmStreamChunk chunk in _secondary.CompleteStreamingAsync(request: request,
+                                   cancellationToken: cancellationToken))
                     yield return chunk;
-                }
             }
         }
 
         private static bool IsCommittingChunk(LlmStreamChunk chunk)
         {
-            return !string.IsNullOrEmpty(chunk.Text) ||
+            return !string.IsNullOrEmpty(value: chunk.Text) ||
                    chunk.ErrorCode != LlmErrorCode.None ||
-                   !string.IsNullOrEmpty(chunk.Error) ||
-                   HasExecutedToolCalls(chunk);
+                   !string.IsNullOrEmpty(value: chunk.Error) ||
+                   HasExecutedToolCalls(chunk: chunk);
         }
 
         /// <summary>
@@ -338,7 +344,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static bool HasExecutedToolCalls(LlmCompletionResult result)
         {
-            return LoggingLlmClientDecorator.HasInvokedToolCalls(result?.ExecutedToolCalls);
+            return LoggingLlmClientDecorator.HasInvokedToolCalls(traces: result?.ExecutedToolCalls);
         }
     }
 }

@@ -23,36 +23,38 @@ namespace CoreAI.Core.Tests.EditMode
         public void CoreResultTypes_HaveExpectedDefaults()
         {
             LlmCompletionResult ok = new() { Ok = true, Content = "hi" };
-            Assert.IsTrue(ok.Ok);
-            Assert.AreEqual(LlmErrorCode.None, ok.ErrorCode);
+            Assert.IsTrue(condition: ok.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.None, actual: ok.ErrorCode);
 
             LlmStreamChunk chunk = new();
-            Assert.IsFalse(chunk.IsDone);
-            Assert.AreEqual(LlmErrorCode.None, chunk.ErrorCode);
+            Assert.IsFalse(condition: chunk.IsDone);
+            Assert.AreEqual(expected: LlmErrorCode.None, actual: chunk.ErrorCode);
         }
 
         [Test]
         public async Task TimeoutDecorator_Disabled_DelegatesThroughCorePackage()
         {
             EchoClient inner = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 0f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0f);
 
-            LlmCompletionResult result = await sut.CompleteAsync(new LlmCompletionRequest { UserPayload = "x" });
+            LlmCompletionResult result =
+                await sut.CompleteAsync(request: new LlmCompletionRequest { UserPayload = "x" });
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("echo", result.Content);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "echo", actual: result.Content);
         }
 
         [Test]
         public async Task RetryingStreamingDecorator_NonStreaming_DelegatesThroughCorePackage()
         {
             EchoClient inner = new();
-            RetryingStreamingLlmClientDecorator sut = new(inner, 2);
+            RetryingStreamingLlmClientDecorator sut = new(inner: inner, maxRetryAttempts: 2);
 
-            LlmCompletionResult result = await sut.CompleteAsync(new LlmCompletionRequest { UserPayload = "x" });
+            LlmCompletionResult result =
+                await sut.CompleteAsync(request: new LlmCompletionRequest { UserPayload = "x" });
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual(1, inner.CompleteCalls);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: 1, actual: inner.CompleteCalls);
         }
 
         private sealed class EchoClient : ILlmClient
@@ -63,7 +65,7 @@ namespace CoreAI.Core.Tests.EditMode
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
                 CompleteCalls++;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "echo" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "echo" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(

@@ -8,32 +8,33 @@ namespace CoreAI.Ai
 
         public static string Format(string overlayKey, DataOverlayVersionRecord snapshot)
         {
-            if (string.IsNullOrWhiteSpace(overlayKey))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: overlayKey)) return "";
 
-            StringBuilder sb = new(256);
-            sb.Append("## Data_overlay_versioning\n");
-            sb.Append("overlay_key: ").Append(overlayKey.Trim()).Append('\n');
+            StringBuilder sb = new(capacity: 256);
+            sb.Append(value: "## Data_overlay_versioning\n");
+            sb.Append(value: "overlay_key: ").Append(value: overlayKey.Trim()).Append(value: '\n');
             if (snapshot == null)
             {
                 sb.Append(
+                    value:
                     "No saved overlays for this key yet. First successful coreai_data_apply establishes baseline.\n");
                 return sb.ToString();
             }
 
-            sb.Append("revision_count: ").Append(snapshot.History.Count).Append('\n');
-            sb.Append("original_payload_baseline:\n```json\n");
-            sb.Append(Clamp(snapshot.OriginalPayload, overlayKey, "original_payload_baseline")).Append("\n```\n");
-            sb.Append("current_payload:\n```json\n");
-            sb.Append(Clamp(snapshot.CurrentPayload, overlayKey, "current_payload")).Append("\n```\n");
+            sb.Append(value: "revision_count: ").Append(value: snapshot.History.Count).Append(value: '\n');
+            sb.Append(value: "original_payload_baseline:\n```json\n");
+            sb.Append(value: Clamp(s: snapshot.OriginalPayload, key: overlayKey, field: "original_payload_baseline"))
+                .Append(value: "\n```\n");
+            sb.Append(value: "current_payload:\n```json\n");
+            sb.Append(value: Clamp(s: snapshot.CurrentPayload, key: overlayKey, field: "current_payload"))
+                .Append(value: "\n```\n");
             return sb.ToString();
         }
 
         private static string Clamp(string s, string key, string field)
         {
-            return VersionPromptClip.Clamp(s, MaxChars, nameof(DataOverlayVersionPromptFormatter), key, field);
+            return VersionPromptClip.Clamp(s: s, maxChars: MaxChars,
+                formatter: nameof(DataOverlayVersionPromptFormatter), key: key, field: field);
         }
     }
 }

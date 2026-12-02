@@ -59,20 +59,17 @@ namespace CoreAI.Ai
             {
                 Version = nextVersion,
                 Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                Action = string.IsNullOrWhiteSpace(action) ? "unknown" : action.Trim(),
+                Action = string.IsNullOrWhiteSpace(value: action) ? "unknown" : action.Trim(),
                 ContentAfter = contentAfter ?? "",
                 Note = note ?? ""
             };
 
             List<AgentMemoryVersionSnapshot> versions = Versions != null
-                ? new List<AgentMemoryVersionSnapshot>(Versions)
+                ? new List<AgentMemoryVersionSnapshot>(collection: Versions)
                 : new List<AgentMemoryVersionSnapshot>();
-            versions.Add(snapshot);
+            versions.Add(item: snapshot);
 
-            while (versions.Count > cap)
-            {
-                versions.RemoveAt(0);
-            }
+            while (versions.Count > cap) versions.RemoveAt(index: 0);
 
             Versions = versions.ToArray();
             return snapshot;
@@ -81,18 +78,11 @@ namespace CoreAI.Ai
         private int GetNextVersion()
         {
             int next = 1;
-            if (Versions == null)
-            {
-                return next;
-            }
+            if (Versions == null) return next;
 
             for (int i = 0; i < Versions.Length; i++)
-            {
                 if (Versions[i] != null && Versions[i].Version >= next)
-                {
                     next = Versions[i].Version + 1;
-                }
-            }
 
             return next;
         }

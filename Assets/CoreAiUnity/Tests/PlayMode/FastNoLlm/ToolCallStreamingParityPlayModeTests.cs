@@ -58,7 +58,8 @@ namespace CoreAI.Tests.PlayMode
                     },
                     new[] { "Saved." });
 
-                MeaiLlmClient client = new(inner, spy, settings, supportsNativeToolCalling: false, memoryStore: memStore);
+                MeaiLlmClient client = new(innerClient: inner, logger: spy, settings: settings,
+                    supportsNativeToolCalling: false, memoryStore: memStore);
                 LlmCompletionRequest request = new()
                 {
                     AgentRoleId = "Teacher",
@@ -70,43 +71,43 @@ namespace CoreAI.Tests.PlayMode
 
                 string concatVisible = "";
                 LlmStreamChunk lastChunk = null;
-                await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request, CancellationToken.None))
+                await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: request,
+                                   cancellationToken: CancellationToken.None))
                 {
-                    if (!string.IsNullOrEmpty(chunk.Text))
-                    {
-                        concatVisible += chunk.Text;
-                    }
+                    if (!string.IsNullOrEmpty(value: chunk.Text)) concatVisible += chunk.Text;
 
-                    if (chunk.IsDone)
-                    {
-                        lastChunk = chunk;
-                    }
+                    if (chunk.IsDone) lastChunk = chunk;
                 }
 
                 // 1. Visible stream contains greeting and final text. With live streaming + bound tools,
                 // raw tool-shaped JSON may pass through Text before TryExtractToolCallsFromText runs (parity with EditMode).
-                StringAssert.Contains("Hi!", concatVisible);
-                StringAssert.Contains("Saved.", concatVisible);
-                Assert.GreaterOrEqual(inner.StreamCalls, 2, "Tool cycle should trigger a second stream iteration.");
+                StringAssert.Contains(expected: "Hi!", actual: concatVisible);
+                StringAssert.Contains(expected: "Saved.", actual: concatVisible);
+                Assert.GreaterOrEqual(arg1: inner.StreamCalls, arg2: 2,
+                    message: "Tool cycle should trigger a second stream iteration.");
 
                 // 2. Memory tool actually executed (store has the new content).
-                Assert.IsTrue(memStore.States.TryGetValue("Teacher", out AgentMemoryState state),
-                    "Memory tool should have written the role state.");
-                StringAssert.Contains("play-mode-streaming", state.Memory ?? "");
+                Assert.IsTrue(condition: memStore.States.TryGetValue(key: "Teacher", value: out AgentMemoryState state),
+                    message: "Memory tool should have written the role state.");
+                StringAssert.Contains(expected: "play-mode-streaming", actual: state.Memory ?? "");
 
                 // 3. Final chunk carries the tool-call diagnostic.
-                Assert.IsNotNull(lastChunk, "Expected a terminal chunk.");
-                Assert.IsNotNull(lastChunk!.ExecutedToolCalls);
-                Assert.That(lastChunk.ExecutedToolCalls.Count, Is.GreaterThanOrEqualTo(1));
-                Assert.That(lastChunk.ExecutedToolCalls[0].Name, Is.EqualTo("memory"));
-                Assert.That(lastChunk.ExecutedToolCalls[0].Success, Is.True);
+                Assert.IsNotNull(anObject: lastChunk, message: "Expected a terminal chunk.");
+                Assert.IsNotNull(anObject: lastChunk!.ExecutedToolCalls);
+                Assert.That(actual: lastChunk.ExecutedToolCalls.Count,
+                    expression: Is.GreaterThanOrEqualTo(expected: 1));
+                Assert.That(actual: lastChunk.ExecutedToolCalls[index: 0].Name,
+                    expression: Is.EqualTo(expected: "memory"));
+                Assert.That(actual: lastChunk.ExecutedToolCalls[index: 0].Success, expression: Is.True);
 
                 // 4. Per-call diagnostic line exists in the log stream.
-                string toolLine = spy.AllLines.FirstOrDefault(l => l.Contains("[ToolCall]"));
-                Assert.IsNotNull(toolLine, $"Expected a [ToolCall] line. Lines:\n{string.Join("\n", spy.AllLines)}");
-                StringAssert.Contains("traceId=play-stream-1", toolLine);
-                StringAssert.Contains("tool=memory", toolLine);
-                StringAssert.Contains("status=OK", toolLine);
+                string toolLine = spy.AllLines.FirstOrDefault(l => l.Contains(value: "[ToolCall]"));
+                Assert.IsNotNull(anObject: toolLine,
+                    message:
+                    $"Expected a [ToolCall] line. Lines:\n{string.Join(separator: "\n", values: spy.AllLines)}");
+                StringAssert.Contains(expected: "traceId=play-stream-1", actual: toolLine);
+                StringAssert.Contains(expected: "tool=memory", actual: toolLine);
+                StringAssert.Contains(expected: "status=OK", actual: toolLine);
             });
         }
 
@@ -126,35 +127,39 @@ namespace CoreAI.Tests.PlayMode
                     iter++;
                     return iter == 1
                         ? MakeTextResponse(
+                            text:
                             "Hi! {\"name\":\"memory\",\"arguments\":{\"action\":\"append\",\"content\":\"play-mode-sync\"}}")
-                        : MakeTextResponse("Saved.");
+                        : MakeTextResponse(text: "Saved.");
                 });
 
-                MeaiLlmClient client = new(inner, spy, settings, supportsNativeToolCalling: false, memoryStore: memStore);
-                LlmCompletionResult result = await client.CompleteAsync(new LlmCompletionRequest
+                MeaiLlmClient client = new(innerClient: inner, logger: spy, settings: settings,
+                    supportsNativeToolCalling: false, memoryStore: memStore);
+                LlmCompletionResult result = await client.CompleteAsync(request: new LlmCompletionRequest
                 {
                     AgentRoleId = "Teacher",
                     SystemPrompt = "x",
                     UserPayload = "x",
                     TraceId = "play-sync-1",
                     Tools = new List<ILlmTool> { new MemoryLlmTool() }
-                }, CancellationToken.None);
+                }, cancellationToken: CancellationToken.None);
 
-                Assert.IsTrue(result.Ok, "Non-streaming call should complete successfully.");
-                StringAssert.DoesNotContain("\"name\":\"memory\"", result.Content ?? "",
-                    "Non-streaming Content must not contain raw tool-call JSON.");
-                StringAssert.Contains("Saved.", result.Content ?? "");
+                Assert.IsTrue(condition: result.Ok, message: "Non-streaming call should complete successfully.");
+                StringAssert.DoesNotContain(expected: "\"name\":\"memory\"", actual: result.Content ?? "",
+                    message: "Non-streaming Content must not contain raw tool-call JSON.");
+                StringAssert.Contains(expected: "Saved.", actual: result.Content ?? "");
 
-                Assert.IsTrue(memStore.States.TryGetValue("Teacher", out AgentMemoryState state));
-                StringAssert.Contains("play-mode-sync", state.Memory ?? "");
+                Assert.IsTrue(
+                    condition: memStore.States.TryGetValue(key: "Teacher", value: out AgentMemoryState state));
+                StringAssert.Contains(expected: "play-mode-sync", actual: state.Memory ?? "");
 
-                Assert.That(result.ExecutedToolCalls, Is.Not.Null);
-                Assert.That(result.ExecutedToolCalls.Count, Is.GreaterThanOrEqualTo(1));
-                Assert.That(result.ExecutedToolCalls.Any(t => t.Name == "memory" && t.Success), Is.True);
+                Assert.That(actual: result.ExecutedToolCalls, expression: Is.Not.Null);
+                Assert.That(actual: result.ExecutedToolCalls.Count, expression: Is.GreaterThanOrEqualTo(expected: 1));
+                Assert.That(actual: result.ExecutedToolCalls.Any(t => t.Name == "memory" && t.Success),
+                    expression: Is.True);
 
-                string toolLine = spy.AllLines.FirstOrDefault(l => l.Contains("[ToolCall]"));
-                Assert.IsNotNull(toolLine, "Expected a [ToolCall] line in non-streaming flow.");
-                StringAssert.Contains("traceId=play-sync-1", toolLine);
+                string toolLine = spy.AllLines.FirstOrDefault(l => l.Contains(value: "[ToolCall]"));
+                Assert.IsNotNull(anObject: toolLine, message: "Expected a [ToolCall] line in non-streaming flow.");
+                StringAssert.Contains(expected: "traceId=play-sync-1", actual: toolLine);
             });
         }
 
@@ -180,10 +185,11 @@ namespace CoreAI.Tests.PlayMode
                     new[] { "Recovered." });
 
                 FlakyManageModsTool tool = new();
-                MeaiLlmClient client = new(inner, spy, settings, supportsNativeToolCalling: false, memoryStore: new InMemoryMemoryStore());
+                MeaiLlmClient client = new(innerClient: inner, logger: spy, settings: settings,
+                    supportsNativeToolCalling: false, memoryStore: new InMemoryMemoryStore());
                 LlmCompletionRequest request = new()
                 {
-                    AgentRoleId = BuiltInAgentRoleIds.Programmer,
+                    AgentRoleId = BuiltInAgentRoleIds.Agent,
                     SystemPrompt = "x",
                     UserPayload = "make boss reward",
                     TraceId = "play-stream-retry-after-empty",
@@ -192,31 +198,28 @@ namespace CoreAI.Tests.PlayMode
 
                 string visible = "";
                 LlmStreamChunk lastChunk = null;
-                await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request, CancellationToken.None))
+                await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: request,
+                                   cancellationToken: CancellationToken.None))
                 {
-                    if (!string.IsNullOrEmpty(chunk.Text))
-                    {
-                        visible += chunk.Text;
-                    }
+                    if (!string.IsNullOrEmpty(value: chunk.Text)) visible += chunk.Text;
 
-                    if (chunk.IsDone)
-                    {
-                        lastChunk = chunk;
-                    }
+                    if (chunk.IsDone) lastChunk = chunk;
                 }
 
-                Assert.AreEqual(2, tool.CallCount,
-                    "The failed tool call should be retried after the empty model turn.");
-                Assert.AreEqual(4, inner.StreamCalls, "Expected fail call, empty turn, corrected call, final prose.");
-                Assert.IsTrue(inner.UserMessages.Any(m =>
-                        m.Contains("attempt to index a function value") &&
-                        m.Contains("retry with a corrected tool call")),
-                    "The model should receive explicit retry feedback after returning whitespace.");
-                StringAssert.Contains("Recovered.", visible);
-                Assert.IsNotNull(lastChunk);
-                Assert.That(lastChunk!.ExecutedToolCalls.Count, Is.GreaterThanOrEqualTo(2));
-                Assert.IsTrue(lastChunk.ExecutedToolCalls.Any(t => t.Name == "manage_mods" && !t.Success));
-                Assert.IsTrue(lastChunk.ExecutedToolCalls.Any(t => t.Name == "manage_mods" && t.Success));
+                Assert.AreEqual(expected: 2, actual: tool.CallCount,
+                    message: "The failed tool call should be retried after the empty model turn.");
+                Assert.AreEqual(expected: 4, actual: inner.StreamCalls,
+                    message: "Expected fail call, empty turn, corrected call, final prose.");
+                Assert.IsTrue(condition: inner.UserMessages.Any(m =>
+                        m.Contains(value: "attempt to index a function value") &&
+                        m.Contains(value: "retry with a corrected tool call")),
+                    message: "The model should receive explicit retry feedback after returning whitespace.");
+                StringAssert.Contains(expected: "Recovered.", actual: visible);
+                Assert.IsNotNull(anObject: lastChunk);
+                Assert.That(actual: lastChunk!.ExecutedToolCalls.Count,
+                    expression: Is.GreaterThanOrEqualTo(expected: 2));
+                Assert.IsTrue(condition: lastChunk.ExecutedToolCalls.Any(t => t.Name == "manage_mods" && !t.Success));
+                Assert.IsTrue(condition: lastChunk.ExecutedToolCalls.Any(t => t.Name == "manage_mods" && t.Success));
             });
         }
 
@@ -224,7 +227,7 @@ namespace CoreAI.Tests.PlayMode
 
         private static MEAI.ChatResponse MakeTextResponse(string text)
         {
-            return new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, text));
+            return new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, content: text));
         }
 
         private sealed class ScriptedStreamClient : MEAI.IChatClient
@@ -234,13 +237,15 @@ namespace CoreAI.Tests.PlayMode
 
             public ScriptedStreamClient(params string[][] scripts)
             {
-                _scripts = new Queue<string[]>(scripts);
+                _scripts = new Queue<string[]>(collection: scripts);
             }
 
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chat,
                 MEAI.ChatOptions o = null, CancellationToken ct = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -249,15 +254,12 @@ namespace CoreAI.Tests.PlayMode
                 CancellationToken ct = default)
             {
                 StreamCalls++;
-                if (_scripts.Count == 0)
-                {
-                    yield break;
-                }
+                if (_scripts.Count == 0) yield break;
 
                 foreach (string s in _scripts.Dequeue())
                 {
                     ct.ThrowIfCancellationRequested();
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, s);
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: s);
                     await Task.Yield();
                 }
             }
@@ -286,7 +288,7 @@ namespace CoreAI.Tests.PlayMode
                 MEAI.ChatOptions o = null, CancellationToken ct = default)
             {
                 _i++;
-                return Task.FromResult(_fn(_i));
+                return Task.FromResult(result: _fn(arg: _i));
             }
 
             public IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -313,13 +315,15 @@ namespace CoreAI.Tests.PlayMode
 
             public CapturingScriptedStreamClient(params string[][] scripts)
             {
-                _scripts = new Queue<string[]>(scripts);
+                _scripts = new Queue<string[]>(collection: scripts);
             }
 
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chat,
                 MEAI.ChatOptions o = null, CancellationToken ct = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -328,16 +332,14 @@ namespace CoreAI.Tests.PlayMode
                 CancellationToken ct = default)
             {
                 StreamCalls++;
-                UserMessages.AddRange(chat.Where(m => m.Role == MEAI.ChatRole.User).Select(m => m.Text ?? ""));
-                if (_scripts.Count == 0)
-                {
-                    yield break;
-                }
+                UserMessages.AddRange(collection: chat.Where(m => m.Role == MEAI.ChatRole.User)
+                    .Select(m => m.Text ?? ""));
+                if (_scripts.Count == 0) yield break;
 
                 foreach (string s in _scripts.Dequeue())
                 {
                     ct.ThrowIfCancellationRequested();
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, s);
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: s);
                     await Task.Yield();
                 }
             }
@@ -370,9 +372,9 @@ namespace CoreAI.Tests.PlayMode
                         : "{\"success\":false,\"message\":\"manage_mods 'load' failed: attempt to index a function value\"}";
                 };
                 return MEAI.AIFunctionFactory.Create(
-                    fn,
-                    Name,
-                    Description);
+                    method: fn,
+                    name: Name,
+                    description: Description);
             }
         }
 
@@ -382,17 +384,17 @@ namespace CoreAI.Tests.PlayMode
 
             public bool TryLoad(string roleId, out AgentMemoryState state)
             {
-                return States.TryGetValue(roleId, out state);
+                return States.TryGetValue(key: roleId, value: out state);
             }
 
             public void Save(string roleId, AgentMemoryState state)
             {
-                States[roleId] = state;
+                States[key: roleId] = state;
             }
 
             public void Clear(string roleId)
             {
-                States.Remove(roleId);
+                States.Remove(key: roleId);
             }
 
             public void ClearChatHistory(string roleId)
@@ -416,43 +418,43 @@ namespace CoreAI.Tests.PlayMode
             // IGameLogger
             public void LogDebug(GameLogFeature f, string m, UnityEngine.Object c = null)
             {
-                AllLines.Add(m);
+                AllLines.Add(item: m);
             }
 
             public void LogInfo(GameLogFeature f, string m, UnityEngine.Object c = null)
             {
-                AllLines.Add(m);
+                AllLines.Add(item: m);
             }
 
             public void LogWarning(GameLogFeature f, string m, UnityEngine.Object c = null)
             {
-                AllLines.Add(m);
+                AllLines.Add(item: m);
             }
 
             public void LogError(GameLogFeature f, string m, UnityEngine.Object c = null)
             {
-                AllLines.Add(m);
+                AllLines.Add(item: m);
             }
 
             // ILog (used by ToolExecutionPolicy via Log.Instance)
             public void Debug(string message, string tag = null)
             {
-                AllLines.Add(message);
+                AllLines.Add(item: message);
             }
 
             public void Info(string message, string tag = null)
             {
-                AllLines.Add(message);
+                AllLines.Add(item: message);
             }
 
             public void Warn(string message, string tag = null)
             {
-                AllLines.Add(message);
+                AllLines.Add(item: message);
             }
 
             public void Error(string message, string tag = null)
             {
-                AllLines.Add(message);
+                AllLines.Add(item: message);
             }
         }
     }

@@ -26,18 +26,15 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         public static IEnumerator UnloadToEmptyScene()
         {
-            Scene empty = SceneManager.CreateScene($"CoreAI_TestSandbox_{_counter++}");
-            SceneManager.SetActiveScene(empty);
+            Scene empty = SceneManager.CreateScene(sceneName: $"CoreAI_TestSandbox_{_counter++}");
+            SceneManager.SetActiveScene(scene: empty);
 
             for (int i = SceneManager.sceneCount - 1; i >= 0; i--)
             {
-                Scene scene = SceneManager.GetSceneAt(i);
-                if (scene == empty || !scene.isLoaded || HostsTestRunner(scene))
-                {
-                    continue;
-                }
+                Scene scene = SceneManager.GetSceneAt(index: i);
+                if (scene == empty || !scene.isLoaded || HostsTestRunner(scene: scene)) continue;
 
-                yield return SceneManager.UnloadSceneAsync(scene);
+                yield return SceneManager.UnloadSceneAsync(scene: scene);
             }
 
             // One extra frame so destroyed scopes finish disposing before the next test's SetUp runs.
@@ -53,11 +50,8 @@ namespace CoreAI.Tests.PlayMode
         {
             for (int i = 0; i < SceneManager.sceneCountInBuildSettings; i++)
             {
-                string path = SceneUtility.GetScenePathByBuildIndex(i);
-                if (Path.GetFileNameWithoutExtension(path) == sceneName)
-                {
-                    return true;
-                }
+                string path = SceneUtility.GetScenePathByBuildIndex(buildIndex: i);
+                if (Path.GetFileNameWithoutExtension(path: path) == sceneName) return true;
             }
 
             return false;
@@ -78,12 +72,8 @@ namespace CoreAI.Tests.PlayMode
         {
             GameObject[] roots = scene.GetRootGameObjects();
             for (int i = 0; i < roots.Length; i++)
-            {
                 if (roots[i] != null && roots[i].name == TestRunnerObjectName)
-                {
                     return true;
-                }
-            }
 
             return false;
         }

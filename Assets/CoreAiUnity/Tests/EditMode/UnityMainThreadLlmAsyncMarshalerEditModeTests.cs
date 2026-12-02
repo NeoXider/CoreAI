@@ -19,54 +19,56 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void InvokeAsync_WhenNotPlaying_CompletesUnderMainThreadWait_FromThreadPool()
         {
-            Assert.IsFalse(Application.isPlaying, "Precondition: Edit Mode - Application.isPlaying must be false.");
+            Assert.IsFalse(condition: Application.isPlaying,
+                message: "Precondition: Edit Mode - Application.isPlaying must be false.");
 
             int mainId = Thread.CurrentThread.ManagedThreadId;
             Task<int> worker = Task.Run(async () =>
             {
-                Assert.AreNotEqual(mainId, Thread.CurrentThread.ManagedThreadId,
-                    "Precondition: work item must run off the Unity test/main thread.");
+                Assert.AreNotEqual(expected: mainId, actual: Thread.CurrentThread.ManagedThreadId,
+                    message: "Precondition: work item must run off the Unity test/main thread.");
 
                 return await UnityMainThreadLlmAsyncMarshaler.Instance.InvokeAsync(
-                        () => Task.FromResult(42),
-                        CancellationToken.None)
-                    .ConfigureAwait(false);
+                        () => Task.FromResult(result: 42),
+                        cancellationToken: CancellationToken.None)
+                    .ConfigureAwait(continueOnCapturedContext: false);
             });
 
-            bool completed = worker.Wait(System.TimeSpan.FromSeconds(15));
-            Assert.IsTrue(completed, "Marshaler must not deadlock the editor when the main thread waits on Task.Run.");
-            Assert.AreEqual(42, worker.Result);
+            bool completed = worker.Wait(timeout: System.TimeSpan.FromSeconds(value: 15));
+            Assert.IsTrue(condition: completed,
+                message: "Marshaler must not deadlock the editor when the main thread waits on Task.Run.");
+            Assert.AreEqual(expected: 42, actual: worker.Result);
         }
 
         [Test]
         public async Task InvokeAsync_WhenNotPlaying_FactoryRunsOnInvokerThreadForSyncFactory()
         {
-            Assert.IsFalse(Application.isPlaying);
+            Assert.IsFalse(condition: Application.isPlaying);
 
             int callerId = Thread.CurrentThread.ManagedThreadId;
             int factoryThreadId =
                 await UnityMainThreadLlmAsyncMarshaler.Instance.InvokeAsync(
-                    () => Task.FromResult(Thread.CurrentThread.ManagedThreadId),
-                    CancellationToken.None);
+                    () => Task.FromResult(result: Thread.CurrentThread.ManagedThreadId),
+                    cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(callerId, factoryThreadId,
-                "Bypass path (no SwitchToMainThread) should invoke the factory on the caller's thread " +
-                "for a synchronous tool body.");
+            Assert.AreEqual(expected: callerId, actual: factoryThreadId,
+                message: "Bypass path (no SwitchToMainThread) should invoke the factory on the caller's thread " +
+                         "for a synchronous tool body.");
         }
 
         [Test]
         public async Task InvokeAsync_FromThreadPool_CompletesWithAsyncAwait_AvoidsIsPlayingOnWorker()
         {
-            Assert.IsFalse(Application.isPlaying);
+            Assert.IsFalse(condition: Application.isPlaying);
 
             int value = await Task.Run(async () =>
                     await UnityMainThreadLlmAsyncMarshaler.Instance.InvokeAsync(
-                            () => Task.FromResult(11),
-                            CancellationToken.None)
-                        .ConfigureAwait(false))
-                .ConfigureAwait(false);
+                            () => Task.FromResult(result: 11),
+                            cancellationToken: CancellationToken.None)
+                        .ConfigureAwait(continueOnCapturedContext: false))
+                .ConfigureAwait(continueOnCapturedContext: false);
 
-            Assert.AreEqual(11, value);
+            Assert.AreEqual(expected: 11, actual: value);
         }
     }
 }

@@ -12,8 +12,8 @@ namespace CoreAI.Infrastructure.Llm.Gateway
     {
         public GatewayRequestContext(LlmCompletionRequest request, LlmRouteProfile profile)
         {
-            Request = request ?? throw new ArgumentNullException(nameof(request));
-            Profile = profile ?? throw new ArgumentNullException(nameof(profile));
+            Request = request ?? throw new ArgumentNullException(paramName: nameof(request));
+            Profile = profile ?? throw new ArgumentNullException(paramName: nameof(profile));
         }
 
         public LlmCompletionRequest Request { get; }
@@ -24,18 +24,18 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             MEAI.ChatOptions options)
         {
             LlmRequestContextFrame current = LlmRequestContext.Current;
-            LlmCompletionRequest request = new LlmCompletionRequest
+            LlmCompletionRequest request = new()
             {
                 AgentRoleId = current?.AgentRoleId ?? "",
                 ActorId = current?.ActorId ?? "",
                 TraceId = current?.TraceId ?? "",
                 IdempotencyKey = current?.IdempotencyKey ?? "",
-                ChatHistory = new List<MEAI.ChatMessage>(messages)
+                ChatHistory = new List<MEAI.ChatMessage>(collection: messages)
             };
-            if (options?.AdditionalProperties?.TryGetValue(LlmProviderResponseState.MetadataKey,
-                    out object observation) == true && observation is LlmProviderResponseState responseState)
+            if (options?.AdditionalProperties?.TryGetValue(key: LlmProviderResponseState.MetadataKey,
+                    value: out object observation) == true && observation is LlmProviderResponseState responseState)
                 request.ProviderResponseState = responseState;
-            return new GatewayRequestContext(request, new LlmRouteProfile
+            return new GatewayRequestContext(request: request, profile: new LlmRouteProfile
             {
                 Mode = LlmExecutionMode.ServerManagedApi,
                 Model = ""
@@ -46,21 +46,24 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         internal GatewayRequestContext Snapshot(IReadOnlyList<MEAI.ChatMessage> messages)
         {
             LlmRequestContextFrame ambient = LlmRequestContext.Current;
-            LlmCompletionRequest request = new LlmCompletionRequest
+            LlmCompletionRequest request = new()
             {
                 ProviderResponseState = Request.ProviderResponseState,
                 ActorId = Request.ActorId,
                 AgentRoleId = Request.AgentRoleId,
                 SystemPrompt = Request.SystemPrompt,
                 UserPayload = Request.UserPayload,
-                ChatHistory = new List<MEAI.ChatMessage>(messages),
+                ChatHistory = new List<MEAI.ChatMessage>(collection: messages),
                 Attachments = Request.Attachments,
-                TraceId = string.IsNullOrWhiteSpace(Request.TraceId) ? ambient?.TraceId ?? "" : Request.TraceId,
-                IdempotencyKey = string.IsNullOrWhiteSpace(Request.IdempotencyKey)
-                    ? ambient?.IdempotencyKey ?? "" : Request.IdempotencyKey,
-                RoutingProfileId = string.IsNullOrWhiteSpace(Request.RoutingProfileId)
-                    ? Profile.ProfileId : Request.RoutingProfileId,
+                TraceId = string.IsNullOrWhiteSpace(value: Request.TraceId) ? ambient?.TraceId ?? "" : Request.TraceId,
+                IdempotencyKey = string.IsNullOrWhiteSpace(value: Request.IdempotencyKey)
+                    ? ambient?.IdempotencyKey ?? ""
+                    : Request.IdempotencyKey,
+                RoutingProfileId = string.IsNullOrWhiteSpace(value: Request.RoutingProfileId)
+                    ? Profile.ProfileId
+                    : Request.RoutingProfileId,
                 ContextWindowTokens = Request.ContextWindowTokens,
+                ToolLoopTokenEstimator = Request.ToolLoopTokenEstimator,
                 MaxOutputTokens = Request.MaxOutputTokens,
                 MaxToolCallRoundtrips = Request.MaxToolCallRoundtrips,
                 Temperature = Request.Temperature,
@@ -77,10 +80,13 @@ namespace CoreAI.Infrastructure.Llm.Gateway
                 AllowedToolNames = Request.AllowedToolNames,
                 AllowDuplicateToolCalls = Request.AllowDuplicateToolCalls,
                 ForcedToolMode = Request.ForcedToolMode,
+                PreserveToolDefinitions = Request.PreserveToolDefinitions,
+                ToolSchemaCaptured = Request.ToolSchemaCaptured,
+                ToolSchemaOverride = Request.ToolSchemaOverride,
                 RequiredToolName = Request.RequiredToolName,
                 AllowTextShapedToolCallsOnNativeEndpoint = Request.AllowTextShapedToolCallsOnNativeEndpoint
             };
-            return new GatewayRequestContext(request, new LlmRouteProfile
+            return new GatewayRequestContext(request: request, profile: new LlmRouteProfile
             {
                 ProfileId = Profile.ProfileId,
                 Mode = LlmExecutionMode.ServerManagedApi,

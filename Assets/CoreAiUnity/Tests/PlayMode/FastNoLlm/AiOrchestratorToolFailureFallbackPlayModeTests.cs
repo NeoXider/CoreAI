@@ -25,52 +25,49 @@ namespace CoreAI.Tests.PlayMode
                 AgentMemoryPolicy memoryPolicy = new();
                 TestSettings settings = new();
                 AiOrchestrator orchestrator = new(
-                    new TestAuthority(),
-                    new ToolOnlyWhitespaceLlmClient(),
-                    new TestSink(),
-                    new TestTelemetry(),
-                    new AiPromptComposer(new NullSys(), new NullUsr(), null, null, memoryPolicy, settings),
-                    new TestMemoryStore(),
-                    memoryPolicy,
-                    new CompositeRoleStructuredResponsePolicy(),
-                    null,
-                    settings,
-                    new LocalActorIdentityProvider("tool-failure-test"));
+                    authority: new TestAuthority(),
+                    llm: new ToolOnlyWhitespaceLlmClient(),
+                    commandSink: new TestSink(),
+                    telemetry: new TestTelemetry(),
+                    promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                        luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: memoryPolicy,
+                        settings: settings),
+                    memoryStore: new TestMemoryStore(),
+                    memoryPolicy: memoryPolicy,
+                    structuredPolicy: new CompositeRoleStructuredResponsePolicy(),
+                    metrics: null,
+                    settings: settings,
+                    actorIdentityProvider: new LocalActorIdentityProvider(actorId: "tool-failure-test"));
 
                 string text = "";
                 List<string> errors = new();
                 bool sawDone = false;
                 bool sawFallbackBeforeDone = false;
-                await foreach (LlmStreamChunk chunk in orchestrator.RunStreamingAsync(new AiTaskRequest
+                await foreach (LlmStreamChunk chunk in orchestrator.RunStreamingAsync(task: new AiTaskRequest
                                {
-                                   RoleId = BuiltInAgentRoleIds.Programmer,
+                                   RoleId = BuiltInAgentRoleIds.Agent,
                                    Hint = "сделай награду за босса",
                                    SourceTag = "Chat"
                                }))
                 {
                     text += chunk.Text ?? "";
-                    if (!sawDone && (chunk.Text ?? "").Contains("Tool call failed: manage_mods"))
-                    {
+                    if (!sawDone && (chunk.Text ?? "").Contains(value: "Tool call failed: manage_mods"))
                         sawFallbackBeforeDone = true;
-                    }
 
-                    if (chunk.IsDone)
-                    {
-                        sawDone = true;
-                    }
+                    if (chunk.IsDone) sawDone = true;
 
-                    if (!string.IsNullOrEmpty(chunk.Error))
-                    {
-                        errors.Add(chunk.Error);
-                    }
+                    if (!string.IsNullOrEmpty(value: chunk.Error)) errors.Add(item: chunk.Error);
                 }
 
-                Assert.AreEqual(0, errors.Count, string.Join("\n", errors));
-                Assert.IsTrue(sawDone, "Streaming should still emit a terminal chunk after the fallback text.");
-                Assert.IsTrue(sawFallbackBeforeDone, "Fallback text must arrive before IsDone for collect helpers.");
-                StringAssert.Contains("Tool call failed: manage_mods", text);
-                StringAssert.Contains("attempt to index a function value", text);
-                Assert.That(text, Does.Not.Contain("structured validation failed"));
+                Assert.AreEqual(expected: 0, actual: errors.Count,
+                    message: string.Join(separator: "\n", values: errors));
+                Assert.IsTrue(condition: sawDone,
+                    message: "Streaming should still emit a terminal chunk after the fallback text.");
+                Assert.IsTrue(condition: sawFallbackBeforeDone,
+                    message: "Fallback text must arrive before IsDone for collect helpers.");
+                StringAssert.Contains(expected: "Tool call failed: manage_mods", actual: text);
+                StringAssert.Contains(expected: "attempt to index a function value", actual: text);
+                Assert.That(actual: text, expression: Does.Not.Contain(expected: "structured validation failed"));
             });
         }
 
@@ -79,10 +76,11 @@ namespace CoreAI.Tests.PlayMode
             private static readonly LlmToolCallTrace[] Traces =
             {
                 new(
-                    "manage_mods",
-                    false,
-                    12d,
-                    "native",
+                    name: "manage_mods",
+                    success: false,
+                    durationMs: 12d,
+                    source: "native",
+                    detail:
                     "{\"success\":false,\"message\":\"manage_mods 'load' failed: attempt to index a function value\"}")
             };
 
@@ -90,7 +88,7 @@ namespace CoreAI.Tests.PlayMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = true,
                     Content = " \n ",
@@ -186,7 +184,6 @@ namespace CoreAI.Tests.PlayMode
             public bool LogToolCallResults => false;
             public bool EnableStreaming => true;
             public bool EnableConversationHistorySummarization { get; set; } = true;
-            public int ConversationHistoryRecentTokenBudgetOverride { get; set; }
             public int ConversationRolledSummaryMaxTokens { get; set; }
         }
 

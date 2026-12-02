@@ -11,13 +11,15 @@
         /// <inheritdoc />
         public bool ShouldValidate(string roleId)
         {
-            return roleId == BuiltInAgentRoleIds.Creator;
+            return roleId == ExampleAgentRoleIds.Creator;
         }
 
         /// <inheritdoc />
         public bool TryValidate(string roleId, string rawContent, out string failureReason)
         {
-            bool valid = StructuredResponseJson.TryParseObject(rawContent, out JsonDocument document, out failureReason);
+            bool valid =
+                StructuredResponseJson.TryParseObject(rawContent: rawContent, document: out JsonDocument document,
+                    failureReason: out failureReason);
             document?.Dispose();
             return valid;
         }
@@ -28,38 +30,45 @@
         internal static bool TryParseObject(string rawContent, out JsonDocument document, out string failureReason)
         {
             document = null;
-            if (string.IsNullOrWhiteSpace(rawContent))
+            if (string.IsNullOrWhiteSpace(value: rawContent))
             {
                 failureReason = "Response is empty or whitespace.";
                 return false;
             }
+
             string content = rawContent.Trim();
-            int objectStart = content.IndexOf('{');
-            int fenceStart = content.IndexOf("```", StringComparison.Ordinal);
+            int objectStart = content.IndexOf(value: '{');
+            int fenceStart = content.IndexOf(value: "```", comparisonType: StringComparison.Ordinal);
             if (fenceStart >= 0 && (objectStart < 0 || fenceStart < objectStart))
             {
-                int lineEnd = content.IndexOf('\n', fenceStart);
-                string header = lineEnd >= 0 ? content.Substring(fenceStart, lineEnd - fenceStart).Trim() : "";
-                if ((header != "```" && !string.Equals(header, "```json", StringComparison.OrdinalIgnoreCase)) ||
-                    lineEnd < 0 || !content.EndsWith("```", StringComparison.Ordinal))
+                int lineEnd = content.IndexOf(value: '\n', startIndex: fenceStart);
+                string header = lineEnd >= 0
+                    ? content.Substring(startIndex: fenceStart, length: lineEnd - fenceStart).Trim()
+                    : "";
+                if ((header != "```" && !string.Equals(a: header, b: "```json",
+                        comparisonType: StringComparison.OrdinalIgnoreCase)) ||
+                    lineEnd < 0 || !content.EndsWith(value: "```", comparisonType: StringComparison.Ordinal))
                 {
                     failureReason = "Expected JSON object in a complete JSON code fence.";
                     return false;
                 }
-                content = content.Substring(lineEnd + 1, content.Length - lineEnd - 4).Trim();
+
+                content = content.Substring(startIndex: lineEnd + 1, length: content.Length - lineEnd - 4).Trim();
             }
             else if (objectStart > 0)
             {
-                content = content.Substring(objectStart);
+                content = content.Substring(startIndex: objectStart);
             }
+
             try
             {
-                document = JsonDocument.Parse(content);
+                document = JsonDocument.Parse(json: content);
                 if (document.RootElement.ValueKind == JsonValueKind.Object)
                 {
                     failureReason = "";
                     return true;
                 }
+
                 document.Dispose();
                 document = null;
             }
@@ -68,6 +77,7 @@
                 document?.Dispose();
                 document = null;
             }
+
             failureReason = "Expected JSON object with valid syntax and no trailing content.";
             return false;
         }
@@ -77,17 +87,16 @@
             if (value.ValueKind == JsonValueKind.Object)
             {
                 foreach (JsonProperty property in value.EnumerateObject())
-                {
-                    if (predicate(property) || ContainsProperty(property.Value, predicate)) return true;
-                }
+                    if (predicate(arg: property) || ContainsProperty(value: property.Value, predicate: predicate))
+                        return true;
             }
             else if (value.ValueKind == JsonValueKind.Array)
             {
                 foreach (JsonElement item in value.EnumerateArray())
-                {
-                    if (ContainsProperty(item, predicate)) return true;
-                }
+                    if (ContainsProperty(value: item, predicate: predicate))
+                        return true;
             }
+
             return false;
         }
     }

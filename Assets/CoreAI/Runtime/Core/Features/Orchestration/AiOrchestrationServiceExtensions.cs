@@ -39,7 +39,9 @@ namespace CoreAI.Ai
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return Require(orchestrator).RunTaskAsync(CreateRequest(prompt, null, roleId), cancellationToken);
+            return Require(orchestrator: orchestrator).RunTaskAsync(
+                task: CreateRequest(prompt: prompt, attachments: null, roleId: roleId),
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>Runs a turn with one attachment (an image or a text-like file).</summary>
@@ -50,8 +52,9 @@ namespace CoreAI.Ai
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return Require(orchestrator).RunTaskAsync(
-                CreateRequest(prompt, AiAttachmentList.Of(attachment), roleId), cancellationToken);
+            return Require(orchestrator: orchestrator).RunTaskAsync(
+                task: CreateRequest(prompt: prompt, attachments: AiAttachmentList.Of(attachment: attachment),
+                    roleId: roleId), cancellationToken: cancellationToken);
         }
 
         /// <summary>Runs a turn with any number of attachments (images and text-like files, in order).</summary>
@@ -62,7 +65,9 @@ namespace CoreAI.Ai
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return Require(orchestrator).RunTaskAsync(CreateRequest(prompt, attachments, roleId), cancellationToken);
+            return Require(orchestrator: orchestrator).RunTaskAsync(
+                task: CreateRequest(prompt: prompt, attachments: attachments, roleId: roleId),
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>Streaming counterpart of <see cref="RunTaskAsync(IAiOrchestrationService, string, string, CancellationToken)"/>.</summary>
@@ -72,7 +77,9 @@ namespace CoreAI.Ai
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return Require(orchestrator).RunStreamingAsync(CreateRequest(prompt, null, roleId), cancellationToken);
+            return Require(orchestrator: orchestrator).RunStreamingAsync(
+                task: CreateRequest(prompt: prompt, attachments: null, roleId: roleId),
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>Streams a turn with one attachment.</summary>
@@ -83,8 +90,9 @@ namespace CoreAI.Ai
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return Require(orchestrator).RunStreamingAsync(
-                CreateRequest(prompt, AiAttachmentList.Of(attachment), roleId), cancellationToken);
+            return Require(orchestrator: orchestrator).RunStreamingAsync(
+                task: CreateRequest(prompt: prompt, attachments: AiAttachmentList.Of(attachment: attachment),
+                    roleId: roleId), cancellationToken: cancellationToken);
         }
 
         /// <summary>Streams a turn with any number of attachments.</summary>
@@ -95,15 +103,17 @@ namespace CoreAI.Ai
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return Require(orchestrator).RunStreamingAsync(CreateRequest(prompt, attachments, roleId),
-                cancellationToken);
+            return Require(orchestrator: orchestrator).RunStreamingAsync(
+                task: CreateRequest(prompt: prompt, attachments: attachments, roleId: roleId),
+                cancellationToken: cancellationToken);
         }
 
-        private static AiTaskRequest CreateRequest(string prompt, IReadOnlyList<AiAttachment> attachments, string roleId)
+        private static AiTaskRequest CreateRequest(string prompt, IReadOnlyList<AiAttachment> attachments,
+            string roleId)
         {
             return new AiTaskRequest
             {
-                RoleId = string.IsNullOrWhiteSpace(roleId) ? BuiltInAgentRoleIds.SmartChat : roleId,
+                RoleId = string.IsNullOrWhiteSpace(value: roleId) ? BuiltInAgentRoleIds.SmartChat : roleId,
                 Hint = prompt ?? "",
                 Attachments = attachments
             };
@@ -111,7 +121,7 @@ namespace CoreAI.Ai
 
         private static IAiOrchestrationService Require(IAiOrchestrationService orchestrator)
         {
-            return orchestrator ?? throw new ArgumentNullException(nameof(orchestrator));
+            return orchestrator ?? throw new ArgumentNullException(paramName: nameof(orchestrator));
         }
     }
 

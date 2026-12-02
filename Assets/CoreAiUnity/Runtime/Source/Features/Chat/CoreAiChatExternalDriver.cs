@@ -30,39 +30,31 @@ namespace CoreAI.Chat
 
         private string _pendingSceneRequest = string.Empty;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void AutoSpawnWhenOptedIn()
         {
-            if (!IsOptedIn())
-            {
-                return;
-            }
+            if (!IsOptedIn()) return;
 
             CoreAiChatExternalDriver existing = FindFirstObjectByType<CoreAiChatExternalDriver>();
-            if (existing != null)
-            {
-                return;
-            }
+            if (existing != null) return;
 
-            GameObject go = new(DriverObjectName);
-            DontDestroyOnLoad(go);
+            GameObject go = new(name: DriverObjectName);
+            DontDestroyOnLoad(target: go);
             go.AddComponent<CoreAiChatExternalDriver>();
-            Logging.Log.Instance.Info($"{LogPrefix} spawned (opt-in flag detected). " +
-                                      "Submit prompts via SendMessage('" + DriverObjectName +
-                                      "', 'SubmitPrompt', text).");
+            Logging.Log.Instance.Info(message: $"{LogPrefix} spawned (opt-in flag detected). " +
+                                               "Submit prompts via SendMessage('" + DriverObjectName +
+                                               "', 'SubmitPrompt', text).");
         }
 
         private static bool IsOptedIn()
         {
             string url = Application.absoluteURL ?? string.Empty;
-            if (url.IndexOf("coreai-external-driver=1", StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return true;
-            }
+            if (url.IndexOf(value: "coreai-external-driver=1", comparisonType: StringComparison.OrdinalIgnoreCase) >=
+                0) return true;
 
             try
             {
-                return Environment.GetEnvironmentVariable("COREAI_EXTERNAL_DRIVER") == "1";
+                return Environment.GetEnvironmentVariable(variable: "COREAI_EXTERNAL_DRIVER") == "1";
             }
             catch (Exception)
             {
@@ -81,32 +73,32 @@ namespace CoreAI.Chat
         /// </summary>
         public void LoadScene(string scenePathOrName)
         {
-            if (string.IsNullOrWhiteSpace(scenePathOrName))
+            if (string.IsNullOrWhiteSpace(value: scenePathOrName))
             {
-                Logging.Log.Instance.Warn($"{LogPrefix} scene-load-rejected: empty scene identifier.");
+                Logging.Log.Instance.Warn(message: $"{LogPrefix} scene-load-rejected: empty scene identifier.");
                 return;
             }
 
-            if (!Application.CanStreamedLevelBeLoaded(scenePathOrName))
+            if (!Application.CanStreamedLevelBeLoaded(levelName: scenePathOrName))
             {
                 Logging.Log.Instance.Warn(
-                    $"{LogPrefix} scene-load-rejected: not present in player build: {scenePathOrName}");
+                    message: $"{LogPrefix} scene-load-rejected: not present in player build: {scenePathOrName}");
                 return;
             }
 
             _pendingSceneRequest = scenePathOrName;
             SceneManager.sceneLoaded -= HandleSceneLoaded;
             SceneManager.sceneLoaded += HandleSceneLoaded;
-            Logging.Log.Instance.Info($"{LogPrefix} scene-load-requested: {scenePathOrName}");
-            SceneManager.LoadScene(scenePathOrName, LoadSceneMode.Single);
+            Logging.Log.Instance.Info(message: $"{LogPrefix} scene-load-requested: {scenePathOrName}");
+            SceneManager.LoadScene(sceneName: scenePathOrName, mode: LoadSceneMode.Single);
         }
 
         private void HandleSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             SceneManager.sceneLoaded -= HandleSceneLoaded;
             Logging.Log.Instance.Info(
-                $"{LogPrefix} scene-load-complete: requested={_pendingSceneRequest} " +
-                $"name={scene.name} path={scene.path} mode={mode}");
+                message: $"{LogPrefix} scene-load-complete: requested={_pendingSceneRequest} " +
+                         $"name={scene.name} path={scene.path} mode={mode}");
             _pendingSceneRequest = string.Empty;
         }
 
@@ -118,35 +110,34 @@ namespace CoreAI.Chat
         {
             int hits = 0;
             foreach (UnityEngine.UI.Graphic g in FindObjectsByType<UnityEngine.UI.Graphic>(
-                         FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                         findObjectsInactive: FindObjectsInactive.Exclude, sortMode: FindObjectsSortMode.None))
             {
                 Material m = g.materialForRendering;
                 if (m != null && m.shader != null && !m.shader.isSupported)
                 {
                     hits++;
                     Logging.Log.Instance.Warn(
-                        $"{LogPrefix} [shader-diag] UNSUPPORTED {BuildPath(g.transform)} mat={m.name} shader={m.shader.name}");
+                        message:
+                        $"{LogPrefix} [shader-diag] UNSUPPORTED {BuildPath(t: g.transform)} mat={m.name} shader={m.shader.name}");
                 }
             }
 
-            foreach (Renderer r in FindObjectsByType<Renderer>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
-            {
-                foreach (Material m in r.sharedMaterials)
+            foreach (Renderer r in FindObjectsByType<Renderer>(findObjectsInactive: FindObjectsInactive.Exclude,
+                         sortMode: FindObjectsSortMode.None))
+            foreach (Material m in r.sharedMaterials)
+                if (m != null && m.shader != null && !m.shader.isSupported)
                 {
-                    if (m != null && m.shader != null && !m.shader.isSupported)
-                    {
-                        hits++;
-                        Logging.Log.Instance.Warn(
-                            $"{LogPrefix} [shader-diag] UNSUPPORTED {BuildPath(r.transform)} mat={m.name} shader={m.shader.name}");
-                    }
+                    hits++;
+                    Logging.Log.Instance.Warn(
+                        message:
+                        $"{LogPrefix} [shader-diag] UNSUPPORTED {BuildPath(t: r.transform)} mat={m.name} shader={m.shader.name}");
                 }
-            }
 
-            Logging.Log.Instance.Info($"{LogPrefix} [shader-diag] done, unsupported={hits}");
+            Logging.Log.Instance.Info(message: $"{LogPrefix} [shader-diag] done, unsupported={hits}");
 
             static string BuildPath(Transform t)
             {
-                return t.parent == null ? t.name : BuildPath(t.parent) + "/" + t.name;
+                return t.parent == null ? t.name : BuildPath(t: t.parent) + "/" + t.name;
             }
         }
 
@@ -159,7 +150,7 @@ namespace CoreAI.Chat
         public void RunLuaDiag(string _ = null)
         {
             Logging.Log.Instance.Info(
-                $"{LogPrefix} RunLuaDiag retired: MoonSharp removed; Lua now runs on the Lua-CSharp runtime.");
+                message: $"{LogPrefix} RunLuaDiag retired: MoonSharp removed; Lua now runs on the Lua-CSharp runtime.");
         }
 
         /// <summary>
@@ -175,22 +166,23 @@ namespace CoreAI.Chat
         {
             try
             {
-                Newtonsoft.Json.Linq.JObject o = Newtonsoft.Json.Linq.JObject.Parse(json ?? "{}");
-                string baseUrl = (string)o["baseUrl"] ?? "";
-                string apiKey = (string)o["apiKey"] ?? "";
-                string model = (string)o["model"] ?? "";
-                float? temperature = (float?)o["temperature"];
-                int? timeoutSeconds = (int?)o["timeoutSeconds"];
-                int? maxTokens = (int?)o["maxTokens"];
+                Newtonsoft.Json.Linq.JObject o = Newtonsoft.Json.Linq.JObject.Parse(json: json ?? "{}");
+                string baseUrl = (string)o[propertyName: "baseUrl"] ?? "";
+                string apiKey = (string)o[propertyName: "apiKey"] ?? "";
+                string model = (string)o[propertyName: "model"] ?? "";
+                float? temperature = (float?)o[propertyName: "temperature"];
+                int? timeoutSeconds = (int?)o[propertyName: "timeoutSeconds"];
+                int? maxTokens = (int?)o[propertyName: "maxTokens"];
                 bool hotSwapped = CoreAiBackend.ApplyHttpApi(
-                    baseUrl, apiKey, model, temperature, timeoutSeconds, maxTokens);
-                Logging.Log.Instance.Info($"{LogPrefix} backend-applied: baseUrl={baseUrl} model={model} " +
-                                          $"maxTokens={(maxTokens.HasValue ? maxTokens.Value.ToString() : "keep")} " +
-                                          $"hotSwapped={hotSwapped} keyLen={apiKey.Length}");
+                    baseUrl: baseUrl, apiKey: apiKey, model: model, temperature: temperature,
+                    timeoutSeconds: timeoutSeconds, maxTokens: maxTokens);
+                Logging.Log.Instance.Info(message: $"{LogPrefix} backend-applied: baseUrl={baseUrl} model={model} " +
+                                                   $"maxTokens={(maxTokens.HasValue ? maxTokens.Value.ToString() : "keep")} " +
+                                                   $"hotSwapped={hotSwapped} keyLen={apiKey.Length}");
             }
             catch (Exception ex)
             {
-                Logging.Log.Instance.Warn($"{LogPrefix} backend-failed: {ex.GetType().Name}: {ex.Message}");
+                Logging.Log.Instance.Warn(message: $"{LogPrefix} backend-failed: {ex.GetType().Name}: {ex.Message}");
             }
         }
 
@@ -205,13 +197,14 @@ namespace CoreAI.Chat
             CoreAiChatPanel panel = FindFirstObjectByType<CoreAiChatPanel>();
             if (panel == null)
             {
-                Logging.Log.Instance.Warn($"{LogPrefix} SubmitPrompt ignored: no CoreAiChatPanel in the scene.");
+                Logging.Log.Instance.Warn(
+                    message: $"{LogPrefix} SubmitPrompt ignored: no CoreAiChatPanel in the scene.");
                 return;
             }
 
             Logging.Log.Instance.Info(
-                $"{LogPrefix} submitting prompt ({prompt?.Length ?? 0} chars) to '{panel.name}'.");
-            SubmitAndReportAsync(panel, prompt).Forget();
+                message: $"{LogPrefix} submitting prompt ({prompt?.Length ?? 0} chars) to '{panel.name}'.");
+            SubmitAndReportAsync(panel: panel, prompt: prompt).Forget();
         }
 
         /// <summary>
@@ -225,9 +218,10 @@ namespace CoreAI.Chat
         /// </summary>
         public void SubmitPromptWithAttachments(string json)
         {
-            if (!TryParseAttachmentRequest(json, out ExternalAttachmentRequest request, out string error))
+            if (!TryParseAttachmentRequest(json: json, request: out ExternalAttachmentRequest request,
+                    error: out string error))
             {
-                Logging.Log.Instance.Warn($"{LogPrefix} attachments-rejected: {error}");
+                Logging.Log.Instance.Warn(message: $"{LogPrefix} attachments-rejected: {error}");
                 return;
             }
 
@@ -235,15 +229,15 @@ namespace CoreAI.Chat
             if (panel == null)
             {
                 Logging.Log.Instance.Warn(
-                    $"{LogPrefix} SubmitPromptWithAttachments ignored: no CoreAiChatPanel in the scene.");
+                    message: $"{LogPrefix} SubmitPromptWithAttachments ignored: no CoreAiChatPanel in the scene.");
                 return;
             }
 
             Logging.Log.Instance.Info(
-                $"{LogPrefix} submitting prompt ({request.Text.Length} chars) with " +
-                $"images={request.ImageCount} files={request.FileCount} to '{panel.name}'.");
+                message: $"{LogPrefix} submitting prompt ({request.Text.Length} chars) with " +
+                         $"images={request.ImageCount} files={request.FileCount} to '{panel.name}'.");
             CoreAiChatExternalSubmitOptions options = new() { Attachments = request.Attachments };
-            SubmitAndReportAsync(panel, request.Text, options).Forget();
+            SubmitAndReportAsync(panel: panel, prompt: request.Text, options: options).Forget();
         }
 
         /// <summary>Parsed <see cref="SubmitPromptWithAttachments"/> payload.</summary>
@@ -275,7 +269,7 @@ namespace CoreAI.Chat
             Newtonsoft.Json.Linq.JObject root;
             try
             {
-                root = Newtonsoft.Json.Linq.JObject.Parse(string.IsNullOrWhiteSpace(json) ? "{}" : json);
+                root = Newtonsoft.Json.Linq.JObject.Parse(json: string.IsNullOrWhiteSpace(value: json) ? "{}" : json);
             }
             catch (Exception ex)
             {
@@ -285,8 +279,7 @@ namespace CoreAI.Chat
 
             List<AiAttachment> attachments = new();
             int images = 0;
-            if (root["images"] is Newtonsoft.Json.Linq.JArray imageArray)
-            {
+            if (root[propertyName: "images"] is Newtonsoft.Json.Linq.JArray imageArray)
                 foreach (Newtonsoft.Json.Linq.JToken token in imageArray)
                 {
                     string dataUrl;
@@ -298,8 +291,8 @@ namespace CoreAI.Chat
                     }
                     else if (token is Newtonsoft.Json.Linq.JObject imageObject)
                     {
-                        dataUrl = (string)imageObject["dataUrl"];
-                        name = (string)imageObject["name"] ?? string.Empty;
+                        dataUrl = (string)imageObject[propertyName: "dataUrl"];
+                        name = (string)imageObject[propertyName: "name"] ?? string.Empty;
                     }
                     else
                     {
@@ -307,48 +300,44 @@ namespace CoreAI.Chat
                         return false;
                     }
 
-                    if (!AiAttachment.TryFromDataUrl(dataUrl, out AiAttachment image, name) ||
+                    if (!AiAttachment.TryFromDataUrl(dataUrl: dataUrl, attachment: out AiAttachment image,
+                            fileName: name) ||
                         image.Category != AiAttachmentCategory.Image)
                     {
                         error = $"images[{images}] is not a base64 image data URL";
                         return false;
                     }
 
-                    if (string.IsNullOrEmpty(name))
-                    {
+                    if (string.IsNullOrEmpty(value: name))
                         // WHY: the user bubble and history describe attachments by file name; a stable
                         // generated name keeps the transcript readable for an unnamed canvas image.
                         image = AiAttachment.FromDataUrl(
-                            dataUrl, $"image-{images + 1}{ExtensionFor(image.ResolvedMediaType)}");
-                    }
+                            dataUrl: dataUrl,
+                            fileName: $"image-{images + 1}{ExtensionFor(mediaType: image.ResolvedMediaType)}");
 
-                    attachments.Add(image);
+                    attachments.Add(item: image);
                     images++;
                 }
-            }
 
             int files = 0;
-            if (root["files"] is Newtonsoft.Json.Linq.JArray fileArray)
-            {
+            if (root[propertyName: "files"] is Newtonsoft.Json.Linq.JArray fileArray)
                 foreach (Newtonsoft.Json.Linq.JToken token in fileArray)
                 {
                     if (token is not Newtonsoft.Json.Linq.JObject fileObject ||
-                        fileObject["text"]?.Type != Newtonsoft.Json.Linq.JTokenType.String)
+                        fileObject[propertyName: "text"]?.Type != Newtonsoft.Json.Linq.JTokenType.String)
                     {
                         error = $"files[{files}] must be an object with a string text";
                         return false;
                     }
 
-                    string name = (string)fileObject["name"];
-                    if (string.IsNullOrWhiteSpace(name))
-                    {
-                        name = $"file-{files + 1}.txt";
-                    }
+                    string name = (string)fileObject[propertyName: "name"];
+                    if (string.IsNullOrWhiteSpace(value: name)) name = $"file-{files + 1}.txt";
 
                     try
                     {
-                        attachments.Add(AiAttachment.FromText(
-                            name, (string)fileObject["text"], (string)fileObject["mediaType"] ?? string.Empty));
+                        attachments.Add(item: AiAttachment.FromText(
+                            fileName: name, text: (string)fileObject[propertyName: "text"],
+                            mediaType: (string)fileObject[propertyName: "mediaType"] ?? string.Empty));
                     }
                     catch (ArgumentException ex)
                     {
@@ -358,10 +347,9 @@ namespace CoreAI.Chat
 
                     files++;
                 }
-            }
 
-            string text = (string)root["text"] ?? string.Empty;
-            if (string.IsNullOrWhiteSpace(text) && attachments.Count == 0)
+            string text = (string)root[propertyName: "text"] ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(value: text) && attachments.Count == 0)
             {
                 error = "neither text nor attachments";
                 return false;
@@ -397,19 +385,17 @@ namespace CoreAI.Chat
         {
             try
             {
-                string response = await panel.SubmitMessageFromExternalAsync(prompt, options);
+                string response = await panel.SubmitMessageFromExternalAsync(messageText: prompt, options: options);
                 if (response == null)
-                {
-                    Logging.Log.Instance.Warn($"{LogPrefix} turn-failed: panel busy, canceled, or empty input.");
-                }
+                    Logging.Log.Instance.Warn(
+                        message: $"{LogPrefix} turn-failed: panel busy, canceled, or empty input.");
                 else
-                {
-                    Logging.Log.Instance.Info($"{LogPrefix} turn-complete ({response.Length} chars): {response}");
-                }
+                    Logging.Log.Instance.Info(
+                        message: $"{LogPrefix} turn-complete ({response.Length} chars): {response}");
             }
             catch (Exception ex)
             {
-                Logging.Log.Instance.Warn($"{LogPrefix} turn-failed: {ex.GetType().Name}: {ex.Message}");
+                Logging.Log.Instance.Warn(message: $"{LogPrefix} turn-failed: {ex.GetType().Name}: {ex.Message}");
             }
         }
     }
@@ -421,8 +407,9 @@ namespace CoreAI.Chat
         {
             task.ContinueWith(
                 t => Logging.Log.Instance.Warn(
+                    message:
                     $"[CoreAiChatExternalDriver] unobserved failure: {t.Exception?.GetBaseException().Message}"),
-                TaskContinuationOptions.OnlyOnFaulted);
+                continuationOptions: TaskContinuationOptions.OnlyOnFaulted);
         }
     }
 }

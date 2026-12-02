@@ -31,7 +31,7 @@ namespace CoreAI.Tests.EditMode
 
             public string Call(bool stopByUser)
             {
-                return ResolveTimeoutMessage(stopByUser);
+                return ResolveTimeoutMessage(stopRequestedByUser: stopByUser);
             }
 
             public string CallCancelled()
@@ -48,7 +48,7 @@ namespace CoreAI.Tests.EditMode
             protected override string ResolveTimeoutMessage(bool stopRequestedByUser)
             {
                 TimeoutCalls++;
-                return base.ResolveTimeoutMessage(stopRequestedByUser);
+                return base.ResolveTimeoutMessage(stopRequestedByUser: stopRequestedByUser);
             }
 
             protected override string ResolveCancelledMessage()
@@ -60,7 +60,7 @@ namespace CoreAI.Tests.EditMode
             protected override string ResolveStreamErrorMessage(string chunkError)
             {
                 StreamErrorCalls++;
-                return base.ResolveStreamErrorMessage(chunkError);
+                return base.ResolveStreamErrorMessage(chunkError: chunkError);
             }
         }
 
@@ -72,13 +72,36 @@ namespace CoreAI.Tests.EditMode
             }
         }
 
+        private sealed class PanelWithHostTimeoutText : PanelProbe
+        {
+            public const string HostText = "The teacher is not answering right now. Try again in a minute.";
+            public readonly List<string> AssistantBubbles = new();
+
+            public void AttachFeed()
+            {
+                MessageScroll = new UnityEngine.UIElements.ScrollView();
+            }
+
+            protected override string ResolveTimeoutMessage(bool stopRequestedByUser)
+            {
+                base.ResolveTimeoutMessage(stopRequestedByUser: stopRequestedByUser);
+                return HostText;
+            }
+
+            protected override UnityEngine.UIElements.VisualElement CreateMessageBubble(string text, bool isUser)
+            {
+                if (!isUser) AssistantBubbles.Add(item: text);
+                return base.CreateMessageBubble(text: text, isUser: isUser);
+            }
+        }
+
         [Test]
         public void ResolveTimeoutMessage_Default_TimeoutBranch_UsesConfigOrFallback()
         {
             GameObject go = new();
             PanelProbe panel = go.AddComponent<PanelProbe>();
-            Assert.AreEqual("Timeout.", panel.Call(false));
-            Object.DestroyImmediate(go);
+            Assert.AreEqual(expected: "Timeout.", actual: panel.Call(stopByUser: false));
+            Object.DestroyImmediate(obj: go);
         }
 
         [Test]
@@ -86,8 +109,8 @@ namespace CoreAI.Tests.EditMode
         {
             GameObject go = new();
             PanelProbe panel = go.AddComponent<PanelProbe>();
-            Assert.IsNull(panel.Call(true));
-            Object.DestroyImmediate(go);
+            Assert.IsNull(anObject: panel.Call(stopByUser: true));
+            Object.DestroyImmediate(obj: go);
         }
 
         [Test]
@@ -95,9 +118,9 @@ namespace CoreAI.Tests.EditMode
         {
             GameObject go = new();
             PanelSuppressTimeout panel = go.AddComponent<PanelSuppressTimeout>();
-            Assert.IsNull(panel.Call(false));
-            Assert.IsFalse(string.IsNullOrEmpty(panel.Call(true)));
-            Object.DestroyImmediate(go);
+            Assert.IsNull(anObject: panel.Call(stopByUser: false));
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: panel.Call(stopByUser: true)));
+            Object.DestroyImmediate(obj: go);
         }
 
         [Test]
@@ -105,82 +128,82 @@ namespace CoreAI.Tests.EditMode
         {
             GameObject go = new();
             PanelProbe panel = go.AddComponent<PanelProbe>();
-            Assert.IsNull(panel.CallCancelled());
-            Object.DestroyImmediate(go);
+            Assert.IsNull(anObject: panel.CallCancelled());
+            Object.DestroyImmediate(obj: go);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task CallerCancelsExternalTurn_ReachesCancelledHook_NeverTheTimeoutHook(bool streaming)
         {
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, streaming);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: streaming);
             using CancellationTokenSource caller = new();
 
             Task<string> turn = scope.Panel.SubmitMessageFromExternalAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
-                caller.Token);
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
+                cancellationToken: caller.Token);
             await orchestrator.Started;
             caller.Cancel();
             string response = await turn;
 
-            Assert.IsNull(response);
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls,
-                "A turn the caller cancelled is not a timeout and must not produce the timeout bubble.");
-            Assert.AreEqual(1, scope.Panel.CancelledCalls);
-            Assert.AreEqual(0, scope.Panel.StreamErrorCalls);
-            Assert.IsFalse(scope.Panel.IsBusy, "The cancelled turn must release the panel.");
+            Assert.IsNull(anObject: response);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls,
+                message: "A turn the caller cancelled is not a timeout and must not produce the timeout bubble.");
+            Assert.AreEqual(expected: 1, actual: scope.Panel.CancelledCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.StreamErrorCalls);
+            Assert.IsFalse(condition: scope.Panel.IsBusy, message: "The cancelled turn must release the panel.");
             // WHY: the base class releases every busy flag itself; an override of ResolveCancelledMessage
             // must not have to.
-            Assert.IsFalse(GetPanelFlag(scope.Panel, "_isSending"));
-            Assert.IsFalse(GetPanelFlag(scope.Panel, "_isStreaming"));
-            Assert.IsFalse(GetPanelFlag(scope.Panel, "_stopRequestedByUser"));
-            Assert.IsNull(typeof(CoreAiChatPanel)
-                    .GetField("_activeRequestCts", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .GetValue(scope.Panel),
-                "The cancelled turn must release its request source.");
+            Assert.IsFalse(condition: GetPanelFlag(panel: scope.Panel, fieldName: "_isSending"));
+            Assert.IsFalse(condition: GetPanelFlag(panel: scope.Panel, fieldName: "_isStreaming"));
+            Assert.IsFalse(condition: GetPanelFlag(panel: scope.Panel, fieldName: "_stopRequestedByUser"));
+            Assert.IsNull(anObject: typeof(CoreAiChatPanel)
+                    .GetField(name: "_activeRequestCts", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .GetValue(obj: scope.Panel),
+                message: "The cancelled turn must release its request source.");
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task HostDeadlineOnItsOwnToken_ReachesTheTimeoutHook(bool streaming)
         {
             // WHY: a host deadline armed on the caller's token reads as a stop since 7.44.0 and the host lost its
             // "teacher unavailable" notice. Kept on DeadlineCancellationToken it is a timeout again.
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, streaming);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: streaming);
             using CancellationTokenSource caller = new();
             using CancellationTokenSource deadline = new();
 
             Task<string> turn = scope.Panel.SubmitMessageFromExternalAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions
                 {
                     AppendUserMessageToChat = false,
                     DeadlineCancellationToken = deadline.Token
                 },
-                caller.Token);
+                cancellationToken: caller.Token);
             await orchestrator.Started;
             deadline.Cancel();
             string response = await turn;
 
-            Assert.IsNull(response);
-            Assert.AreEqual(1, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.CancelledCalls);
-            Assert.IsFalse(scope.Panel.IsBusy);
+            Assert.IsNull(anObject: response);
+            Assert.AreEqual(expected: 1, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls);
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
         }
 
         [Test]
         public async Task ResultApi_HostDeadline_ReportsTimeout_AndCallerStopWins()
         {
             ParkedOrchestrator timedOut = new();
-            using (PanelScope scope = NewPanel(timedOut, true))
+            using (PanelScope scope = NewPanel(orchestrator: timedOut, streaming: true))
             using (CancellationTokenSource deadline = new())
             {
                 Task<CoreAiChatExternalSubmitResult> turn = scope.Panel.SubmitMessageFromExternalResultAsync(
-                    "help payload",
-                    new CoreAiChatExternalSubmitOptions
+                    messageText: "help payload",
+                    options: new CoreAiChatExternalSubmitOptions
                     {
                         AppendUserMessageToChat = false,
                         DeadlineCancellationToken = deadline.Token
@@ -189,44 +212,45 @@ namespace CoreAI.Tests.EditMode
                 deadline.Cancel();
                 CoreAiChatExternalSubmitResult result = await turn;
 
-                Assert.IsTrue(result.Admitted);
-                Assert.AreEqual(LlmErrorCode.Timeout, result.Completion.ErrorCode);
+                Assert.IsTrue(condition: result.Admitted);
+                Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: result.Completion.ErrorCode);
                 // WHY: the orchestrator attributes a cancelled turn from these two request tokens, caller first.
                 // With the host deadline linked into the token the panel handed the service as the caller's, every
                 // host timeout was recorded as a user cancellation while the panel reported a timeout.
-                Assert.IsFalse(timedOut.LastRequest.CallerCancellationToken.IsCancellationRequested,
-                    "Nobody asked to stop: the caller token the orchestrator sees must still be alive.");
-                Assert.IsTrue(timedOut.LastRequest.DeadlineCancellationToken.IsCancellationRequested,
-                    "The host deadline must reach the orchestrator as the deadline token.");
+                Assert.IsFalse(condition: timedOut.LastRequest.CallerCancellationToken.IsCancellationRequested,
+                    message: "Nobody asked to stop: the caller token the orchestrator sees must still be alive.");
+                Assert.IsTrue(condition: timedOut.LastRequest.DeadlineCancellationToken.IsCancellationRequested,
+                    message: "The host deadline must reach the orchestrator as the deadline token.");
             }
 
             ParkedOrchestrator bothFired = new();
-            using (PanelScope scope = NewPanel(bothFired, true))
+            using (PanelScope scope = NewPanel(orchestrator: bothFired, streaming: true))
             using (CancellationTokenSource caller = new())
             using (CancellationTokenSource deadline = new())
             {
                 Task<CoreAiChatExternalSubmitResult> turn = scope.Panel.SubmitMessageFromExternalResultAsync(
-                    "help payload",
-                    new CoreAiChatExternalSubmitOptions
+                    messageText: "help payload",
+                    options: new CoreAiChatExternalSubmitOptions
                     {
                         AppendUserMessageToChat = false,
                         DeadlineCancellationToken = deadline.Token
                     },
-                    caller.Token);
+                    cancellationToken: caller.Token);
                 await bothFired.Started;
                 caller.Cancel();
                 deadline.Cancel();
                 CoreAiChatExternalSubmitResult result = await turn;
 
-                Assert.AreEqual(LlmErrorCode.Cancelled, result.Completion.ErrorCode,
+                Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: result.Completion.ErrorCode,
+                    message:
                     "When the caller has stopped the turn, the deadline firing too does not make it a timeout.");
-                Assert.IsTrue(bothFired.LastRequest.CallerCancellationToken.IsCancellationRequested,
-                    "The caller's stop must reach the orchestrator through the caller token.");
+                Assert.IsTrue(condition: bothFired.LastRequest.CallerCancellationToken.IsCancellationRequested,
+                    message: "The caller's stop must reach the orchestrator through the caller token.");
             }
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task ResultApi_HostDeadline_IsRecordedAsADeadlineCancellation_NotAsACallerCancellation(
             bool streaming)
         {
@@ -236,12 +260,12 @@ namespace CoreAI.Tests.EditMode
             // cancellation while the transcript showed the timeout notice.
             InMemoryAiOrchestrationMetrics metrics = new();
             ParkedLlmClient llm = new();
-            using PanelScope scope = NewPanelWithRealOrchestrator(llm, metrics, streaming);
+            using PanelScope scope = NewPanelWithRealOrchestrator(llm: llm, metrics: metrics, streaming: streaming);
             using CancellationTokenSource deadline = new();
 
             Task<CoreAiChatExternalSubmitResult> turn = scope.Panel.SubmitMessageFromExternalResultAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions
                 {
                     AppendUserMessageToChat = false,
                     DeadlineCancellationToken = deadline.Token
@@ -250,43 +274,44 @@ namespace CoreAI.Tests.EditMode
             deadline.Cancel();
             CoreAiChatExternalSubmitResult result = await turn;
 
-            Assert.IsTrue(result.Admitted);
-            Assert.AreEqual(LlmErrorCode.Timeout, result.Completion.ErrorCode);
-            Assert.AreEqual(1, metrics.DeadlineCancelledCompletions,
-                "A host deadline at a live caller is a deadline cancellation in the orchestration metrics.");
+            Assert.IsTrue(condition: result.Admitted);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: result.Completion.ErrorCode);
+            Assert.AreEqual(expected: 1, actual: metrics.DeadlineCancelledCompletions,
+                message: "A host deadline at a live caller is a deadline cancellation in the orchestration metrics.");
             // WHY a difference and not zero: a deadline cancellation IS a cancellation in these counters
             // (InMemoryAiOrchestrationMetrics increments both), so what must stay empty is the part of
             // CancelledCompletions no deadline explains - the user cancellations.
-            Assert.AreEqual(0, metrics.CancelledCompletions - metrics.DeadlineCancelledCompletions,
-                "The metrics must not count the host's timeout as a user cancellation.");
+            Assert.AreEqual(expected: 0, actual: metrics.CancelledCompletions - metrics.DeadlineCancelledCompletions,
+                message: "The metrics must not count the host's timeout as a user cancellation.");
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task ResultApi_CallerStop_IsRecordedAsACancellation_EvenWhenTheDeadlineFiredToo(bool streaming)
         {
             InMemoryAiOrchestrationMetrics metrics = new();
             ParkedLlmClient llm = new();
-            using PanelScope scope = NewPanelWithRealOrchestrator(llm, metrics, streaming);
+            using PanelScope scope = NewPanelWithRealOrchestrator(llm: llm, metrics: metrics, streaming: streaming);
             using CancellationTokenSource caller = new();
             using CancellationTokenSource deadline = new();
 
             Task<CoreAiChatExternalSubmitResult> turn = scope.Panel.SubmitMessageFromExternalResultAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions
                 {
                     AppendUserMessageToChat = false,
                     DeadlineCancellationToken = deadline.Token
                 },
-                caller.Token);
+                cancellationToken: caller.Token);
             await llm.Started;
             caller.Cancel();
             deadline.Cancel();
             CoreAiChatExternalSubmitResult result = await turn;
 
-            Assert.AreEqual(LlmErrorCode.Cancelled, result.Completion.ErrorCode);
-            Assert.AreEqual(1, metrics.CancelledCompletions, "The caller's stop wins over the deadline that raced it.");
-            Assert.AreEqual(0, metrics.DeadlineCancelledCompletions);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: result.Completion.ErrorCode);
+            Assert.AreEqual(expected: 1, actual: metrics.CancelledCompletions,
+                message: "The caller's stop wins over the deadline that raced it.");
+            Assert.AreEqual(expected: 0, actual: metrics.DeadlineCancelledCompletions);
         }
 
         [Test]
@@ -296,45 +321,49 @@ namespace CoreAI.Tests.EditMode
             // to reject into and went on - user bubble, OnUserMessageSent, a turn the orchestrator recorded as
             // unanswered - and only then showed the timeout bubble.
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, true);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: true);
             using CancellationTokenSource deadline = new();
             deadline.Cancel();
             int userMessagesSent = 0;
             scope.Panel.OnUserMessageSent += _ => userMessagesSent++;
 
             string response = await scope.Panel.SubmitMessageFromExternalAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions { DeadlineCancellationToken = deadline.Token });
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions { DeadlineCancellationToken = deadline.Token });
 
-            Assert.IsNull(response);
-            Assert.AreEqual(0, userMessagesSent, "An elapsed deadline admits nothing: no user message is recorded.");
-            Assert.AreEqual(0, orchestrator.Calls, "The service must not be called for a turn that is already over.");
-            Assert.AreEqual(1, scope.Panel.TimeoutCalls, "The host's timeout is presented exactly once.");
-            Assert.AreEqual(0, scope.Panel.CancelledCalls);
-            Assert.IsFalse(scope.Panel.IsBusy);
+            Assert.IsNull(anObject: response);
+            Assert.AreEqual(expected: 0, actual: userMessagesSent,
+                message: "An elapsed deadline admits nothing: no user message is recorded.");
+            Assert.AreEqual(expected: 0, actual: orchestrator.Calls,
+                message: "The service must not be called for a turn that is already over.");
+            Assert.AreEqual(expected: 1, actual: scope.Panel.TimeoutCalls,
+                message: "The host's timeout is presented exactly once.");
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls);
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
         }
 
         [Test]
         public async Task StringApi_CallerAlreadyCancelled_DoesNothing()
         {
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, true);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: true);
             using CancellationTokenSource caller = new();
             caller.Cancel();
             int userMessagesSent = 0;
             scope.Panel.OnUserMessageSent += _ => userMessagesSent++;
 
             string response = await scope.Panel.SubmitMessageFromExternalAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions(),
-                caller.Token);
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions(),
+                cancellationToken: caller.Token);
 
-            Assert.IsNull(response);
-            Assert.AreEqual(0, userMessagesSent);
-            Assert.AreEqual(0, orchestrator.Calls);
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.CancelledCalls, "A caller that already cancelled asked for silence.");
-            Assert.IsFalse(scope.Panel.IsBusy);
+            Assert.IsNull(anObject: response);
+            Assert.AreEqual(expected: 0, actual: userMessagesSent);
+            Assert.AreEqual(expected: 0, actual: orchestrator.Calls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls,
+                message: "A caller that already cancelled asked for silence.");
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
         }
 
         [Test]
@@ -345,7 +374,7 @@ namespace CoreAI.Tests.EditMode
             // turn escaped with that source neither disposed nor cleared and the panel never recovered. Whether the
             // runtime throws or lets the turn park, everything the turn owns must be released when it ends.
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, true);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: true);
             using CancellationTokenSource caller = new();
             CancellationTokenSource deadline = new();
             CancellationToken disposedDeadline = deadline.Token;
@@ -356,28 +385,27 @@ namespace CoreAI.Tests.EditMode
                 // WHY: on the throwing runtime the turn ends as a logged provider failure; the log is not under test.
                 LogAssert.ignoreFailingMessages = true;
                 Task<string> turn = scope.Panel.SubmitMessageFromExternalAsync(
-                    "help payload",
-                    new CoreAiChatExternalSubmitOptions
+                    messageText: "help payload",
+                    options: new CoreAiChatExternalSubmitOptions
                     {
                         AppendUserMessageToChat = false,
                         DeadlineCancellationToken = disposedDeadline
                     },
-                    caller.Token);
-                if (await Task.WhenAny(turn, orchestrator.Started) == orchestrator.Started)
-                {
-                    caller.Cancel();
-                }
+                    cancellationToken: caller.Token);
+                if (await Task.WhenAny(turn, orchestrator.Started) == orchestrator.Started) caller.Cancel();
 
-                Assert.IsNull(await turn);
+                Assert.IsNull(anObject: await turn);
             }
             finally
             {
                 LogAssert.ignoreFailingMessages = false;
             }
 
-            Assert.IsNull(GetActiveRequestSource(scope.Panel), "The turn's finally must release the request source.");
-            Assert.IsFalse(scope.Panel.IsBusy);
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls, "A dead deadline source is not a timeout.");
+            Assert.IsNull(anObject: GetActiveRequestSource(panel: scope.Panel),
+                message: "The turn's finally must release the request source.");
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls,
+                message: "A dead deadline source is not a timeout.");
         }
 
         [Test]
@@ -386,50 +414,52 @@ namespace CoreAI.Tests.EditMode
             // WHY: StopAgent and AbandonCurrentTurn replaced the root source unconditionally. After OnDestroy had
             // released it they allocated a fresh one on a dead panel that nothing would ever cancel or dispose.
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, true);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: true);
             Task<string> turn = scope.Panel.SubmitMessageFromExternalAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
             await orchestrator.Started;
             scope.Panel.SimulateDestroy();
-            Assert.IsNull(GetRootSource(scope.Panel), "OnDestroy releases the root source.");
+            Assert.IsNull(anObject: GetRootSource(panel: scope.Panel), message: "OnDestroy releases the root source.");
 
             scope.Panel.StopAgent();
-            Assert.IsNull(GetRootSource(scope.Panel), "A stop after destroy has nothing left to arm.");
-            Assert.IsFalse(scope.Panel.AbandonCurrentTurn(), "After destroy there is no turn left to abandon.");
-            Assert.IsNull(GetRootSource(scope.Panel));
+            Assert.IsNull(anObject: GetRootSource(panel: scope.Panel),
+                message: "A stop after destroy has nothing left to arm.");
+            Assert.IsFalse(condition: scope.Panel.AbandonCurrentTurn(),
+                message: "After destroy there is no turn left to abandon.");
+            Assert.IsNull(anObject: GetRootSource(panel: scope.Panel));
 
-            Assert.IsNull(await turn);
-            Assert.IsFalse(scope.Panel.AbandonCurrentTurn());
-            Assert.IsNull(GetRootSource(scope.Panel));
-            Assert.IsNull(GetActiveRequestSource(scope.Panel));
-            Assert.IsFalse(scope.Panel.IsBusy);
+            Assert.IsNull(anObject: await turn);
+            Assert.IsFalse(condition: scope.Panel.AbandonCurrentTurn());
+            Assert.IsNull(anObject: GetRootSource(panel: scope.Panel));
+            Assert.IsNull(anObject: GetActiveRequestSource(panel: scope.Panel));
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task StopThenDestroy_LeavesNoSourceBehind_AndReachesNoHook(bool streaming)
         {
             // WHY: a stop followed by a scene change is the ordinary way a lesson ends. The stopped turn is stale,
             // so it reaches no hook; the stop released the request source and OnDestroy the root, so neither may
             // survive. Unity fails this test on any unexpected error log.
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, streaming);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: streaming);
             Task<string> turn = scope.Panel.SubmitMessageFromExternalAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
             await orchestrator.Started;
 
             scope.Panel.StopAgent();
             scope.Panel.SimulateDestroy();
-            Assert.IsNull(await turn);
+            Assert.IsNull(anObject: await turn);
 
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.CancelledCalls);
-            Assert.AreEqual(0, scope.Panel.StreamErrorCalls);
-            Assert.IsNull(GetActiveRequestSource(scope.Panel));
-            Assert.IsNull(GetRootSource(scope.Panel));
-            Assert.IsFalse(scope.Panel.IsBusy);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.StreamErrorCalls);
+            Assert.IsNull(anObject: GetActiveRequestSource(panel: scope.Panel));
+            Assert.IsNull(anObject: GetRootSource(panel: scope.Panel));
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
         }
 
         [Test]
@@ -438,33 +468,35 @@ namespace CoreAI.Tests.EditMode
             // WHY: stop + resend is the learner's usual retry. The stopped turn unwinds as stale while the new one
             // runs on the root source the stop replaced; the first must reach no hook and leave no busy state, the
             // second must answer.
-            ParkedThenReplyOrchestrator orchestrator = new("second answer");
-            using PanelScope scope = NewPanel(orchestrator, true);
+            ParkedThenReplyOrchestrator orchestrator = new(reply: "second answer");
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: true);
             Task<string> first = scope.Panel.SubmitMessageFromExternalAsync(
-                "first question",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "first question",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
             await orchestrator.Started;
-            CancellationTokenSource rootBefore = GetRootSource(scope.Panel);
-            Assert.IsNotNull(rootBefore);
+            CancellationTokenSource rootBefore = GetRootSource(panel: scope.Panel);
+            Assert.IsNotNull(anObject: rootBefore);
 
             scope.Panel.StopAgent();
             Task<string> second = scope.Panel.SubmitMessageFromExternalAsync(
-                "second question",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "second question",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
             string response = await second;
-            Assert.IsNull(await first);
+            Assert.IsNull(anObject: await first);
 
-            StringAssert.Contains("second answer", response);
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.CancelledCalls);
-            Assert.AreEqual(0, scope.Panel.StreamErrorCalls);
-            Assert.IsFalse(scope.Panel.IsBusy);
-            Assert.IsNull(GetActiveRequestSource(scope.Panel));
-            CancellationTokenSource rootAfter = GetRootSource(scope.Panel);
-            Assert.IsNotNull(rootAfter);
-            Assert.AreNotSame(rootBefore, rootAfter, "The stop replaced the root source the first turn was linked to.");
-            Assert.Throws<ObjectDisposedException>(() => { _ = rootBefore.Token; }, "The replaced root was disposed.");
-            Assert.IsFalse(rootAfter.IsCancellationRequested);
+            StringAssert.Contains(expected: "second answer", actual: response);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.StreamErrorCalls);
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
+            Assert.IsNull(anObject: GetActiveRequestSource(panel: scope.Panel));
+            CancellationTokenSource rootAfter = GetRootSource(panel: scope.Panel);
+            Assert.IsNotNull(anObject: rootAfter);
+            Assert.AreNotSame(expected: rootBefore, actual: rootAfter,
+                message: "The stop replaced the root source the first turn was linked to.");
+            Assert.Throws<ObjectDisposedException>(() => { _ = rootBefore.Token; },
+                message: "The replaced root was disposed.");
+            Assert.IsFalse(condition: rootAfter.IsCancellationRequested);
         }
 
         [Test]
@@ -473,131 +505,132 @@ namespace CoreAI.Tests.EditMode
             // WHY: a stop on a disabled panel (a host that keeps the turn alive across OnDisable and then gives up
             // on it) replaced the root source too, on a lifecycle that was not there to own it. The root now stays
             // absent until the next turn asks GetOrCreateCancellationTokenSource for one.
-            ParkedThenReplyOrchestrator orchestrator = new("answer after re-enable");
-            using PanelScope scope = NewPanel(orchestrator, true);
+            ParkedThenReplyOrchestrator orchestrator = new(reply: "answer after re-enable");
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: true);
             Task<string> first = scope.Panel.SubmitMessageFromExternalAsync(
-                "first question",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "first question",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
             await orchestrator.Started;
 
-            SetLifecycleActive(scope.Panel, false);
+            SetLifecycleActive(panel: scope.Panel, active: false);
             scope.Panel.StopAgent();
-            Assert.IsNull(await first);
-            Assert.IsNull(GetRootSource(scope.Panel), "A disabled panel has no lifecycle to own a new root source.");
-            Assert.IsFalse(scope.Panel.IsBusy);
+            Assert.IsNull(anObject: await first);
+            Assert.IsNull(anObject: GetRootSource(panel: scope.Panel),
+                message: "A disabled panel has no lifecycle to own a new root source.");
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
 
-            SetLifecycleActive(scope.Panel, true);
+            SetLifecycleActive(panel: scope.Panel, active: true);
             string response = await scope.Panel.SubmitMessageFromExternalAsync(
-                "second question",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "second question",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-            StringAssert.Contains("answer after re-enable", response);
-            Assert.IsNotNull(GetRootSource(scope.Panel), "The next turn created the root source it needed.");
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.CancelledCalls);
-            Assert.IsFalse(scope.Panel.IsBusy);
+            StringAssert.Contains(expected: "answer after re-enable", actual: response);
+            Assert.IsNotNull(anObject: GetRootSource(panel: scope.Panel),
+                message: "The next turn created the root source it needed.");
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls);
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task UiStop_ReachesNeitherTheTimeoutNorTheCancelledHook(bool streaming)
         {
             // WHY: 7.44.0 documents a user stop as a superseded turn that reaches neither ResolveTimeoutMessage nor
             // ResolveCancelledMessage - a host counting hook calls never sees its own stops. StopAgent() is the
             // Stop button's path (StopActiveGeneration).
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, streaming);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: streaming);
             Task turn = (Task)typeof(CoreAiChatPanel)
-                .GetMethod("SendToAIFromUiAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(scope.Panel, new object[] { "typed question" });
+                .GetMethod(name: "SendToAIFromUiAsync", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: scope.Panel, parameters: new object[] { "typed question" });
             await orchestrator.Started;
 
             scope.Panel.StopAgent();
             await turn;
 
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls, "A user stop is not a timeout.");
-            Assert.AreEqual(0, scope.Panel.CancelledCalls, "A user stop is a superseded turn, not a cancelled one.");
-            Assert.AreEqual(0, scope.Panel.StreamErrorCalls);
-            Assert.IsFalse(scope.Panel.IsBusy);
-            Assert.IsNull(GetActiveRequestSource(scope.Panel));
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls, message: "A user stop is not a timeout.");
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls,
+                message: "A user stop is a superseded turn, not a cancelled one.");
+            Assert.AreEqual(expected: 0, actual: scope.Panel.StreamErrorCalls);
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
+            Assert.IsNull(anObject: GetActiveRequestSource(panel: scope.Panel));
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task DestroyMidTurn_TheTurnAloneDisposesItsRequestSource(bool streaming)
         {
             // WHY: 7.44.1 made the turn's finally the single owner of the request source. OnDestroy only cancels it;
             // disposing there turned the unwinding turn's cancellation into ObjectDisposedException.
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, streaming);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: streaming);
             Task<string> turn = scope.Panel.SubmitMessageFromExternalAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
             await orchestrator.Started;
-            CancellationTokenSource active = GetActiveRequestSource(scope.Panel);
-            Assert.IsNotNull(active);
+            CancellationTokenSource active = GetActiveRequestSource(panel: scope.Panel);
+            Assert.IsNotNull(anObject: active);
 
             scope.Panel.SimulateDestroy();
-            Assert.IsTrue(active.IsCancellationRequested, "OnDestroy cancels the active request.");
+            Assert.IsTrue(condition: active.IsCancellationRequested, message: "OnDestroy cancels the active request.");
             if (!turn.IsCompleted)
-            {
                 Assert.DoesNotThrow(() => { _ = active.Token; },
-                    "OnDestroy must not dispose the request source: the turn is still unwinding on it.");
-            }
+                    message: "OnDestroy must not dispose the request source: the turn is still unwinding on it.");
 
-            Assert.IsNull(await turn);
+            Assert.IsNull(anObject: await turn);
             Assert.Throws<ObjectDisposedException>(() => { _ = active.Token; },
-                "The turn's finally disposes the request source it created.");
-            Assert.IsNull(GetActiveRequestSource(scope.Panel));
-            Assert.AreEqual(1, scope.Panel.CancelledCalls);
+                message: "The turn's finally disposes the request source it created.");
+            Assert.IsNull(anObject: GetActiveRequestSource(panel: scope.Panel));
+            Assert.AreEqual(expected: 1, actual: scope.Panel.CancelledCalls);
         }
 
         private static CancellationTokenSource GetActiveRequestSource(CoreAiChatPanel panel)
         {
             return (CancellationTokenSource)typeof(CoreAiChatPanel)
-                .GetField("_activeRequestCts", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(panel);
+                .GetField(name: "_activeRequestCts", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(obj: panel);
         }
 
         private static CancellationTokenSource GetRootSource(CoreAiChatPanel panel)
         {
             return (CancellationTokenSource)typeof(CoreAiChatPanel)
-                .GetField("_cts", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(panel);
+                .GetField(name: "_cts", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(obj: panel);
         }
 
         /// <summary>EditMode runs no lifecycle callbacks; this is the flag OnEnable / OnDisable flip.</summary>
         private static void SetLifecycleActive(CoreAiChatPanel panel, bool active)
         {
             typeof(CoreAiChatPanel)
-                .GetField("_lifecycleActive", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(panel, active);
+                .GetField(name: "_lifecycleActive", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(obj: panel, value: active);
         }
 
         [Test]
         public async Task ResultApi_DeadlineAlreadyElapsed_IsRejectedAsTimeout()
         {
-            using PanelScope scope = NewPanel(new ParkedOrchestrator(), true);
+            using PanelScope scope = NewPanel(orchestrator: new ParkedOrchestrator(), streaming: true);
             using CancellationTokenSource deadline = new();
             deadline.Cancel();
 
             CoreAiChatExternalSubmitResult result = await scope.Panel.SubmitMessageFromExternalResultAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions
                 {
                     AppendUserMessageToChat = false,
                     DeadlineCancellationToken = deadline.Token
                 });
 
-            Assert.IsFalse(result.Admitted);
-            Assert.AreEqual(CoreAiChatExternalSubmitRejection.Cancelled, result.Rejection);
-            Assert.AreEqual(LlmErrorCode.Timeout, result.Completion.ErrorCode);
+            Assert.IsFalse(condition: result.Admitted);
+            Assert.AreEqual(expected: CoreAiChatExternalSubmitRejection.Cancelled, actual: result.Rejection);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: result.Completion.ErrorCode);
         }
 
-        [TestCase(true, false)]
-        [TestCase(false, false)]
-        [TestCase(true, true)]
-        [TestCase(false, true)]
+        [TestCase(arg1: true, arg2: false)]
+        [TestCase(arg1: false, arg2: false)]
+        [TestCase(arg1: true, arg2: true)]
+        [TestCase(arg1: false, arg2: true)]
         public async Task PanelDestroyedMidTurn_EndsAsACancellation_WithoutADisposedSourceError(
             bool streaming,
             bool external)
@@ -606,65 +639,69 @@ namespace CoreAI.Tests.EditMode
             // disposed that source - a scene change mid-turn became ObjectDisposedException, logged as an error
             // (Unity fails this test on any unexpected error log) instead of an ordinary cancellation.
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, streaming);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: streaming);
 
             Task turn = external
                 ? scope.Panel.SubmitMessageFromExternalAsync(
-                    "help payload",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false })
+                    messageText: "help payload",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false })
                 : (Task)typeof(CoreAiChatPanel)
-                    .GetMethod("SendToAIFromUiAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(scope.Panel, new object[] { "typed question" });
+                    .GetMethod(name: "SendToAIFromUiAsync",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(obj: scope.Panel, parameters: new object[] { "typed question" });
             await orchestrator.Started;
             scope.Panel.SimulateDestroy();
             await turn;
 
-            Assert.AreEqual(1, scope.Panel.CancelledCalls, "Destroying the panel stops the turn: a cancellation.");
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.StreamErrorCalls);
-            Assert.IsFalse(scope.Panel.IsBusy);
+            Assert.AreEqual(expected: 1, actual: scope.Panel.CancelledCalls,
+                message: "Destroying the panel stops the turn: a cancellation.");
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.StreamErrorCalls);
+            Assert.IsFalse(condition: scope.Panel.IsBusy);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task ResultApi_PanelDestroyedMidTurn_ReportsCancelled(bool streaming)
         {
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, streaming);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: streaming);
 
             Task<CoreAiChatExternalSubmitResult> turn = scope.Panel.SubmitMessageFromExternalResultAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
             await orchestrator.Started;
             scope.Panel.SimulateDestroy();
             CoreAiChatExternalSubmitResult result = await turn;
 
-            Assert.IsTrue(result.Admitted);
-            Assert.AreEqual(LlmErrorCode.Cancelled, result.Completion.ErrorCode,
-                "Not ProviderError: the turn was stopped, it did not fail.");
-            StringAssert.DoesNotContain("disposed", result.Completion.Error ?? "");
+            Assert.IsTrue(condition: result.Admitted);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: result.Completion.ErrorCode,
+                message: "Not ProviderError: the turn was stopped, it did not fail.");
+            StringAssert.DoesNotContain(expected: "disposed", actual: result.Completion.Error ?? "");
         }
 
         private static bool GetPanelFlag(CoreAiChatPanel panel, string fieldName)
         {
             return (bool)typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(panel);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(obj: panel);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task LibraryTimeout_ReachesTimeoutHookOnce(bool streaming)
         {
-            using PanelScope scope = NewPanel(new ThrowingOrchestrator(new LlmOperationTimeoutException()), streaming);
+            using PanelScope scope =
+                NewPanel(orchestrator: new ThrowingOrchestrator(failure: new LlmOperationTimeoutException()),
+                    streaming: streaming);
 
             string response = await scope.Panel.SubmitMessageFromExternalAsync(
-                "question",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "question",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-            Assert.IsNull(response);
-            Assert.AreEqual(1, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.CancelledCalls);
+            Assert.IsNull(anObject: response);
+            Assert.AreEqual(expected: 1, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls);
         }
 
         [Test]
@@ -672,96 +709,138 @@ namespace CoreAI.Tests.EditMode
         {
             // WHY: CoreAi.StopAgent or a cancellation scope stops the orchestrator without touching the
             // panel's token; the resulting bare OperationCanceledException is still a cancellation.
-            using PanelScope scope = NewPanel(new ThrowingOrchestrator(new OperationCanceledException()), true);
+            using PanelScope scope =
+                NewPanel(orchestrator: new ThrowingOrchestrator(failure: new OperationCanceledException()),
+                    streaming: true);
 
             string response = await scope.Panel.SubmitMessageFromExternalAsync(
-                "question",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "question",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-            Assert.IsNull(response);
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(1, scope.Panel.CancelledCalls);
+            Assert.IsNull(anObject: response);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 1, actual: scope.Panel.CancelledCalls);
         }
 
         [Test]
         public async Task TerminalTimeoutChunk_ReachesTimeoutHook_NotTheStreamErrorHook()
         {
-            using PanelScope scope = NewPanel(new ChunkOrchestrator(new LlmStreamChunk
+            using PanelScope scope = NewPanel(orchestrator: new ChunkOrchestrator(terminal: new LlmStreamChunk
             {
                 IsDone = true,
                 Error = "LLM request timed out.",
                 ErrorCode = LlmErrorCode.Timeout
-            }), true);
+            }), streaming: true);
 
             string response = await scope.Panel.SubmitMessageFromExternalAsync(
-                "question",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "question",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-            Assert.IsNull(response);
-            Assert.AreEqual(1, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.StreamErrorCalls);
-            Assert.AreEqual(0, scope.Panel.CancelledCalls);
+            Assert.IsNull(anObject: response);
+            Assert.AreEqual(expected: 1, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.StreamErrorCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls);
+        }
+
+        [Test]
+        public async Task HostTimeoutText_IsShownAsReturned_WithoutTheEndpointPrefix()
+        {
+            // WHY: 7.62 prefixed every timeout bubble with the endpoint description, including the text a host
+            // returned from ResolveTimeoutMessage; a game showed "host default (...) - <its own notice>" to players and
+            // could no longer recognise its own notice.
+            GameObject go = new(name: "CoreAiChatPanel_HostTimeoutText_Test");
+            try
+            {
+                PanelWithHostTimeoutText panel = go.AddComponent<PanelWithHostTimeoutText>();
+                panel.SetActorIdentityProvider(
+                    actorIdentityProvider: new LocalActorIdentityProvider(actorId: "interruption-panel-test"));
+                SetLifecycleActive(panel: panel, active: true);
+                panel.AttachFeed();
+                panel.ChatService = new CoreAiChatService(
+                    orchestrator: new ChunkOrchestrator(terminal: new LlmStreamChunk
+                    {
+                        IsDone = true,
+                        Error = "LLM request timed out.",
+                        ErrorCode = LlmErrorCode.Timeout
+                    }),
+                    settings: new StubSettings { EnableStreaming = true });
+
+                await panel.SubmitMessageFromExternalAsync(
+                    messageText: "question",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+
+                Assert.AreEqual(expected: 1, actual: panel.TimeoutCalls);
+                CollectionAssert.Contains(collection: panel.AssistantBubbles,
+                    actual: PanelWithHostTimeoutText.HostText,
+                    message: "The host's own timeout text must reach the transcript unchanged.");
+            }
+            finally
+            {
+                Object.DestroyImmediate(obj: go);
+            }
         }
 
         [Test]
         public async Task TerminalProviderErrorChunk_StillReachesTheStreamErrorHook()
         {
-            using PanelScope scope = NewPanel(new ChunkOrchestrator(new LlmStreamChunk
+            using PanelScope scope = NewPanel(orchestrator: new ChunkOrchestrator(terminal: new LlmStreamChunk
             {
                 IsDone = true,
                 Error = "HTTP 500",
                 ErrorCode = LlmErrorCode.ProviderError
-            }), true);
+            }), streaming: true);
 
             try
             {
                 // WHY: a provider failure is logged as an error on purpose; the log line is not under test.
                 LogAssert.ignoreFailingMessages = true;
                 await scope.Panel.SubmitMessageFromExternalAsync(
-                    "question",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                    messageText: "question",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
             }
             finally
             {
                 LogAssert.ignoreFailingMessages = false;
             }
 
-            Assert.AreEqual(1, scope.Panel.StreamErrorCalls);
-            Assert.AreEqual(0, scope.Panel.TimeoutCalls);
-            Assert.AreEqual(0, scope.Panel.CancelledCalls);
+            Assert.AreEqual(expected: 1, actual: scope.Panel.StreamErrorCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.TimeoutCalls);
+            Assert.AreEqual(expected: 0, actual: scope.Panel.CancelledCalls);
         }
 
         [Test]
         public async Task ResultApi_CallerCancellation_ReportsCancelledNotTimeout()
         {
             ParkedOrchestrator orchestrator = new();
-            using PanelScope scope = NewPanel(orchestrator, true);
+            using PanelScope scope = NewPanel(orchestrator: orchestrator, streaming: true);
             using CancellationTokenSource caller = new();
 
             Task<CoreAiChatExternalSubmitResult> turn = scope.Panel.SubmitMessageFromExternalResultAsync(
-                "help payload",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
-                caller.Token);
+                messageText: "help payload",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
+                cancellationToken: caller.Token);
             await orchestrator.Started;
             caller.Cancel();
             CoreAiChatExternalSubmitResult result = await turn;
 
-            Assert.IsTrue(result.Admitted);
-            Assert.IsFalse(result.Completion.Ok);
-            Assert.AreEqual(LlmErrorCode.Cancelled, result.Completion.ErrorCode);
+            Assert.IsTrue(condition: result.Admitted);
+            Assert.IsFalse(condition: result.Completion.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: result.Completion.ErrorCode);
         }
 
         [Test]
         public async Task ResultApi_LibraryTimeout_ReportsTimeout()
         {
-            using PanelScope scope = NewPanel(new ThrowingOrchestrator(new LlmOperationTimeoutException()), true);
+            using PanelScope scope =
+                NewPanel(orchestrator: new ThrowingOrchestrator(failure: new LlmOperationTimeoutException()),
+                    streaming: true);
 
             CoreAiChatExternalSubmitResult result = await scope.Panel.SubmitMessageFromExternalResultAsync(
-                "question",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "question",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-            Assert.IsTrue(result.Admitted);
-            Assert.AreEqual(LlmErrorCode.Timeout, result.Completion.ErrorCode);
+            Assert.IsTrue(condition: result.Admitted);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: result.Completion.ErrorCode);
         }
 
         private readonly struct PanelScope : IDisposable
@@ -777,21 +856,22 @@ namespace CoreAI.Tests.EditMode
 
             public void Dispose()
             {
-                Object.DestroyImmediate(Go);
+                Object.DestroyImmediate(obj: Go);
             }
         }
 
         private static PanelScope NewPanel(IAiOrchestrationService orchestrator, bool streaming)
         {
-            GameObject go = new("CoreAiChatPanel_Interruption_Test");
+            GameObject go = new(name: "CoreAiChatPanel_Interruption_Test");
             PanelProbe panel = go.AddComponent<PanelProbe>();
-            panel.SetActorIdentityProvider(new LocalActorIdentityProvider("interruption-panel-test"));
+            panel.SetActorIdentityProvider(
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "interruption-panel-test"));
             // WHY: plain EditMode tests do not run the MonoBehaviour lifecycle; see CoreAiChatPanelBusyApiEditModeTests.
-            SetLifecycleActive(panel, true);
+            SetLifecycleActive(panel: panel, active: true);
             panel.ChatService = new CoreAiChatService(
-                orchestrator,
+                orchestrator: orchestrator,
                 settings: new StubSettings { EnableStreaming = streaming });
-            return new PanelScope(go, panel);
+            return new PanelScope(go: go, panel: panel);
         }
 
         /// <summary>
@@ -806,22 +886,27 @@ namespace CoreAI.Tests.EditMode
             const string roleId = "interruption-metrics";
             StubSettings settings = new() { EnableStreaming = streaming };
             AgentMemoryPolicy policy = new();
-            policy.ConfigureChatHistory(roleId, true, 8192, false, 10);
-            policy.DisableMemoryTool(roleId);
-            policy.SetToolsForRole(roleId, Array.Empty<ILlmTool>());
-            LocalActorIdentityProvider identity = new("interruption-panel-test");
+            policy.ConfigureChatHistory(roleId: roleId, enabled: true, tokens: 8192, persist: false,
+                maxChatHistoryMessages: 10);
+            policy.DisableMemoryTool(roleId: roleId);
+            policy.SetToolsForRole(roleId: roleId, tools: Array.Empty<ILlmTool>());
+            LocalActorIdentityProvider identity = new(actorId: "interruption-panel-test");
             AiOrchestrator orchestrator = new(
-                new SoloAuthorityHost(), llm, new TestSink(), new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null, null, policy, settings),
-                new NullAgentMemoryStore(), policy, null, metrics, settings, identity);
+                authority: new SoloAuthorityHost(), llm: llm, commandSink: new TestSink(),
+                telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: policy, settings: settings),
+                memoryStore: new NullAgentMemoryStore(), memoryPolicy: policy, structuredPolicy: null, metrics: metrics,
+                settings: settings, actorIdentityProvider: identity);
 
-            GameObject go = new("CoreAiChatPanel_Interruption_Metrics_Test");
+            GameObject go = new(name: "CoreAiChatPanel_Interruption_Metrics_Test");
             PanelProbe panel = go.AddComponent<PanelProbe>();
-            panel.SetRuntimeOptions(new CoreAiChatOptions { RoleId = roleId, EnableStreaming = true });
-            panel.SetActorIdentityProvider(identity);
-            SetLifecycleActive(panel, true);
-            panel.ChatService = new CoreAiChatService(orchestrator, policy, settings);
-            return new PanelScope(go, panel);
+            panel.SetRuntimeOptions(options: new CoreAiChatOptions { RoleId = roleId, EnableStreaming = true });
+            panel.SetActorIdentityProvider(actorIdentityProvider: identity);
+            SetLifecycleActive(panel: panel, active: true);
+            panel.ChatService =
+                new CoreAiChatService(orchestrator: orchestrator, memoryPolicy: policy, settings: settings);
+            return new PanelScope(go: go, panel: panel);
         }
 
         private sealed class StubSettings : ICoreAISettings
@@ -850,7 +935,7 @@ namespace CoreAI.Tests.EditMode
         private sealed class ParkedOrchestrator : IAiOrchestrationService, IAiTaskResultService
         {
             private readonly TaskCompletionSource<bool> _started =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             public Task Started => _started.Task;
 
@@ -862,8 +947,8 @@ namespace CoreAI.Tests.EditMode
 
             public async Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                Observe(request);
-                await Task.Delay(Timeout.Infinite, ct);
+                Observe(request: request);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: ct);
                 return "unreachable";
             }
 
@@ -871,8 +956,8 @@ namespace CoreAI.Tests.EditMode
                 AiTaskRequest request,
                 CancellationToken ct = default)
             {
-                Observe(request);
-                await Task.Delay(Timeout.Infinite, ct);
+                Observe(request: request);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: ct);
                 return new LlmCompletionResult { Ok = true, Content = "unreachable" };
             }
 
@@ -884,8 +969,8 @@ namespace CoreAI.Tests.EditMode
                 Calls++;
                 LastRequest = request;
                 yield return new LlmStreamChunk { Text = "partial" };
-                _started.TrySetResult(true);
-                await Task.Delay(Timeout.Infinite, ct);
+                _started.TrySetResult(result: true);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: ct);
                 yield return new LlmStreamChunk { IsDone = true };
             }
 
@@ -897,7 +982,7 @@ namespace CoreAI.Tests.EditMode
             {
                 Calls++;
                 LastRequest = request;
-                _started.TrySetResult(true);
+                _started.TrySetResult(result: true);
             }
         }
 
@@ -905,8 +990,10 @@ namespace CoreAI.Tests.EditMode
         private sealed class ParkedThenReplyOrchestrator : IAiOrchestrationService
         {
             private readonly string _reply;
+
             private readonly TaskCompletionSource<bool> _started =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
             private int _calls;
 
             public ParkedThenReplyOrchestrator(string reply)
@@ -918,13 +1005,10 @@ namespace CoreAI.Tests.EditMode
 
             public async Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                if (++_calls > 1)
-                {
-                    return _reply;
-                }
+                if (++_calls > 1) return _reply;
 
-                _started.TrySetResult(true);
-                await Task.Delay(Timeout.Infinite, ct);
+                _started.TrySetResult(result: true);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: ct);
                 return "unreachable";
             }
 
@@ -942,8 +1026,8 @@ namespace CoreAI.Tests.EditMode
                 }
 
                 yield return new LlmStreamChunk { Text = "partial" };
-                _started.TrySetResult(true);
-                await Task.Delay(Timeout.Infinite, ct);
+                _started.TrySetResult(result: true);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: ct);
                 yield return new LlmStreamChunk { IsDone = true };
             }
 
@@ -956,7 +1040,7 @@ namespace CoreAI.Tests.EditMode
         private sealed class ParkedLlmClient : ILlmClient
         {
             private readonly TaskCompletionSource<bool> _started =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             public Task Started => _started.Task;
 
@@ -964,8 +1048,8 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                _started.TrySetResult(true);
-                await Task.Delay(Timeout.Infinite, cancellationToken);
+                _started.TrySetResult(result: true);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: cancellationToken);
                 return new LlmCompletionResult { Ok = true, Content = "unreachable" };
             }
 
@@ -974,8 +1058,8 @@ namespace CoreAI.Tests.EditMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken cancellationToken = default)
             {
-                _started.TrySetResult(true);
-                await Task.Delay(Timeout.Infinite, cancellationToken);
+                _started.TrySetResult(result: true);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: cancellationToken);
                 yield return new LlmStreamChunk { Text = "unreachable", IsDone = true };
             }
         }
@@ -1024,14 +1108,14 @@ namespace CoreAI.Tests.EditMode
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromException<string>(_failure);
+                return Task.FromException<string>(exception: _failure);
             }
 
             public Task<LlmCompletionResult> RunTaskResultAsync(
                 AiTaskRequest request,
                 CancellationToken ct = default)
             {
-                return Task.FromException<LlmCompletionResult>(_failure);
+                return Task.FromException<LlmCompletionResult>(exception: _failure);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1062,14 +1146,14 @@ namespace CoreAI.Tests.EditMode
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public Task<LlmCompletionResult> RunTaskResultAsync(
                 AiTaskRequest request,
                 CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = false,
                     ErrorCode = _terminal.ErrorCode,

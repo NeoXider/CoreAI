@@ -26,11 +26,11 @@ Good tools should be:
 
 Most CoreAI tools should fit one of three shapes:
 
-| Shape | Example | Notes |
-|---|---|---|
-| Query | `get_inventory(actor_id)` | Read-only; safe to retry and cache when state has not changed. |
-| Command | `equip_item(actor_id, item_id, slot)` | Mutates state; validate authority and duplicate behavior. |
-| Planner helper | `find_crafting_recipe(item_id)` | Gives the model structured options without changing state. |
+| Shape          | Example                               | Notes                                                          |
+|----------------|---------------------------------------|----------------------------------------------------------------|
+| Query          | `get_inventory(actor_id)`             | Read-only; safe to retry and cache when state has not changed. |
+| Command        | `equip_item(actor_id, item_id, slot)` | Mutates state; validate authority and duplicate behavior.      |
+| Planner helper | `find_crafting_recipe(item_id)`       | Gives the model structured options without changing state.     |
 
 Avoid mixing these shapes. A tool named `get_best_weapon_and_equip_it` is harder
 to test, harder to retry, and harder to explain to the player.
@@ -90,8 +90,8 @@ refusal proves the body never ran. `call_skill_tool` applies the same missing-ar
 and type checks to its target tool before binding. Everything that reached
 `AIFunction.InvokeAsync` is treated as invoked — **including a binding failure the
 preflight could not prove**, for example in a hand-written `AIFunction` with no
-underlying .NET method. That boundary cannot prove the body was never entered
-(stack frames can be stripped on IL2CPP/WebGL, so an exception's frames are no
+underlying .NET method. That boundary cannot prove the body was never entered (stack frames can be stripped on
+IL2CPP/WebGL, so an exception's frames are no
 proof), so the policy takes the conservative verdict: it may cost a retry, never a
 replayed mutation.
 
@@ -122,11 +122,11 @@ For failures:
 This keeps prompts smaller and lets policies reason about tool results without
 parsing prose.
 
-Keep results inside `CoreAISettings.MaxToolResultChars` (8000 by default). A longer
-result is cut at that limit and the cut is marked for the model, but the tail is
-gone — page or summarize inside the tool instead of relying on the truncation. See
-[TOOL_CALL_SPEC.md](../../CoreAiUnity/Docs/TOOL_CALL_SPEC.md) for the two documented
-edits the policy makes to a result.
+Tool results are complete by default. Results over `ToolResultWarnChars` (32,000 by default)
+include a cost advisory. Offer ranges, filters or counts so a caller can request less.
+Hosts can enable a hard cap with `MaxToolResultChars`. An oversized result can also
+be cut to fit the tool loop's known context budget.
+[Tool call specification](../../CoreAiUnity/Docs/TOOL_CALL_SPEC.md)
 
 ## Duplicate Calls
 
@@ -154,6 +154,14 @@ retry is never blocked:
 - **Intra-turn repeats always execute.** Three identical `spawn tree` calls in ONE
   turn are a legitimate request and all run — signatures are compared only against
   earlier turns, never against sibling slots in the same turn.
+- **A read repeated after a change runs again.** Once a call that changes state
+  succeeds (a mutating tool, or a call its tool's `ILlmToolCallEffects.ChangesState`
+  answers true for, such as `manage_mods edit`), the earlier results of reading calls
+  may be stale, so an identical read in a later turn runs instead of being answered
+  "use its earlier result" (`manage_mods get_source` -> `edit` -> the same `get_source`
+  shows the edit). A read made in the same turn as the change is not registered at all.
+  Calls that change state keep their echo protection for the whole request, and
+  identical reads with nothing changed in between are still suppressed.
 - **Failed calls stay retryable.** A call's signature is registered **only after it
   succeeds**. A transient failure — including the failed slot of a partially
   successful batch — is never registered, so retrying exactly that call with
@@ -210,8 +218,8 @@ as missing only when its key is absent or its value is `null` / JSON `null`; suc
 call is refused before the tool runs, with the expected schema in the error. The
 required names come from the tool's `ParametersSchema` and from the bound
 function's own schema (`AIFunction.JsonSchema`), so a tool that declares `{}` as its
-metadata schema is still checked. An empty or whitespace-only string is a
-**present** value and reaches your tool — validate it yourself when `""` is not
+metadata schema is still checked. An empty or whitespace-only string is a **present** value and reaches your tool —
+validate it yourself when `""` is not
 meaningful, and return a structured error instead of acting on it.
 
 **`call_skill_tool` refuses before binding.** When the model calls a skill tool
@@ -247,13 +255,14 @@ default 20) stops runaway loops, but the right value depends on the agent role:
 
 - **Tight caps for conversational NPCs** — a guard or merchant rarely needs more than a few tool rounds;
   `WithMaxToolCallRoundtrips(5)` keeps a misbehaving model from burning tokens.
-- **Unlimited for builders and code agents** — a free-build visual agent that emits 24+ `spawn` calls, or a
-  Programmer that iterates Lua (generate → run → read error → fix), should set
-  `WithMaxToolCallRoundtrips(0)` so it is never cut off mid-task. The built-in **Programmer**,
-  **Creator** and **Builder** roles already default to unlimited.
+- **Unlimited for builders and code agents** — a free-build visual agent that emits 24+ `spawn` calls, or an
+  agent that iterates Lua (generate → run → read error → fix), should set
+  `WithMaxToolCallRoundtrips(0)` so it is never cut off mid-task. The built-in **Agent** role and the example
+  **Creator** role (once registered) already default to unlimited.
 
 Set it per agent (`AgentBuilder.WithMaxToolCallRoundtrips`), per call (`AiTaskRequest.MaxToolCallRoundtrips`),
-or globally (`CoreAISettings.MaxToolCallRoundtrips`); priority is per-call → per-agent → per-role policy (`AgentMemoryPolicy`, where the Programmer/Creator/Builder unlimited default lives) → global.
+or globally (`CoreAISettings.MaxToolCallRoundtrips`); priority is per-call → per-agent → per-role policy
+(`AgentMemoryPolicy`, where the Agent and Creator unlimited default lives) → global.
 
 ## SkillSet Organization
 
@@ -278,7 +287,7 @@ Prefer:
 - Summaries plus ids for follow-up queries.
 - Pagination or `limit` parameters.
 - Short result envelopes with `ok`, `items`, `next_cursor`, and `warnings`.
-- Host-side truncation through `MaxToolResultChars`.
+- Optional host hard cap through `MaxToolResultChars`.
 
 Avoid returning full save files, full logs, or entire scene state unless the user is
 explicitly in a diagnostics workflow.

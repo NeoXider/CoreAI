@@ -15,125 +15,167 @@ namespace CoreAI.Benchmarking
         {
             bool markdownProvided = markdown != null;
             markdown ??= "";
-            Dictionary<string, List<TraceCall>> calls = ParseCalls(toolTraceJsonl);
-            HashSet<string> assignable = new(state.Results.GroupBy(result => result.ScenarioId)
-                .Where(group => group.Count() == 1).Select(group => group.Key), StringComparer.Ordinal);
-            state.PreservedToolTraceJsonl = string.Concat(calls.Where(pair => !assignable.Contains(pair.Key))
+            Dictionary<string, List<TraceCall>> calls = ParseCalls(jsonl: toolTraceJsonl);
+            HashSet<string> assignable = new(collection: state.Results.GroupBy(result => result.ScenarioId)
+                .Where(group => group.Count() == 1).Select(group => group.Key), comparer: StringComparer.Ordinal);
+            state.PreservedToolTraceJsonl = string.Concat(values: calls
+                .Where(pair => !assignable.Contains(item: pair.Key))
                 .SelectMany(pair => pair.Value).Select(call => call.Raw));
-            Dictionary<string, Queue<string[]>> statistics = new(StringComparer.Ordinal);
-            Dictionary<string, Queue<double>> efficiency = new(StringComparer.Ordinal);
-            foreach (string line in markdown.Split('\n'))
+            Dictionary<string, Queue<string[]>> statistics = new(comparer: StringComparer.Ordinal);
+            Dictionary<string, Queue<double>> efficiency = new(comparer: StringComparer.Ordinal);
+            foreach (string line in markdown.Split(separator: '\n'))
             {
-                if (!line.StartsWith("| ", StringComparison.Ordinal)) continue;
-                string[] cells = line.Split('|').Select(cell => cell.Trim()).ToArray();
+                if (!line.StartsWith(value: "| ", comparisonType: StringComparison.Ordinal)) continue;
+                string[] cells = line.Split(separator: '|').Select(cell => cell.Trim()).ToArray();
                 if (cells.Length != 9) continue;
-                Match score = Regex.Match(cells[4], @"^[0-9.]+ \(([0-9.]+)\)$");
+                Match score = Regex.Match(input: cells[4], pattern: @"^[0-9.]+ \(([0-9.]+)\)$");
                 if (score.Success)
                 {
-                    if (!efficiency.TryGetValue(cells[1], out Queue<double> bonuses))
-                        efficiency[cells[1]] = bonuses = new Queue<double>();
-                    bonuses.Enqueue(double.Parse(score.Groups[1].Value, CultureInfo.InvariantCulture));
+                    if (!efficiency.TryGetValue(key: cells[1], value: out Queue<double> bonuses))
+                        efficiency[key: cells[1]] = bonuses = new Queue<double>();
+                    bonuses.Enqueue(item: double.Parse(s: score.Groups[groupnum: 1].Value,
+                        provider: CultureInfo.InvariantCulture));
                     continue;
                 }
-                if (!int.TryParse(cells[4], out int _)) continue;
-                if (!statistics.TryGetValue(cells[1], out Queue<string[]> rows))
-                    statistics[cells[1]] = rows = new Queue<string[]>();
-                rows.Enqueue(cells);
+
+                if (!int.TryParse(s: cells[4], result: out int _)) continue;
+                if (!statistics.TryGetValue(key: cells[1], value: out Queue<string[]> rows))
+                    statistics[key: cells[1]] = rows = new Queue<string[]>();
+                rows.Enqueue(item: cells);
             }
-            List<ScenarioResult> failedRows = state.Results.Where(HasFailure).ToList();
-            Dictionary<ScenarioResult, string> failures = Sections(markdown, "## Failed checkpoints",
-                failedRows, BenchmarkReportFormatter.FailureHeading, true);
-            Dictionary<ScenarioResult, string> sessions = Sections(markdown, "## Full model session",
-                state.Results, BenchmarkReportFormatter.SessionHeading);
-            HashSet<string> explicitSceneIds = new(state.Results.Where(result => result.SceneScreenshotPng != null &&
-                result.SceneScreenshotPng.Length > 0).Select(result => result.ScenarioId), StringComparer.Ordinal);
-            HashSet<string> completeLegacyScenes = new(StringComparer.Ordinal);
-            foreach (IGrouping<string, ScenarioResult> repeats in state.Results.GroupBy(result => result.ScenarioId).Where(group => group.Count() > 1))
+
+            List<ScenarioResult> failedRows = state.Results.Where(predicate: HasFailure).ToList();
+            Dictionary<ScenarioResult, string> failures = Sections(markdown: markdown,
+                sectionHeading: "## Failed checkpoints",
+                rows: failedRows, header: BenchmarkReportFormatter.FailureHeading, legacyFailure: true);
+            Dictionary<ScenarioResult, string> sessions = Sections(markdown: markdown,
+                sectionHeading: "## Full model session",
+                rows: state.Results, header: BenchmarkReportFormatter.SessionHeading);
+            HashSet<string> explicitSceneIds = new(collection: state.Results.Where(result =>
+                    result.SceneScreenshotPng != null &&
+                    result.SceneScreenshotPng.Length > 0).Select(result => result.ScenarioId),
+                comparer: StringComparer.Ordinal);
+            HashSet<string> completeLegacyScenes = new(comparer: StringComparer.Ordinal);
+            foreach (IGrouping<string, ScenarioResult> repeats in state.Results.GroupBy(result => result.ScenarioId)
+                         .Where(group => group.Count() > 1))
             {
-                if (explicitSceneIds.Contains(repeats.Key)) continue;
+                if (explicitSceneIds.Contains(item: repeats.Key)) continue;
                 ScenarioResult first = repeats.First();
                 string oldHeading = $"### {first.Group} \u00b7 {first.ScenarioName} \u2014 ";
-                int unsuffixed = Regex.Matches(markdown, @"(?m)^" + Regex.Escape(oldHeading) + @"[^\r\n]+\r?$").Count;
-                int suffixed = repeats.Count(result => result.Repetition > 1 && HasScene(markdown, result));
+                int unsuffixed = Regex.Matches(input: markdown,
+                    pattern: @"(?m)^" + Regex.Escape(str: oldHeading) + @"[^\r\n]+\r?$").Count;
+                int suffixed = repeats.Count(result =>
+                    result.Repetition > 1 && HasScene(markdown: markdown, result: result));
                 if (unsuffixed == 0) continue;
-                if (unsuffixed == repeats.Count() && suffixed == 0) completeLegacyScenes.Add(repeats.Key);
+                if (unsuffixed == repeats.Count() && suffixed == 0) completeLegacyScenes.Add(item: repeats.Key);
                 else if (unsuffixed != 1 || suffixed != repeats.Count() - 1)
-                    throw new InvalidDataException($"Cannot repair report: original scene repetition is ambiguous for {repeats.Key}; the legacy report did not record which run had a screenshot.");
+                    throw new InvalidDataException(
+                        message:
+                        $"Cannot repair report: original scene repetition is ambiguous for {repeats.Key}; the legacy report did not record which run had a screenshot.");
             }
-            ScenarioResult hero = BenchmarkArtifactRecovery.FindFreeBuildHeroResult(state.Results);
-            List<ScenarioResult> sceneRows = state.Results.Where(result => !ReferenceEquals(result, hero)).Where(result =>
-                explicitSceneIds.Contains(result.ScenarioId) ? result.SceneScreenshotPng != null && result.SceneScreenshotPng.Length > 0 :
-                    completeLegacyScenes.Contains(result.ScenarioId) || HasScene(markdown, result)).ToList();
-            Dictionary<ScenarioResult, string> scenes = Sections(markdown, "Scene screenshots",
-                sceneRows, BenchmarkReportFormatter.SceneHeading, false, true, completeLegacyScenes);
+
+            ScenarioResult hero = BenchmarkArtifactRecovery.FindFreeBuildHeroResult(results: state.Results);
+            List<ScenarioResult> sceneRows = state.Results.Where(result => !ReferenceEquals(objA: result, objB: hero))
+                .Where(result =>
+                    explicitSceneIds.Contains(item: result.ScenarioId)
+                        ? result.SceneScreenshotPng != null && result.SceneScreenshotPng.Length > 0
+                        : completeLegacyScenes.Contains(item: result.ScenarioId) ||
+                          HasScene(markdown: markdown, result: result)).ToList();
+            Dictionary<ScenarioResult, string> scenes = Sections(markdown: markdown,
+                sectionHeading: "Scene screenshots",
+                rows: sceneRows, header: BenchmarkReportFormatter.SceneHeading, legacyFailure: false, contains: true,
+                legacySceneIds: completeLegacyScenes);
             foreach (ScenarioResult result in state.Results)
             {
-                JObject row = BenchmarkJson.ParseObject(result.ImportedJson);
-                bool unique = assignable.Contains(result.ScenarioId);
-                if (unique && calls.TryGetValue(result.ScenarioId, out List<TraceCall> trace))
+                JObject row = BenchmarkJson.ParseObject(json: result.ImportedJson);
+                bool unique = assignable.Contains(item: result.ScenarioId);
+                if (unique && calls.TryGetValue(key: result.ScenarioId, value: out List<TraceCall> trace))
                 {
-                    if (row["failedToolCalls"] == null)
-                        result.FailedToolCalls = trace.Count(call => (string)call.Data["status"] == "failed");
-                    if (row["invalidCommands"] == null)
-                        result.InvalidCommands = trace.Sum(call => InvalidCommands(call.Data));
-                    result.ToolTraceJsonl = string.Concat(trace.Select(call => call.Raw));
+                    if (row[propertyName: "failedToolCalls"] == null)
+                        result.FailedToolCalls =
+                            trace.Count(call => (string)call.Data[propertyName: "status"] == "failed");
+                    if (row[propertyName: "invalidCommands"] == null)
+                        result.InvalidCommands = trace.Sum(call => InvalidCommands(call: call.Data));
+                    result.ToolTraceJsonl = string.Concat(values: trace.Select(call => call.Raw));
                 }
-                if (statistics.TryGetValue(result.ScenarioName, out Queue<string[]> stats) && stats.Count > 0)
+
+                if (statistics.TryGetValue(key: result.ScenarioName, value: out Queue<string[]> stats) &&
+                    stats.Count > 0)
                 {
                     string[] cells = stats.Dequeue();
-                    if (row["failedToolCalls"] == null)
-                        result.FailedToolCalls = int.Parse(cells[5], CultureInfo.InvariantCulture);
-                    if (row["invalidCommands"] == null)
-                        result.InvalidCommands = int.Parse(cells[6], CultureInfo.InvariantCulture);
-                    if (row["tokensFromProvider"] == null)
-                        result.TokensFromProvider = !cells[7].StartsWith("~", StringComparison.Ordinal);
+                    if (row[propertyName: "failedToolCalls"] == null)
+                        result.FailedToolCalls = int.Parse(s: cells[5], provider: CultureInfo.InvariantCulture);
+                    if (row[propertyName: "invalidCommands"] == null)
+                        result.InvalidCommands = int.Parse(s: cells[6], provider: CultureInfo.InvariantCulture);
+                    if (row[propertyName: "tokensFromProvider"] == null)
+                        result.TokensFromProvider =
+                            !cells[7].StartsWith(value: "~", comparisonType: StringComparison.Ordinal);
                 }
-                else if (row["tokensFromProvider"] == null)
+                else if (row[propertyName: "tokensFromProvider"] == null)
                 {
-                    result.TokensFromProvider = result.ProviderPromptTokens.HasValue || result.ProviderCompletionTokens.HasValue;
+                    result.TokensFromProvider =
+                        result.ProviderPromptTokens.HasValue || result.ProviderCompletionTokens.HasValue;
                 }
-                if (efficiency.TryGetValue(result.ScenarioName, out Queue<double> savedBonuses) && savedBonuses.Count > 0)
+
+                if (efficiency.TryGetValue(key: result.ScenarioName, value: out Queue<double> savedBonuses) &&
+                    savedBonuses.Count > 0)
                 {
                     double savedEfficiency = savedBonuses.Dequeue();
-                    if (row["efficiencyBonus"] == null)
+                    if (row[propertyName: "efficiencyBonus"] == null)
                     {
                         GoalScore score = result.Score;
-                        result.Score = GoalScore.Restore(score.CheckpointScore, score.Penalties, score.HardCap,
-                            score.JudgeScore, score.JudgeWeight, score.MergedBase,
-                            (double?)row["correctnessBonus"] ?? Math.Max(0, score.Bonus - savedEfficiency),
-                            score.TokenBonus, score.TimeBonus, savedEfficiency, score.Bonus, score.Base, score.Total, score.Classification);
+                        result.Score = GoalScore.Restore(checkpointScore: score.CheckpointScore,
+                            penalties: score.Penalties, hardCap: score.HardCap,
+                            judgeScore: score.JudgeScore, judgeWeight: score.JudgeWeight, mergedBase: score.MergedBase,
+                            correctnessBonus: (double?)row[propertyName: "correctnessBonus"] ??
+                                              Math.Max(val1: 0, val2: score.Bonus - savedEfficiency),
+                            tokenBonus: score.TokenBonus, timeBonus: score.TimeBonus, efficiencyBonus: savedEfficiency,
+                            bonus: score.Bonus, @base: score.Base, total: score.Total,
+                            classification: score.Classification);
                     }
                 }
-                result.ImportedFailureMarkdown = failures.TryGetValue(result, out string failure) ? failure : "";
-                result.ImportedSessionMarkdown = sessions.TryGetValue(result, out string session) ? session : "";
-                result.ImportedSceneMarkdown = scenes.TryGetValue(result, out string scene) ? scene : "";
+
+                result.ImportedFailureMarkdown =
+                    failures.TryGetValue(key: result, value: out string failure) ? failure : "";
+                result.ImportedSessionMarkdown =
+                    sessions.TryGetValue(key: result, value: out string session) ? session : "";
+                result.ImportedSceneMarkdown = scenes.TryGetValue(key: result, value: out string scene) ? scene : "";
                 if (markdownProvided && result.Attribution != FailureAttribution.Environment)
                 {
                     string missing = result.ImportedSessionMarkdown.Length == 0 ? "session" :
-                        failures.ContainsKey(result) || !failedRows.Contains(result) ? "" : "failure section";
-                    if (missing.Length == 0 && sceneRows.Contains(result) && result.ImportedSceneMarkdown.Length == 0)
+                        failures.ContainsKey(key: result) || !failedRows.Contains(item: result) ? "" :
+                        "failure section";
+                    if (missing.Length == 0 && sceneRows.Contains(item: result) &&
+                        result.ImportedSceneMarkdown.Length == 0)
                         missing = "scene section";
                     if (missing.Length > 0)
-                        throw new InvalidDataException($"Cannot repair report: original {missing} is missing for {result.ScenarioId} ({result.ScenarioName}, run {result.Repetition}).");
+                        throw new InvalidDataException(
+                            message:
+                            $"Cannot repair report: original {missing} is missing for {result.ScenarioId} ({result.ScenarioName}, run {result.Repetition}).");
                 }
+
                 if (result.ImportedSessionMarkdown.Length > 0)
                 {
                     string sessionBody = result.ImportedSessionMarkdown.TrimStart('\r', '\n');
-                    int newline = sessionBody.IndexOf('\n');
-                    result.SessionTranscript = sessionBody.Substring(newline + 1).Trim('\r', '\n');
+                    int newline = sessionBody.IndexOf(value: '\n');
+                    result.SessionTranscript = sessionBody.Substring(startIndex: newline + 1).Trim('\r', '\n');
                 }
+
                 if (result.ImportedSceneMarkdown.Length > 0)
                 {
-                    Match caption = Regex.Match(result.ImportedSceneMarkdown, @"(?m)^_(.+)_\r?$");
-                    if (caption.Success) result.WhatItChecks = caption.Groups[1].Value;
+                    Match caption = Regex.Match(input: result.ImportedSceneMarkdown, pattern: @"(?m)^_(.+)_\r?$");
+                    if (caption.Success) result.WhatItChecks = caption.Groups[groupnum: 1].Value;
                 }
-                if (row["penaltyDetails"] == null && result.ImportedFailureMarkdown.Length > 0)
+
+                if (row[propertyName: "penaltyDetails"] == null && result.ImportedFailureMarkdown.Length > 0)
                 {
                     List<BenchmarkPenalty> penalties = new();
-                    foreach (Match penalty in Regex.Matches(result.ImportedFailureMarkdown,
-                        @"(?m)^- [−-]([0-9.]+) penalty: (.*)\r?$"))
-                        penalties.Add(new BenchmarkPenalty(penalty.Groups[2].Value.TrimEnd('\r'),
-                            double.Parse(penalty.Groups[1].Value, CultureInfo.InvariantCulture)));
+                    foreach (Match penalty in Regex.Matches(input: result.ImportedFailureMarkdown,
+                                 pattern: @"(?m)^- [−-]([0-9.]+) penalty: (.*)\r?$"))
+                        penalties.Add(item: new BenchmarkPenalty(
+                            reason: penalty.Groups[groupnum: 2].Value.TrimEnd(trimChar: '\r'),
+                            points: double.Parse(s: penalty.Groups[groupnum: 1].Value,
+                                provider: CultureInfo.InvariantCulture)));
                     result.Penalties = penalties;
                 }
             }
@@ -147,93 +189,116 @@ namespace CoreAI.Benchmarking
 
         private static Dictionary<string, List<TraceCall>> ParseCalls(string jsonl)
         {
-            Dictionary<string, List<TraceCall>> calls = new(StringComparer.Ordinal);
-            foreach (Match line in Regex.Matches(jsonl ?? "", @"[^\n]*\n|[^\n]+$"))
+            Dictionary<string, List<TraceCall>> calls = new(comparer: StringComparer.Ordinal);
+            foreach (Match line in Regex.Matches(input: jsonl ?? "", pattern: @"[^\n]*\n|[^\n]+$"))
             {
-                if (string.IsNullOrWhiteSpace(line.Value)) continue;
-                JObject call = BenchmarkJson.ParseObject(line.Value);
-                string id = (string)call["scenarioId"] ?? "";
-                if (!calls.TryGetValue(id, out List<TraceCall> entries)) calls[id] = entries = new List<TraceCall>();
-                entries.Add(new TraceCall { Data = call, Raw = line.Value });
+                if (string.IsNullOrWhiteSpace(value: line.Value)) continue;
+                JObject call = BenchmarkJson.ParseObject(json: line.Value);
+                string id = (string)call[propertyName: "scenarioId"] ?? "";
+                if (!calls.TryGetValue(key: id, value: out List<TraceCall> entries))
+                    calls[key: id] = entries = new List<TraceCall>();
+                entries.Add(item: new TraceCall { Data = call, Raw = line.Value });
             }
+
             return calls;
         }
 
         private static int InvalidCommands(JObject call)
         {
-            if ((string)call["name"] != "world_command") return 0;
+            if ((string)call[propertyName: "name"] != "world_command") return 0;
             try
             {
-                JObject arguments = BenchmarkJson.ParseObject((string)call["arguments"] ?? "{}");
-                string action = (string)arguments["action"] ?? "";
+                JObject arguments = BenchmarkJson.ParseObject(json: (string)call[propertyName: "arguments"] ?? "{}");
+                string action = (string)arguments[propertyName: "action"] ?? "";
                 if (action.Length == 0) return 1;
-                string target = (string)arguments["targetName"] ?? "";
-                string prefab = (string)arguments["prefabKeyOrName"] ?? "";
+                string target = (string)arguments[propertyName: "targetName"] ?? "";
+                string prefab = (string)arguments[propertyName: "prefabKeyOrName"] ?? "";
                 if (action == "spawn") return target.Length == 0 && prefab.Length == 0 ? 1 : 0;
                 if (action != "spawn_batch") return 0;
-                JArray items = arguments["items"] as JArray;
+                JArray items = arguments[propertyName: "items"] as JArray;
                 if (items == null || items.Count == 0) return 1;
-                return items.Count(item => string.IsNullOrWhiteSpace((string)(item as JObject)?["name"]) &&
-                    string.IsNullOrWhiteSpace((string)(item as JObject)?["prefabKey"]) && target.Length == 0 && prefab.Length == 0);
+                return items.Count(item =>
+                    string.IsNullOrWhiteSpace(value: (string)(item as JObject)?["name"]) &&
+                    string.IsNullOrWhiteSpace(value: (string)(item as JObject)?["prefabKey"]) &&
+                    target.Length == 0 && prefab.Length == 0);
             }
-            catch (Newtonsoft.Json.JsonException) { return 1; }
+            catch (Newtonsoft.Json.JsonException)
+            {
+                return 1;
+            }
         }
 
-        private static bool HasFailure(ScenarioResult result) =>
-            !string.IsNullOrEmpty(result.Failure) || result.Checkpoints.Any(checkpoint => !checkpoint.Passed);
+        private static bool HasFailure(ScenarioResult result)
+        {
+            return !string.IsNullOrEmpty(value: result.Failure) ||
+                   result.Checkpoints.Any(checkpoint => !checkpoint.Passed);
+        }
 
         private static bool HasScene(string markdown, ScenarioResult result)
         {
-            string heading = BenchmarkReportFormatter.SessionHeading(result) + " \u2014 ";
+            string heading = BenchmarkReportFormatter.SessionHeading(result: result) + " \u2014 ";
             return (result.SceneScreenshotPng != null && result.SceneScreenshotPng.Length > 0) ||
-                Regex.IsMatch(markdown, @"(?m)^" + Regex.Escape(heading) + @"[^\r\n]+\r?$");
+                   Regex.IsMatch(input: markdown, pattern: @"(?m)^" + Regex.Escape(str: heading) + @"[^\r\n]+\r?$");
         }
 
         private static Dictionary<ScenarioResult, string> Sections(string markdown, string sectionHeading,
-            IEnumerable<ScenarioResult> rows, Func<ScenarioResult, string> header, bool legacyFailure = false, bool contains = false,
+            IEnumerable<ScenarioResult> rows, Func<ScenarioResult, string> header, bool legacyFailure = false,
+            bool contains = false,
             HashSet<string> legacySceneIds = null)
         {
             Dictionary<ScenarioResult, string> sections = new();
-            Match heading = Regex.Match(markdown, contains
-                ? @"(?m)^## [^\r\n]*" + Regex.Escape(sectionHeading) + @"\r?$"
-                : @"(?m)^" + Regex.Escape(sectionHeading) + @"\r?$");
+            Match heading = Regex.Match(input: markdown, pattern: contains
+                ? @"(?m)^## [^\r\n]*" + Regex.Escape(str: sectionHeading) + @"\r?$"
+                : @"(?m)^" + Regex.Escape(str: sectionHeading) + @"\r?$");
             if (!heading.Success) return sections;
             int begin = heading.Index + heading.Length;
             int end = markdown.Length;
-            Match boundary = Regex.Match(markdown.Substring(begin),
-                @"(?<newline>\r?\n)(?:\r?\n)+(?:---\r?\n## (?:Full model session|[^\r\n]*Scene screenshots)\r?$|\[Tool-call arguments and result previews|\[Replay the model's complete G6 Lua calls\])", RegexOptions.Multiline);
-            if (boundary.Success) end = begin + boundary.Index + boundary.Groups["newline"].Length;
+            Match boundary = Regex.Match(input: markdown.Substring(startIndex: begin),
+                pattern:
+                @"(?<newline>\r?\n)(?:\r?\n)+(?:---\r?\n## (?:Full model session|[^\r\n]*Scene screenshots)\r?$|\[Tool-call arguments and result previews|\[Replay the model's complete G6 Lua calls\])",
+                options: RegexOptions.Multiline);
+            if (boundary.Success) end = begin + boundary.Index + boundary.Groups[groupname: "newline"].Length;
             List<KeyValuePair<ScenarioResult, int>> starts = new();
             int cursor = begin;
             foreach (ScenarioResult row in rows)
             {
-                string expected = header(row);
-                Match found = Regex.Match(markdown.Substring(cursor, end - cursor), @"(?m)^" + Regex.Escape(expected) + @"\r?$");
+                string expected = header(arg: row);
+                Match found = Regex.Match(input: markdown.Substring(startIndex: cursor, length: end - cursor),
+                    pattern: @"(?m)^" + Regex.Escape(str: expected) + @"\r?$");
                 if (!found.Success && contains)
                 {
-                    string scenePrefix = BenchmarkReportFormatter.SessionHeading(row) + " \u2014 ";
-                    found = Regex.Match(markdown.Substring(cursor, end - cursor), @"(?m)^" + Regex.Escape(scenePrefix) + @"[^\r\n]+\r?$");
+                    string scenePrefix = BenchmarkReportFormatter.SessionHeading(result: row) + " \u2014 ";
+                    found = Regex.Match(input: markdown.Substring(startIndex: cursor, length: end - cursor),
+                        pattern: @"(?m)^" + Regex.Escape(str: scenePrefix) + @"[^\r\n]+\r?$");
                     if (!found.Success && ((row.SceneScreenshotPng != null && row.SceneScreenshotPng.Length > 0) ||
-                        (legacySceneIds != null && legacySceneIds.Contains(row.ScenarioId))))
-                        found = Regex.Match(markdown.Substring(cursor, end - cursor), @"(?m)^" +
-                            Regex.Escape($"### {row.Group} \u00b7 {row.ScenarioName} \u2014 ") + @"[^\r\n]+\r?$");
+                                           (legacySceneIds != null && legacySceneIds.Contains(item: row.ScenarioId))))
+                        found = Regex.Match(input: markdown.Substring(startIndex: cursor, length: end - cursor),
+                            pattern: @"(?m)^" +
+                                     Regex.Escape(str: $"### {row.Group} \u00b7 {row.ScenarioName} \u2014 ") +
+                                     @"[^\r\n]+\r?$");
                 }
+
                 if (!found.Success && legacyFailure)
-                    found = Regex.Match(markdown.Substring(cursor, end - cursor), @"(?m)^" + Regex.Escape("### " + row.ScenarioName) + @"\r?$");
+                    found = Regex.Match(input: markdown.Substring(startIndex: cursor, length: end - cursor),
+                        pattern: @"(?m)^" + Regex.Escape(str: "### " + row.ScenarioName) + @"\r?$");
                 if (!found.Success) continue;
                 int position = cursor + found.Index;
-                int newlineLength = position >= 2 && markdown[position - 2] == '\r' ? 2 : 1;
-                int start = position > begin && markdown[position - 1] == '\n' &&
-                    position > newlineLength && markdown[position - newlineLength - 1] == '\n'
-                    ? position - newlineLength : position;
-                starts.Add(new KeyValuePair<ScenarioResult, int>(row, start));
+                int newlineLength = position >= 2 && markdown[index: position - 2] == '\r' ? 2 : 1;
+                int start = position > begin && markdown[index: position - 1] == '\n' &&
+                            position > newlineLength && markdown[index: position - newlineLength - 1] == '\n'
+                    ? position - newlineLength
+                    : position;
+                starts.Add(item: new KeyValuePair<ScenarioResult, int>(key: row, value: start));
                 cursor = position + found.Length;
             }
+
             for (int index = 0; index < starts.Count; index++)
             {
-                int next = index + 1 < starts.Count ? starts[index + 1].Value : end;
-                sections[starts[index].Key] = markdown.Substring(starts[index].Value, next - starts[index].Value);
+                int next = index + 1 < starts.Count ? starts[index: index + 1].Value : end;
+                sections[key: starts[index: index].Key] = markdown.Substring(startIndex: starts[index: index].Value,
+                    length: next - starts[index: index].Value);
             }
+
             return sections;
         }
     }

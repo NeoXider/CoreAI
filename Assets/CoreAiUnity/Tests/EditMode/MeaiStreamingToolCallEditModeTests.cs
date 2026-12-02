@@ -16,6 +16,30 @@ namespace CoreAI.Tests.EditMode
     [TestFixture]
     public sealed class MeaiStreamingToolCallEditModeTests
     {
+        [Test]
+        public async Task EstimatedNoRoomForANotice_StillSendsTheContinuation()
+        {
+            string original = new(c: 'x', count: 100_000);
+            NativeToolCallScripted inner = new(observeToolRan: null)
+                { FirstVisibleText = new string(c: 'p', count: 4000) };
+            DelegateLlmTool tool = new(name: inner.ToolName, description: "Read the record.",
+                action: (Func<string>)(() => original));
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
+            LlmStreamChunk terminal = null;
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
+                               {
+                                   AgentRoleId = "Role", SystemPrompt = "sys", UserPayload = "Read the record.",
+                                   ContextWindowTokens = 1024, MaxOutputTokens = 128, Tools = new[] { tool }
+                               }, cancellationToken: CancellationToken.None))
+                if (chunk.IsDone) terminal = chunk;
+
+            Assert.NotNull(anObject: terminal);
+            Assert.AreEqual(expected: LlmErrorCode.None, actual: terminal.ErrorCode);
+            Assert.AreEqual(expected: original, actual: terminal.ExecutedToolCalls.Single().Detail);
+            Assert.AreEqual(expected: 2, actual: inner.StreamCalls);
+        }
+
         private SynchronizationContext _previousSynchronizationContext;
 
         /// <summary>
@@ -28,13 +52,13 @@ namespace CoreAI.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         [Test]
@@ -42,9 +66,15 @@ namespace CoreAI.Tests.EditMode
         {
             StubSettings settings = new() { MaxToolCallRoundtripsValue = 7 };
 
-            Assert.AreEqual(7, MeaiLlmClient.ResolveStreamingMaxToolRoundtrips(null, settings));
-            Assert.AreEqual(3, MeaiLlmClient.ResolveStreamingMaxToolRoundtrips(3, settings));
-            Assert.AreEqual(0, MeaiLlmClient.ResolveStreamingMaxToolRoundtrips(0, settings));
+            Assert.AreEqual(expected: 7,
+                actual: MeaiLlmClient.ResolveStreamingMaxToolRoundtrips(requestMaxToolCallRoundtrips: null,
+                    settings: settings));
+            Assert.AreEqual(expected: 3,
+                actual: MeaiLlmClient.ResolveStreamingMaxToolRoundtrips(requestMaxToolCallRoundtrips: 3,
+                    settings: settings));
+            Assert.AreEqual(expected: 0,
+                actual: MeaiLlmClient.ResolveStreamingMaxToolRoundtrips(requestMaxToolCallRoundtrips: 0,
+                    settings: settings));
         }
 
         [Test]
@@ -53,19 +83,19 @@ namespace CoreAI.Tests.EditMode
             string text = "Before {\"name\":\"memory\",\"arguments\":{\"action\":\"write\"";
 
             bool found = MeaiLlmClient.TryBuildMalformedTextToolCall(
-                text,
-                new List<ILlmTool> { new TestTool("memory") },
-                new List<MEAI.AIFunction> { MakeAIFunction("memory") },
-                out MEAI.FunctionCallContent call,
-                out string cleaned,
-                out string reason);
+                text: text,
+                requestedTools: new List<ILlmTool> { new TestTool(name: "memory") },
+                aiTools: new List<MEAI.AIFunction> { MakeAIFunction(name: "memory") },
+                toolCall: out MEAI.FunctionCallContent call,
+                cleanedText: out string cleaned,
+                reason: out string reason);
 
-            Assert.IsTrue(found);
-            Assert.AreEqual("memory", call.Name);
-            Assert.AreEqual("Before", cleaned);
-            Assert.AreEqual("incomplete-json-object", reason);
-            Assert.IsTrue(call.Arguments.ContainsKey(ToolCallArgumentMarkers.ParseErrorKey));
-            Assert.IsTrue(call.Arguments.ContainsKey(ToolCallArgumentMarkers.RawArgumentsKey));
+            Assert.IsTrue(condition: found);
+            Assert.AreEqual(expected: "memory", actual: call.Name);
+            Assert.AreEqual(expected: "Before", actual: cleaned);
+            Assert.AreEqual(expected: "incomplete-json-object", actual: reason);
+            Assert.IsTrue(condition: call.Arguments.ContainsKey(key: ToolCallArgumentMarkers.ParseErrorKey));
+            Assert.IsTrue(condition: call.Arguments.ContainsKey(key: ToolCallArgumentMarkers.RawArgumentsKey));
         }
 
         /// <summary>
@@ -79,14 +109,15 @@ namespace CoreAI.Tests.EditMode
             string text = "Example JSON: {\"key\": value";
 
             bool found = MeaiLlmClient.TryBuildMalformedTextToolCall(
-                text,
-                new List<ILlmTool> { new TestTool("memory") },
-                new List<MEAI.AIFunction> { MakeAIFunction("memory") },
-                out _,
-                out _,
-                out _);
+                text: text,
+                requestedTools: new List<ILlmTool> { new TestTool(name: "memory") },
+                aiTools: new List<MEAI.AIFunction> { MakeAIFunction(name: "memory") },
+                toolCall: out _,
+                cleanedText: out _,
+                reason: out _);
 
-            Assert.IsFalse(found,
+            Assert.IsFalse(condition: found,
+                message:
                 "A scalar-valued key with no name/arguments shape must not be treated as a truncated tool call.");
         }
 
@@ -102,18 +133,18 @@ namespace CoreAI.Tests.EditMode
             string text = "Before {\"function\": {";
 
             bool found = MeaiLlmClient.TryBuildMalformedTextToolCall(
-                text,
-                new List<ILlmTool> { new TestTool("memory") },
-                new List<MEAI.AIFunction> { MakeAIFunction("memory") },
-                out MEAI.FunctionCallContent call,
-                out string cleaned,
-                out string reason);
+                text: text,
+                requestedTools: new List<ILlmTool> { new TestTool(name: "memory") },
+                aiTools: new List<MEAI.AIFunction> { MakeAIFunction(name: "memory") },
+                toolCall: out MEAI.FunctionCallContent call,
+                cleanedText: out string cleaned,
+                reason: out string reason);
 
-            Assert.IsTrue(found,
-                "A nested-object-valued key must be held: it can still grow into a wrapped tool call.");
-            Assert.IsNotNull(call);
-            Assert.AreEqual("Before", cleaned);
-            Assert.AreEqual("incomplete-json-object", reason);
+            Assert.IsTrue(condition: found,
+                message: "A nested-object-valued key must be held: it can still grow into a wrapped tool call.");
+            Assert.IsNotNull(anObject: call);
+            Assert.AreEqual(expected: "Before", actual: cleaned);
+            Assert.AreEqual(expected: "incomplete-json-object", actual: reason);
         }
 
         [Test]
@@ -123,25 +154,25 @@ namespace CoreAI.Tests.EditMode
                 new[] { "Before {\"name\":\"memory\",\"arguments\":{\"action\":\"write\"" },
                 new[] { "Retry complete." });
             RecordingLogger logger = new();
-            MeaiLlmClient client = new(inner, logger, new StubSettings(), supportsNativeToolCalling: false, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: logger, settings: new StubSettings(),
+                supportsNativeToolCalling: false, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
-                               Tools = new List<ILlmTool> { new TestTool("memory") }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                               Tools = new List<ILlmTool> { new TestTool(name: "memory") }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            string visible = string.Concat(chunks.Select(c => c.Text));
-            Assert.That(visible, Does.Contain("Before"));
-            Assert.That(visible, Does.Contain("Retry complete."));
-            Assert.That(visible, Does.Not.Contain("\"arguments\""));
-            Assert.That(chunks.Last().ExecutedToolCalls.Any(t => t.Source == "parse-error"), Is.True);
+            string visible = string.Concat(values: chunks.Select(c => c.Text));
+            Assert.That(actual: visible, expression: Does.Contain(expected: "Before"));
+            Assert.That(actual: visible, expression: Does.Contain(expected: "Retry complete."));
+            Assert.That(actual: visible, expression: Does.Not.Contain(expected: "\"arguments\""));
+            Assert.That(actual: chunks.Last().ExecutedToolCalls.Any(t => t.Source == "parse-error"),
+                expression: Is.True);
         }
 
         /// <summary>
@@ -155,32 +186,30 @@ namespace CoreAI.Tests.EditMode
             StreamingScripted inner = new(
                 new[] { "Before {\"name\":\"memory\",\"arguments\":{\"action\":\"write\"" },
                 new[] { "Retry complete." });
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: false, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: false, memoryStore: null);
 
             List<LlmStreamChunk> visible = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
-                               Tools = new List<ILlmTool> { new TestTool("memory") }
-                           }, CancellationToken.None))
-            {
-                if (!string.IsNullOrEmpty(chunk.Text))
-                {
-                    visible.Add(chunk);
-                }
-            }
+                               Tools = new List<ILlmTool> { new TestTool(name: "memory") }
+                           }, cancellationToken: CancellationToken.None))
+                if (!string.IsNullOrEmpty(value: chunk.Text))
+                    visible.Add(item: chunk);
 
-            Assert.That(visible.Count, Is.GreaterThanOrEqualTo(2));
-            Assert.IsFalse(visible[0].StartsNewMessage,
-                "The first reply of a turn is not a \"new\" one, there is nothing to separate.");
-            Assert.AreEqual(1, visible.Count(c => c.StartsNewMessage),
+            Assert.That(actual: visible.Count, expression: Is.GreaterThanOrEqualTo(expected: 2));
+            Assert.IsFalse(condition: visible[index: 0].StartsNewMessage,
+                message: "The first reply of a turn is not a \"new\" one, there is nothing to separate.");
+            Assert.AreEqual(expected: 1, actual: visible.Count(c => c.StartsNewMessage),
+                message:
                 "The flag is set on EXACTLY one chunk per iteration, otherwise the consumer multiplies separators.");
 
             LlmStreamChunk boundary = visible.First(c => c.StartsNewMessage);
-            Assert.That(boundary.Text, Does.StartWith("Retry"),
-                "The boundary must land on the first visible chunk of the SECOND iteration.");
+            Assert.That(actual: boundary.Text, expression: Does.StartWith(expected: "Retry"),
+                message: "The boundary must land on the first visible chunk of the SECOND iteration.");
         }
 
         /// <summary>
@@ -191,21 +220,20 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteStreamingAsync_SingleIteration_NeverFlagsNewMessage()
         {
             StreamingScripted inner = new(new[] { "Привет, ", "как дела?" });
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go"
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual("Привет, как дела?", string.Concat(chunks.Select(c => c.Text)));
-            Assert.IsFalse(chunks.Any(c => c.StartsNewMessage));
+            Assert.AreEqual(expected: "Привет, как дела?", actual: string.Concat(values: chunks.Select(c => c.Text)));
+            Assert.IsFalse(condition: chunks.Any(c => c.StartsNewMessage));
         }
 
         [Test]
@@ -215,54 +243,56 @@ namespace CoreAI.Tests.EditMode
                 "<think>{\"name\":\"memory\",\"arguments\":{\"action\":\"write\",\"content\":\"x\"}}</think>";
             StreamingScripted inner = new(new[] { hiddenTool, "Done." });
             RecordingLogger logger = new();
-            MeaiLlmClient client = new(inner, logger, new StubSettings(), supportsNativeToolCalling: false, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: logger, settings: new StubSettings(),
+                supportsNativeToolCalling: false, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
-                               Tools = new List<ILlmTool> { new TestTool("memory") }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                               Tools = new List<ILlmTool> { new TestTool(name: "memory") }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            string visible = string.Concat(chunks.Select(c => c.Text));
-            Assert.AreEqual("Done.", visible);
-            Assert.That(visible, Does.Not.Contain("<think>"));
-            Assert.That(visible, Does.Not.Contain("\"name\""));
-            Assert.That(logger.Warnings.Any(w => w.Contains("inside a <think> block")), Is.True);
+            string visible = string.Concat(values: chunks.Select(c => c.Text));
+            Assert.AreEqual(expected: "Done.", actual: visible);
+            Assert.That(actual: visible, expression: Does.Not.Contain(expected: "<think>"));
+            Assert.That(actual: visible, expression: Does.Not.Contain(expected: "\"name\""));
+            Assert.That(actual: logger.Warnings.Any(w => w.Contains(value: "inside a <think> block")),
+                expression: Is.True);
         }
 
         [Test]
         public async Task CompleteStreamingAsync_NativeToolCallMidStream_ExecutesBeforeStreamEnds()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             NativeToolCallScripted inner = new(() => tool.Executed);
             RecordingLogger logger = new();
-            MeaiLlmClient client = new(inner, logger, new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: logger, settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { tool }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            Assert.IsTrue(inner.ObservedToolExecutedBeforeStreamEnd == true,
+            Assert.IsTrue(condition: inner.ObservedToolExecutedBeforeStreamEnd == true,
+                message:
                 "The tool must run the moment its call arrives, while later stream updates are still pending.");
             LlmStreamChunk last = chunks.Last();
-            Assert.IsTrue(last.IsDone);
-            Assert.IsTrue(string.IsNullOrEmpty(last.Error), $"Unexpected error: {last.Error}");
-            Assert.IsTrue(last.ExecutedToolCalls.Any(t => t.Name == "world_tool" && t.Success));
-            Assert.That(string.Concat(chunks.Select(c => c.Text)), Does.Contain("Done."));
+            Assert.IsTrue(condition: last.IsDone);
+            Assert.IsTrue(condition: string.IsNullOrEmpty(value: last.Error),
+                message: $"Unexpected error: {last.Error}");
+            Assert.IsTrue(condition: last.ExecutedToolCalls.Any(t => t.Name == "world_tool" && t.Success));
+            Assert.That(actual: string.Concat(values: chunks.Select(c => c.Text)),
+                expression: Does.Contain(expected: "Done."));
         }
 
         private const string ToolCallShapedExample = "{\"name\":\"world_tool\",\"arguments\":{}}";
@@ -276,31 +306,30 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteStreamingAsync_NativeChannel_JsonExampleInProse_IsShownNotExecuted()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             StreamingScripted inner = new(new[]
             {
                 "Вызов инструмента выглядит так: ", ToolCallShapedExample, " — просто пример."
             });
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
             System.Text.StringBuilder visible = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "объясни",
                                Tools = new List<ILlmTool> { tool }
-                           }, CancellationToken.None))
-            {
-                visible.Append(chunk.Text ?? "");
-            }
+                           }, cancellationToken: CancellationToken.None))
+                visible.Append(value: chunk.Text ?? "");
 
-            Assert.IsFalse(tool.Executed,
-                "An example of a call written in prose must never run on an endpoint with a native channel.");
+            Assert.IsFalse(condition: tool.Executed,
+                message: "An example of a call written in prose must never run on an endpoint with a native channel.");
             Assert.AreEqual(
-                "Вызов инструмента выглядит так: " + ToolCallShapedExample + " — просто пример.",
-                visible.ToString(),
-                "The learner must read the example exactly as the teacher wrote it.");
+                expected: "Вызов инструмента выглядит так: " + ToolCallShapedExample + " — просто пример.",
+                actual: visible.ToString(),
+                message: "The learner must read the example exactly as the teacher wrote it.");
         }
 
         /// <summary>
@@ -314,24 +343,25 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteStreamingAsync_FallbackChannel_JsonInProse_StillCallsTheTool()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             StreamingScripted inner = new(
                 new[] { "Вызываю: ", ToolCallShapedExample },
                 new[] { "Готово." });
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: false, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: false, memoryStore: null);
 
-            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "сделай",
                                Tools = new List<ILlmTool> { tool }
-                           }, CancellationToken.None))
+                           }, cancellationToken: CancellationToken.None))
             {
             }
 
-            Assert.IsTrue(tool.Executed,
-                "Without a native channel a text-shaped call is a real call and must still execute.");
+            Assert.IsTrue(condition: tool.Executed,
+                message: "Without a native channel a text-shaped call is a real call and must still execute.");
         }
 
         /// <summary>
@@ -342,25 +372,26 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteStreamingAsync_NativeChannel_WithExplicitOptIn_ReadsProseAgain()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             StreamingScripted inner = new(
                 new[] { "Вызываю: ", ToolCallShapedExample },
                 new[] { "Готово." });
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
-            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "сделай",
                                Tools = new List<ILlmTool> { tool },
                                AllowTextShapedToolCallsOnNativeEndpoint = true
-                           }, CancellationToken.None))
+                           }, cancellationToken: CancellationToken.None))
             {
             }
 
-            Assert.IsTrue(tool.Executed,
-                "The opt-in exists for endpoints that lie about their tool channel; it must actually work.");
+            Assert.IsTrue(condition: tool.Executed,
+                message: "The opt-in exists for endpoints that lie about their tool channel; it must actually work.");
         }
 
         /// <summary>
@@ -370,22 +401,23 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteAsync_NativeChannel_JsonExampleInProse_IsShownNotExecuted()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             SingleAnswerChatClient inner = new(
-                "Вызов выглядит так: " + ToolCallShapedExample + " — это пример.");
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+                text: "Вызов выглядит так: " + ToolCallShapedExample + " — это пример.");
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
-            LlmCompletionResult result = await client.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Role",
                 SystemPrompt = "sys",
                 UserPayload = "объясни",
                 Tools = new List<ILlmTool> { tool }
-            }, CancellationToken.None);
+            }, cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(tool.Executed, "The non-streaming loop must judge by channel too.");
-            StringAssert.Contains(ToolCallShapedExample, result.Content,
-                "The example must survive into the answer instead of being taken for a call.");
+            Assert.IsFalse(condition: tool.Executed, message: "The non-streaming loop must judge by channel too.");
+            StringAssert.Contains(expected: ToolCallShapedExample, actual: result.Content,
+                message: "The example must survive into the answer instead of being taken for a call.");
         }
 
         /// <summary>Answers one fixed assistant text and never emits a tool call of its own.</summary>
@@ -401,8 +433,8 @@ namespace CoreAI.Tests.EditMode
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(
-                    new MEAI.ChatMessage(MEAI.ChatRole.Assistant, _text)));
+                return Task.FromResult(result: new MEAI.ChatResponse(
+                    message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, content: _text)));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -412,7 +444,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 await Task.Yield();
-                yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, _text);
+                yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: _text);
             }
 
             public object GetService(Type serviceType, object serviceKey = null)
@@ -436,34 +468,32 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteStreamingAsync_NativeToolCalling_StreamsProseWithBracesAsItArrives()
         {
             StreamingScripted inner = new(new[] { "Пиши так: ", "{\"ключ\": ", "значение" });
-            MeaiLlmClient client = new(inner,
-                new RecordingLogger(),
-                new StubSettings(),
+            MeaiLlmClient client = new(innerClient: inner,
+                logger: new RecordingLogger(),
+                settings: new StubSettings(),
                 supportsNativeToolCalling: true,
                 memoryStore: null);
 
             List<LlmStreamChunk> visible = new();
             bool announcedBuffering = false;
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
-                               Tools = new List<ILlmTool> { new TestTool("memory") }
-                           }, CancellationToken.None))
+                               Tools = new List<ILlmTool> { new TestTool(name: "memory") }
+                           }, cancellationToken: CancellationToken.None))
             {
                 announcedBuffering |= chunk.BufferedStreamingNoToolBinding;
-                if (!string.IsNullOrEmpty(chunk.Text))
-                {
-                    visible.Add(chunk);
-                }
+                if (!string.IsNullOrEmpty(value: chunk.Text)) visible.Add(item: chunk);
             }
 
-            Assert.IsFalse(announcedBuffering,
-                "Buffering must not be announced on a path that does not buffer.");
-            Assert.GreaterOrEqual(visible.Count, 3,
-                "Each provider delta must reach the reader on its own, including the one opening a brace.");
-            Assert.AreEqual("Пиши так: {\"ключ\": значение", string.Concat(visible.Select(c => c.Text)));
+            Assert.IsFalse(condition: announcedBuffering,
+                message: "Buffering must not be announced on a path that does not buffer.");
+            Assert.GreaterOrEqual(arg1: visible.Count, arg2: 3,
+                message: "Each provider delta must reach the reader on its own, including the one opening a brace.");
+            Assert.AreEqual(expected: "Пиши так: {\"ключ\": значение",
+                actual: string.Concat(values: visible.Select(c => c.Text)));
         }
 
         /// <summary>
@@ -475,126 +505,166 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteStreamingAsync_WithoutNativeToolCalling_HoldsTheUnfinishedBrace()
         {
             StreamingScripted inner = new(new[] { "Пиши так: ", "{\"ключ\": ", "значение" });
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: false, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: false, memoryStore: null);
 
             List<LlmStreamChunk> visible = new();
             bool announcedBuffering = false;
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
-                               Tools = new List<ILlmTool> { new TestTool("memory") }
-                           }, CancellationToken.None))
+                               Tools = new List<ILlmTool> { new TestTool(name: "memory") }
+                           }, cancellationToken: CancellationToken.None))
             {
                 announcedBuffering |= chunk.BufferedStreamingNoToolBinding;
-                if (!string.IsNullOrEmpty(chunk.Text))
-                {
-                    visible.Add(chunk);
-                }
+                if (!string.IsNullOrEmpty(value: chunk.Text)) visible.Add(item: chunk);
             }
 
-            Assert.IsTrue(announcedBuffering, "The fallback path still tells the consumer it holds text.");
-            Assert.AreEqual("Пиши так: ", visible[0].Text,
-                "Prose before the brace still streams; the hold starts at the brace, not before it.");
-            Assert.AreEqual("Пиши так: {\"ключ\": значение", string.Concat(visible.Select(c => c.Text)),
-                "Held text is released, never lost.");
+            Assert.IsTrue(condition: announcedBuffering,
+                message: "The fallback path still tells the consumer it holds text.");
+            Assert.AreEqual(expected: "Пиши так: ", actual: visible[index: 0].Text,
+                message: "Prose before the brace still streams; the hold starts at the brace, not before it.");
+            Assert.AreEqual(expected: "Пиши так: {\"ключ\": значение",
+                actual: string.Concat(values: visible.Select(c => c.Text)),
+                message: "Held text is released, never lost.");
         }
 
         [Test]
         public async Task CompleteStreamingAsync_StreamThrowsAfterExecutedToolCall_YieldsTerminalErrorChunkWithTraces()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             NativeToolCallScripted inner = new(() => tool.Executed)
             {
-                ThrowAfterToolCall = new InvalidOperationException("connection reset")
+                ThrowAfterToolCall = new InvalidOperationException(message: "connection reset")
             };
             RecordingLogger logger = new();
-            MeaiLlmClient client = new(inner, logger, new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: logger, settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
             // Draining without a try/catch is part of the assertion: the partially-applied
             // turn must surface as a terminal chunk, never as an escaping transport exception.
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { tool }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            Assert.IsTrue(tool.Executed, "The tool must have executed before the transport failure.");
+            Assert.IsTrue(condition: tool.Executed,
+                message: "The tool must have executed before the transport failure.");
             LlmStreamChunk last = chunks.Last();
-            Assert.IsTrue(last.IsDone);
-            Assert.That(last.Error, Does.Contain("connection reset"));
-            Assert.That(last.Error, Does.Contain("1 executed tool call"));
-            Assert.IsTrue(last.ExecutedToolCalls.Any(t => t.Name == "world_tool" && t.Success),
+            Assert.IsTrue(condition: last.IsDone);
+            Assert.That(actual: last.Error, expression: Does.Contain(expected: "connection reset"));
+            Assert.That(actual: last.Error, expression: Does.Contain(expected: "1 executed tool call"));
+            Assert.IsTrue(condition: last.ExecutedToolCalls.Any(t => t.Name == "world_tool" && t.Success),
+                message:
                 "The executed call's trace must ride the terminal chunk so the failure is graded, not retried blind.");
-            Assert.That(logger.Warnings.Any(w => w.Contains("started mid-stream")), Is.True,
-                "Turn finalization must be logged when the stream dies after executed calls.");
+            Assert.That(actual: logger.Warnings.Any(w => w.Contains(value: "started mid-stream")), expression: Is.True,
+                message: "Turn finalization must be logged when the stream dies after executed calls.");
+            Assert.AreEqual(expected: LlmErrorCode.None, actual: last.ErrorCode,
+                message: "An untyped transport exception names no category, so the chunk names none either.");
+        }
+
+        /// <summary>
+        /// A browser turn that the request deadline cut after nineteen tool calls reached the player as "the
+        /// assistant is unavailable": the terminal chunk had the text of the timeout and no code.
+        /// </summary>
+        [Test]
+        public async Task CompleteStreamingAsync_DeadlineCutsTheStreamAfterAToolCall_TerminalChunkSaysTimeout()
+        {
+            FlagTool tool = new(name: "world_tool");
+            NativeToolCallScripted inner = new(() => tool.Executed)
+            {
+                ThrowAfterToolCall = new LlmClientException(
+                    message: "LLM total request timeout expired after 120s.", errorCode: LlmErrorCode.Timeout,
+                    timeoutKind: LlmTimeoutKind.TotalDeadline)
+            };
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
+
+            List<LlmStreamChunk> chunks = new();
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
+                           {
+                               AgentRoleId = "Role",
+                               SystemPrompt = "sys",
+                               UserPayload = "go",
+                               Tools = new List<ILlmTool> { tool }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
+
+            LlmStreamChunk last = chunks.Last();
+            Assert.IsTrue(condition: last.IsDone);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: last.ErrorCode,
+                message:
+                "The category of the failure rides the terminal chunk, so the player reads that the answer took " +
+                "too long instead of that the assistant is unavailable.");
+            Assert.That(actual: last.Error, expression: Does.Contain(expected: "timeout expired"));
+            Assert.IsTrue(condition: last.ExecutedToolCalls.Any(t => t.Name == "world_tool" && t.Success),
+                message:
+                "The executed call still rides the chunk: that is what keeps a retry or a fallback from replaying it.");
         }
 
         [Test]
         public async Task CompleteStreamingAsync_NextRoundtripFailsAfterToolOnlyTurn_DoesNotReplayTool()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             NativeToolCallScripted inner = new(() => tool.Executed)
             {
                 SuppressFirstTail = true,
                 ThrowOnSecondStreamBeforeContent = true
             };
-            MeaiLlmClient meai = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
-            RetryingStreamingLlmClientDecorator client = new(meai, 1);
+            MeaiLlmClient meai = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
+            RetryingStreamingLlmClientDecorator client = new(inner: meai, maxRetryAttempts: 1);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { tool }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, tool.ExecutionCount);
-            Assert.AreEqual(0, client.RetryCount);
-            Assert.That(chunks.Last().Error, Does.Contain("second roundtrip failed"));
-            Assert.IsTrue(chunks.Last().ExecutedToolCalls.Any(t => t.Name == "world_tool"));
+            Assert.AreEqual(expected: 1, actual: tool.ExecutionCount);
+            Assert.AreEqual(expected: 0, actual: client.RetryCount);
+            Assert.That(actual: chunks.Last().Error, expression: Does.Contain(expected: "second roundtrip failed"));
+            Assert.IsTrue(condition: chunks.Last().ExecutedToolCalls.Any(t => t.Name == "world_tool"));
         }
 
         [Test]
         public async Task CompleteStreamingAsync_RoundtripCapSummary_SumsUsageOnTerminalChunk()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             NativeToolCallScripted inner = new(() => tool.Executed)
             {
                 SuppressFirstTail = true,
                 EmitUsage = true
             };
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { tool },
                                MaxToolCallRoundtrips = 1
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
             LlmStreamChunk terminal = chunks.Last();
-            Assert.AreEqual(9, terminal.PromptTokens);
-            Assert.AreEqual(14, terminal.CompletionTokens);
-            Assert.AreEqual(23, terminal.TotalTokens);
+            Assert.AreEqual(expected: 9, actual: terminal.PromptTokens);
+            Assert.AreEqual(expected: 14, actual: terminal.CompletionTokens);
+            Assert.AreEqual(expected: 23, actual: terminal.TotalTokens);
         }
 
         /// <summary>
@@ -604,25 +674,27 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteStreamingAsync_RoundtripCap_FinalRequestCarriesTheSharedBudgetPrompt()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             NativeToolCallScripted inner = new(() => tool.Executed) { SuppressFirstTail = true };
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
-            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { tool },
                                MaxToolCallRoundtrips = 1
-                           }, CancellationToken.None))
+                           }, cancellationToken: CancellationToken.None))
             {
             }
 
-            Assert.AreEqual(2, inner.StreamCalls, "One tool roundtrip, then the final tools-disabled roundtrip");
+            Assert.AreEqual(expected: 2, actual: inner.StreamCalls,
+                message: "One tool roundtrip, then the final tools-disabled roundtrip");
             MEAI.ChatMessage last = inner.SecondCallMessages.Last();
-            Assert.AreEqual(MEAI.ChatRole.User, last.Role);
-            Assert.AreEqual(ToolLoopFallbackPrompts.ToolBudgetExhaustedFinalTurn, last.Text);
+            Assert.AreEqual(expected: MEAI.ChatRole.User, actual: last.Role);
+            Assert.AreEqual(expected: ToolLoopFallbackPrompts.ToolBudgetExhaustedFinalTurn, actual: last.Text);
         }
 
         /// <summary>
@@ -632,42 +704,46 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteStreamingAsync_EmptyResponseAfterToolSuccess_NextRequestCarriesTheSharedNudge()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             RecordingRoundsScripted inner = new(round => round switch
             {
                 1 => new MEAI.AIContent[]
                 {
-                    new MEAI.FunctionCallContent("call-1", "world_tool", new Dictionary<string, object>())
+                    new MEAI.FunctionCallContent(callId: "call-1", name: "world_tool",
+                        arguments: new Dictionary<string, object>())
                 },
                 2 => Array.Empty<MEAI.AIContent>(),
-                _ => new MEAI.AIContent[] { new MEAI.TextContent("Done.") }
+                _ => new MEAI.AIContent[] { new MEAI.TextContent(text: "Done.") }
             });
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
-            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { tool }
-                           }, CancellationToken.None))
+                           }, cancellationToken: CancellationToken.None))
             {
             }
 
-            Assert.AreEqual(1, tool.ExecutionCount);
-            Assert.AreEqual(3, inner.Requests.Count, "Tool roundtrip, empty roundtrip, then the nudged roundtrip");
-            MEAI.ChatMessage last = inner.Requests[2].Last();
-            Assert.AreEqual(MEAI.ChatRole.User, last.Role);
-            Assert.AreEqual(ToolLoopFallbackPrompts.EmptyResponseNudge, last.Text);
+            Assert.AreEqual(expected: 1, actual: tool.ExecutionCount);
+            Assert.AreEqual(expected: 3, actual: inner.Requests.Count,
+                message: "Tool roundtrip, empty roundtrip, then the nudged roundtrip");
+            MEAI.ChatMessage last = inner.Requests[index: 2].Last();
+            Assert.AreEqual(expected: MEAI.ChatRole.User, actual: last.Role);
+            Assert.AreEqual(expected: ToolLoopFallbackPrompts.EmptyResponseNudge, actual: last.Text);
         }
 
         [Test]
         public async Task CompleteStreamingAsync_StreamThrowsBeforeAnyToolCall_ExceptionPropagates()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             NativeToolCallScripted inner = new(() => tool.Executed) { ThrowImmediately = true };
             RecordingLogger logger = new();
-            MeaiLlmClient client = new(inner, logger, new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: logger, settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
             // async Task + try/catch instead of Assert.ThrowsAsync: ThrowsAsync blocks the Unity
             // main thread while the awaited chain (Runtime code without ConfigureAwait(false))
@@ -676,40 +752,40 @@ namespace CoreAI.Tests.EditMode
             InvalidOperationException caught = null;
             try
             {
-                await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+                await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                                {
                                    AgentRoleId = "Role",
                                    SystemPrompt = "sys",
                                    UserPayload = "go",
                                    Tools = new List<ILlmTool> { tool }
-                               }, CancellationToken.None))
-                {
+                               }, cancellationToken: CancellationToken.None))
                     sawDone |= chunk.IsDone;
-                }
             }
             catch (InvalidOperationException ex)
             {
                 caught = ex;
             }
 
-            Assert.IsNotNull(caught, "The pre-first-chunk failure must escape as its original exception.");
-            Assert.IsFalse(tool.Executed);
-            Assert.IsFalse(sawDone,
-                "No terminal chunk may be emitted when the failure precedes any tool execution - " +
-                "FallbackLlmClientDecorator relies on the exception escaping.");
+            Assert.IsNotNull(anObject: caught,
+                message: "The pre-first-chunk failure must escape as its original exception.");
+            Assert.IsFalse(condition: tool.Executed);
+            Assert.IsFalse(condition: sawDone,
+                message: "No terminal chunk may be emitted when the failure precedes any tool execution - " +
+                         "FallbackLlmClientDecorator relies on the exception escaping.");
         }
 
         [Test]
         public async Task
             CompleteStreamingAsync_CancelledAfterExecutedToolCall_PropagatesCancellationAfterFinalizingTurn()
         {
-            FlagTool tool = new("world_tool");
+            FlagTool tool = new(name: "world_tool");
             NativeToolCallScripted inner = new(() => tool.Executed)
             {
                 ThrowAfterToolCall = new OperationCanceledException()
             };
             RecordingLogger logger = new();
-            MeaiLlmClient client = new(inner, logger, new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: logger, settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
             // async Task + try/catch instead of Assert.CatchAsync (which would block the Unity main
             // thread - EditMode sync-over-async deadlock); the catch accepts derived cancellation
@@ -717,13 +793,13 @@ namespace CoreAI.Tests.EditMode
             OperationCanceledException caught = null;
             try
             {
-                await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(new LlmCompletionRequest
+                await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                                {
                                    AgentRoleId = "Role",
                                    SystemPrompt = "sys",
                                    UserPayload = "go",
                                    Tools = new List<ILlmTool> { tool }
-                               }, CancellationToken.None))
+                               }, cancellationToken: CancellationToken.None))
                 {
                 }
             }
@@ -732,15 +808,18 @@ namespace CoreAI.Tests.EditMode
                 caught = ex;
             }
 
-            Assert.IsNotNull(caught, "Cancellation must propagate to the consumer after finalization.");
-            Assert.IsTrue(tool.Executed, "Cancellation arrived after the tool already mutated state.");
+            Assert.IsNotNull(anObject: caught,
+                message: "Cancellation must propagate to the consumer after finalization.");
+            Assert.IsTrue(condition: tool.Executed,
+                message: "Cancellation arrived after the tool already mutated state.");
             // The per-request ToolExecutionPolicy is method-local inside CompleteStreamingAsync, so
             // its ConsecutiveErrors/echo registry cannot be probed after the request dies; the
             // finalization warning is logged strictly AFTER policy.CompleteStreamedTurnAsync
             // completes and is therefore the observable proof that the turn was recorded before
             // cancellation.
-            Assert.That(logger.Warnings.Any(w =>
-                    w.Contains("started mid-stream") && w.Contains("1 tool call")), Is.True,
+            Assert.That(actual: logger.Warnings.Any(w =>
+                    w.Contains(value: "started mid-stream") && w.Contains(value: "1 tool call")), expression: Is.True,
+                message:
                 "CompleteStreamedTurnAsync must run (and be logged) before OperationCanceledException propagates.");
         }
 
@@ -750,78 +829,82 @@ namespace CoreAI.Tests.EditMode
             OverlappingToolPair pair = new();
             TwoNativeToolCallsScripted inner = new();
             RecordingLogger logger = new();
-            MeaiLlmClient client = new(inner, logger, new StubSettings { MaxParallelToolCalls = 4 }, supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: logger,
+                settings: new StubSettings { MaxParallelToolCalls = 4 }, supportsNativeToolCalling: true,
+                memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { pair.ToolAlpha, pair.ToolBeta }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
             LlmStreamChunk last = chunks.Last();
-            Assert.IsTrue(last.IsDone);
-            Assert.IsTrue(string.IsNullOrEmpty(last.Error), $"Unexpected error: {last.Error}");
-            Assert.AreEqual(2, pair.MaxObservedConcurrency,
-                "With MaxParallelToolCalls >= 2 both streamed calls must run concurrently: each tool " +
-                "holds its slot until the other has started, so a sequential regression caps this at 1.");
-            Assert.IsTrue(last.ExecutedToolCalls.Any(t => t.Name == "tool_alpha" && t.Success));
-            Assert.IsTrue(last.ExecutedToolCalls.Any(t => t.Name == "tool_beta" && t.Success));
+            Assert.IsTrue(condition: last.IsDone);
+            Assert.IsTrue(condition: string.IsNullOrEmpty(value: last.Error),
+                message: $"Unexpected error: {last.Error}");
+            Assert.AreEqual(expected: 2, actual: pair.MaxObservedConcurrency,
+                message: "With MaxParallelToolCalls >= 2 both streamed calls must run concurrently: each tool " +
+                         "holds its slot until the other has started, so a sequential regression caps this at 1.");
+            Assert.IsTrue(condition: last.ExecutedToolCalls.Any(t => t.Name == "tool_alpha" && t.Success));
+            Assert.IsTrue(condition: last.ExecutedToolCalls.Any(t => t.Name == "tool_beta" && t.Success));
 
             // Wire protocol: the results ride ONE tool-role message, collated in CALL (arrival)
             // order regardless of completion order, each result echoing its call's id.
-            Assert.IsNotNull(inner.SecondCallMessages,
-                "The tool-result roundtrip (second stream call) must have happened.");
+            Assert.IsNotNull(anObject: inner.SecondCallMessages,
+                message: "The tool-result roundtrip (second stream call) must have happened.");
             MEAI.ChatMessage toolMessage = inner.SecondCallMessages
                 .LastOrDefault(m => m.Role == MEAI.ChatRole.Tool);
-            Assert.IsNotNull(toolMessage, "The second roundtrip must carry the tool-role results message.");
+            Assert.IsNotNull(anObject: toolMessage,
+                message: "The second roundtrip must carry the tool-role results message.");
             List<MEAI.FunctionResultContent> results =
                 toolMessage.Contents.OfType<MEAI.FunctionResultContent>().ToList();
-            Assert.AreEqual(2, results.Count, "Both tool results must ride the single tool-role message.");
-            Assert.AreEqual("call-alpha", results[0].CallId,
-                "Result order must match call order, not completion order.");
-            Assert.AreEqual("call-beta", results[1].CallId,
-                "Result order must match call order, not completion order.");
+            Assert.AreEqual(expected: 2, actual: results.Count,
+                message: "Both tool results must ride the single tool-role message.");
+            Assert.AreEqual(expected: "call-alpha", actual: results[index: 0].CallId,
+                message: "Result order must match call order, not completion order.");
+            Assert.AreEqual(expected: "call-beta", actual: results[index: 1].CallId,
+                message: "Result order must match call order, not completion order.");
         }
 
         [Test]
         public async Task CompleteStreamingAsync_CameraResultBecomesImageBeforeNextRequest()
         {
-            string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(new byte[256]);
+            string dataUrl = "data:image/jpeg;base64," + Convert.ToBase64String(inArray: new byte[256]);
             NativeToolCallScripted inner = new(() => true) { ToolName = "camera_capture" };
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(),
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
                 supportsNativeToolCalling: true, memoryStore: null);
 
-            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "inspect",
-                               Tools = new List<ILlmTool> { new CameraTestTool(dataUrl) }
-                           }, CancellationToken.None))
+                               Tools = new List<ILlmTool> { new CameraTestTool(dataUrl: dataUrl) }
+                           }, cancellationToken: CancellationToken.None))
             {
             }
 
-            Assert.IsNotNull(inner.SecondCallMessages);
-            Assert.AreEqual(1, inner.SecondCallMessages.SelectMany(message => message.Contents)
+            Assert.IsNotNull(anObject: inner.SecondCallMessages);
+            Assert.AreEqual(expected: 1, actual: inner.SecondCallMessages.SelectMany(message => message.Contents)
                 .OfType<MEAI.DataContent>().Count());
             MEAI.FunctionResultContent result = inner.SecondCallMessages.SelectMany(message => message.Contents)
                 .OfType<MEAI.FunctionResultContent>().Single();
-            StringAssert.DoesNotContain("dataUrl", result.Result.ToString());
+            StringAssert.DoesNotContain(expected: "dataUrl", actual: result.Result.ToString());
         }
 
         [Test]
         public void ContainsCompleteThinkBlockToolCall_NormalThinkWithoutTool_ReturnsFalse()
         {
             Assert.IsFalse(
-                MeaiLlmClient.ContainsCompleteThinkBlockToolCall("<think>private reasoning</think>Visible."));
-            Assert.IsTrue(MeaiLlmClient.ContainsCompleteThinkBlockToolCall(
-                "<think>{\"name\":\"memory\",\"arguments\":{\"action\":\"read\"}}</think>"));
+                condition: MeaiLlmClient.ContainsCompleteThinkBlockToolCall(
+                    rawText: "<think>private reasoning</think>Visible."));
+            Assert.IsTrue(condition: MeaiLlmClient.ContainsCompleteThinkBlockToolCall(
+                rawText: "<think>{\"name\":\"memory\",\"arguments\":{\"action\":\"read\"}}</think>"));
         }
 
         /// <summary>
@@ -833,46 +916,46 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteStreamingAsync_TurnEndingToolSucceeded_ClosesTurnWithoutAnotherRoundtrip()
         {
-            FlagTool tool = new("world_tool") { EndsTurn = true };
+            FlagTool tool = new(name: "world_tool") { EndsTurn = true };
             NativeToolCallScripted inner = new(() => tool.Executed)
             {
                 SuppressFirstTail = true,
                 EmitUsage = true,
                 FirstVisibleText = "Проверь себя:"
             };
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: true, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool> { tool }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, inner.StreamCalls,
-                "The tool result must NOT be sent back: the second roundtrip may never start.");
-            string visible = string.Concat(chunks.Select(c => c.Text));
-            StringAssert.Contains("Проверь себя", visible,
-                "Prose said before the turn-ending call must reach the student.");
-            StringAssert.DoesNotContain("Done.", visible,
-                "Nothing from the roundtrip that must not happen may appear.");
+            Assert.AreEqual(expected: 1, actual: inner.StreamCalls,
+                message: "The tool result must NOT be sent back: the second roundtrip may never start.");
+            string visible = string.Concat(values: chunks.Select(c => c.Text));
+            StringAssert.Contains(expected: "Проверь себя", actual: visible,
+                message: "Prose said before the turn-ending call must reach the student.");
+            StringAssert.DoesNotContain(expected: "Done.", actual: visible,
+                message: "Nothing from the roundtrip that must not happen may appear.");
 
             LlmStreamChunk last = chunks.Last();
-            Assert.IsTrue(last.IsDone);
-            Assert.IsTrue(string.IsNullOrEmpty(last.Error), $"Unexpected error: {last.Error}");
-            Assert.IsTrue(last.ExecutedToolCalls.Any(t => t.Name == "world_tool" && t.Success),
-                "The executed call's trace must ride the terminal chunk (the tool-only completion line " +
-                "upstream is synthesized from it).");
-            Assert.AreEqual(2, last.PromptTokens,
-                "The terminal chunk must carry usage like every other end of the loop, or the turn reads " +
-                "as zero-token to the accounting.");
-            Assert.AreEqual(3, last.CompletionTokens);
-            Assert.AreEqual(5, last.TotalTokens);
+            Assert.IsTrue(condition: last.IsDone);
+            Assert.IsTrue(condition: string.IsNullOrEmpty(value: last.Error),
+                message: $"Unexpected error: {last.Error}");
+            Assert.IsTrue(condition: last.ExecutedToolCalls.Any(t => t.Name == "world_tool" && t.Success),
+                message: "The executed call's trace must ride the terminal chunk (the tool-only completion line " +
+                         "upstream is synthesized from it).");
+            Assert.AreEqual(expected: 2, actual: last.PromptTokens,
+                message: "The terminal chunk must carry usage like every other end of the loop, or the turn reads " +
+                         "as zero-token to the accounting.");
+            Assert.AreEqual(expected: 3, actual: last.CompletionTokens);
+            Assert.AreEqual(expected: 5, actual: last.TotalTokens);
         }
 
         /// <summary>
@@ -884,47 +967,50 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteStreamingAsync_TurnEndingNativeTool_SameRoundProseOnce_ResultRecorded()
         {
-            ProseThenNativeCallScripted inner = new("quiz_tool", "Check ", "yourself: ", "what is 2+2?");
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(),
+            ProseThenNativeCallScripted inner = new(toolName: "quiz_tool", "Check ", "yourself: ", "what is 2+2?");
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
                 supportsNativeToolCalling: true, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool>
                                {
-                                   new TurnEndingTextTool("quiz_tool",
-                                       "{\"success\":true,\"status\":\"card_shown_waiting_for_student\"}")
+                                   new TurnEndingTextTool(name: "quiz_tool",
+                                       resultJson: "{\"success\":true,\"status\":\"card_shown_waiting_for_student\"}")
                                }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, inner.StreamCalls, "A successful turn-ending call must not reopen the stream.");
-            string visible = string.Concat(chunks.Select(c => c.Text));
-            Assert.AreEqual(1, CountOccurrences(visible, "Check yourself: what is 2+2?"),
-                $"The same-round prose must be shown exactly once. Visible: '{visible}'");
-            StringAssert.DoesNotContain("Correct", visible);
+            Assert.AreEqual(expected: 1, actual: inner.StreamCalls,
+                message: "A successful turn-ending call must not reopen the stream.");
+            string visible = string.Concat(values: chunks.Select(c => c.Text));
+            Assert.AreEqual(expected: 1,
+                actual: CountOccurrences(value: visible, needle: "Check yourself: what is 2+2?"),
+                message: $"The same-round prose must be shown exactly once. Visible: '{visible}'");
+            StringAssert.DoesNotContain(expected: "Correct", actual: visible);
 
             LlmStreamChunk last = chunks.Last();
-            Assert.IsTrue(last.IsDone);
-            Assert.IsTrue(string.IsNullOrEmpty(last.Error), $"Unexpected error: {last.Error}");
-            Assert.IsTrue(string.IsNullOrEmpty(last.Text), "The terminal chunk must not repeat the prose.");
+            Assert.IsTrue(condition: last.IsDone);
+            Assert.IsTrue(condition: string.IsNullOrEmpty(value: last.Error),
+                message: $"Unexpected error: {last.Error}");
+            Assert.IsTrue(condition: string.IsNullOrEmpty(value: last.Text),
+                message: "The terminal chunk must not repeat the prose.");
             LlmToolCallTrace trace = last.ExecutedToolCalls.Single(t => t.Name == "quiz_tool");
-            Assert.IsTrue(trace.Success);
-            StringAssert.Contains("card_shown_waiting_for_student", trace.Detail,
-                "The tool result is recorded even though it is not sent back to the model.");
+            Assert.IsTrue(condition: trace.Success);
+            StringAssert.Contains(expected: "card_shown_waiting_for_student", actual: trace.Detail,
+                message: "The tool result is recorded even though it is not sent back to the model.");
         }
 
         private static int CountOccurrences(string value, string needle)
         {
             int count = 0;
             int index = 0;
-            while ((index = value.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+            while ((index = value.IndexOf(value: needle, startIndex: index,
+                       comparisonType: StringComparison.Ordinal)) >= 0)
             {
                 count++;
                 index += needle.Length;
@@ -953,7 +1039,9 @@ namespace CoreAI.Tests.EditMode
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -965,20 +1053,22 @@ namespace CoreAI.Tests.EditMode
                 StreamCalls++;
                 if (StreamCalls > 1)
                 {
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, "Correct!");
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "Correct!");
                     yield break;
                 }
 
                 foreach (string piece in _prose)
                 {
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, piece);
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: piece);
                     await Task.Yield();
                 }
 
-                yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, new List<MEAI.AIContent>
-                {
-                    new MEAI.FunctionCallContent("call-quiz", _toolName, new Dictionary<string, object>())
-                });
+                yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant,
+                    contents: new List<MEAI.AIContent>
+                    {
+                        new MEAI.FunctionCallContent(callId: "call-quiz", name: _toolName,
+                            arguments: new Dictionary<string, object>())
+                    });
             }
 
             public object GetService(Type serviceType, object serviceKey = null)
@@ -1001,29 +1091,28 @@ namespace CoreAI.Tests.EditMode
             StreamingScripted inner = new(
                 new[] { "Проверь себя: ", "{\"name\":\"quiz_tool\",\"arguments\":{\"question\":\"2+2\"}}" },
                 new[] { "Верно!" });
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: false, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: false, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool>
                                {
-                                   new TurnEndingTextTool("quiz_tool",
-                                       "{\"success\":true,\"status\":\"card_shown_waiting_for_student\"}")
+                                   new TurnEndingTextTool(name: "quiz_tool",
+                                       resultJson: "{\"success\":true,\"status\":\"card_shown_waiting_for_student\"}")
                                }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            string visible = string.Concat(chunks.Select(c => c.Text));
-            StringAssert.Contains("Проверь себя", visible);
-            StringAssert.DoesNotContain("Верно", visible,
-                "The turn ended on the card; the model gets no roundtrip to grade an unanswered question.");
-            Assert.IsTrue(chunks.Last().ExecutedToolCalls.Any(t => t.Name == "quiz_tool" && t.Success));
+            string visible = string.Concat(values: chunks.Select(c => c.Text));
+            StringAssert.Contains(expected: "Проверь себя", actual: visible);
+            StringAssert.DoesNotContain(expected: "Верно", actual: visible,
+                message: "The turn ended on the card; the model gets no roundtrip to grade an unanswered question.");
+            Assert.IsTrue(condition: chunks.Last().ExecutedToolCalls.Any(t => t.Name == "quiz_tool" && t.Success));
         }
 
         /// <summary>
@@ -1040,34 +1129,33 @@ namespace CoreAI.Tests.EditMode
             // The fallback channel is declared on purpose: this script emits the call as PROSE (see the sibling
             // CompleteStreamingAsync_TurnEndingToolFromText_ClosesTurnAndKeepsProse), and on the native channel
             // prose is not parsed at all, so the test would only prove that raw JSON leaks into the text.
-            MeaiLlmClient client = new(inner, new RecordingLogger(), new StubSettings(), supportsNativeToolCalling: false, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: new RecordingLogger(), settings: new StubSettings(),
+                supportsNativeToolCalling: false, memoryStore: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Role",
                                SystemPrompt = "sys",
                                UserPayload = "go",
                                Tools = new List<ILlmTool>
                                {
-                                   new TurnEndingTextTool("quiz_tool",
-                                       "{\"Success\":false,\"Error\":\"no card prefab\"}")
+                                   new TurnEndingTextTool(name: "quiz_tool",
+                                       resultJson: "{\"Success\":false,\"Error\":\"no card prefab\"}")
                                }
-                           }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                           }, cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            StringAssert.Contains("разберём вслух", string.Concat(chunks.Select(c => c.Text)),
-                "A failed turn-ending tool must still get its recovery roundtrip.");
+            StringAssert.Contains(expected: "разберём вслух", actual: string.Concat(values: chunks.Select(c => c.Text)),
+                message: "A failed turn-ending tool must still get its recovery roundtrip.");
         }
 
         private static MEAI.AIFunction MakeAIFunction(string name)
         {
             Func<CancellationToken, Task<string>> func =
-                _ => Task.FromResult("{\"Success\":true}");
-            return MEAI.AIFunctionFactory.Create(func,
-                new MEAI.AIFunctionFactoryOptions { Name = name, Description = "test tool" });
+                _ => Task.FromResult(result: "{\"Success\":true}");
+            return MEAI.AIFunctionFactory.Create(method: func,
+                options: new MEAI.AIFunctionFactoryOptions { Name = name, Description = "test tool" });
         }
 
         private sealed class TestTool : ILlmTool, IAIFunctionLlmTool
@@ -1084,7 +1172,7 @@ namespace CoreAI.Tests.EditMode
 
             public MEAI.AIFunction CreateAIFunction()
             {
-                return MakeAIFunction(Name);
+                return MakeAIFunction(name: Name);
             }
         }
 
@@ -1092,7 +1180,11 @@ namespace CoreAI.Tests.EditMode
         {
             private readonly string _dataUrl;
 
-            public CameraTestTool(string dataUrl) { _dataUrl = dataUrl; }
+            public CameraTestTool(string dataUrl)
+            {
+                _dataUrl = dataUrl;
+            }
+
             public string Name => "camera_capture";
             public string Description => "capture a test frame";
             public string ParametersSchema => "{}";
@@ -1101,9 +1193,9 @@ namespace CoreAI.Tests.EditMode
             public MEAI.AIFunction CreateAIFunction()
             {
                 Func<CancellationToken, Task<string>> capture = _ => Task.FromResult(
-                    "{\"ok\":true,\"camera\":\"Preview\",\"dataUrl\":\"" + _dataUrl + "\"}");
-                return MEAI.AIFunctionFactory.Create(capture,
-                    new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
+                    result: "{\"ok\":true,\"camera\":\"Preview\",\"dataUrl\":\"" + _dataUrl + "\"}");
+                return MEAI.AIFunctionFactory.Create(method: capture,
+                    options: new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
             }
         }
 
@@ -1129,9 +1221,9 @@ namespace CoreAI.Tests.EditMode
 
             public MEAI.AIFunction CreateAIFunction()
             {
-                Func<CancellationToken, Task<string>> func = _ => Task.FromResult(_resultJson);
-                return MEAI.AIFunctionFactory.Create(func,
-                    new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
+                Func<CancellationToken, Task<string>> func = _ => Task.FromResult(result: _resultJson);
+                return MEAI.AIFunctionFactory.Create(method: func,
+                    options: new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
             }
         }
 
@@ -1159,10 +1251,10 @@ namespace CoreAI.Tests.EditMode
                 {
                     Executed = true;
                     ExecutionCount++;
-                    return Task.FromResult("{\"Success\":true}");
+                    return Task.FromResult(result: "{\"Success\":true}");
                 };
-                return MEAI.AIFunctionFactory.Create(func,
-                    new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
+                return MEAI.AIFunctionFactory.Create(method: func,
+                    options: new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
             }
         }
 
@@ -1196,7 +1288,9 @@ namespace CoreAI.Tests.EditMode
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -1208,55 +1302,37 @@ namespace CoreAI.Tests.EditMode
                 StreamCalls++;
                 if (StreamCalls == 1)
                 {
-                    if (ThrowImmediately)
-                    {
-                        throw new InvalidOperationException("boom before any tool call");
-                    }
+                    if (ThrowImmediately) throw new InvalidOperationException(message: "boom before any tool call");
 
                     List<MEAI.AIContent> contents = new()
                     {
                         new MEAI.FunctionCallContent(
-                            "call-1", ToolName, new Dictionary<string, object>())
+                            callId: "call-1", name: ToolName, arguments: new Dictionary<string, object>())
                     };
-                    if (!string.IsNullOrEmpty(FirstVisibleText))
-                    {
-                        contents.Add(new MEAI.TextContent(FirstVisibleText));
-                    }
+                    if (!string.IsNullOrEmpty(value: FirstVisibleText))
+                        contents.Add(item: new MEAI.TextContent(text: FirstVisibleText));
 
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, contents);
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, contents: contents);
                     await Task.Yield();
 
                     // Runs when the consumer requests the NEXT update - by then MeaiLlmClient
                     // has already executed the call above via ExecuteStreamedAsync.
                     ObservedToolExecutedBeforeStreamEnd = _observeToolRan?.Invoke();
-                    if (ThrowAfterToolCall != null)
-                    {
-                        throw ThrowAfterToolCall;
-                    }
+                    if (ThrowAfterToolCall != null) throw ThrowAfterToolCall;
 
-                    if (EmitUsage)
-                    {
-                        yield return UsageUpdate(2, 3, 5);
-                    }
+                    if (EmitUsage) yield return UsageUpdate(input: 2, output: 3, total: 5);
 
                     if (!SuppressFirstTail)
-                    {
-                        yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, "tail");
-                    }
+                        yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "tail");
                 }
                 else
                 {
                     SecondCallMessages = chatMessages.ToList();
                     if (ThrowOnSecondStreamBeforeContent)
-                    {
-                        throw new InvalidOperationException("second roundtrip failed");
-                    }
+                        throw new InvalidOperationException(message: "second roundtrip failed");
 
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, "Done.");
-                    if (EmitUsage)
-                    {
-                        yield return UsageUpdate(7, 11, 18);
-                    }
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "Done.");
+                    if (EmitUsage) yield return UsageUpdate(input: 7, output: 11, total: 18);
 
                     await Task.Yield();
                 }
@@ -1265,10 +1341,10 @@ namespace CoreAI.Tests.EditMode
             private static MEAI.ChatResponseUpdate UsageUpdate(int input, int output, int total)
             {
                 return new MEAI.ChatResponseUpdate(
-                    MEAI.ChatRole.Assistant,
-                    new List<MEAI.AIContent>
+                    role: MEAI.ChatRole.Assistant,
+                    contents: new List<MEAI.AIContent>
                     {
-                        new MEAI.UsageContent(new MEAI.UsageDetails
+                        new MEAI.UsageContent(details: new MEAI.UsageDetails
                         {
                             InputTokenCount = input,
                             OutputTokenCount = output,
@@ -1297,7 +1373,7 @@ namespace CoreAI.Tests.EditMode
         private sealed class OverlappingToolPair
         {
             private readonly TaskCompletionSource<bool> _bothStarted =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private int _startedCount;
             private int _running;
@@ -1308,42 +1384,38 @@ namespace CoreAI.Tests.EditMode
                 // Asymmetric tails: the FIRST call (alpha) finishes LAST, so the call-order
                 // assertion on the tool-role message genuinely distinguishes call order from
                 // completion order.
-                ToolAlpha = new OverlappingTool("tool_alpha", this, 150);
-                ToolBeta = new OverlappingTool("tool_beta", this, 1);
+                ToolAlpha = new OverlappingTool(name: "tool_alpha", pair: this, extraHoldMs: 150);
+                ToolBeta = new OverlappingTool(name: "tool_beta", pair: this, extraHoldMs: 1);
             }
 
             public OverlappingTool ToolAlpha { get; }
             public OverlappingTool ToolBeta { get; }
-            public int MaxObservedConcurrency => Volatile.Read(ref _maxObservedConcurrency);
+            public int MaxObservedConcurrency => Volatile.Read(location: ref _maxObservedConcurrency);
 
             private async Task<string> RunAsync(int extraHoldMs, CancellationToken cancellationToken)
             {
-                int running = Interlocked.Increment(ref _running);
-                InterlockedMax(ref _maxObservedConcurrency, running);
-                if (Interlocked.Increment(ref _startedCount) == 2)
-                {
-                    _bothStarted.TrySetResult(true);
-                }
+                int running = Interlocked.Increment(location: ref _running);
+                InterlockedMax(location: ref _maxObservedConcurrency, value: running);
+                if (Interlocked.Increment(location: ref _startedCount) == 2) _bothStarted.TrySetResult(result: true);
 
                 // Deterministic overlap window: hold this slot until the other call starts too.
                 // Bounded so a sequential regression fails the concurrency assertion (~2s) instead
                 // of deadlocking the test run.
-                await Task.WhenAny(_bothStarted.Task, Task.Delay(2000, cancellationToken));
-                await Task.Delay(extraHoldMs, cancellationToken);
-                Interlocked.Decrement(ref _running);
+                await Task.WhenAny(_bothStarted.Task,
+                    Task.Delay(millisecondsDelay: 2000, cancellationToken: cancellationToken));
+                await Task.Delay(millisecondsDelay: extraHoldMs, cancellationToken: cancellationToken);
+                Interlocked.Decrement(location: ref _running);
                 return "{\"Success\":true}";
             }
 
             private static void InterlockedMax(ref int location, int value)
             {
-                int current = Volatile.Read(ref location);
+                int current = Volatile.Read(location: ref location);
                 while (value > current)
                 {
-                    int previous = Interlocked.CompareExchange(ref location, value, current);
-                    if (previous == current)
-                    {
-                        break;
-                    }
+                    int previous =
+                        Interlocked.CompareExchange(location1: ref location, value: value, comparand: current);
+                    if (previous == current) break;
 
                     current = previous;
                 }
@@ -1368,9 +1440,10 @@ namespace CoreAI.Tests.EditMode
 
                 public MEAI.AIFunction CreateAIFunction()
                 {
-                    Func<CancellationToken, Task<string>> func = ct => _pair.RunAsync(_extraHoldMs, ct);
-                    return MEAI.AIFunctionFactory.Create(func,
-                        new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
+                    Func<CancellationToken, Task<string>> func = ct =>
+                        _pair.RunAsync(extraHoldMs: _extraHoldMs, cancellationToken: ct);
+                    return MEAI.AIFunctionFactory.Create(method: func,
+                        options: new MEAI.AIFunctionFactoryOptions { Name = Name, Description = Description });
                 }
             }
         }
@@ -1390,7 +1463,9 @@ namespace CoreAI.Tests.EditMode
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -1403,19 +1478,19 @@ namespace CoreAI.Tests.EditMode
                 if (_streamCalls == 1)
                 {
                     yield return new MEAI.ChatResponseUpdate(
-                        MEAI.ChatRole.Assistant,
-                        new List<MEAI.AIContent>
+                        role: MEAI.ChatRole.Assistant,
+                        contents: new List<MEAI.AIContent>
                         {
                             new MEAI.FunctionCallContent(
-                                "call-alpha", "tool_alpha", new Dictionary<string, object>())
+                                callId: "call-alpha", name: "tool_alpha", arguments: new Dictionary<string, object>())
                         });
                     await Task.Yield();
                     yield return new MEAI.ChatResponseUpdate(
-                        MEAI.ChatRole.Assistant,
-                        new List<MEAI.AIContent>
+                        role: MEAI.ChatRole.Assistant,
+                        contents: new List<MEAI.AIContent>
                         {
                             new MEAI.FunctionCallContent(
-                                "call-beta", "tool_beta", new Dictionary<string, object>())
+                                callId: "call-beta", name: "tool_beta", arguments: new Dictionary<string, object>())
                         });
                     await Task.Yield();
                 }
@@ -1423,7 +1498,7 @@ namespace CoreAI.Tests.EditMode
                 {
                     // Snapshot: the streaming loop keeps mutating the same message list.
                     SecondCallMessages = chatMessages.ToList();
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, "Done.");
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "Done.");
                     await Task.Yield();
                 }
             }
@@ -1444,13 +1519,15 @@ namespace CoreAI.Tests.EditMode
 
             public StreamingScripted(params string[][] scripts)
             {
-                _scripts = new Queue<string[]>(scripts);
+                _scripts = new Queue<string[]>(collection: scripts);
             }
 
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -1459,15 +1536,12 @@ namespace CoreAI.Tests.EditMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken cancellationToken = default)
             {
-                if (_scripts.Count == 0)
-                {
-                    yield break;
-                }
+                if (_scripts.Count == 0) yield break;
 
                 foreach (string text in _scripts.Dequeue())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, text);
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: text);
                     await Task.Yield();
                 }
             }
@@ -1500,7 +1574,9 @@ namespace CoreAI.Tests.EditMode
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> chatMessages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -1509,13 +1585,12 @@ namespace CoreAI.Tests.EditMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken cancellationToken = default)
             {
-                Requests.Add(chatMessages.ToList());
-                MEAI.AIContent[] contents = _round(Requests.Count);
+                Requests.Add(item: chatMessages.ToList());
+                MEAI.AIContent[] contents = _round(arg: Requests.Count);
                 await Task.Yield();
                 if (contents.Length > 0)
-                {
-                    yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, contents.ToList());
-                }
+                    yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant,
+                        contents: contents.ToList());
             }
 
             public object GetService(Type serviceType, object serviceKey = null)
@@ -1542,7 +1617,7 @@ namespace CoreAI.Tests.EditMode
 
             public void LogWarning(GameLogFeature feature, string message, UnityEngine.Object context = null)
             {
-                Warnings.Add(message);
+                Warnings.Add(item: message);
             }
 
             public void LogError(GameLogFeature feature, string message, UnityEngine.Object context = null)

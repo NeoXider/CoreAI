@@ -24,7 +24,7 @@
         private static volatile IAiOrchestrationService _orchestrator;
         private static volatile AgentMemoryPolicy _policy;
         private static volatile IAgentMemoryStore _memoryStore;
-        private static volatile CoreAI.Authority.IActorIdentityProvider _actorIdentityProvider;
+        private static volatile Authority.IActorIdentityProvider _actorIdentityProvider;
 
         /// <summary>
         /// Orchestration service currently registered for the global CoreAI agent facade.
@@ -56,29 +56,33 @@
         /// <summary>
         /// Actor identity provider currently registered for global request admission.
         /// </summary>
-        public static CoreAI.Authority.IActorIdentityProvider ActorIdentityProvider
+        public static Authority.IActorIdentityProvider ActorIdentityProvider
         {
             get => _actorIdentityProvider;
             private set => _actorIdentityProvider = value;
         }
 
         /// <summary>
-        /// Registers the orchestration service, memory policy, and memory store used by the global CoreAI facade.
+        /// Registers the orchestration service, memory policy, and memory store used by the global CoreAI facade,
+        /// then applies every <see cref="AgentBuilder.Build"/> that ran before CoreAI started
+        /// (<see cref="AgentBuilder.ApplyPendingBuilds"/>) to <paramref name="policy"/>.
         /// </summary>
         public static void Initialize(
             IAiOrchestrationService orchestrator,
             AgentMemoryPolicy policy,
             IAgentMemoryStore memoryStore,
-            CoreAI.Authority.IActorIdentityProvider actorIdentityProvider = null)
+            Authority.IActorIdentityProvider actorIdentityProvider = null)
         {
             Orchestrator = orchestrator;
             Policy = policy;
             MemoryStore = memoryStore;
-            ActorIdentityProvider = actorIdentityProvider ?? new CoreAI.Authority.LocalActorIdentityProvider();
+            ActorIdentityProvider = actorIdentityProvider ?? new Authority.LocalActorIdentityProvider();
+            if (policy != null) AgentBuilder.ApplyPendingBuilds(policy: policy);
         }
 
         /// <summary>
-        /// Clears the global CoreAI facade registrations.
+        /// Clears the global CoreAI facade registrations and drops the agent builds still queued for the next
+        /// start (<see cref="AgentBuilder.ClearPendingBuilds"/>), so a session never inherits another's agents.
         /// </summary>
         /// <remarks>
         /// CoreAI.Core is portable (no <c>UnityEngine</c> reference), so the Unity-specific
@@ -92,6 +96,7 @@
             Policy = null;
             MemoryStore = null;
             ActorIdentityProvider = null;
+            AgentBuilder.ClearPendingBuilds();
         }
     }
 }

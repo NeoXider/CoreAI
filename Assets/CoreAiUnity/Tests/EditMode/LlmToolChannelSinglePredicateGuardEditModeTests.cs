@@ -29,8 +29,8 @@ namespace CoreAI.Tests.EditMode
             "Assets/CoreAI/Runtime/Core/Features/Llm/SmartToolCallingChatClient.cs";
 
         private static readonly Regex InlineFallbackComparison = new(
-            @"AllowTextShapedToolCallsOnNativeEndpoint\s*(==|!=)|explicitNativeFallback\s*(==|!=)",
-            RegexOptions.Compiled);
+            pattern: @"AllowTextShapedToolCallsOnNativeEndpoint\s*(==|!=)|explicitNativeFallback\s*(==|!=)",
+            options: RegexOptions.Compiled);
 
         [Test]
         public void NoInlineRespellingOfTheChannelRule_OutsideTheSharedPredicate()
@@ -40,108 +40,102 @@ namespace CoreAI.Tests.EditMode
 
             foreach (string root in ScannedRoots)
             {
-                string absoluteRoot = ToAbsolute(root);
-                Assert.IsTrue(Directory.Exists(absoluteRoot), "Scan root not found: " + absoluteRoot);
+                string absoluteRoot = ToAbsolute(relative: root);
+                Assert.IsTrue(condition: Directory.Exists(path: absoluteRoot),
+                    message: "Scan root not found: " + absoluteRoot);
 
-                foreach (string file in Directory.EnumerateFiles(absoluteRoot, "*.cs", SearchOption.AllDirectories))
+                foreach (string file in Directory.EnumerateFiles(path: absoluteRoot, searchPattern: "*.cs",
+                             searchOption: SearchOption.AllDirectories))
                 {
                     scannedFiles++;
-                    string relative = ToRelative(file);
-                    if (string.Equals(relative, PolicyFile, System.StringComparison.Ordinal))
-                    {
+                    string relative = ToRelative(absolute: file);
+                    if (string.Equals(a: relative, b: PolicyFile, comparisonType: System.StringComparison.Ordinal))
                         continue;
-                    }
 
-                    string code = StripCommentsAndStrings(File.ReadAllText(file));
-                    foreach (Match match in InlineFallbackComparison.Matches(code))
-                    {
-                        violations.Add(relative + ": " + match.Value.Trim());
-                    }
+                    string code = StripCommentsAndStrings(text: File.ReadAllText(path: file));
+                    foreach (Match match in InlineFallbackComparison.Matches(input: code))
+                        violations.Add(item: relative + ": " + match.Value.Trim());
                 }
             }
 
-            Assert.Greater(scannedFiles, 0, "The scan found no files — the project path is broken.");
+            Assert.Greater(arg1: scannedFiles, arg2: 0,
+                message: "The scan found no files — the project path is broken.");
             Assert.IsEmpty(
-                violations,
+                collection: violations,
+                message:
                 "The prose-vs-native rule is duplicated inline instead of calling LlmToolChannelPolicy.InterpretsProse:\n" +
-                string.Join("\n", violations));
+                string.Join(separator: "\n", values: violations));
         }
 
         [Test]
         public void Matcher_FlagsInlineComparison_AndIgnoresArgumentsAndComments()
         {
             Assert.IsTrue(
-                InlineFallbackComparison.IsMatch("x = explicitNativeFallback == true;"),
-                "The matcher must flag a direct comparison of the flag.");
+                condition: InlineFallbackComparison.IsMatch(input: "x = explicitNativeFallback == true;"),
+                message: "The matcher must flag a direct comparison of the flag.");
             Assert.IsFalse(
-                InlineFallbackComparison.IsMatch(StripCommentsAndStrings(
-                    "// request.AllowTextShapedToolCallsOnNativeEndpoint == true — legacy code\n" +
-                    "bool ok = InterpretsProse(native, request.AllowTextShapedToolCallsOnNativeEndpoint, mode);")),
-                "Passing the flag as an argument, or mentioning it in a comment, is not a violation.");
+                condition: InlineFallbackComparison.IsMatch(input: StripCommentsAndStrings(
+                    text: "// request.AllowTextShapedToolCallsOnNativeEndpoint == true — legacy code\n" +
+                          "bool ok = InterpretsProse(native, request.AllowTextShapedToolCallsOnNativeEndpoint, mode);")),
+                message: "Passing the flag as an argument, or mentioning it in a comment, is not a violation.");
         }
 
         private static string ToAbsolute(string relative)
         {
-            string projectRoot = Directory.GetParent(Application.dataPath).FullName;
-            return Path.Combine(projectRoot, relative.Replace('/', Path.DirectorySeparatorChar));
+            string projectRoot = Directory.GetParent(path: Application.dataPath).FullName;
+            return Path.Combine(path1: projectRoot,
+                path2: relative.Replace(oldChar: '/', newChar: Path.DirectorySeparatorChar));
         }
 
         private static string ToRelative(string absolute)
         {
-            string assets = Application.dataPath.Replace('\\', '/');
-            string normalized = absolute.Replace('\\', '/');
-            return normalized.StartsWith(assets, System.StringComparison.Ordinal)
-                ? "Assets" + normalized.Substring(assets.Length)
+            string assets = Application.dataPath.Replace(oldChar: '\\', newChar: '/');
+            string normalized = absolute.Replace(oldChar: '\\', newChar: '/');
+            return normalized.StartsWith(value: assets, comparisonType: System.StringComparison.Ordinal)
+                ? "Assets" + normalized.Substring(startIndex: assets.Length)
                 : normalized;
         }
 
         private static string StripCommentsAndStrings(string text)
         {
-            StringBuilder code = new(text.Length);
+            StringBuilder code = new(capacity: text.Length);
             int i = 0;
             while (i < text.Length)
             {
-                char c = text[i];
-                if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
+                char c = text[index: i];
+                if (c == '/' && i + 1 < text.Length && text[index: i + 1] == '/')
                 {
-                    while (i < text.Length && text[i] != '\n')
-                    {
-                        i++;
-                    }
+                    while (i < text.Length && text[index: i] != '\n') i++;
 
                     continue;
                 }
 
-                if (c == '/' && i + 1 < text.Length && text[i + 1] == '*')
+                if (c == '/' && i + 1 < text.Length && text[index: i + 1] == '*')
                 {
                     i += 2;
-                    while (i < text.Length && !(text[i] == '*' && i + 1 < text.Length && text[i + 1] == '/'))
+                    while (i < text.Length &&
+                           !(text[index: i] == '*' && i + 1 < text.Length && text[index: i + 1] == '/'))
                     {
-                        if (text[i] == '\n')
-                        {
-                            code.Append('\n');
-                        }
+                        if (text[index: i] == '\n') code.Append(value: '\n');
 
                         i++;
                     }
 
-                    i = System.Math.Min(i + 2, text.Length);
+                    i = System.Math.Min(val1: i + 2, val2: text.Length);
                     continue;
                 }
 
                 if (c == '"')
                 {
                     i++;
-                    while (i < text.Length && text[i] != '"' && text[i] != '\n')
-                    {
-                        i += text[i] == '\\' ? 2 : 1;
-                    }
+                    while (i < text.Length && text[index: i] != '"' && text[index: i] != '\n')
+                        i += text[index: i] == '\\' ? 2 : 1;
 
-                    i = System.Math.Min(i + 1, text.Length);
+                    i = System.Math.Min(val1: i + 1, val2: text.Length);
                     continue;
                 }
 
-                code.Append(c);
+                code.Append(value: c);
                 i++;
             }
 

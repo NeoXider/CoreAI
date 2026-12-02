@@ -20,7 +20,7 @@ namespace CoreAI.Infrastructure.Messaging
         /// <inheritdoc />
         public void Publish(ApplyAiGameCommand command)
         {
-            _publisher.Publish(command);
+            _publisher.Publish(message: command);
         }
     }
 }

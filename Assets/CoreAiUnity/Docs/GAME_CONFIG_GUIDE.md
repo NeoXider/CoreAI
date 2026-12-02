@@ -2,7 +2,8 @@
 
 ## 📌 Concept
 
-**CoreAI does not ship game-specific configs.** Instead, the core provides **generic infrastructure** to read/write JSON configs through AI function calling.
+**CoreAI does not ship game-specific configs.** Instead, the core provides **generic infrastructure** to read/write JSON
+configs through AI function calling.
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -28,13 +29,13 @@
 
 ### 1. CoreAI provides:
 
-| Component | Purpose | Where |
-|-----------|------------|-----|
-| `IGameConfigStore` | Interface: `TryLoad(key, out json)`, `TrySave(key, json)`, `GetKnownKeys()` | CoreAI |
-| `GameConfigPolicy` | Which roles may use which keys; `CreateLlmTool(store, roleId)` builds the tool | CoreAI |
-| `GameConfigTool` | Runs `read` / `update` and builds the MEAI function | CoreAI |
-| `GameConfigLlmTool` | The `game_config` tool (`IAIFunctionLlmTool`) you attach to a role | CoreAI |
-| `NullGameConfigStore` | Fallback store when nothing else is registered; saves nothing | CoreAI |
+| Component              | Purpose                                                                                                                        | Where       |
+|------------------------|--------------------------------------------------------------------------------------------------------------------------------|-------------|
+| `IGameConfigStore`     | Interface: `TryLoad(key, out json)`, `TrySave(key, json)`, `GetKnownKeys()`                                                    | CoreAI      |
+| `GameConfigPolicy`     | Which roles may use which keys; `CreateLlmTool(store, roleId)` builds the tool                                                 | CoreAI      |
+| `GameConfigTool`       | Runs `read` / `update` and builds the MEAI function                                                                            | CoreAI      |
+| `GameConfigLlmTool`    | The `game_config` tool (`IAIFunctionLlmTool`) you attach to a role                                                             | CoreAI      |
+| `NullGameConfigStore`  | Fallback store when nothing else is registered; saves nothing                                                                  | CoreAI      |
 | `UnityGameConfigStore` | `IGameConfigStore` over registered ScriptableObjects (`JsonUtility`); `CoreAILifetimeScope` registers it as `IGameConfigStore` | CoreAiUnity |
 
 ### 2. Your game:
@@ -80,6 +81,9 @@ using VContainer;
 
 public class ConfigBootstrap : MonoBehaviour
 {
+    // A game's own role; CoreAI's built-in roles are Agent, Analyzer, AINpc, PlainChat and SmartChat.
+    private const string CraftingRole = "Crafting";
+
     [SerializeField] private CoreAILifetimeScope scope;
     [SerializeField] private GameSessionConfig sessionConfig;
 
@@ -90,22 +94,28 @@ public class ConfigBootstrap : MonoBehaviour
         IGameConfigStore store = container.Resolve<IGameConfigStore>();
         ((UnityGameConfigStore)store).Register("session", sessionConfig);
 
+        // The example Creator is not registered by default.
+        AgentMemoryPolicy agents = container.Resolve<AgentMemoryPolicy>();
+        ExampleAgentRoles.Apply(agents, ExampleAgentRoleIds.Creator);
+
         GameConfigPolicy configPolicy = container.Resolve<GameConfigPolicy>();
         configPolicy.SetKnownKeys(new[] { "session", "crafting" });
-        configPolicy.GrantFullAccess(BuiltInAgentRoleIds.Creator); // Creator can use every known key
-        configPolicy.ConfigureRole(BuiltInAgentRoleIds.CoreMechanic,
+        configPolicy.GrantFullAccess(ExampleAgentRoleIds.Creator); // Creator can use every known key
+        configPolicy.ConfigureRole(CraftingRole,
             readKeys: new[] { "session" },
             writeKeys: new[] { "session" });
 
         // Step 3: attach the tool (once per role; AddToolForRole appends, it does not replace).
-        AgentMemoryPolicy agents = container.Resolve<AgentMemoryPolicy>();
-        agents.AddToolForRole(BuiltInAgentRoleIds.Creator,
-            configPolicy.CreateLlmTool(store, BuiltInAgentRoleIds.Creator));
-        agents.AddToolForRole(BuiltInAgentRoleIds.CoreMechanic,
-            configPolicy.CreateLlmTool(store, BuiltInAgentRoleIds.CoreMechanic));
+        agents.AddToolForRole(ExampleAgentRoleIds.Creator,
+            configPolicy.CreateLlmTool(store, ExampleAgentRoleIds.Creator));
+        agents.AddToolForRole(CraftingRole,
+            configPolicy.CreateLlmTool(store, CraftingRole));
     }
 }
 ```
+
+`AddToolForRole` registers the role id with the policy. A role that has only a tool and no prompt still answers with
+the generic prefix, so give a game's own role its prompt with `AgentBuilder.WithSystemPrompt` as well.
 
 ### Step 3: Attach the tool to roles
 
@@ -123,15 +133,15 @@ The tool description lists the keys the role may use (`GameConfigPolicy.GetAllow
 
 ### What the tool can reach
 
-- `read` and `update` both work on `GetAllowedKeys(roleId)`, which returns the role's **write** keys
-  (all keys from `SetKnownKeys` for a role with full write access). A role with read keys but no write
+- `read` and `update` both work on `GetAllowedKeys(roleId)`, which returns the role's **write** keys (all keys from
+  `SetKnownKeys` for a role with full write access). A role with read keys but no write
   keys gets `Role '…' has no allowed config keys.` from `read`; `CanRead` is a host-side check that the
   tool does not use.
 - `update` writes the whole `content` object to the role's **first** allowed key. To split one update
   across several keys, subclass `GameConfigPolicy` and override `TryApplyChanges`; a non-empty `error`
   from it rejects the update.
-- With `UnityGameConfigStore` the JSON keys are the ScriptableObject's serialized field names
-  (`JsonUtility`), for example `Difficulty`, not `difficulty`.
+- With `UnityGameConfigStore` the JSON keys are the ScriptableObject's serialized field names (`JsonUtility`), for
+  example `Difficulty`, not `difficulty`.
 
 ---
 

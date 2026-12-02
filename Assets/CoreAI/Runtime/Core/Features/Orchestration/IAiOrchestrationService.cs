@@ -14,6 +14,9 @@ namespace CoreAI.Ai
         /// <summary>Whether the complete decorated execution path exposes truthful task results.</summary>
         bool SupportsTaskResults => true;
 
+        /// <summary>Whether every provider request honors <see cref="AiTaskRequest.SubAgentTokenBudget"/>.</summary>
+        bool SupportsSubAgentTokenBudget => false;
+
         /// <summary>Runs the same task pipeline while retaining completion metadata and failure status.</summary>
         Task<LlmCompletionResult> RunTaskResultAsync(AiTaskRequest task, CancellationToken cancellationToken = default);
     }
@@ -42,14 +45,16 @@ namespace CoreAI.Ai
         {
             if (this is IAiTaskResultService typed && typed.SupportsTaskResults)
             {
-                LlmCompletionResult result = await typed.RunTaskResultAsync(task, cancellationToken);
+                LlmCompletionResult result =
+                    await typed.RunTaskResultAsync(task: task, cancellationToken: cancellationToken);
                 yield return new LlmStreamChunk
                 {
                     IsDone = true,
                     Text = result?.Content ?? "",
                     Error = result?.Ok == true ? null : result?.Error ?? "No typed completion was returned.",
                     ErrorCode = result?.Ok == true ? LlmErrorCode.None :
-                        result?.ErrorCode is LlmErrorCode code && code != LlmErrorCode.None ? code : LlmErrorCode.ProviderError,
+                        result?.ErrorCode is LlmErrorCode code && code != LlmErrorCode.None ? code :
+                        LlmErrorCode.ProviderError,
                     HttpStatus = result?.HttpStatus,
                     RetryAfterSeconds = result?.RetryAfterSeconds,
                     Model = result?.Model ?? "",
@@ -64,8 +69,9 @@ namespace CoreAI.Ai
                 };
                 yield break;
             }
-            string content = await RunTaskAsync(task, cancellationToken);
-            if (string.IsNullOrEmpty(content))
+
+            string content = await RunTaskAsync(task: task, cancellationToken: cancellationToken);
+            if (string.IsNullOrEmpty(value: content))
             {
                 yield return new LlmStreamChunk { IsDone = true, Error = "empty result" };
                 yield break;
@@ -85,6 +91,18 @@ namespace CoreAI.Ai
         /// by each admitted item; the logical cancellation scope is not required to equal that role id.
         /// </remarks>
         void CancelTasks(string cancellationScope);
+
+        /// <summary>
+        /// Compacts a role's conversation now (what <c>/compact</c> does): one summarizing request turns the history
+        /// since the last checkpoint into a frozen summary, with an optional instruction about what to keep. Works
+        /// whether automatic compaction is on or off. The default reports
+        /// <see cref="ConversationCompactionOutcome.NotSupported"/>; wrappers forward it to the orchestrator they wrap.
+        /// </summary>
+        Task<ConversationCompactionResult> CompactConversationAsync(ConversationCompactionRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(result: ConversationCompactionResult.NotSupported());
+        }
     }
 
     /// <summary>
@@ -111,6 +129,13 @@ namespace CoreAI.Ai
         /// optionally restricted to one role. Logical cancellation scopes may be empty.
         /// </summary>
         void CancelActorTasks(ActorContext actorContext, string roleId = null);
+    }
+
+    /// <summary>Optional cancellation of one trusted actor's logical work scope.</summary>
+    public interface IActorScopedAiTaskCancellation
+    {
+        /// <summary>Cancels work in the supplied scope of the actor's connection and role.</summary>
+        void CancelActorScope(ActorContext actorContext, string roleId, string cancellationScope);
     }
 
     /// <summary>

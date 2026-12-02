@@ -28,24 +28,15 @@ namespace CoreAI.Features.Audit
         internal void Validate()
         {
             if (DiagnosticQueueCapacity <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(DiagnosticQueueCapacity));
-            }
+                throw new ArgumentOutOfRangeException(paramName: nameof(DiagnosticQueueCapacity));
 
             if (MaxDiagnosticsPerPump <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(MaxDiagnosticsPerPump));
-            }
+                throw new ArgumentOutOfRangeException(paramName: nameof(MaxDiagnosticsPerPump));
 
-            if (MaxFileSizeBytes <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(MaxFileSizeBytes));
-            }
+            if (MaxFileSizeBytes <= 0) throw new ArgumentOutOfRangeException(paramName: nameof(MaxFileSizeBytes));
 
             if (MaxRetainedRotatedFiles <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(MaxRetainedRotatedFiles));
-            }
+                throw new ArgumentOutOfRangeException(paramName: nameof(MaxRetainedRotatedFiles));
         }
     }
 }

@@ -33,20 +33,20 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void GitAttributes_DefinesUnityFriendlyTextAndBinaryRules()
         {
-            string root = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string path = Path.Combine(root, ".gitattributes");
+            string root = Path.GetFullPath(path: Path.Combine(path1: Application.dataPath, path2: ".."));
+            string path = Path.Combine(path1: root, path2: ".gitattributes");
 
-            Assert.That(File.Exists(path), Is.True, $"Missing {path}");
+            Assert.That(actual: File.Exists(path: path), expression: Is.True, message: $"Missing {path}");
 
-            HashSet<string> lines = File.ReadAllLines(path)
+            HashSet<string> lines = File.ReadAllLines(path: path)
                 .Select(static line => line.Trim())
-                .Where(static line => line.Length > 0 && !line.StartsWith("#", StringComparison.Ordinal))
-                .ToHashSet(StringComparer.Ordinal);
+                .Where(static line =>
+                    line.Length > 0 && !line.StartsWith(value: "#", comparisonType: StringComparison.Ordinal))
+                .ToHashSet(comparer: StringComparer.Ordinal);
 
             foreach (string rule in RequiredRules)
-            {
-                Assert.That(lines.Contains(rule), Is.True, $"Missing .gitattributes rule: {rule}");
-            }
+                Assert.That(actual: lines.Contains(item: rule), expression: Is.True,
+                    message: $"Missing .gitattributes rule: {rule}");
         }
     }
 }

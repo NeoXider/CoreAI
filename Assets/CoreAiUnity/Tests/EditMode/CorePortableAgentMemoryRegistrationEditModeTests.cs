@@ -107,85 +107,87 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void RegisterCorePortable_HostMemoryScopeProviderWinsDefault()
         {
-            ContainerBuilder builder = CreateMinimalBuilderForPortableStack(out CoreAISettingsAsset settings);
-            FixedScopeProvider hostProvider = new("student-from-host");
+            ContainerBuilder builder = CreateMinimalBuilderForPortableStack(settings: out CoreAISettingsAsset settings);
+            FixedScopeProvider hostProvider = new(userId: "student-from-host");
             try
             {
-                CoreAILifetimeScope.RegisterAgentMemoryScopeProvider(builder, hostProvider);
+                CoreAILifetimeScope.RegisterAgentMemoryScopeProvider(builder: builder, provider: hostProvider);
                 builder.RegisterCorePortable(
-                    false,
-                    false);
+                    suppressDefaultConversationSummaryStore: false,
+                    suppressDefaultAgentMemoryStore: false);
 
                 using IObjectResolver container = builder.Build();
                 IAgentMemoryScopeProvider resolved = container.Resolve<IAgentMemoryScopeProvider>();
                 IReadOnlyList<IAgentMemoryScopeProvider> all =
                     container.Resolve<IReadOnlyList<IAgentMemoryScopeProvider>>();
 
-                Assert.AreSame(hostProvider, resolved);
-                Assert.AreEqual(1, all.Count,
-                    "The portable empty default must not stack with or replace a host provider.");
-                Assert.AreEqual("student-from-host", resolved.GetScope("Teacher").UserId);
+                Assert.AreSame(expected: hostProvider, actual: resolved);
+                Assert.AreEqual(expected: 1, actual: all.Count,
+                    message: "The portable empty default must not stack with or replace a host provider.");
+                Assert.AreEqual(expected: "student-from-host", actual: resolved.GetScope(roleId: "Teacher").UserId);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(settings);
+                UnityEngine.Object.DestroyImmediate(obj: settings);
             }
         }
 
         [Test]
         public void RegisterConversationSummary_HostProviderScopesProductionStore()
         {
-            ContainerBuilder builder = CreateMinimalBuilderForPortableStack(out CoreAISettingsAsset settings);
+            ContainerBuilder builder = CreateMinimalBuilderForPortableStack(settings: out CoreAISettingsAsset settings);
             MutableScopeProvider provider = new();
-            string roleId = "summary-scope-" + Guid.NewGuid().ToString("N");
+            string roleId = "summary-scope-" + Guid.NewGuid().ToString(format: "N");
             try
             {
-                CoreAILifetimeScope.RegisterAgentMemoryScopeProvider(builder, provider);
-                CoreAILifetimeScope.RegisterConversationSummaryForCoreAiLifetimeScope(builder);
-                CoreAILifetimeScope.RegisterAgentMemoryStore(builder);
+                CoreAILifetimeScope.RegisterAgentMemoryScopeProvider(builder: builder, provider: provider);
+                CoreAILifetimeScope.RegisterConversationSummaryForCoreAiLifetimeScope(builder: builder);
+                CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder);
 
                 using IObjectResolver container = builder.Build();
                 IConversationSummaryStore summaries = container.Resolve<IConversationSummaryStore>();
-                Assert.IsInstanceOf<ScopedConversationSummaryStoreDecorator>(summaries);
-                Assert.AreEqual(1, container.Resolve<IReadOnlyList<IConversationSummaryStore>>().Count);
+                Assert.IsInstanceOf<ScopedConversationSummaryStoreDecorator>(actual: summaries);
+                Assert.AreEqual(expected: 1,
+                    actual: container.Resolve<IReadOnlyList<IConversationSummaryStore>>().Count);
 
                 provider.UserId = "student-a";
-                summaries.SaveSummary(roleId, "summary-a");
+                summaries.SaveSummary(roleId: roleId, summary: "summary-a");
                 provider.UserId = "student-b";
-                Assert.AreEqual("", summaries.LoadSummary(roleId));
-                summaries.SaveSummary(roleId, "summary-b");
+                Assert.AreEqual(expected: "", actual: summaries.LoadSummary(roleId: roleId));
+                summaries.SaveSummary(roleId: roleId, summary: "summary-b");
                 provider.UserId = "student-a";
-                Assert.AreEqual("summary-a", summaries.LoadSummary(roleId));
+                Assert.AreEqual(expected: "summary-a", actual: summaries.LoadSummary(roleId: roleId));
                 provider.UserId = "student-b";
-                Assert.AreEqual("summary-b", summaries.LoadSummary(roleId));
+                Assert.AreEqual(expected: "summary-b", actual: summaries.LoadSummary(roleId: roleId));
 
                 provider.UserId = "student-a";
-                summaries.ClearSummary(roleId);
+                summaries.ClearSummary(roleId: roleId);
                 provider.UserId = "student-b";
-                summaries.ClearSummary(roleId);
+                summaries.ClearSummary(roleId: roleId);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(settings);
+                UnityEngine.Object.DestroyImmediate(obj: settings);
             }
         }
 
         private static ContainerBuilder CreateMinimalBuilderForPortableStack(out CoreAISettingsAsset settings)
         {
             ContainerBuilder builder = new();
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
 
             settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             settings.ConfigureOffline();
 
-            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(settings);
-            builder.RegisterAgentPrompts(null);
-            builder.RegisterLlmPipeline(settings, null);
-            builder.Register<DefaultSoloNetworkPeer>(Lifetime.Singleton).As<IAiNetworkPeer>();
+            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(instance: settings);
+            builder.RegisterAgentPrompts(manifest: null);
+            builder.RegisterLlmPipeline(settings: settings, routingManifest: null);
+            builder.Register<DefaultSoloNetworkPeer>(lifetime: Lifetime.Singleton).As<IAiNetworkPeer>();
             builder.Register<IAuthorityHost>(c =>
-                    new NetworkedAuthorityHost(c.Resolve<IAiNetworkPeer>(), AiNetworkExecutionPolicy.AllPeers),
-                Lifetime.Singleton);
+                    new NetworkedAuthorityHost(peer: c.Resolve<IAiNetworkPeer>(),
+                        policy: AiNetworkExecutionPolicy.AllPeers),
+                lifetime: Lifetime.Singleton);
             return builder;
         }
 
@@ -200,7 +202,7 @@ namespace CoreAI.Tests.EditMode
 
             public AgentMemoryScope GetScope(string roleId)
             {
-                return new AgentMemoryScope("redoschool", _userId, "", "");
+                return new AgentMemoryScope(tenantId: "host-app", userId: _userId, sessionId: "", topicId: "");
             }
         }
 
@@ -210,7 +212,7 @@ namespace CoreAI.Tests.EditMode
 
             public AgentMemoryScope GetScope(string roleId)
             {
-                return new AgentMemoryScope("redoschool", UserId, "", "");
+                return new AgentMemoryScope(tenantId: "host-app", userId: UserId, sessionId: "", topicId: "");
             }
         }
     }

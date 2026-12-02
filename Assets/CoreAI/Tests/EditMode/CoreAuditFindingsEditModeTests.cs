@@ -47,13 +47,13 @@ namespace CoreAI.Core.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         // --- Finding 2: Timeout(Logging(inner)) must surface a library timeout as Timeout ---
@@ -62,62 +62,56 @@ namespace CoreAI.Core.Tests.EditMode
         public async Task TimeoutOverLoggingDecorator_LibraryTimeout_SurfacesTimeoutNotCancelled()
         {
             StallingStreamingClient inner = new();
-            LoggingLlmClientDecorator logging = new(inner, null);
-            TimeoutLlmClientDecorator sut = new(logging, () => 0.05f);
+            LoggingLlmClientDecorator logging = new(inner: inner, logger: null);
+            TimeoutLlmClientDecorator sut = new(inner: logging, () => 0.05f);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in sut.CompleteStreamingAsync(new LlmCompletionRequest()))
-            {
-                chunks.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in sut.CompleteStreamingAsync(request: new LlmCompletionRequest()))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count, "Expected exactly one terminal chunk.");
-            Assert.IsTrue(chunks[0].IsDone);
+            Assert.AreEqual(expected: 1, actual: chunks.Count, message: "Expected exactly one terminal chunk.");
+            Assert.IsTrue(condition: chunks[index: 0].IsDone);
             Assert.AreEqual(
-                LlmErrorCode.Timeout, chunks[0].ErrorCode,
-                "The logging decorator swallowed the OperationCanceledException and emitted ErrorCode.None, " +
-                "so the timeout decorator could not recognise its own linked-token timeout and the user " +
-                "saw 'cancelled' as if they had pressed Stop.");
+                expected: LlmErrorCode.Timeout, actual: chunks[index: 0].ErrorCode,
+                message: "The logging decorator swallowed the OperationCanceledException and emitted ErrorCode.None, " +
+                         "so the timeout decorator could not recognise its own linked-token timeout and the user " +
+                         "saw 'cancelled' as if they had pressed Stop.");
         }
 
         [Test]
         public async Task LoggingDecorator_InnerStreamFault_TagsTheTerminalChunkWithATypedCode()
         {
             ThrowingStreamingClient inner = new(
-                new LlmClientException("nope", LlmErrorCode.BackendUnavailable));
-            LoggingLlmClientDecorator sut = new(inner, null);
+                fault: new LlmClientException(message: "nope", errorCode: LlmErrorCode.BackendUnavailable));
+            LoggingLlmClientDecorator sut = new(inner: inner, logger: null);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in sut.CompleteStreamingAsync(new LlmCompletionRequest()))
-            {
-                chunks.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in sut.CompleteStreamingAsync(request: new LlmCompletionRequest()))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreEqual(LlmErrorCode.BackendUnavailable, chunks[0].ErrorCode);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreEqual(expected: LlmErrorCode.BackendUnavailable, actual: chunks[index: 0].ErrorCode);
         }
 
         [Test]
         public async Task TimeoutOverLoggingDecorator_CallerStop_StaysCancelled()
         {
             StallingStreamingClient inner = new();
-            LoggingLlmClientDecorator logging = new(inner, null);
-            TimeoutLlmClientDecorator sut = new(logging, () => 30f);
+            LoggingLlmClientDecorator logging = new(inner: inner, logger: null);
+            TimeoutLlmClientDecorator sut = new(inner: logging, () => 30f);
 
             using CancellationTokenSource caller = new();
-            caller.CancelAfter(TimeSpan.FromMilliseconds(50));
+            caller.CancelAfter(delay: TimeSpan.FromMilliseconds(value: 50));
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in sut.CompleteStreamingAsync(
-                               new LlmCompletionRequest(), caller.Token))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest(), cancellationToken: caller.Token))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
             Assert.AreEqual(
-                LlmErrorCode.Cancelled, chunks[0].ErrorCode,
-                "A genuine caller stop must never be relabelled as a timeout.");
+                expected: LlmErrorCode.Cancelled, actual: chunks[index: 0].ErrorCode,
+                message: "A genuine caller stop must never be relabelled as a timeout.");
         }
 
         // --- Finding 3: an empty streamed turn is a failure, not a silent success ---
@@ -127,27 +121,27 @@ namespace CoreAI.Core.Tests.EditMode
         {
             RecordingTraceSink traceSink = new();
             RecordingMetrics metrics = new();
-            AiOrchestrator sut = BuildOrchestrator(new SilentStreamingClient(), traceSink, metrics);
+            AiOrchestrator sut =
+                BuildOrchestrator(llm: new SilentStreamingClient(), traceSink: traceSink, metrics: metrics);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in sut.RunStreamingAsync(new AiTaskRequest { Hint = "hi" }))
-            {
-                chunks.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in sut.RunStreamingAsync(task: new AiTaskRequest { Hint = "hi" }))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count, "Expected one terminal chunk describing the empty answer.");
-            Assert.IsTrue(chunks[0].IsDone);
-            Assert.AreEqual(LlmErrorCode.EmptyResponse, chunks[0].ErrorCode);
+            Assert.AreEqual(expected: 1, actual: chunks.Count,
+                message: "Expected one terminal chunk describing the empty answer.");
+            Assert.IsTrue(condition: chunks[index: 0].IsDone);
+            Assert.AreEqual(expected: LlmErrorCode.EmptyResponse, actual: chunks[index: 0].ErrorCode);
             Assert.AreEqual(
-                1, traceSink.Traces.Count,
-                "An empty turn used to vanish from the trace sink entirely.");
-            Assert.AreEqual("empty response", traceSink.Traces[0].Error);
+                expected: 1, actual: traceSink.Traces.Count,
+                message: "An empty turn used to vanish from the trace sink entirely.");
+            Assert.AreEqual(expected: "EmptyResponse", actual: traceSink.Traces[index: 0].Error);
             Assert.AreEqual(
-                1, metrics.Completions.Count);
+                expected: 1, actual: metrics.Completions.Count);
             Assert.AreEqual(
-                AiLlmCompletionOutcome.ProviderFailure,
-                metrics.Completions[0],
-                "An empty answer was counted as a successful completion in the metrics.");
+                expected: AiLlmCompletionOutcome.ProviderFailure,
+                actual: metrics.Completions[index: 0],
+                message: "An empty answer was counted as a successful completion in the metrics.");
         }
 
         [Test]
@@ -155,17 +149,16 @@ namespace CoreAI.Core.Tests.EditMode
         {
             RecordingTraceSink traceSink = new();
             RecordingMetrics metrics = new();
-            AiOrchestrator sut = BuildOrchestrator(new TextStreamingClient("hello"), traceSink, metrics);
+            AiOrchestrator sut = BuildOrchestrator(llm: new TextStreamingClient(text: "hello"), traceSink: traceSink,
+                metrics: metrics);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in sut.RunStreamingAsync(new AiTaskRequest { Hint = "hi" }))
-            {
-                chunks.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in sut.RunStreamingAsync(task: new AiTaskRequest { Hint = "hi" }))
+                chunks.Add(item: chunk);
 
-            Assert.IsTrue(chunks.Exists(c => c.Text == "hello"));
-            Assert.AreEqual(1, metrics.Completions.Count);
-            Assert.AreEqual(AiLlmCompletionOutcome.Succeeded, metrics.Completions[0]);
+            Assert.IsTrue(condition: chunks.Exists(c => c.Text == "hello"));
+            Assert.AreEqual(expected: 1, actual: metrics.Completions.Count);
+            Assert.AreEqual(expected: AiLlmCompletionOutcome.Succeeded, actual: metrics.Completions[index: 0]);
         }
 
         [Test]
@@ -173,25 +166,25 @@ namespace CoreAI.Core.Tests.EditMode
         {
             RecordingMetrics metrics = new();
             LocalActorIdentityProvider admittedIdentity = new(
-                "player-42",
-                "session-42",
-                "",
-                ActorGrantSet.None,
-                AgentMemoryScope.Empty);
+                actorId: "player-42",
+                sessionId: "session-42",
+                worldId: "",
+                grants: ActorGrantSet.None,
+                memoryScope: AgentMemoryScope.Empty);
             AiOrchestrator sut = BuildOrchestrator(
-                new TextStreamingClient("hello"),
-                new RecordingTraceSink(),
-                metrics,
-                new LocalActorIdentityProvider("fallback-actor"));
+                llm: new TextStreamingClient(text: "hello"),
+                traceSink: new RecordingTraceSink(),
+                metrics: metrics,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "fallback-actor"));
 
-            await sut.RunTaskAsync(new AiTaskRequest
+            await sut.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = BuiltInAgentRoleIds.SmartChat,
                 Hint = "hi",
-                ActorContext = admittedIdentity.GetActorContext(BuiltInAgentRoleIds.SmartChat)
+                ActorContext = admittedIdentity.GetActorContext(roleId: BuiltInAgentRoleIds.SmartChat)
             });
 
-            CollectionAssert.AreEqual(new[] { "player-42" }, metrics.ActorIds);
+            CollectionAssert.AreEqual(expected: new[] { "player-42" }, actual: metrics.ActorIds);
         }
 
         // --- Finding 4: a transient read failure must not wipe role memory ---
@@ -202,17 +195,17 @@ namespace CoreAI.Core.Tests.EditMode
             UnreadableMemoryStore store = new();
 
             AgentMemoryLoadException thrown = Assert.ThrowsAsync<AgentMemoryLoadException>(async () =>
-                await store.MutateAsync("creator", state =>
+                await store.MutateAsync(roleId: "creator", state =>
                 {
                     state.Memory = "brand new";
                     return true;
                 }));
 
-            Assert.AreEqual("creator", thrown.RoleId);
+            Assert.AreEqual(expected: "creator", actual: thrown.RoleId);
             Assert.AreEqual(
-                0, store.SaveCount,
-                "A failed load used to start from an empty state and save it unconditionally, " +
-                "destroying the memory document and its whole version history.");
+                expected: 0, actual: store.SaveCount,
+                message: "A failed load used to start from an empty state and save it unconditionally, " +
+                         "destroying the memory document and its whole version history.");
         }
 
         [Test]
@@ -220,27 +213,28 @@ namespace CoreAI.Core.Tests.EditMode
         {
             UnreadableMemoryStore store = new() { Status = AgentMemoryLoadStatus.NotFound };
 
-            bool ran = await store.MutateAsync("creator", state =>
+            bool ran = await store.MutateAsync(roleId: "creator", state =>
             {
                 state.Memory = "first fact";
                 return true;
             });
 
-            Assert.IsTrue(ran);
-            Assert.AreEqual(1, store.SaveCount, "A first write must not be blocked by the load guard.");
-            Assert.AreEqual("first fact", store.Saved?.Memory);
+            Assert.IsTrue(condition: ran);
+            Assert.AreEqual(expected: 1, actual: store.SaveCount,
+                message: "A first write must not be blocked by the load guard.");
+            Assert.AreEqual(expected: "first fact", actual: store.Saved?.Memory);
         }
 
         [Test]
         public void ScopedDecorator_ForwardsLoadDiagnostics()
         {
             UnreadableMemoryStore inner = new();
-            ScopedAgentMemoryStoreDecorator sut = new(inner, null);
+            ScopedAgentMemoryStoreDecorator sut = new(inner: inner, scopeProvider: null);
 
-            AgentMemoryLoadStatus status = sut.TryLoadDetailed("creator", out AgentMemoryState state);
+            AgentMemoryLoadStatus status = sut.TryLoadDetailed(roleId: "creator", state: out AgentMemoryState state);
 
-            Assert.AreEqual(AgentMemoryLoadStatus.Failed, status);
-            Assert.IsNull(state);
+            Assert.AreEqual(expected: AgentMemoryLoadStatus.Failed, actual: status);
+            Assert.IsNull(anObject: state);
         }
 
         // --- Finding 5: call_skill_tool must not swallow cancellation ---
@@ -248,20 +242,20 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void CallSkillTool_ToolCancellation_PropagatesInsteadOfBecomingAFailedResult()
         {
-            SkillSet skill = new("timing", "d", "i", new CancellingSkillTool());
-            ILlmTool tool = CallSkillToolLlmTool.Create(new List<SkillSet> { skill });
+            SkillSet skill = new(name: "timing", description: "d", instructions: "i", new CancellingSkillTool());
+            ILlmTool tool = CallSkillToolLlmTool.Create(skills: new List<SkillSet> { skill });
             AIFunction function = ((IAIFunctionLlmTool)tool).CreateAIFunction();
 
             AIFunctionArguments args = new()
             {
-                ["tool_name"] = "slow_tool",
-                ["arguments_json"] = "{}"
+                [key: "tool_name"] = "slow_tool",
+                [key: "arguments_json"] = "{}"
             };
 
             Assert.CatchAsync<OperationCanceledException>(
-                async () => await function.InvokeAsync(args),
-                "A per-tool timeout was collapsed into a plain {\"success\":false}, so ToolExecutionPolicy " +
-                "never ran its timeout path and grew the consecutive-error counter instead.");
+                async () => await function.InvokeAsync(arguments: args),
+                message: "A per-tool timeout was collapsed into a plain {\"success\":false}, so ToolExecutionPolicy " +
+                         "never ran its timeout path and grew the consecutive-error counter instead.");
         }
 
         // --- Finding 6: game_config update must not claim success on a failed save ---
@@ -270,19 +264,20 @@ namespace CoreAI.Core.Tests.EditMode
         public async Task GameConfigUpdate_StoreRejectsTheWrite_ReportsFailure()
         {
             GameConfigPolicy policy = new();
-            policy.SetKnownKeys(new[] { "difficulty" });
-            policy.GrantFullAccess("creator");
+            policy.SetKnownKeys(keys: new[] { "difficulty" });
+            policy.GrantFullAccess(roleId: "creator");
 
-            GameConfigTool sut = new(new NullGameConfigStore(), policy, "creator", QuietSettings());
+            GameConfigTool sut = new(store: new NullGameConfigStore(), policy: policy, roleId: "creator",
+                settings: QuietSettings());
 
-            string json = await sut.ExecuteAsync("update", "{\"difficulty\":3}");
-            JObject result = JObject.Parse(json);
+            string json = await sut.ExecuteAsync(action: "update", content: "{\"difficulty\":3}");
+            JObject result = JObject.Parse(json: json);
 
             Assert.IsFalse(
-                (bool)result["Success"],
-                "The result of TrySave was discarded, so the null fallback store reported 'Config updated' " +
-                "while nothing was persisted.");
-            Assert.IsNotEmpty((string)result["Error"]);
+                condition: (bool)result[propertyName: "Success"],
+                message: "The result of TrySave was discarded, so the null fallback store reported 'Config updated' " +
+                         "while nothing was persisted.");
+            Assert.IsNotEmpty(aString: (string)result[propertyName: "Error"]);
         }
 
         [Test]
@@ -290,19 +285,19 @@ namespace CoreAI.Core.Tests.EditMode
         {
             RecordingConfigStore store = new();
             RejectingGameConfigPolicy policy = new();
-            policy.SetKnownKeys(new[] { "difficulty" });
-            policy.GrantFullAccess("creator");
+            policy.SetKnownKeys(keys: new[] { "difficulty" });
+            policy.GrantFullAccess(roleId: "creator");
 
-            GameConfigTool sut = new(store, policy, "creator", QuietSettings());
+            GameConfigTool sut = new(store: store, policy: policy, roleId: "creator", settings: QuietSettings());
 
-            string json = await sut.ExecuteAsync("update", "{\"difficulty\":9999}");
-            JObject result = JObject.Parse(json);
+            string json = await sut.ExecuteAsync(action: "update", content: "{\"difficulty\":9999}");
+            JObject result = JObject.Parse(json: json);
 
-            Assert.IsFalse((bool)result["Success"]);
-            Assert.AreEqual("difficulty out of range", (string)result["Error"]);
+            Assert.IsFalse(condition: (bool)result[propertyName: "Success"]);
+            Assert.AreEqual(expected: "difficulty out of range", actual: (string)result[propertyName: "Error"]);
             Assert.AreEqual(
-                0, store.SaveCount,
-                "Rejected JSON was still written to the store, bypassing policy validation.");
+                expected: 0, actual: store.SaveCount,
+                message: "Rejected JSON was still written to the store, bypassing policy validation.");
         }
 
         [Test]
@@ -310,16 +305,17 @@ namespace CoreAI.Core.Tests.EditMode
         {
             RecordingConfigStore store = new();
             GameConfigPolicy policy = new();
-            policy.SetKnownKeys(new[] { "difficulty" });
-            policy.GrantFullAccess("creator");
+            policy.SetKnownKeys(keys: new[] { "difficulty" });
+            policy.GrantFullAccess(roleId: "creator");
 
-            GameConfigTool sut = new(store, policy, "creator", QuietSettings());
+            GameConfigTool sut = new(store: store, policy: policy, roleId: "creator", settings: QuietSettings());
 
-            string json = await sut.ExecuteAsync("update", "{\"difficulty\":3}");
-            JObject result = JObject.Parse(json);
+            string json = await sut.ExecuteAsync(action: "update", content: "{\"difficulty\":3}");
+            JObject result = JObject.Parse(json: json);
 
-            Assert.IsTrue((bool)result["Success"], (string)result["Error"]);
-            Assert.AreEqual(1, store.SaveCount);
+            Assert.IsTrue(condition: (bool)result[propertyName: "Success"],
+                message: (string)result[propertyName: "Error"]);
+            Assert.AreEqual(expected: 1, actual: store.SaveCount);
         }
 
         // --- Finding 7: a mid-file ChainReset must break verification ---
@@ -327,64 +323,62 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void AuditVerify_ForgedMidFileChainReset_IsRejected()
         {
-            string path = Path.Combine(Path.GetTempPath(), $"coreai_audit_{Guid.NewGuid():N}.jsonl");
+            string path = Path.Combine(path1: Path.GetTempPath(), path2: $"coreai_audit_{Guid.NewGuid():N}.jsonl");
             try
             {
                 List<string> lines = new();
                 string prev = "";
                 for (int i = 0; i < 2; i++)
-                {
-                    prev = AppendChainedLine(lines, prev, AuditEntryKind.ToolCall, i + 1, "creator");
-                }
+                    prev = AppendChainedLine(lines: lines, prevHash: prev, kind: AuditEntryKind.ToolCall, seq: i + 1,
+                        actor: "creator");
 
                 // The forgery: truncate after any entry, then restart the chain from genesis with a
                 // hand-made ChainReset line plus an arbitrary tail.
-                string resetPrev = AppendChainedLine(lines, "", AuditEntryKind.ChainReset, 3, "system");
-                AppendChainedLine(lines, resetPrev, AuditEntryKind.ToolCall, 4, "attacker");
+                string resetPrev = AppendChainedLine(lines: lines, prevHash: "", kind: AuditEntryKind.ChainReset,
+                    seq: 3, actor: "system");
+                AppendChainedLine(lines: lines, prevHash: resetPrev, kind: AuditEntryKind.ToolCall, seq: 4,
+                    actor: "attacker");
 
-                File.WriteAllLines(path, lines);
+                File.WriteAllLines(path: path, contents: lines);
 
-                AuditVerifyResult result = AuditLogVerifier.Verify(path);
+                AuditVerifyResult result = AuditLogVerifier.Verify(filePath: path);
 
                 Assert.IsFalse(
-                    result.Ok,
+                    condition: result.Ok,
+                    message:
                     "A ChainReset re-seeded prevHash from the line's own self-declared Kind, so anyone could " +
                     "truncate the journal and append a forged tail behind a fake restart marker.");
-                Assert.AreEqual(1, result.ChainResetCount);
-                StringAssert.Contains("ChainReset", result.Error);
+                Assert.AreEqual(expected: 1, actual: result.ChainResetCount);
+                StringAssert.Contains(expected: "ChainReset", actual: result.Error);
             }
             finally
             {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
+                if (File.Exists(path: path)) File.Delete(path: path);
             }
         }
 
         [Test]
         public void AuditVerify_ChainResetOnTheFirstLine_StillVerifies()
         {
-            string path = Path.Combine(Path.GetTempPath(), $"coreai_audit_{Guid.NewGuid():N}.jsonl");
+            string path = Path.Combine(path1: Path.GetTempPath(), path2: $"coreai_audit_{Guid.NewGuid():N}.jsonl");
             try
             {
                 List<string> lines = new();
-                string prev = AppendChainedLine(lines, "", AuditEntryKind.ChainReset, 1, "system");
-                AppendChainedLine(lines, prev, AuditEntryKind.ToolCall, 2, "creator");
+                string prev = AppendChainedLine(lines: lines, prevHash: "", kind: AuditEntryKind.ChainReset, seq: 1,
+                    actor: "system");
+                AppendChainedLine(lines: lines, prevHash: prev, kind: AuditEntryKind.ToolCall, seq: 2,
+                    actor: "creator");
 
-                File.WriteAllLines(path, lines);
+                File.WriteAllLines(path: path, contents: lines);
 
-                AuditVerifyResult result = AuditLogVerifier.Verify(path);
+                AuditVerifyResult result = AuditLogVerifier.Verify(filePath: path);
 
-                Assert.IsTrue(result.Ok, result.Error);
-                Assert.AreEqual(2, result.LineCount);
+                Assert.IsTrue(condition: result.Ok, message: result.Error);
+                Assert.AreEqual(expected: 2, actual: result.LineCount);
             }
             finally
             {
-                if (File.Exists(path))
-                {
-                    File.Delete(path);
-                }
+                if (File.Exists(path: path)) File.Delete(path: path);
             }
         }
 
@@ -393,11 +387,10 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void ExecutedTraces_ConcurrentAppend_DoesNotInvalidateTheSnapshot()
         {
-            ToolExecutionPolicy policy = new(null, new CoreAISettingsOptions(), null, true, "creator");
+            ToolExecutionPolicy policy = new(logger: null, settings: new CoreAISettingsOptions(), originalTools: null,
+                allowDuplicateToolCalls: true, roleId: "creator");
             for (int i = 0; i < 64; i++)
-            {
-                policy.RecordSyntheticTrace($"tool{i}", true, 1, "native");
-            }
+                policy.RecordSyntheticTrace(toolName: $"tool{i}", success: true, durationMs: 1, source: "native");
 
             // WHY: the append budget is BOUNDED. An unbounded writer loop grows the trace list without
             // limit while the reader copies it every round, which exhausts memory and takes the editor
@@ -409,9 +402,7 @@ namespace CoreAI.Core.Tests.EditMode
             Task writer = Task.Run(() =>
             {
                 for (int n = 0; n < Appends && !stop.IsCancellationRequested; n++)
-                {
-                    policy.RecordSyntheticTrace($"late{n}", true, 1, "native");
-                }
+                    policy.RecordSyntheticTrace(toolName: $"late{n}", success: true, durationMs: 1, source: "native");
             });
 
             try
@@ -420,21 +411,18 @@ namespace CoreAI.Core.Tests.EditMode
                 {
                     IReadOnlyList<LlmToolCallTrace> snapshot = policy.ExecutedTraces;
                     int seen = 0;
-                    foreach (LlmToolCallTrace _ in snapshot)
-                    {
-                        seen++;
-                    }
+                    foreach (LlmToolCallTrace _ in snapshot) seen++;
 
                     Assert.AreEqual(
-                        snapshot.Count, seen,
-                        "ExecutedTraces returned the live list, so a worker appending during enumeration " +
-                        "threw 'Collection was modified' far from the cause.");
+                        expected: snapshot.Count, actual: seen,
+                        message: "ExecutedTraces returned the live list, so a worker appending during enumeration " +
+                                 "threw 'Collection was modified' far from the cause.");
                 }
             }
             finally
             {
                 stop.Cancel();
-                writer.Wait(TimeSpan.FromSeconds(5));
+                writer.Wait(timeout: TimeSpan.FromSeconds(value: 5));
             }
         }
 
@@ -444,28 +432,23 @@ namespace CoreAI.Core.Tests.EditMode
         public void CoreAISettingsOptions_From_CopiesEveryInterfaceProperty()
         {
             CoreAISettingsOptions source = new();
-            MutateEveryProperty(source);
+            MutateEveryProperty(target: source);
 
-            CoreAISettingsOptions copy = CoreAISettingsOptions.From(source);
+            CoreAISettingsOptions copy = CoreAISettingsOptions.From(source: source);
 
             List<string> lost = new();
             foreach (PropertyInfo prop in typeof(CoreAISettingsOptions)
-                         .GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                         .GetProperties(bindingAttr: BindingFlags.Public | BindingFlags.Instance))
             {
-                if (!prop.CanRead || !prop.CanWrite)
-                {
-                    continue;
-                }
+                if (!prop.CanRead || !prop.CanWrite) continue;
 
-                object expected = prop.GetValue(source);
-                object actual = prop.GetValue(copy);
-                if (!Equals(expected, actual))
-                {
-                    lost.Add($"{prop.Name}: expected '{expected}' but From() produced '{actual}'");
-                }
+                object expected = prop.GetValue(obj: source);
+                object actual = prop.GetValue(obj: copy);
+                if (!Equals(objA: expected, objB: actual))
+                    lost.Add(item: $"{prop.Name}: expected '{expected}' but From() produced '{actual}'");
             }
 
-            Assert.IsEmpty(lost, string.Join(Environment.NewLine, lost));
+            Assert.IsEmpty(collection: lost, message: string.Join(separator: Environment.NewLine, values: lost));
         }
 
         [Test]
@@ -473,21 +456,19 @@ namespace CoreAI.Core.Tests.EditMode
         {
             List<string> missing = new();
             foreach (PropertyInfo contract in typeof(ICoreAISettings)
-                         .GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                         .GetProperties(bindingAttr: BindingFlags.Public | BindingFlags.Instance))
             {
                 PropertyInfo own = typeof(CoreAISettingsOptions).GetProperty(
-                    contract.Name,
-                    BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
-                if (own == null)
-                {
-                    missing.Add(contract.Name);
-                }
+                    name: contract.Name,
+                    bindingAttr: BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+                if (own == null) missing.Add(item: contract.Name);
             }
 
             Assert.IsEmpty(
-                missing,
-                "These properties fall through to the DEFAULT INTERFACE implementation, so From() cannot " +
-                "copy them and a host's configured value is silently replaced: " + string.Join(", ", missing));
+                collection: missing,
+                message: "These properties fall through to the DEFAULT INTERFACE implementation, so From() cannot " +
+                         "copy them and a host's configured value is silently replaced: " +
+                         string.Join(separator: ", ", values: missing));
         }
 
         [Test]
@@ -496,15 +477,15 @@ namespace CoreAI.Core.Tests.EditMode
             CoreAISettingsOptions sut = new();
 
             Assert.AreEqual(
-                ICoreAISettings.DefaultConversationRolledSummaryMaxTokens,
-                sut.ConversationRolledSummaryMaxTokens,
-                "0 is the EXPLICIT 'unlimited' opt-out, so the rolling summary was never trimmed.");
+                expected: ICoreAISettings.DefaultConversationRolledSummaryMaxTokens,
+                actual: sut.ConversationRolledSummaryMaxTokens,
+                message: "0 is the EXPLICIT 'unlimited' opt-out, so the rolling summary was never trimmed.");
             StringAssert.Contains(
-                "NEVER output JSON in your text response",
-                sut.UniversalSystemPromptPrefix,
-                "The CRITICAL RULES block was replaced by a paraphrase, so agents lost the rule that keeps " +
-                "them on the function-calling channel.");
-            Assert.IsTrue(sut.AllowWorldPrimitives);
+                expected: "NEVER output JSON in your text response",
+                actual: sut.UniversalSystemPromptPrefix,
+                message: "The CRITICAL RULES block was replaced by a paraphrase, so agents lost the rule that keeps " +
+                         "them on the function-calling channel.");
+            Assert.IsTrue(condition: sut.AllowWorldPrimitives);
         }
 
         // --- Finding 10: schema ranges must apply regardless of type casing ---
@@ -512,24 +493,24 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void JsonSchemaValidator_UppercaseNumericType_StillEnforcesTheRange()
         {
-            JsonSchemaValidator sut = new JsonSchemaValidator("stats")
-                .AddField("hp", "Number", true, 0, 100);
+            JsonSchemaValidator sut = new JsonSchemaValidator(schemaName: "stats")
+                .AddField(name: "hp", type: "Number", required: true, min: 0, max: 100);
 
-            JsonValidationResult result = sut.Validate("{\"hp\":9999}");
+            JsonValidationResult result = sut.Validate(json: "{\"hp\":9999}");
 
             Assert.IsFalse(
-                result.IsValid,
-                "The range gate compared the raw type string while CheckType lower-cased it, so a field " +
-                "declared as 'Number' skipped Min/Max entirely.");
+                condition: result.IsValid,
+                message: "The range gate compared the raw type string while CheckType lower-cased it, so a field " +
+                         "declared as 'Number' skipped Min/Max entirely.");
         }
 
         [Test]
         public void JsonSchemaValidator_UppercaseNumericType_AcceptsAnInRangeValue()
         {
-            JsonSchemaValidator sut = new JsonSchemaValidator("stats")
-                .AddField("hp", "Integer", true, 0, 100);
+            JsonSchemaValidator sut = new JsonSchemaValidator(schemaName: "stats")
+                .AddField(name: "hp", type: "Integer", required: true, min: 0, max: 100);
 
-            Assert.IsTrue(sut.Validate("{\"hp\":42}").IsValid);
+            Assert.IsTrue(condition: sut.Validate(json: "{\"hp\":42}").IsValid);
         }
 
         // --- helpers ---
@@ -552,11 +533,12 @@ namespace CoreAI.Core.Tests.EditMode
             List<string> lines, string prevHash, AuditEntryKind kind, long seq, string actor)
         {
             AuditEntry preimageEntry = new(
-                seq, kind, "trace", actor, "m", "ph", "t", "{}", "allowed", "ok", "", 1,
-                "", "", prevHash, "", "", DateTime.UtcNow);
-            string preimage = JsonConvert.SerializeObject(preimageEntry);
-            string hash = AuditHash.Chain(prevHash, preimage);
-            lines.Add(JsonConvert.SerializeObject(preimageEntry.WithHash(hash)));
+                seq: seq, kind: kind, traceId: "trace", actor: actor, model: "m", promptHash: "ph", toolName: "t",
+                args: "{}", policyDecision: "allowed", result: "ok", resultDetail: "", durationMs: 1,
+                worldDiff: "", rollbackHandle: "", prevHash: prevHash, hash: "", sourceTag: "", ts: DateTime.UtcNow);
+            string preimage = JsonConvert.SerializeObject(value: preimageEntry);
+            string hash = AuditHash.Chain(prevHash: prevHash, jsonLine: preimage);
+            lines.Add(item: JsonConvert.SerializeObject(value: preimageEntry.WithHash(hash: hash)));
             return hash;
         }
 
@@ -564,29 +546,17 @@ namespace CoreAI.Core.Tests.EditMode
         {
             int seed = 3;
             foreach (PropertyInfo prop in typeof(CoreAISettingsOptions)
-                         .GetProperties(BindingFlags.Public | BindingFlags.Instance))
+                         .GetProperties(bindingAttr: BindingFlags.Public | BindingFlags.Instance))
             {
-                if (!prop.CanRead || !prop.CanWrite)
-                {
-                    continue;
-                }
+                if (!prop.CanRead || !prop.CanWrite) continue;
 
                 if (prop.PropertyType == typeof(bool))
-                {
-                    prop.SetValue(target, !(bool)prop.GetValue(target));
-                }
+                    prop.SetValue(obj: target, value: !(bool)prop.GetValue(obj: target));
                 else if (prop.PropertyType == typeof(int))
-                {
-                    prop.SetValue(target, (int)prop.GetValue(target) + seed++);
-                }
+                    prop.SetValue(obj: target, value: (int)prop.GetValue(obj: target) + seed++);
                 else if (prop.PropertyType == typeof(float))
-                {
-                    prop.SetValue(target, (float)prop.GetValue(target) + seed++);
-                }
-                else if (prop.PropertyType == typeof(string))
-                {
-                    prop.SetValue(target, $"probe-{prop.Name}");
-                }
+                    prop.SetValue(obj: target, value: (float)prop.GetValue(obj: target) + seed++);
+                else if (prop.PropertyType == typeof(string)) prop.SetValue(obj: target, value: $"probe-{prop.Name}");
             }
         }
 
@@ -597,24 +567,24 @@ namespace CoreAI.Core.Tests.EditMode
             IActorIdentityProvider actorIdentityProvider = null)
         {
             AiPromptComposer composer = new(
-                new StubSystemPrompts(),
-                new StubUserTemplates(),
-                null);
+                systemPrompts: new StubSystemPrompts(),
+                userTemplates: new StubUserTemplates(),
+                luaScriptVersions: null);
 
             return new AiOrchestrator(
-                new SoloAuthorityHost(),
-                llm,
-                new NoOpCommandSink(),
-                new SessionTelemetryCollector(),
-                composer,
-                new NullAgentMemoryStore(),
-                null,
-                null,
-                metrics,
-                new CoreAISettingsOptions(),
+                authority: new SoloAuthorityHost(),
+                llm: llm,
+                commandSink: new NoOpCommandSink(),
+                telemetry: new SessionTelemetryCollector(),
+                promptComposer: composer,
+                memoryStore: new NullAgentMemoryStore(),
+                memoryPolicy: null,
+                structuredPolicy: null,
+                metrics: metrics,
+                settings: new CoreAISettingsOptions(),
                 traceSink: traceSink,
                 actorIdentityProvider: actorIdentityProvider ??
-                                       new LocalActorIdentityProvider("core-audit-test"));
+                                       new LocalActorIdentityProvider(actorId: "core-audit-test"));
         }
 
         private sealed class StubSystemPrompts : IAgentSystemPromptProvider
@@ -648,7 +618,7 @@ namespace CoreAI.Core.Tests.EditMode
 
             public void Record(AgentTurnTrace trace)
             {
-                Traces.Add(trace);
+                Traces.Add(item: trace);
             }
         }
 
@@ -665,8 +635,8 @@ namespace CoreAI.Core.Tests.EditMode
                 AiLlmCompletionOutcome outcome,
                 double wallMs)
             {
-                ActorIds.Add(actorId);
-                Completions.Add(outcome);
+                ActorIds.Add(item: actorId);
+                Completions.Add(item: outcome);
             }
 
             public void RecordStructuredRetry(string actorId, string roleId, string traceId, string reason)
@@ -683,7 +653,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -708,7 +678,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = _text });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = _text });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -727,7 +697,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -741,7 +711,7 @@ namespace CoreAI.Core.Tests.EditMode
                 // caller-stop assertion depended on scheduling luck under load. A stall that reacts to the
                 // stop inline exercises the same contract deterministically.
                 TaskCompletionSource<bool> stalled = new();
-                using (cancellationToken.Register(() => stalled.TrySetCanceled(cancellationToken)))
+                using (cancellationToken.Register(() => stalled.TrySetCanceled(cancellationToken: cancellationToken)))
                 {
                     await stalled.Task;
                 }
@@ -762,7 +732,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -771,10 +741,7 @@ namespace CoreAI.Core.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 await Task.Yield();
-                if (_fault != null)
-                {
-                    throw _fault;
-                }
+                if (_fault != null) throw _fault;
 
                 yield return new LlmStreamChunk { IsDone = true };
             }
@@ -832,7 +799,7 @@ namespace CoreAI.Core.Tests.EditMode
             {
                 using CancellationTokenSource fired = new();
                 fired.Cancel();
-                await Task.Delay(TimeSpan.FromSeconds(30), fired.Token);
+                await Task.Delay(delay: TimeSpan.FromSeconds(value: 30), cancellationToken: fired.Token);
                 return "unreachable";
             }
         }

@@ -1,6 +1,7 @@
 # 🗺️ How a player command flows through the system
 
-This document describes in detail the path of a player command from input to execution in the game world. Understanding this flow is key to debugging and extending CoreAI.
+This document describes in detail the path of a player command from input to execution in the game world. Understanding
+this flow is key to debugging and extending CoreAI.
 
 ---
 
@@ -134,12 +135,17 @@ flowchart TB
 // Player clicked a craft button or typed in chat
 await orchestrator.RunTaskAsync(new AiTaskRequest
 {
-    RoleId = "CoreMechanicAI",           // Which agent handles it
+    RoleId = "Crafting",                  // Which agent handles it (a game's own role)
     Hint = "Craft weapon: Iron + Fire Crystal",  // What to do
     Priority = 5,                         // Priority (higher = more important)
     CancellationScope = "crafting"        // Cancellation group
 });
 ```
+
+`RoleId` must name a role something defines: a built-in role (Agent, Analyzer, AINpc, PlainChat, SmartChat), one the
+game registered (`AgentBuilder`, `ApplyRoleDefinition`, a role definition asset) or one a prompt provider knows. An
+unknown id is refused before any model call (`Ok = false`, `LlmErrorCode.InvalidRequest`, "Unknown agent role
+'Crafting': nothing registers it. ..."). Without a `RoleId` the request is the Agent's.
 
 ### Step 2: Queue → `QueuedAiOrchestrator`
 
@@ -149,7 +155,7 @@ await orchestrator.RunTaskAsync(new AiTaskRequest
 │ Priority │ RoleId   │ CancelScope│ Status           │
 ├──────────┼──────────┼────────────┼──────────────────┤
 │    10    │ Creator  │ session    │ ⏳ In progress    │
-│     5    │ Mechanic │ crafting   │ ⏳ Waiting        │ ← our task
+│     5    │ Crafting │ crafting   │ ⏳ Waiting        │ ← our task
 │     1    │ Analyzer │ analytics  │ ⏳ Waiting        │
 └──────────┴──────────┴────────────┴──────────────────┘
 
@@ -157,6 +163,7 @@ Concurrency limit: AiOrchestrationQueueOptions.MaxConcurrent
 ```
 
 **What happens:**
+
 - The task is placed in a priority queue
 - If a task with the same `CancellationScope` (in the same memory scope) already exists, the previous one is cancelled
 - When a slot frees up, the task is handed to `AiOrchestrator`
@@ -168,13 +175,15 @@ Concurrency limit: AiOrchestrationQueueOptions.MaxConcurrent
   CACHEABLE SYSTEM PREFIX (byte-stable per role)
 ═══════════════════════════════════════════════════
 
-📌 Layer 1 — Universal Prefix (shared by all; asset default):
-"Respond concisely and to the point. Avoid unnecessary verbosity."
+📌 Layer 1 — Universal Prefix (shared by all; default of a new asset):
+"CRITICAL RULES FOR ALL AGENTS: 1. TOOL CALLING ... 2. STRICT ADHERENCE ...
+ 3. NO CHIT-CHAT ... 4. TOOL LIFECYCLE ..."
 
-📌 Layer 2 — Role prompt (CoreMechanicAI):
-"You are the CoreMechanicAI. Evaluate crafting recipes..."
+📌 Layer 2 — Role base prompt: empty for a game's own role unless the game adds
+   a manifest / Resources text (built-in roles have theirs)
 
-📌 Layers 3–4 — AgentBuilder prompt + full role tool contract
+📌 Layers 3–4 — AgentBuilder prompt + full role tool contract:
+"You are the crafting agent. Evaluate crafting recipes..."
 
 ═══════════════════════════════════════════════════
   ORDERED TAIL (LlmCompletionRequest.ChatHistory)
@@ -204,7 +213,7 @@ Memory and history are read once per request; they never enter the cacheable pre
 │  TimeoutLlmClientDecorator                               │
 │  ┌─────────────────────────────────────────────────────┐ │
 │  │  LoggingLlmClientDecorator                           │ │
-│  │  📋 LLM > traceId=abc123 role=CoreMechanicAI ...     │ │
+│  │  📋 LLM > traceId=abc123 role=Crafting ...           │ │
 │  │  ┌─────────────────────────────────────────────────┐ │ │
 │  │  │  RetryingStreamingLlmClientDecorator             │ │ │
 │  │  │  → RoutingLlmClient (role → profile / endpoint)  │ │ │
@@ -237,6 +246,7 @@ This chain and the provider-backed clients compile only with `COREAI_LLM`. Witho
 ```
 
 **The tool loop automatically:**
+
 1. Takes the call from the provider's `tool_calls` (or, on an endpoint without a native tool channel, from the text)
 2. Resolves the `memory` tool by name and checks the arguments against its schema
 3. Calls `MemoryTool.ExecuteAsync(action, content)`
@@ -266,7 +276,7 @@ sink.Publish(new ApplyAiGameCommand
 {
     CommandTypeId = AiGameCommandTypeIds.Envelope,   // "AiEnvelope"
     JsonPayload = "Crafted Flame Sword (damage 45, fire 15).",
-    SourceRoleId = "CoreMechanicAI",
+    SourceRoleId = "Crafting",
     TraceId = "abc123"
 });
 ```
@@ -284,7 +294,7 @@ Background Thread ──→ UniTask.SwitchToMainThread() ──→ Main Thread
 ```
 
 The router does not execute Lua from an `AiEnvelope`. If you want that path (Lua in the reply text plus
-automatic Programmer repair), construct `LuaCsAiEnvelopeProcessor` from `com.neoxider.coreaimods` and call
+automatic Agent repair), construct `LuaCsAiEnvelopeProcessor` from `com.neoxider.coreaimods` and call
 `Process(cmd)` from your own subscriber.
 
 ### Step 9: Recovery on error
@@ -361,6 +371,8 @@ sequenceDiagram
 
 ### 4.1 Scenario: Player asks an NPC merchant
 
+`Merchant` is the game's own role, built with `AgentBuilder` and `InventoryLlmTool` (CoreAI has no built-in merchant).
+
 ```
 Player: "What do you have?"
   ↓
@@ -383,6 +395,8 @@ Player sees reply in chat 💬
 
 ### 4.2 Scenario: Creator adjusts difficulty
 
+Creator is CoreAI's example role; the game registers it first with `ExampleAgentRoles.Apply(policy)`.
+
 ```
 Analyzer: "Player is dominating, boredom rising"
   ↓
@@ -399,12 +413,12 @@ PrefabRegistry → Instantiate(EliteBoss @ 50,0,50)
 Elite boss appears in the world! 🎮
 ```
 
-### 4.3 Scenario: Programmer fixes Lua
+### 4.3 Scenario: Agent fixes Lua
 
 ```
-Creator: "Write a boss reward script"
+Player: "Write a boss reward script"
   ↓
-AiTaskRequest { RoleId = "Programmer", Hint = "Reward script..." }
+AiTaskRequest { RoleId = "Agent", Hint = "Reward script..." }
   ↓
 Roundtrip 1:
   Model → {"name": "execute_lua", "arguments": {"code": "reward_player(500)\nreport('done')"}}
@@ -421,17 +435,17 @@ Final text response (TraceId = "abc123" in every log line)
 
 ## 5. Key security checkpoints
 
-| Checkpoint | Protection | Description |
-|------------|------------|-------------|
-| **Queue** | Priority + CancellationScope | Reduces task spam |
-| **Prompt** | Universal Prefix | Shared rules for all agents |
-| **Tool calling** | ToolExecutionPolicy (both loops) | Argument preflight, cross-turn echo suppression, loop protection |
-| **Tool parallelism** | MaxParallelToolCalls (4) | Bounded concurrent tool execution; mutating built-ins serialized; arrival-order results (`<=1` = sequential) |
-| **Tool failures** | MaxToolCallRetries (3) | Consecutive all-failed batches end the loop with a summary turn |
-| **Lua** | LuaCsSecureEnvironment + LuaCsExecutionGuard | Whitelist API, step limit, wall clock, allocation budget |
-| **World commands** | CoreAiPrefabRegistryAsset | Whitelist prefabs for spawn |
-| **Threads** | Main-thread marshaling | Unity APIs only on main thread |
-| **Envelope Lua repair (opt-in)** | MaxLuaRepairRetries (3) | Cap on `LuaCsAiEnvelopeProcessor` repair generations |
+| Checkpoint                       | Protection                                   | Description                                                                                                  |
+|----------------------------------|----------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+| **Queue**                        | Priority + CancellationScope                 | Reduces task spam                                                                                            |
+| **Prompt**                       | Universal Prefix                             | Shared rules for all agents                                                                                  |
+| **Tool calling**                 | ToolExecutionPolicy (both loops)             | Argument preflight, cross-turn echo suppression, loop protection                                             |
+| **Tool parallelism**             | MaxParallelToolCalls (4)                     | Bounded concurrent tool execution; mutating built-ins serialized; arrival-order results (`<=1` = sequential) |
+| **Tool failures**                | MaxToolCallRetries (3)                       | Consecutive all-failed batches end the loop with a summary turn                                              |
+| **Lua**                          | LuaCsSecureEnvironment + LuaCsExecutionGuard | Whitelist API, step limit, wall clock, allocation budget                                                     |
+| **World commands**               | CoreAiPrefabRegistryAsset                    | Whitelist prefabs for spawn                                                                                  |
+| **Threads**                      | Main-thread marshaling                       | Unity APIs only on main thread                                                                               |
+| **Envelope Lua repair (opt-in)** | MaxLuaRepairRetries (3)                      | Cap on `LuaCsAiEnvelopeProcessor` repair generations                                                         |
 
 ---
 

@@ -49,9 +49,9 @@ namespace CoreAI.Tests.EditMode
             }
         }
 
-        private sealed class NullWorldExecutor : CoreAI.Infrastructure.World.ICoreAiWorldCommandExecutor
+        private sealed class NullWorldExecutor : Infrastructure.World.ICoreAiWorldCommandExecutor
         {
-            public string[] LastListedAnimations { get; } = System.Array.Empty<string>();
+            public string[] LastListedAnimations { get; } = Array.Empty<string>();
 
             public System.Collections.Generic.List<System.Collections.Generic.Dictionary<string, object>>
                 LastListedObjects { get; } = new();
@@ -67,10 +67,12 @@ namespace CoreAI.Tests.EditMode
         {
             AiGameCommandRouter.ResetStatics();
             AiGameCommandRouter oldRouter =
-                new(new StubSubscriber(), new NoOpGameLogger(), new NullWorldExecutor());
+                new(subscriber: new StubSubscriber(), logger: new NoOpGameLogger(),
+                    worldExecutor: new NullWorldExecutor());
             AiGameCommandRouter.ResetStatics();
             AiGameCommandRouter newRouter =
-                new(new StubSubscriber(), new NoOpGameLogger(), new NullWorldExecutor());
+                new(subscriber: new StubSubscriber(), logger: new NoOpGameLogger(),
+                    worldExecutor: new NullWorldExecutor());
 
             void OnCommand(ApplyAiGameCommand _)
             {
@@ -82,17 +84,17 @@ namespace CoreAI.Tests.EditMode
                 oldRouter.Dispose();
 
                 System.Reflection.FieldInfo countField = typeof(AiGameCommandRouter).GetField(
-                    "_activeRouterCount",
-                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    name: "_activeRouterCount",
+                    bindingAttr: System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
                 System.Reflection.FieldInfo eventField = typeof(AiGameCommandRouter).GetField(
-                    "CommandReceived",
-                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-                Assert.NotNull(countField);
-                Assert.NotNull(eventField);
-                Assert.AreEqual(1, countField.GetValue(null),
-                    "Disposing a stale-generation router must not consume the live generation's refcount.");
-                Assert.IsNotNull(eventField.GetValue(null),
-                    "Disposing a stale-generation router must not clear the live router's subscription.");
+                    name: "CommandReceived",
+                    bindingAttr: System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                Assert.NotNull(anObject: countField);
+                Assert.NotNull(anObject: eventField);
+                Assert.AreEqual(expected: 1, actual: countField.GetValue(obj: null),
+                    message: "Disposing a stale-generation router must not consume the live generation's refcount.");
+                Assert.IsNotNull(anObject: eventField.GetValue(obj: null),
+                    message: "Disposing a stale-generation router must not clear the live router's subscription.");
             }
             finally
             {

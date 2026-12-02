@@ -24,19 +24,21 @@ namespace CoreAI.Ai
     internal static class AgentMemoryFileKey
     {
         private static readonly object MigrationGate = new();
-        private static readonly UTF8Encoding KeyEncoding = new(false, true);
+
+        private static readonly UTF8Encoding KeyEncoding = new(encoderShouldEmitUTF8Identifier: false,
+            throwOnInvalidBytes: true);
 
         internal static string FileStem(string roleId)
         {
             using SHA256 sha = SHA256.Create();
-            byte[] digest = sha.ComputeHash(KeyEncoding.GetBytes(roleId ?? ""));
-            return "key-v2-" + CoreAI.Audit.AuditHash.ByteArrayToHex(digest);
+            byte[] digest = sha.ComputeHash(buffer: KeyEncoding.GetBytes(s: roleId ?? ""));
+            return "key-v2-" + Audit.AuditHash.ByteArrayToHex(bytes: digest);
         }
 
         internal static string LegacyFileStem(string roleId)
         {
-            string safe = string.Join("_", roleId.Split(Path.GetInvalidFileNameChars()));
-            if (string.Equals(safe, roleId, StringComparison.Ordinal)) return safe;
+            string safe = string.Join(separator: "_", value: roleId.Split(separator: Path.GetInvalidFileNameChars()));
+            if (string.Equals(a: safe, b: roleId, comparisonType: StringComparison.Ordinal)) return safe;
             uint hash = 2166136261u;
             foreach (char character in roleId) hash = (hash ^ character) * 16777619u;
             return $"{safe}_{hash:x8}";
@@ -45,25 +47,30 @@ namespace CoreAI.Ai
         internal static bool CanAdoptUntaggedLegacy(string roleId, string path, string extension)
         {
             if (roleId == null || roleId == "." || roleId == ".." ||
-                !string.Equals(LegacyFileStem(roleId), roleId, StringComparison.Ordinal) ||
-                Regex.IsMatch(roleId, "_[0-9a-fA-F]{8}$") ||
-                Regex.IsMatch(roleId, "^key-v2-[0-9a-fA-F]{64}$", RegexOptions.IgnoreCase)) return false;
+                !string.Equals(a: LegacyFileStem(roleId: roleId), b: roleId,
+                    comparisonType: StringComparison.Ordinal) ||
+                Regex.IsMatch(input: roleId, pattern: "_[0-9a-fA-F]{8}$") ||
+                Regex.IsMatch(input: roleId, pattern: "^key-v2-[0-9a-fA-F]{64}$", options: RegexOptions.IgnoreCase))
+                return false;
             string expected = roleId + extension;
-            string directory = Path.GetDirectoryName(path);
-            if (!Directory.Exists(directory)) return false;
-            foreach (string candidate in Directory.EnumerateFiles(directory))
-                if (string.Equals(Path.GetFileName(candidate), expected, StringComparison.Ordinal)) return true;
+            string directory = Path.GetDirectoryName(path: path);
+            if (!Directory.Exists(path: directory)) return false;
+            foreach (string candidate in Directory.EnumerateFiles(path: directory))
+                if (string.Equals(a: Path.GetFileName(path: candidate), b: expected,
+                        comparisonType: StringComparison.Ordinal))
+                    return true;
             return false;
         }
 
         internal static string CanonicalPath(string directory, string roleId, string extension)
         {
-            return Path.Combine(directory, FileStem(roleId) + extension);
+            return Path.Combine(path1: directory, path2: FileStem(roleId: roleId) + extension);
         }
 
         internal static void MigrateLegacy(string directory, string roleId, string extension, Action<string> validate)
         {
-            MigrateLegacy(directory, roleId, extension, validate, null, null);
+            MigrateLegacy(directory: directory, roleId: roleId, extension: extension, validate: validate, receipt: null,
+                beforeMutation: null);
         }
 
         /// <summary>
@@ -74,25 +81,29 @@ namespace CoreAI.Ai
         internal static void MigrateLegacy(string directory, string roleId, string extension, Action<string> validate,
             MigrationReceipt receipt, Action beforeMutation)
         {
-            string canonical = CanonicalPath(directory, roleId, extension);
-            string legacy = Path.Combine(directory, LegacyFileStem(roleId) + extension);
+            string canonical = CanonicalPath(directory: directory, roleId: roleId, extension: extension);
+            string legacy = Path.Combine(path1: directory, path2: LegacyFileStem(roleId: roleId) + extension);
             lock (MigrationGate)
             {
-                if (!File.Exists(legacy)) return;
-                validate(legacy);
+                if (!File.Exists(path: legacy)) return;
+                validate(obj: legacy);
                 string backup = legacy + ".legacy";
-                if (File.Exists(backup))
-                    throw new InvalidDataException("Legacy storage has an ambiguous migration backup; explicit identity repair is required.");
-                bool canonicalExisted = File.Exists(canonical);
+                if (File.Exists(path: backup))
+                    throw new InvalidDataException(
+                        message:
+                        "Legacy storage has an ambiguous migration backup; explicit identity repair is required.");
+                bool canonicalExisted = File.Exists(path: canonical);
                 if (canonicalExisted)
                 {
-                    byte[] oldBytes = File.ReadAllBytes(legacy);
-                    byte[] currentBytes = File.ReadAllBytes(canonical);
+                    byte[] oldBytes = File.ReadAllBytes(path: legacy);
+                    byte[] currentBytes = File.ReadAllBytes(path: canonical);
                     if (oldBytes.Length != currentBytes.Length)
-                        throw new InvalidDataException("Canonical and legacy storage disagree; both files were preserved.");
+                        throw new InvalidDataException(
+                            message: "Canonical and legacy storage disagree; both files were preserved.");
                     for (int index = 0; index < oldBytes.Length; index++)
                         if (oldBytes[index] != currentBytes[index])
-                            throw new InvalidDataException("Canonical and legacy storage disagree; both files were preserved.");
+                            throw new InvalidDataException(
+                                message: "Canonical and legacy storage disagree; both files were preserved.");
                     beforeMutation?.Invoke();
                 }
                 else
@@ -100,7 +111,7 @@ namespace CoreAI.Ai
                     beforeMutation?.Invoke();
                     try
                     {
-                        File.Copy(legacy, canonical, false);
+                        File.Copy(sourceFileName: legacy, destFileName: canonical, overwrite: false);
                         receipt?.ObserveMutation();
                     }
                     catch (Exception)
@@ -108,12 +119,13 @@ namespace CoreAI.Ai
                         // WHY: the original copy error is the caller's failure, but a destination that was
                         // absent before and is observably present afterwards is still a storage effect that
                         // needs confirmation. Never delete or overwrite it to make the operation look clean.
-                        if (!canonicalExisted && File.Exists(canonical))
+                        if (!canonicalExisted && File.Exists(path: canonical))
                             receipt?.ObserveMutation();
                         throw;
                     }
                 }
-                File.Move(legacy, backup);
+
+                File.Move(sourceFileName: legacy, destFileName: backup);
                 receipt?.ObserveMutation();
             }
         }

@@ -24,7 +24,7 @@ namespace CoreAI.Tests.EditMode
             {
                 const string body =
                     "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"from_full_json\"}}]}";
-                return Task.FromResult(new OpenAiHttpPostResult
+                return Task.FromResult(result: new OpenAiHttpPostResult
                 {
                     StatusCode = 200,
                     BodyText = body,
@@ -41,7 +41,7 @@ namespace CoreAI.Tests.EditMode
                     ErrorBodyText = "mock transport has no SSE",
                     ResponseHeaders = new Dictionary<string, IEnumerable<string>>()
                 };
-                return Task.FromResult(r);
+                return Task.FromResult(result: r);
             }
         }
 
@@ -63,7 +63,7 @@ namespace CoreAI.Tests.EditMode
                 NonStreamingWasCalled = true;
                 const string body =
                     "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"feedback_json\"}}]}";
-                return Task.FromResult(new OpenAiHttpPostResult
+                return Task.FromResult(result: new OpenAiHttpPostResult
                 {
                     StatusCode = 200,
                     BodyText = body,
@@ -74,7 +74,7 @@ namespace CoreAI.Tests.EditMode
             public Task<OpenAiHttpSseOpenResult> OpenSseResponseStreamAsync(OpenAiHttpPostRequest request,
                 CancellationToken cancellationToken = default)
             {
-                throw new System.NotSupportedException("streaming path not exercised by this test");
+                throw new System.NotSupportedException(message: "streaming path not exercised by this test");
             }
         }
 
@@ -96,32 +96,29 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task GetStreamingResponseAsync_NonSseTransport_YieldsAssistantTextFromFullCompletion()
         {
-            MeaiOpenAiChatClient client = new(new DummyHttpSettings(), new NonSseMockTransport());
+            MeaiOpenAiChatClient client = new(settings: new DummyHttpSettings(), transport: new NonSseMockTransport());
             List<string> parts = new();
             await foreach (MEAI.ChatResponseUpdate u in client.GetStreamingResponseAsync(
-                               new[] { new MEAI.ChatMessage(MEAI.ChatRole.User, "hi") }))
-            {
-                if (!string.IsNullOrEmpty(u.Text))
-                {
-                    parts.Add(u.Text);
-                }
-            }
+                               chatMessages: new[] { new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: "hi") }))
+                if (!string.IsNullOrEmpty(value: u.Text))
+                    parts.Add(item: u.Text);
 
-            Assert.AreEqual("from_full_json", string.Concat(parts));
+            Assert.AreEqual(expected: "from_full_json", actual: string.Concat(values: parts));
         }
 
         [Test]
         public async Task GetResponseAsync_SseCapableTransport_StillServesNonStreamingCompletion()
         {
             StreamingCapableNonStreamServingTransport transport = new();
-            MeaiOpenAiChatClient client = new(new DummyHttpSettings(), transport);
+            MeaiOpenAiChatClient client = new(settings: new DummyHttpSettings(), transport: transport);
 
             MEAI.ChatResponse response = await client.GetResponseAsync(
-                new[] { new MEAI.ChatMessage(MEAI.ChatRole.User, "summarize the lesson") });
+                chatMessages: new[]
+                    { new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: "summarize the lesson") });
 
-            Assert.IsTrue(transport.NonStreamingWasCalled,
-                "Non-streaming GetResponseAsync must use PostNonStreamingAsync, not the SSE path.");
-            Assert.AreEqual("feedback_json", response.Text);
+            Assert.IsTrue(condition: transport.NonStreamingWasCalled,
+                message: "Non-streaming GetResponseAsync must use PostNonStreamingAsync, not the SSE path.");
+            Assert.AreEqual(expected: "feedback_json", actual: response.Text);
         }
     }
 }

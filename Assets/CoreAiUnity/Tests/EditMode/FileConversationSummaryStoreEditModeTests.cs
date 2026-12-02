@@ -16,8 +16,9 @@ namespace CoreAI.Tests.EditMode
     {
         private static string NewTempRoot()
         {
-            string root = Path.Combine(Path.GetTempPath(), "CoreAITestSummary_" + Path.GetRandomFileName());
-            Directory.CreateDirectory(root);
+            string root = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAITestSummary_" + Path.GetRandomFileName());
+            Directory.CreateDirectory(path: root);
             return root;
         }
 
@@ -25,10 +26,7 @@ namespace CoreAI.Tests.EditMode
         {
             try
             {
-                if (Directory.Exists(root))
-                {
-                    Directory.Delete(root, true);
-                }
+                if (Directory.Exists(path: root)) Directory.Delete(path: root, recursive: true);
             }
             catch
             {
@@ -40,7 +38,7 @@ namespace CoreAI.Tests.EditMode
         {
             try
             {
-                await action().ConfigureAwait(false);
+                await action().ConfigureAwait(continueOnCapturedContext: false);
                 return null;
             }
             catch (Exception ex)
@@ -54,28 +52,28 @@ namespace CoreAI.Tests.EditMode
             public override void Post(SendOrPostCallback d, object state)
             {
                 SynchronizationContext previous = Current;
-                SetSynchronizationContext(this);
+                SetSynchronizationContext(syncContext: this);
                 try
                 {
-                    d(state);
+                    d(state: state);
                 }
                 finally
                 {
-                    SetSynchronizationContext(previous);
+                    SetSynchronizationContext(syncContext: previous);
                 }
             }
 
             public override void Send(SendOrPostCallback d, object state)
             {
                 SynchronizationContext previous = Current;
-                SetSynchronizationContext(this);
+                SetSynchronizationContext(syncContext: this);
                 try
                 {
-                    d(state);
+                    d(state: state);
                 }
                 finally
                 {
-                    SetSynchronizationContext(previous);
+                    SetSynchronizationContext(syncContext: previous);
                 }
             }
         }
@@ -86,18 +84,18 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore store = new(root, null);
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null);
                 const string role = "SmartChat";
-                store.SaveSummary(role, "line a");
-                Assert.AreEqual("line a", store.LoadSummary(role));
-                store.SaveSummary(role, "line b");
-                Assert.AreEqual("line b", store.LoadSummary(role));
-                store.ClearSummary(role);
-                Assert.AreEqual("", store.LoadSummary(role));
+                store.SaveSummary(roleId: role, summary: "line a");
+                Assert.AreEqual(expected: "line a", actual: store.LoadSummary(roleId: role));
+                store.SaveSummary(roleId: role, summary: "line b");
+                Assert.AreEqual(expected: "line b", actual: store.LoadSummary(roleId: role));
+                store.ClearSummary(roleId: role);
+                Assert.AreEqual(expected: "", actual: store.LoadSummary(roleId: role));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -107,17 +105,17 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore store = new(root, null);
-                await store.SaveSummaryAsync("RoleA", "async summary");
-                Assert.AreEqual("async summary", await store.LoadSummaryAsync("RoleA"));
-                Assert.AreEqual("async summary", store.LoadSummary("RoleA"));
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null);
+                await store.SaveSummaryAsync(roleId: "RoleA", summary: "async summary");
+                Assert.AreEqual(expected: "async summary", actual: await store.LoadSummaryAsync(roleId: "RoleA"));
+                Assert.AreEqual(expected: "async summary", actual: store.LoadSummary(roleId: "RoleA"));
 
-                await store.ClearSummaryAsync("RoleA");
-                Assert.AreEqual("", store.LoadSummary("RoleA"));
+                await store.ClearSummaryAsync(roleId: "RoleA");
+                Assert.AreEqual(expected: "", actual: store.LoadSummary(roleId: "RoleA"));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -127,32 +125,34 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore storeA = new(root, null);
-                FileConversationSummaryStore storeB = new(Path.Combine(root, "."), null);
+                FileConversationSummaryStore storeA = new(rootDirectory: root, log: null);
+                FileConversationSummaryStore storeB = new(rootDirectory: Path.Combine(path1: root, path2: "."),
+                    log: null);
                 const string role = "ConcurrentRole";
-                string[] values = Enumerable.Range(0, 24).Select(i => "summary_" + i).ToArray();
+                string[] values = Enumerable.Range(start: 0, count: 24).Select(i => "summary_" + i).ToArray();
 
                 List<Task> tasks = new();
                 for (int i = 0; i < values.Length; i++)
                 {
                     FileConversationSummaryStore target = i % 2 == 0 ? storeA : storeB;
-                    tasks.Add(target.SaveSummaryAsync(role, values[i]));
+                    tasks.Add(item: target.SaveSummaryAsync(roleId: role, summary: values[i]));
                 }
 
-                await Task.WhenAll(tasks);
+                await Task.WhenAll(tasks: tasks);
 
-                string path = Path.Combine(root, AgentMemoryFileKey.FileStem(role) + ".json");
-                Assert.IsTrue(File.Exists(path));
-                Assert.AreEqual(0, Directory.GetFiles(root, "*.tmp").Length, "No leftover tmp files");
+                string path = Path.Combine(path1: root, path2: AgentMemoryFileKey.FileStem(roleId: role) + ".json");
+                Assert.IsTrue(condition: File.Exists(path: path));
+                Assert.AreEqual(expected: 0, actual: Directory.GetFiles(path: root, searchPattern: "*.tmp").Length,
+                    message: "No leftover tmp files");
 
-                string json = File.ReadAllText(path);
-                Assert.DoesNotThrow(() => JsonConvert.DeserializeObject<object>(json));
-                FileConversationSummaryStore reader = new(root, null);
-                Assert.That(values, Does.Contain(reader.LoadSummary(role)));
+                string json = File.ReadAllText(path: path);
+                Assert.DoesNotThrow(() => JsonConvert.DeserializeObject<object>(value: json));
+                FileConversationSummaryStore reader = new(rootDirectory: root, log: null);
+                Assert.That(actual: values, expression: Does.Contain(expected: reader.LoadSummary(roleId: role)));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -162,34 +162,35 @@ namespace CoreAI.Tests.EditMode
             string file = Path.GetTempFileName();
             try
             {
-                FileConversationSummaryStore store = new(file, null);
+                FileConversationSummaryStore store = new(rootDirectory: file, log: null);
 
                 Exception syncFailure = null;
                 try
                 {
-                    store.SaveSummary("Role", "v");
+                    store.SaveSummary(roleId: "Role", summary: "v");
                 }
                 catch (Exception ex)
                 {
                     syncFailure = ex;
                 }
 
-                Assert.IsNotNull(syncFailure, "Sync save against a file root must throw.");
+                Assert.IsNotNull(anObject: syncFailure, message: "Sync save against a file root must throw.");
 
-                Exception asyncFailure = await CaptureAsync(() => store.SaveSummaryAsync("Role", "v"));
-                Assert.IsNotNull(asyncFailure, "Async save against a file root must throw.");
+                Exception asyncFailure = await CaptureAsync(() => store.SaveSummaryAsync(roleId: "Role", summary: "v"));
+                Assert.IsNotNull(anObject: asyncFailure, message: "Async save against a file root must throw.");
 
-                Assert.AreEqual("", store.LoadSummary("Role"));
-                Exception loadFailure = await CaptureAsync(() => store.LoadSummaryAsync("Role"));
-                Assert.That(loadFailure, Is.InstanceOf<IOException>(), "An invalid parent is not an absent summary.");
-                Exception clearFailure = await CaptureAsync(() => store.ClearSummaryAsync("Role"));
-                Assert.That(clearFailure, Is.InstanceOf<IOException>());
+                Assert.AreEqual(expected: "", actual: store.LoadSummary(roleId: "Role"));
+                Exception loadFailure = await CaptureAsync(() => store.LoadSummaryAsync(roleId: "Role"));
+                Assert.That(actual: loadFailure, expression: Is.InstanceOf<IOException>(),
+                    message: "An invalid parent is not an absent summary.");
+                Exception clearFailure = await CaptureAsync(() => store.ClearSummaryAsync(roleId: "Role"));
+                Assert.That(actual: clearFailure, expression: Is.InstanceOf<IOException>());
             }
             finally
             {
                 try
                 {
-                    File.Delete(file);
+                    File.Delete(path: file);
                 }
                 catch
                 {
@@ -204,42 +205,42 @@ namespace CoreAI.Tests.EditMode
             // WHY Windows only: the premise is a lock that blocks the commit. FileShare.None is a mandatory lock
             // on Windows, where File.Replace fails against it; on Unix it is advisory and the commit is a
             // rename(2), which ignores it, so the new summary lands and there is no failure to preserve from.
-            if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
-            {
-                Assert.Ignore("An exclusive FileShare.None lock blocks a commit only on Windows.");
-            }
+            if (!RuntimeInformation.IsOSPlatform(osPlatform: OSPlatform.Windows))
+                Assert.Ignore(message: "An exclusive FileShare.None lock blocks a commit only on Windows.");
 
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore store = new(root, null);
-                await store.SaveSummaryAsync("Role", "old");
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null);
+                await store.SaveSummaryAsync(roleId: "Role", summary: "old");
 
-                string path = Path.Combine(root, AgentMemoryFileKey.FileStem("Role") + ".json");
-                using (FileStream exclusive = new(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+                string path = Path.Combine(path1: root, path2: AgentMemoryFileKey.FileStem(roleId: "Role") + ".json");
+                using (FileStream exclusive = new(path: path, mode: FileMode.Open, access: FileAccess.ReadWrite,
+                           share: FileShare.None))
                 {
-                    Exception asyncFailure = await CaptureAsync(() => store.SaveSummaryAsync("Role", "new"));
+                    Exception asyncFailure =
+                        await CaptureAsync(() => store.SaveSummaryAsync(roleId: "Role", summary: "new"));
 
                     Exception syncFailure = null;
                     try
                     {
-                        store.SaveSummary("Role", "new");
+                        store.SaveSummary(roleId: "Role", summary: "new");
                     }
                     catch (Exception ex)
                     {
                         syncFailure = ex;
                     }
 
-                    Assert.IsNotNull(asyncFailure, "Locked write must surface failure.");
-                    Assert.IsNotNull(syncFailure, "Locked sync write must surface failure.");
+                    Assert.IsNotNull(anObject: asyncFailure, message: "Locked write must surface failure.");
+                    Assert.IsNotNull(anObject: syncFailure, message: "Locked sync write must surface failure.");
                 }
 
-                Assert.AreEqual("old", await store.LoadSummaryAsync("Role"));
-                Assert.AreEqual("old", store.LoadSummary("Role"));
+                Assert.AreEqual(expected: "old", actual: await store.LoadSummaryAsync(roleId: "Role"));
+                Assert.AreEqual(expected: "old", actual: store.LoadSummary(roleId: "Role"));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -250,21 +251,24 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 bool confirmed = false;
-                FileConversationSummaryStore store = new(root, null, null, _ => Task.FromResult(confirmed));
-                Exception failure = await CaptureAsync(() => store.SaveSummaryAsync("Role", "v"));
-                Assert.That(failure, Is.InstanceOf<IOException>());
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null, afterWrite: null,
+                    _ => Task.FromResult(result: confirmed));
+                Exception failure = await CaptureAsync(() => store.SaveSummaryAsync(roleId: "Role", summary: "v"));
+                Assert.That(actual: failure, expression: Is.InstanceOf<IOException>());
 
-                string path = Path.Combine(root, AgentMemoryFileKey.FileStem("Role") + ".json");
-                Assert.IsTrue(File.Exists(path), "VFS write happened; only durability is unconfirmed.");
-                FileConversationSummaryStore reopened = new(root, null);
-                Assert.That(await CaptureAsync(() => reopened.LoadSummaryAsync("Role")), Is.InstanceOf<IOException>(),
-                    "A new reader cannot treat the VFS fold marker as durable after a failed flush.");
+                string path = Path.Combine(path1: root, path2: AgentMemoryFileKey.FileStem(roleId: "Role") + ".json");
+                Assert.IsTrue(condition: File.Exists(path: path),
+                    message: "VFS write happened; only durability is unconfirmed.");
+                FileConversationSummaryStore reopened = new(rootDirectory: root, log: null);
+                Assert.That(actual: await CaptureAsync(() => reopened.LoadSummaryAsync(roleId: "Role")),
+                    expression: Is.InstanceOf<IOException>(),
+                    message: "A new reader cannot treat the VFS fold marker as durable after a failed flush.");
                 confirmed = true;
-                Assert.AreEqual("v", await reopened.LoadSummaryAsync("Role"));
+                Assert.AreEqual(expected: "v", actual: await reopened.LoadSummaryAsync(roleId: "Role"));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -276,26 +280,28 @@ namespace CoreAI.Tests.EditMode
             {
                 const string role = "teacher";
                 const string original = "{\"Summary\":\"legacy fact\"}";
-                string legacy = Path.Combine(root, role + ".json");
-                string canonical = Path.Combine(root, AgentMemoryFileKey.FileStem(role) + ".json");
-                File.WriteAllText(legacy, original);
+                string legacy = Path.Combine(path1: root, path2: role + ".json");
+                string canonical =
+                    Path.Combine(path1: root, path2: AgentMemoryFileKey.FileStem(roleId: role) + ".json");
+                File.WriteAllText(path: legacy, contents: original);
                 int confirmations = 0;
-                FileConversationSummaryStore store = new(root, afterWrite: () =>
+                FileConversationSummaryStore store = new(rootDirectory: root, afterWrite: () =>
                 {
                     confirmations++;
                     return true;
                 });
 
-                Assert.AreEqual("legacy fact", store.LoadSummary(role));
+                Assert.AreEqual(expected: "legacy fact", actual: store.LoadSummary(roleId: role));
 
-                Assert.AreEqual(1, confirmations, "Read-triggered migration must settle through the configured sync port.");
-                Assert.IsFalse(File.Exists(legacy));
-                Assert.AreEqual(original, File.ReadAllText(legacy + ".legacy"));
-                Assert.AreEqual(original, File.ReadAllText(canonical));
+                Assert.AreEqual(expected: 1, actual: confirmations,
+                    message: "Read-triggered migration must settle through the configured sync port.");
+                Assert.IsFalse(condition: File.Exists(path: legacy));
+                Assert.AreEqual(expected: original, actual: File.ReadAllText(path: legacy + ".legacy"));
+                Assert.AreEqual(expected: original, actual: File.ReadAllText(path: canonical));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -306,25 +312,27 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 const string role = "teacher";
-                string legacy = Path.Combine(root, role + ".json");
-                string canonical = Path.Combine(root, AgentMemoryFileKey.FileStem(role) + ".json");
-                File.WriteAllText(legacy, "{\"Summary\":\"legacy fact\"}");
+                string legacy = Path.Combine(path1: root, path2: role + ".json");
+                string canonical =
+                    Path.Combine(path1: root, path2: AgentMemoryFileKey.FileStem(roleId: role) + ".json");
+                File.WriteAllText(path: legacy, contents: "{\"Summary\":\"legacy fact\"}");
                 int confirmations = 0;
-                FileConversationSummaryStore store = new(root, null, null, _ =>
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null, afterWrite: null, _ =>
                 {
                     confirmations++;
-                    return Task.FromResult(true);
+                    return Task.FromResult(result: true);
                 });
 
-                Assert.AreEqual("", store.LoadSummary(role));
-                Assert.AreEqual(0, confirmations, "A sync read must not wait for the async-only hook.");
-                Assert.IsTrue(File.Exists(legacy));
-                Assert.IsFalse(File.Exists(canonical));
-                Assert.IsFalse(File.Exists(legacy + ".legacy"));
+                Assert.AreEqual(expected: "", actual: store.LoadSummary(roleId: role));
+                Assert.AreEqual(expected: 0, actual: confirmations,
+                    message: "A sync read must not wait for the async-only hook.");
+                Assert.IsTrue(condition: File.Exists(path: legacy));
+                Assert.IsFalse(condition: File.Exists(path: canonical));
+                Assert.IsFalse(condition: File.Exists(path: legacy + ".legacy"));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -334,26 +342,26 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore store = new(root, null, () => false);
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null, () => false);
 
                 Exception syncFailure = null;
                 try
                 {
-                    store.SaveSummary("Role", "v");
+                    store.SaveSummary(roleId: "Role", summary: "v");
                 }
                 catch (Exception ex)
                 {
                     syncFailure = ex;
                 }
 
-                Assert.That(syncFailure, Is.InstanceOf<IOException>());
+                Assert.That(actual: syncFailure, expression: Is.InstanceOf<IOException>());
 
-                Exception asyncFailure = await CaptureAsync(() => store.SaveSummaryAsync("Role", "v"));
-                Assert.That(asyncFailure, Is.InstanceOf<IOException>());
+                Exception asyncFailure = await CaptureAsync(() => store.SaveSummaryAsync(roleId: "Role", summary: "v"));
+                Assert.That(actual: asyncFailure, expression: Is.InstanceOf<IOException>());
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -364,17 +372,24 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 bool confirmed = true;
-                FileConversationSummaryStore store = new(root, null, null, _ => Task.FromResult(confirmed));
-                await store.SaveSummaryAsync("Role", "old");
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null, afterWrite: null,
+                    _ => Task.FromResult(result: confirmed));
+                await store.SaveSummaryAsync(roleId: "Role", summary: "old");
                 confirmed = false;
-                Assert.That(await CaptureAsync(() => store.ClearSummaryAsync("Role")), Is.InstanceOf<IOException>());
-                Assert.IsFalse(File.Exists(Path.Combine(root, AgentMemoryFileKey.FileStem("Role") + ".json")));
-                FileConversationSummaryStore reopened = new(root);
-                Assert.That(await CaptureAsync(() => reopened.LoadSummaryAsync("Role")), Is.InstanceOf<IOException>());
+                Assert.That(actual: await CaptureAsync(() => store.ClearSummaryAsync(roleId: "Role")),
+                    expression: Is.InstanceOf<IOException>());
+                Assert.IsFalse(condition: File.Exists(path: Path.Combine(path1: root,
+                    path2: AgentMemoryFileKey.FileStem(roleId: "Role") + ".json")));
+                FileConversationSummaryStore reopened = new(rootDirectory: root);
+                Assert.That(actual: await CaptureAsync(() => reopened.LoadSummaryAsync(roleId: "Role")),
+                    expression: Is.InstanceOf<IOException>());
                 confirmed = true;
-                Assert.AreEqual("", await reopened.LoadSummaryAsync("Role"));
+                Assert.AreEqual(expected: "", actual: await reopened.LoadSummaryAsync(roleId: "Role"));
             }
-            finally { DeleteRoot(root); }
+            finally
+            {
+                DeleteRoot(root: root);
+            }
         }
 
         [Test]
@@ -390,38 +405,42 @@ namespace CoreAI.Tests.EditMode
             Task second = null;
             try
             {
-                FileConversationSummaryStore firstStore = new(root, null, null, _ =>
+                FileConversationSummaryStore firstStore = new(rootDirectory: root, log: null, afterWrite: null, _ =>
                 {
-                    firstEntered.TrySetResult(true);
+                    firstEntered.TrySetResult(result: true);
                     return firstGate.Task;
                 });
-                FileConversationSummaryStore secondStore = new(Path.Combine(root, "."), null, null, _ =>
-                {
-                    secondEntered.TrySetResult(true);
-                    return recovered ? Task.FromResult(true) : secondGate.Task;
-                });
-                first = firstStore.SaveSummaryAsync("Role", "older");
-                Assert.AreSame(firstEntered.Task, await Task.WhenAny(firstEntered.Task, Task.Delay(3000)));
-                second = secondStore.SaveSummaryAsync("Role", "newer");
-                Assert.AreSame(secondEntered.Task, await Task.WhenAny(secondEntered.Task, Task.Delay(3000)));
-                firstGate.SetResult(true);
+                FileConversationSummaryStore secondStore = new(rootDirectory: Path.Combine(path1: root, path2: "."),
+                    log: null, afterWrite: null, _ =>
+                    {
+                        secondEntered.TrySetResult(result: true);
+                        return recovered ? Task.FromResult(result: true) : secondGate.Task;
+                    });
+                first = firstStore.SaveSummaryAsync(roleId: "Role", summary: "older");
+                Assert.AreSame(expected: firstEntered.Task,
+                    actual: await Task.WhenAny(firstEntered.Task, Task.Delay(millisecondsDelay: 3000)));
+                second = secondStore.SaveSummaryAsync(roleId: "Role", summary: "newer");
+                Assert.AreSame(expected: secondEntered.Task,
+                    actual: await Task.WhenAny(secondEntered.Task, Task.Delay(millisecondsDelay: 3000)));
+                firstGate.SetResult(result: true);
                 await first;
-                FileConversationSummaryStore reopened = new(root);
-                Task<string> read = reopened.LoadSummaryAsync("Role");
-                Assert.IsFalse(read.IsCompleted, "The newer generation still needs its own host confirmation.");
-                secondGate.SetResult(false);
-                Assert.That(await CaptureAsync(() => second), Is.InstanceOf<IOException>());
-                Assert.That(await CaptureAsync(() => read), Is.InstanceOf<IOException>());
+                FileConversationSummaryStore reopened = new(rootDirectory: root);
+                Task<string> read = reopened.LoadSummaryAsync(roleId: "Role");
+                Assert.IsFalse(condition: read.IsCompleted,
+                    message: "The newer generation still needs its own host confirmation.");
+                secondGate.SetResult(result: false);
+                Assert.That(actual: await CaptureAsync(() => second), expression: Is.InstanceOf<IOException>());
+                Assert.That(actual: await CaptureAsync(() => read), expression: Is.InstanceOf<IOException>());
                 recovered = true;
-                Assert.AreEqual("newer", await reopened.LoadSummaryAsync("Role"));
+                Assert.AreEqual(expected: "newer", actual: await reopened.LoadSummaryAsync(roleId: "Role"));
             }
             finally
             {
-                firstGate.TrySetResult(true);
-                secondGate.TrySetResult(true);
+                firstGate.TrySetResult(result: true);
+                secondGate.TrySetResult(result: true);
                 if (first != null) await CaptureAsync(() => first);
                 if (second != null) await CaptureAsync(() => second);
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -439,18 +458,22 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore store = new(root, null, () => true, _ => Task.FromResult(true));
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null, () => true,
+                    _ => Task.FromResult(result: true));
 
-                store.SaveSummary("Role", "queued");
-                Assert.AreEqual("queued", store.LoadSummary("Role"),
-                    "A confirmed synchronous save must not leave the file unreadable through the sync API.");
-                Assert.AreEqual("queued", await store.LoadSummaryAsync("Role"));
+                store.SaveSummary(roleId: "Role", summary: "queued");
+                Assert.AreEqual(expected: "queued", actual: store.LoadSummary(roleId: "Role"),
+                    message: "A confirmed synchronous save must not leave the file unreadable through the sync API.");
+                Assert.AreEqual(expected: "queued", actual: await store.LoadSummaryAsync(roleId: "Role"));
 
-                store.ClearSummary("Role");
-                Assert.AreEqual("", store.LoadSummary("Role"),
-                    "A confirmed synchronous clear must not leave the file unreadable through the sync API.");
+                store.ClearSummary(roleId: "Role");
+                Assert.AreEqual(expected: "", actual: store.LoadSummary(roleId: "Role"),
+                    message: "A confirmed synchronous clear must not leave the file unreadable through the sync API.");
             }
-            finally { DeleteRoot(root); }
+            finally
+            {
+                DeleteRoot(root: root);
+            }
         }
 
         [Test]
@@ -460,18 +483,22 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 bool durable = false;
-                FileConversationSummaryStore store = new(root, null, () => durable, _ => Task.FromResult(true));
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null, () => durable,
+                    _ => Task.FromResult(result: true));
 
-                Assert.Throws<IOException>(() => store.SaveSummary("Role", "queued"),
-                    "A page with no durable storage must fail the write visibly.");
-                Assert.Throws<InvalidOperationException>(() => store.LoadSummary("Role"),
-                    "An unconfirmed write must not be readable as a durable fold marker.");
+                Assert.Throws<IOException>(() => store.SaveSummary(roleId: "Role", summary: "queued"),
+                    message: "A page with no durable storage must fail the write visibly.");
+                Assert.Throws<InvalidOperationException>(() => store.LoadSummary(roleId: "Role"),
+                    message: "An unconfirmed write must not be readable as a durable fold marker.");
 
                 durable = true;
-                Assert.AreEqual("queued", await store.LoadSummaryAsync("Role"),
-                    "Once durability is confirmed the committed write is readable again.");
+                Assert.AreEqual(expected: "queued", actual: await store.LoadSummaryAsync(roleId: "Role"),
+                    message: "Once durability is confirmed the committed write is readable again.");
             }
-            finally { DeleteRoot(root); }
+            finally
+            {
+                DeleteRoot(root: root);
+            }
         }
 
         [Test]
@@ -480,17 +507,20 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore reader = new(root);
-                FileConversationSummaryStore writer = new(root, null, null, async _ =>
+                FileConversationSummaryStore reader = new(rootDirectory: root);
+                FileConversationSummaryStore writer = new(rootDirectory: root, log: null, afterWrite: null, async _ =>
                 {
-                    await reader.LoadSummaryAsync("Role");
+                    await reader.LoadSummaryAsync(roleId: "Role");
                     return true;
                 });
-                Exception failure = await CaptureAsync(() => writer.SaveSummaryAsync("Role", "v"));
-                Assert.That(failure, Is.InstanceOf<IOException>());
-                Assert.That(failure.InnerException, Is.InstanceOf<InvalidOperationException>());
+                Exception failure = await CaptureAsync(() => writer.SaveSummaryAsync(roleId: "Role", summary: "v"));
+                Assert.That(actual: failure, expression: Is.InstanceOf<IOException>());
+                Assert.That(actual: failure.InnerException, expression: Is.InstanceOf<InvalidOperationException>());
             }
-            finally { DeleteRoot(root); }
+            finally
+            {
+                DeleteRoot(root: root);
+            }
         }
 
         [Test]
@@ -499,19 +529,21 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                InvalidOperationException boom = new("boom");
-                FileConversationSummaryStore failing = new(root, null, null, _ => Task.FromException<bool>(boom));
-                Exception failure = await CaptureAsync(() => failing.SaveSummaryAsync("Role", "v"));
-                Assert.That(failure, Is.InstanceOf<IOException>());
-                Assert.AreSame(boom, failure.InnerException);
+                InvalidOperationException boom = new(message: "boom");
+                FileConversationSummaryStore failing = new(rootDirectory: root, log: null, afterWrite: null,
+                    _ => Task.FromException<bool>(exception: boom));
+                Exception failure = await CaptureAsync(() => failing.SaveSummaryAsync(roleId: "Role", summary: "v"));
+                Assert.That(actual: failure, expression: Is.InstanceOf<IOException>());
+                Assert.AreSame(expected: boom, actual: failure.InnerException);
 
-                FileConversationSummaryStore retry = new(root, null, null, _ => Task.FromResult(true));
-                await retry.SaveSummaryAsync("Role", "v");
-                Assert.AreEqual("v", await retry.LoadSummaryAsync("Role"));
+                FileConversationSummaryStore retry = new(rootDirectory: root, log: null, afterWrite: null,
+                    _ => Task.FromResult(result: true));
+                await retry.SaveSummaryAsync(roleId: "Role", summary: "v");
+                Assert.AreEqual(expected: "v", actual: await retry.LoadSummaryAsync(roleId: "Role"));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -521,19 +553,21 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore store = new(root, null);
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null);
                 using (CancellationTokenSource cts = new())
                 {
                     cts.Cancel();
-                    Exception failure = await CaptureAsync(() => store.SaveSummaryAsync("Role", "v", cts.Token));
-                    Assert.That(failure, Is.InstanceOf<OperationCanceledException>());
+                    Exception failure = await CaptureAsync(() =>
+                        store.SaveSummaryAsync(roleId: "Role", summary: "v", cancellationToken: cts.Token));
+                    Assert.That(actual: failure, expression: Is.InstanceOf<OperationCanceledException>());
                 }
 
-                Assert.AreEqual(0, Directory.GetFiles(root).Length, "Cancelled save must not mutate storage.");
+                Assert.AreEqual(expected: 0, actual: Directory.GetFiles(path: root).Length,
+                    message: "Cancelled save must not mutate storage.");
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -543,24 +577,24 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             RecordingSynchronizationContext entry = new();
             SynchronizationContext previous = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(entry);
+            SynchronizationContext.SetSynchronizationContext(syncContext: entry);
             try
             {
                 SynchronizationContext observed = null;
-                FileConversationSummaryStore store = new(root, null, null, async ct =>
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null, afterWrite: null, async ct =>
                 {
                     observed = SynchronizationContext.Current;
                     await Task.Yield();
                     return true;
                 });
 
-                await store.SaveSummaryAsync("Role", "v");
-                Assert.AreSame(entry, observed);
+                await store.SaveSummaryAsync(roleId: "Role", summary: "v");
+                Assert.AreSame(expected: entry, actual: observed);
             }
             finally
             {
-                SynchronizationContext.SetSynchronizationContext(previous);
-                DeleteRoot(root);
+                SynchronizationContext.SetSynchronizationContext(syncContext: previous);
+                DeleteRoot(root: root);
             }
         }
 
@@ -570,34 +604,37 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                string big = new('x', 3 * 1024 * 1024);
-                FileConversationSummaryStore store = new(root, null);
-                Task bigSave = store.SaveSummaryAsync("Role", big);
+                string big = new(c: 'x', count: 3 * 1024 * 1024);
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null);
+                Task bigSave = store.SaveSummaryAsync(roleId: "Role", summary: big);
 
                 int failFastCount = 0;
                 for (int attempt = 0; attempt < 32 && !bigSave.IsCompleted; attempt++)
                 {
                     try
                     {
-                        store.SaveSummary("Role", "tiny");
+                        store.SaveSummary(roleId: "Role", summary: "tiny");
                     }
                     catch (InvalidOperationException)
                     {
                         failFastCount++;
                     }
+
                     await Task.Yield();
                 }
 
                 await bigSave;
-                Assert.Greater(failFastCount, 0, "Sync path must fail fast instead of blocking on async I/O.");
+                Assert.Greater(arg1: failFastCount, arg2: 0,
+                    message: "Sync path must fail fast instead of blocking on async I/O.");
 
-                string path = Path.Combine(root, AgentMemoryFileKey.FileStem("Role") + ".json");
-                Assert.DoesNotThrow(() => JsonConvert.DeserializeObject<object>(File.ReadAllText(path)));
-                Assert.AreEqual(0, Directory.GetFiles(root, "*.tmp").Length, "No leftover tmp files");
+                string path = Path.Combine(path1: root, path2: AgentMemoryFileKey.FileStem(roleId: "Role") + ".json");
+                Assert.DoesNotThrow(() => JsonConvert.DeserializeObject<object>(value: File.ReadAllText(path: path)));
+                Assert.AreEqual(expected: 0, actual: Directory.GetFiles(path: root, searchPattern: "*.tmp").Length,
+                    message: "No leftover tmp files");
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -608,44 +645,48 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 TaskCompletionSource<bool> durabilityGate =
-                    new(TaskCreationOptions.RunContinuationsAsynchronously);
-                TaskCompletionSource<bool> callbackEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                FileConversationSummaryStore store = new(root, null, null, async _ =>
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource<bool> callbackEntered =
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null, afterWrite: null, async _ =>
                 {
-                    callbackEntered.TrySetResult(true);
-                    return await durabilityGate.Task.ConfigureAwait(false);
+                    callbackEntered.TrySetResult(result: true);
+                    return await durabilityGate.Task.ConfigureAwait(continueOnCapturedContext: false);
                 });
 
-                Task pending = store.SaveSummaryAsync("Role", "v");
-                Assert.AreSame(callbackEntered.Task,
-                    await Task.WhenAny(callbackEntered.Task, Task.Delay(TimeSpan.FromSeconds(10))),
-                    "Durability callback not reached.");
+                Task pending = store.SaveSummaryAsync(roleId: "Role", summary: "v");
+                Assert.AreSame(expected: callbackEntered.Task,
+                    actual: await Task.WhenAny(callbackEntered.Task,
+                        Task.Delay(delay: TimeSpan.FromSeconds(value: 10))),
+                    message: "Durability callback not reached.");
 
                 store.Dispose();
 
-                Exception rejected = await CaptureAsync(() => store.SaveSummaryAsync("Role", "v2"));
-                Assert.That(rejected, Is.InstanceOf<ObjectDisposedException>());
+                Exception rejected = await CaptureAsync(() => store.SaveSummaryAsync(roleId: "Role", summary: "v2"));
+                Assert.That(actual: rejected, expression: Is.InstanceOf<ObjectDisposedException>());
 
                 Exception syncRejected = null;
                 try
                 {
-                    store.SaveSummary("Role", "v2");
+                    store.SaveSummary(roleId: "Role", summary: "v2");
                 }
                 catch (Exception ex)
                 {
                     syncRejected = ex;
                 }
 
-                Assert.That(syncRejected, Is.InstanceOf<ObjectDisposedException>());
+                Assert.That(actual: syncRejected, expression: Is.InstanceOf<ObjectDisposedException>());
 
-                durabilityGate.SetResult(true);
+                durabilityGate.SetResult(result: true);
                 await pending;
 
-                Assert.AreEqual("v", await new FileConversationSummaryStore(root, null).LoadSummaryAsync("Role"));
+                Assert.AreEqual(expected: "v",
+                    actual: await new FileConversationSummaryStore(rootDirectory: root, log: null).LoadSummaryAsync(
+                        roleId: "Role"));
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
 
@@ -655,22 +696,24 @@ namespace CoreAI.Tests.EditMode
             string root = NewTempRoot();
             try
             {
-                FileConversationSummaryStore store = new(root, null);
-                Assert.AreEqual("", await store.LoadSummaryAsync("Missing"));
-                Assert.AreEqual("", store.LoadSummary("Missing"));
+                FileConversationSummaryStore store = new(rootDirectory: root, log: null);
+                Assert.AreEqual(expected: "", actual: await store.LoadSummaryAsync(roleId: "Missing"));
+                Assert.AreEqual(expected: "", actual: store.LoadSummary(roleId: "Missing"));
 
-                string path = Path.Combine(root, "Corrupt.json");
-                File.WriteAllText(path, "{not valid json");
+                string path = Path.Combine(path1: root, path2: "Corrupt.json");
+                File.WriteAllText(path: path, contents: "{not valid json");
 
-                Exception failure = await CaptureAsync(() => store.LoadSummaryAsync("Corrupt"));
-                Assert.IsNotNull(failure, "Strict async read must propagate corrupt storage.");
+                Exception failure = await CaptureAsync(() => store.LoadSummaryAsync(roleId: "Corrupt"));
+                Assert.IsNotNull(anObject: failure, message: "Strict async read must propagate corrupt storage.");
 
-                Assert.AreEqual("{not valid json", File.ReadAllText(path), "Corrupt data must not be overwritten.");
-                Assert.AreEqual("", store.LoadSummary("Corrupt"), "Sync read keeps legacy empty fallback.");
+                Assert.AreEqual(expected: "{not valid json", actual: File.ReadAllText(path: path),
+                    message: "Corrupt data must not be overwritten.");
+                Assert.AreEqual(expected: "", actual: store.LoadSummary(roleId: "Corrupt"),
+                    message: "Sync read keeps legacy empty fallback.");
             }
             finally
             {
-                DeleteRoot(root);
+                DeleteRoot(root: root);
             }
         }
     }

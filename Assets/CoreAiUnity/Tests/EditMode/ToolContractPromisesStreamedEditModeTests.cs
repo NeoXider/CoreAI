@@ -67,7 +67,8 @@ namespace CoreAI.Tests.EditMode
 
         private static ToolExecutionPolicy MakePolicy(StubSettings settings, params ILlmTool[] tools)
         {
-            return new ToolExecutionPolicy(NullLog.Instance, settings, tools, false, "Tester");
+            return new ToolExecutionPolicy(logger: NullLog.Instance, settings: settings, originalTools: tools,
+                allowDuplicateToolCalls: false, roleId: "Tester");
         }
 
         private static MEAI.ChatOptions OptionsFor(string name, Delegate body)
@@ -76,28 +77,28 @@ namespace CoreAI.Tests.EditMode
             {
                 Tools = new List<MEAI.AITool>
                 {
-                    MEAI.AIFunctionFactory.Create(body,
-                        new MEAI.AIFunctionFactoryOptions { Name = name, Description = name })
+                    MEAI.AIFunctionFactory.Create(method: body,
+                        options: new MEAI.AIFunctionFactoryOptions { Name = name, Description = name })
                 }
             };
         }
 
         private static MEAI.FunctionCallContent Call(string name, int n)
         {
-            return new MEAI.FunctionCallContent($"call_{name}_{n}", name,
-                new Dictionary<string, object> { ["n"] = n });
+            return new MEAI.FunctionCallContent(callId: $"call_{name}_{n}", name: name,
+                arguments: new Dictionary<string, object> { [key: "n"] = n });
         }
 
         private static MEAI.FunctionCallContent SameCall(string name, string callId)
         {
-            return new MEAI.FunctionCallContent(callId, name,
-                new Dictionary<string, object> { ["n"] = 1 });
+            return new MEAI.FunctionCallContent(callId: callId, name: name,
+                arguments: new Dictionary<string, object> { [key: "n"] = 1 });
         }
 
         private static bool IsDuplicateNoOp(MEAI.FunctionResultContent result)
         {
             string text = result?.Result?.ToString() ?? "";
-            return text.Contains("\"duplicate\":true") && text.Contains("\"ok\":true");
+            return text.Contains(value: "\"duplicate\":true") && text.Contains(value: "\"ok\":true");
         }
 
         // ==================== Defect 4: mutation ordering is a TOOL property ====================
@@ -123,7 +124,7 @@ namespace CoreAI.Tests.EditMode
                     overlapped |= active > 1;
                 }
 
-                await Task.Delay(40, ct);
+                await Task.Delay(millisecondsDelay: 40, cancellationToken: ct);
                 lock (gate)
                 {
                     active--;
@@ -133,23 +134,23 @@ namespace CoreAI.Tests.EditMode
             };
 
             StubSettings settings = new() { MaxParallelToolCalls = 4 };
-            ToolExecutionPolicy policy = MakePolicy(settings,
-                new StubTool("save_progress") { IsMutating = true });
-            MEAI.ChatOptions options = OptionsFor("save_progress", body);
+            ToolExecutionPolicy policy = MakePolicy(settings: settings,
+                new StubTool(name: "save_progress") { IsMutating = true });
+            MEAI.ChatOptions options = OptionsFor(name: "save_progress", body: body);
 
             ToolExecutionPolicy.StreamedTurn turn = policy.BeginStreamedTurn();
             for (int n = 1; n <= 3; n++)
-            {
-                await policy.ExecuteStreamedAsync(turn, Call("save_progress", n), options,
-                    CancellationToken.None);
-            }
+                await policy.ExecuteStreamedAsync(turn: turn, fc: Call(name: "save_progress", n: n),
+                    chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
             ToolExecutionPolicy.BatchToolCallResult result =
-                await policy.CompleteStreamedTurnAsync(turn, CancellationToken.None);
+                await policy.CompleteStreamedTurnAsync(turn: turn, cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(result.AnyFailed);
-            Assert.AreEqual(3, result.Results.Count);
-            Assert.IsFalse(overlapped,
+            Assert.IsFalse(condition: result.AnyFailed);
+            Assert.AreEqual(expected: 3, actual: result.Results.Count);
+            Assert.IsFalse(condition: overlapped,
+                message:
                 "A tool that declares IsMutating must never overlap another mutating call, streamed or batched.");
         }
 
@@ -170,15 +171,12 @@ namespace CoreAI.Tests.EditMode
                 lock (gate)
                 {
                     active++;
-                    maxActive = Math.Max(maxActive, active);
-                    if (active >= 2)
-                    {
-                        bothActive.TrySetResult(true);
-                    }
+                    maxActive = Math.Max(val1: maxActive, val2: active);
+                    if (active >= 2) bothActive.TrySetResult(result: true);
                 }
 
                 // Resolves immediately once both calls overlap; the delay is only the failure budget.
-                await Task.WhenAny(bothActive.Task, Task.Delay(2000, ct));
+                await Task.WhenAny(bothActive.Task, Task.Delay(millisecondsDelay: 2000, cancellationToken: ct));
                 lock (gate)
                 {
                     active--;
@@ -188,16 +186,18 @@ namespace CoreAI.Tests.EditMode
             };
 
             StubSettings settings = new() { MaxParallelToolCalls = 4 };
-            ToolExecutionPolicy policy = MakePolicy(settings, new StubTool("lookup"));
-            MEAI.ChatOptions options = OptionsFor("lookup", body);
+            ToolExecutionPolicy policy = MakePolicy(settings: settings, new StubTool(name: "lookup"));
+            MEAI.ChatOptions options = OptionsFor(name: "lookup", body: body);
 
             ToolExecutionPolicy.StreamedTurn turn = policy.BeginStreamedTurn();
-            await policy.ExecuteStreamedAsync(turn, Call("lookup", 1), options, CancellationToken.None);
-            await policy.ExecuteStreamedAsync(turn, Call("lookup", 2), options, CancellationToken.None);
-            await policy.CompleteStreamedTurnAsync(turn, CancellationToken.None);
+            await policy.ExecuteStreamedAsync(turn: turn, fc: Call(name: "lookup", n: 1), chatOptions: options,
+                cancellationToken: CancellationToken.None);
+            await policy.ExecuteStreamedAsync(turn: turn, fc: Call(name: "lookup", n: 2), chatOptions: options,
+                cancellationToken: CancellationToken.None);
+            await policy.CompleteStreamedTurnAsync(turn: turn, cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(2, maxActive,
-                "Undeclared tools are read-only by contract and must overlap under MaxParallelToolCalls > 1.");
+            Assert.AreEqual(expected: 2, actual: maxActive,
+                message: "Undeclared tools are read-only by contract and must overlap under MaxParallelToolCalls > 1.");
         }
 
         // ==================== Defect 3: AllowDuplicates is the author's decision ====================
@@ -225,27 +225,30 @@ namespace CoreAI.Tests.EditMode
             };
 
             StubSettings settings = new() { MaxParallelToolCalls = 1 };
-            ToolExecutionPolicy policy = MakePolicy(settings,
-                new StubTool("execute_lua") { AllowDuplicates = true });
-            MEAI.ChatOptions options = OptionsFor("execute_lua", body);
+            ToolExecutionPolicy policy = MakePolicy(settings: settings,
+                new StubTool(name: "execute_lua") { AllowDuplicates = true });
+            MEAI.ChatOptions options = OptionsFor(name: "execute_lua", body: body);
 
             ToolExecutionPolicy.StreamedTurn first = policy.BeginStreamedTurn();
-            await policy.ExecuteStreamedAsync(first, SameCall("execute_lua", "c1"), options,
-                CancellationToken.None);
-            await policy.CompleteStreamedTurnAsync(first, CancellationToken.None);
+            await policy.ExecuteStreamedAsync(turn: first, fc: SameCall(name: "execute_lua", callId: "c1"),
+                chatOptions: options,
+                cancellationToken: CancellationToken.None);
+            await policy.CompleteStreamedTurnAsync(turn: first, cancellationToken: CancellationToken.None);
 
             ToolExecutionPolicy.StreamedTurn second = policy.BeginStreamedTurn();
             ToolExecutionPolicy.ToolCallResult? repeat = await policy.ExecuteStreamedAsync(
-                second, SameCall("execute_lua", "c2"), options, CancellationToken.None);
+                turn: second, fc: SameCall(name: "execute_lua", callId: "c2"), chatOptions: options,
+                cancellationToken: CancellationToken.None);
             ToolExecutionPolicy.BatchToolCallResult turn =
-                await policy.CompleteStreamedTurnAsync(second, CancellationToken.None);
+                await policy.CompleteStreamedTurnAsync(turn: second, cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(2, invocations,
-                "AllowDuplicates must be honoured for a mutating built-in name too.");
-            Assert.IsTrue(repeat.HasValue && repeat.Value.Succeeded);
-            Assert.IsFalse(turn.AllDuplicates);
-            Assert.AreEqual("ran", ((MEAI.FunctionResultContent)turn.Results[0]).Result.ToString(),
-                "The author asked for a real re-run, so the model must get the real result, not a no-op.");
+            Assert.AreEqual(expected: 2, actual: invocations,
+                message: "AllowDuplicates must be honoured for a mutating built-in name too.");
+            Assert.IsTrue(condition: repeat.HasValue && repeat.Value.Succeeded);
+            Assert.IsFalse(condition: turn.AllDuplicates);
+            Assert.AreEqual(expected: "ran",
+                actual: ((MEAI.FunctionResultContent)turn.Results[index: 0]).Result.ToString(),
+                message: "The author asked for a real re-run, so the model must get the real result, not a no-op.");
         }
 
         // ==================== Defect 2: the echo key is per CALL, not per turn ====================
@@ -262,33 +265,38 @@ namespace CoreAI.Tests.EditMode
             List<int> executed = new();
             Func<int, string> body = n =>
             {
-                executed.Add(n);
+                executed.Add(item: n);
                 return "ok";
             };
 
             StubSettings settings = new() { MaxParallelToolCalls = 1 };
-            ToolExecutionPolicy policy = MakePolicy(settings, new StubTool("spawn"));
-            MEAI.ChatOptions options = OptionsFor("spawn", body);
+            ToolExecutionPolicy policy = MakePolicy(settings: settings, new StubTool(name: "spawn"));
+            MEAI.ChatOptions options = OptionsFor(name: "spawn", body: body);
 
             ToolExecutionPolicy.StreamedTurn first = policy.BeginStreamedTurn();
-            await policy.ExecuteStreamedAsync(first, Call("spawn", 1), options, CancellationToken.None);
-            await policy.CompleteStreamedTurnAsync(first, CancellationToken.None);
+            await policy.ExecuteStreamedAsync(turn: first, fc: Call(name: "spawn", n: 1), chatOptions: options,
+                cancellationToken: CancellationToken.None);
+            await policy.CompleteStreamedTurnAsync(turn: first, cancellationToken: CancellationToken.None);
 
             ToolExecutionPolicy.StreamedTurn second = policy.BeginStreamedTurn();
             ToolExecutionPolicy.ToolCallResult? echo = await policy.ExecuteStreamedAsync(
-                second, Call("spawn", 1), options, CancellationToken.None);
-            await policy.ExecuteStreamedAsync(second, Call("spawn", 2), options, CancellationToken.None);
+                turn: second, fc: Call(name: "spawn", n: 1), chatOptions: options,
+                cancellationToken: CancellationToken.None);
+            await policy.ExecuteStreamedAsync(turn: second, fc: Call(name: "spawn", n: 2), chatOptions: options,
+                cancellationToken: CancellationToken.None);
             ToolExecutionPolicy.BatchToolCallResult turn =
-                await policy.CompleteStreamedTurnAsync(second, CancellationToken.None);
+                await policy.CompleteStreamedTurnAsync(turn: second, cancellationToken: CancellationToken.None);
 
-            CollectionAssert.AreEqual(new[] { 1, 2 }, executed,
-                "The echoed call must not run again, and the new call must not be blocked by it.");
-            Assert.IsTrue(echo.HasValue && echo.Value.Succeeded, "An echo is a no-op, not a failure.");
-            Assert.IsTrue(IsDuplicateNoOp(echo.Value.Result));
-            Assert.IsFalse(turn.AllDuplicates, "One call really executed, so the turn is progress.");
-            Assert.IsFalse(turn.AnyFailed);
-            Assert.AreEqual(0, policy.ConsecutiveErrors,
-                "A mixed echo/new turn is progress and must leave the abort counter at zero.");
+            CollectionAssert.AreEqual(expected: new[] { 1, 2 }, actual: executed,
+                message: "The echoed call must not run again, and the new call must not be blocked by it.");
+            Assert.IsTrue(condition: echo.HasValue && echo.Value.Succeeded,
+                message: "An echo is a no-op, not a failure.");
+            Assert.IsTrue(condition: IsDuplicateNoOp(result: echo.Value.Result));
+            Assert.IsFalse(condition: turn.AllDuplicates,
+                message: "One call really executed, so the turn is progress.");
+            Assert.IsFalse(condition: turn.AnyFailed);
+            Assert.AreEqual(expected: 0, actual: policy.ConsecutiveErrors,
+                message: "A mixed echo/new turn is progress and must leave the abort counter at zero.");
         }
 
         // ==================== Defect 1: an echo-only turn is not a failed iteration ====================
@@ -309,27 +317,29 @@ namespace CoreAI.Tests.EditMode
             };
 
             StubSettings settings = new() { MaxParallelToolCalls = 1 };
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new ILlmTool[] { new StubTool("show_card") }, false, "Tester", 3);
-            MEAI.ChatOptions options = OptionsFor("show_card", body);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new ILlmTool[] { new StubTool(name: "show_card") }, allowDuplicateToolCalls: false,
+                roleId: "Tester", maxConsecutiveErrors: 3);
+            MEAI.ChatOptions options = OptionsFor(name: "show_card", body: body);
 
             for (int attempt = 0; attempt < 4; attempt++)
             {
                 ToolExecutionPolicy.StreamedTurn turn = policy.BeginStreamedTurn();
-                await policy.ExecuteStreamedAsync(turn, SameCall("show_card", $"c{attempt}"), options,
-                    CancellationToken.None);
+                await policy.ExecuteStreamedAsync(turn: turn, fc: SameCall(name: "show_card", callId: $"c{attempt}"),
+                    chatOptions: options,
+                    cancellationToken: CancellationToken.None);
                 ToolExecutionPolicy.BatchToolCallResult result =
-                    await policy.CompleteStreamedTurnAsync(turn, CancellationToken.None);
+                    await policy.CompleteStreamedTurnAsync(turn: turn, cancellationToken: CancellationToken.None);
 
-                Assert.IsFalse(result.AnyFailed, $"Turn {attempt} must not report a failure.");
-                Assert.IsFalse(policy.IsMaxErrorsReached,
-                    $"Turn {attempt} must not push the agent toward the max-errors abort.");
+                Assert.IsFalse(condition: result.AnyFailed, message: $"Turn {attempt} must not report a failure.");
+                Assert.IsFalse(condition: policy.IsMaxErrorsReached,
+                    message: $"Turn {attempt} must not push the agent toward the max-errors abort.");
             }
 
-            Assert.AreEqual(1, invocations, "Only the first turn may execute the tool.");
-            Assert.AreEqual(0, policy.ConsecutiveErrors);
-            Assert.IsTrue(policy.ExecutedTraces.Where(t => t.Source == "duplicate").All(t => t.Success),
-                "A suppressed echo is traced as a SUCCESS: it is a no-op, not a failed call.");
+            Assert.AreEqual(expected: 1, actual: invocations, message: "Only the first turn may execute the tool.");
+            Assert.AreEqual(expected: 0, actual: policy.ConsecutiveErrors);
+            Assert.IsTrue(condition: policy.ExecutedTraces.Where(t => t.Source == "duplicate").All(t => t.Success),
+                message: "A suppressed echo is traced as a SUCCESS: it is a no-op, not a failed call.");
         }
     }
 }

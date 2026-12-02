@@ -17,65 +17,91 @@ namespace CoreAI.Core.Tests.EditMode
     /// </summary>
     public sealed class LlmErrorPresentationEditModeTests
     {
-        [TestCase(LlmErrorCode.AuthExpired, null)]
-        [TestCase(LlmErrorCode.ProviderError, 401)]
+        [Test]
+        public void OriginalChatTurnFormatterRemainsAvailableToCompiledCallers()
+        {
+            Assert.NotNull(anObject: typeof(LlmErrorPresentation).GetMethod(name: nameof(LlmErrorPresentation.ForChatTurn),
+                types: new[] { typeof(LlmErrorCode), typeof(string), typeof(int?), typeof(int?), typeof(string) }));
+        }
+
+        [Test]
+        public void ProviderError_DecodesBeforeMaskingAndPreservesAnExpiryExplanation()
+        {
+            const string dummy = "opaque-fixture-credential";
+            const string body = "{\"error\":{\"message\":\"api-key: expired, received opaque-fixture-\\u0063redential\"}}";
+            string safe = LlmErrorPresentation.ScrubProviderError(text: body, authorization: "Bearer " + dummy);
+            string message = (string)Newtonsoft.Json.Linq.JObject.Parse(json: safe)["error"]["message"];
+            Assert.IsFalse(condition: message.Contains(value: dummy), message: "Credential survived decoding.");
+            StringAssert.Contains(expected: "api-key: expired, received [redacted]", actual: message);
+        }
+
+        [TestCase(arg1: LlmErrorCode.AuthExpired, arg2: null)]
+        [TestCase(arg1: LlmErrorCode.ProviderError, arg2: 401)]
         public void AuthDiagnostic_RedactsSecretsFromExceptionMessageAsWellAsBody(LlmErrorCode code, int? status)
         {
-            LlmClientException error = new("Authorization: Bearer secret-key", code, status, null,
-                "{\"token\":\"secret-key\"}");
-            string diagnostic = LlmErrorPresentation.ToDiagnosticText(error);
-            Assert.That(diagnostic, Does.Not.Contain("secret-key"));
-            Assert.That(diagnostic, Does.Contain(code.ToString()));
+            LlmClientException error = new(message: "Authorization: Bearer secret-key", errorCode: code,
+                httpStatus: status, retryAfterSeconds: null,
+                providerErrorBody: "{\"token\":\"secret-key\"}");
+            string diagnostic = LlmErrorPresentation.ToDiagnosticText(exception: error);
+            Assert.That(actual: diagnostic, expression: Does.Not.Contain(expected: "secret-key"));
+            Assert.That(actual: diagnostic, expression: Does.Contain(expected: code.ToString()));
         }
 
         [Test]
         public void LlmCancellation_CallerCancelledToken_IsCancellationEvenForALibraryTimeout()
         {
-            using System.Threading.CancellationTokenSource caller = new();
+            using CancellationTokenSource caller = new();
             caller.Cancel();
 
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(new LlmOperationTimeoutException(), caller.Token),
-                "The caller asked to stop; a timer that raced it must not turn the stop into a timeout.");
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(new OperationCanceledException(), caller.Token));
-            Assert.IsTrue(LlmCancellation.IsCancellation(new LlmOperationTimeoutException(), caller.Token));
-            Assert.IsFalse(LlmCancellation.IsTimeout(new LlmOperationTimeoutException(), caller.Token));
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: new LlmOperationTimeoutException(),
+                    callerToken: caller.Token),
+                message: "The caller asked to stop; a timer that raced it must not turn the stop into a timeout.");
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: new OperationCanceledException(),
+                    callerToken: caller.Token));
+            Assert.IsTrue(condition: LlmCancellation.IsCancellation(exception: new LlmOperationTimeoutException(),
+                callerToken: caller.Token));
+            Assert.IsFalse(condition: LlmCancellation.IsTimeout(exception: new LlmOperationTimeoutException(),
+                callerToken: caller.Token));
         }
 
         [Test]
         public void LlmCancellation_LiveToken_TimeoutOnlyForTheLibraryTimeoutType()
         {
-            System.Threading.CancellationToken live = System.Threading.CancellationToken.None;
+            CancellationToken live = CancellationToken.None;
 
-            Assert.AreEqual(LlmErrorCode.Timeout,
-                LlmCancellation.Classify(new LlmOperationTimeoutException(), live));
-            Assert.AreEqual(LlmErrorCode.Timeout,
-                LlmCancellation.Classify(new AggregateException(new LlmOperationTimeoutException()), live),
-                "A timeout wrapped by a Task continuation is still a timeout.");
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(new OperationCanceledException(), live),
-                "A cancellation nobody reported as a timeout (StopAgent, a scope) must not be shown as one.");
-            Assert.AreEqual(LlmErrorCode.None,
-                LlmCancellation.Classify(new InvalidOperationException("boom"), live));
+            Assert.AreEqual(expected: LlmErrorCode.Timeout,
+                actual: LlmCancellation.Classify(exception: new LlmOperationTimeoutException(), callerToken: live));
+            Assert.AreEqual(expected: LlmErrorCode.Timeout,
+                actual: LlmCancellation.Classify(exception: new AggregateException(new LlmOperationTimeoutException()),
+                    callerToken: live),
+                message: "A timeout wrapped by a Task continuation is still a timeout.");
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: new OperationCanceledException(), callerToken: live),
+                message: "A cancellation nobody reported as a timeout (StopAgent, a scope) must not be shown as one.");
+            Assert.AreEqual(expected: LlmErrorCode.None,
+                actual: LlmCancellation.Classify(exception: new InvalidOperationException(message: "boom"),
+                    callerToken: live));
         }
 
-        [TestCase(LlmErrorCode.Timeout)]
-        [TestCase(LlmErrorCode.ProviderError)]
-        [TestCase(LlmErrorCode.BackendUnavailable)]
-        [TestCase(LlmErrorCode.AuthExpired)]
-        [TestCase(LlmErrorCode.PaymentRequired)]
-        [TestCase(LlmErrorCode.RateLimited)]
-        [TestCase(LlmErrorCode.Cancelled)]
+        [TestCase(arg: LlmErrorCode.Timeout)]
+        [TestCase(arg: LlmErrorCode.ProviderError)]
+        [TestCase(arg: LlmErrorCode.BackendUnavailable)]
+        [TestCase(arg: LlmErrorCode.AuthExpired)]
+        [TestCase(arg: LlmErrorCode.PaymentRequired)]
+        [TestCase(arg: LlmErrorCode.RateLimited)]
+        [TestCase(arg: LlmErrorCode.Cancelled)]
         public void LlmCancellation_ClassifyCode_AnyFailureAfterCallerStopBecomesCancellation(LlmErrorCode code)
         {
             using CancellationTokenSource caller = new();
-            Assert.AreEqual(code, LlmCancellation.ClassifyCode(code, caller.Token),
-                "While the caller listens a failure keeps its own category.");
+            Assert.AreEqual(expected: code, actual: LlmCancellation.ClassifyCode(code: code, callerToken: caller.Token),
+                message: "While the caller listens a failure keeps its own category.");
 
             caller.Cancel();
-            Assert.AreEqual(LlmErrorCode.Cancelled, LlmCancellation.ClassifyCode(code, caller.Token),
-                "After the stop a returned failure is the stop, exactly as a thrown one is (Classify).");
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.ClassifyCode(code: code, callerToken: caller.Token),
+                message: "After the stop a returned failure is the stop, exactly as a thrown one is (Classify).");
         }
 
         [Test]
@@ -84,25 +110,34 @@ namespace CoreAI.Core.Tests.EditMode
             using CancellationTokenSource caller = new();
             caller.Cancel();
 
-            Assert.AreEqual(LlmErrorCode.None, LlmCancellation.ClassifyCode(LlmErrorCode.None, caller.Token));
-            Assert.AreEqual(LlmErrorCode.None,
-                LlmCancellation.ClassifyCode(LlmErrorCode.None, caller.Token, CancellationToken.None));
+            Assert.AreEqual(expected: LlmErrorCode.None,
+                actual: LlmCancellation.ClassifyCode(code: LlmErrorCode.None, callerToken: caller.Token));
+            Assert.AreEqual(expected: LlmErrorCode.None,
+                actual: LlmCancellation.ClassifyCode(code: LlmErrorCode.None, callerToken: caller.Token,
+                    deadlineToken: CancellationToken.None));
         }
 
         [Test]
         public void LlmCancellation_IsReportedCallerStop_CoversCodelessFailuresAndSkipsAlreadyCancelled()
         {
             using CancellationTokenSource caller = new();
-            Assert.IsFalse(LlmCancellation.IsReportedCallerStop(LlmErrorCode.ProviderError, caller.Token));
-            Assert.IsFalse(LlmCancellation.IsReportedCallerStop(LlmErrorCode.None, caller.Token));
-            Assert.IsFalse(LlmCancellation.IsReportedCallerStop(LlmErrorCode.Cancelled, caller.Token));
+            Assert.IsFalse(condition: LlmCancellation.IsReportedCallerStop(reported: LlmErrorCode.ProviderError,
+                callerToken: caller.Token));
+            Assert.IsFalse(condition: LlmCancellation.IsReportedCallerStop(reported: LlmErrorCode.None,
+                callerToken: caller.Token));
+            Assert.IsFalse(condition: LlmCancellation.IsReportedCallerStop(reported: LlmErrorCode.Cancelled,
+                callerToken: caller.Token));
 
             caller.Cancel();
-            Assert.IsTrue(LlmCancellation.IsReportedCallerStop(LlmErrorCode.AuthExpired, caller.Token));
-            Assert.IsTrue(LlmCancellation.IsReportedCallerStop(LlmErrorCode.None, caller.Token),
-                "A failure reported without a code is still a failure, and after the stop it is the stop.");
-            Assert.IsFalse(LlmCancellation.IsReportedCallerStop(LlmErrorCode.Cancelled, caller.Token),
-                "An item that already reports the cancellation keeps its own text.");
+            Assert.IsTrue(condition: LlmCancellation.IsReportedCallerStop(reported: LlmErrorCode.AuthExpired,
+                callerToken: caller.Token));
+            Assert.IsTrue(
+                condition: LlmCancellation.IsReportedCallerStop(reported: LlmErrorCode.None, callerToken: caller.Token),
+                message: "A failure reported without a code is still a failure, and after the stop it is the stop.");
+            Assert.IsFalse(
+                condition: LlmCancellation.IsReportedCallerStop(reported: LlmErrorCode.Cancelled,
+                    callerToken: caller.Token),
+                message: "An item that already reports the cancellation keeps its own text.");
         }
 
         [Test]
@@ -111,18 +146,25 @@ namespace CoreAI.Core.Tests.EditMode
             using CancellationTokenSource caller = new();
             caller.Cancel();
 
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(new IOException("socket closed"), caller.Token),
-                "A transport torn down by the stop reports the fallout, not the cause.");
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(new ObjectDisposedException("HttpClient"), caller.Token));
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(
-                    new LlmClientException("503", LlmErrorCode.BackendUnavailable, 503), caller.Token),
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: new IOException(message: "socket closed"),
+                    callerToken: caller.Token),
+                message: "A transport torn down by the stop reports the fallout, not the cause.");
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: new ObjectDisposedException(objectName: "HttpClient"),
+                    callerToken: caller.Token));
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(
+                    exception: new LlmClientException(message: "503", errorCode: LlmErrorCode.BackendUnavailable,
+                        httpStatus: 503), callerToken: caller.Token),
+                message:
                 "A typed fault after the stop is still the stop for the caller; endpoint health reads the type itself.");
-            Assert.AreEqual(LlmErrorCode.Cancelled, LlmCancellation.Classify(null, caller.Token));
-            Assert.IsTrue(LlmCancellation.IsCancellation(new IOException("socket closed"), caller.Token));
-            Assert.IsFalse(LlmCancellation.IsTimeout(new IOException("socket closed"), caller.Token));
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: null, callerToken: caller.Token));
+            Assert.IsTrue(condition: LlmCancellation.IsCancellation(
+                exception: new IOException(message: "socket closed"), callerToken: caller.Token));
+            Assert.IsFalse(condition: LlmCancellation.IsTimeout(exception: new IOException(message: "socket closed"),
+                callerToken: caller.Token));
         }
 
         [Test]
@@ -130,18 +172,30 @@ namespace CoreAI.Core.Tests.EditMode
         {
             CancellationToken live = CancellationToken.None;
 
-            Assert.AreEqual(LlmErrorCode.None, LlmCancellation.Classify(new IOException("socket closed"), live));
-            Assert.AreEqual(LlmErrorCode.None, LlmCancellation.Classify(new ObjectDisposedException("HttpClient"), live));
-            Assert.AreEqual(LlmErrorCode.None,
-                LlmCancellation.Classify(new LlmClientException("503", LlmErrorCode.BackendUnavailable, 503), live),
+            Assert.AreEqual(expected: LlmErrorCode.None,
+                actual: LlmCancellation.Classify(exception: new IOException(message: "socket closed"),
+                    callerToken: live));
+            Assert.AreEqual(expected: LlmErrorCode.None,
+                actual: LlmCancellation.Classify(exception: new ObjectDisposedException(objectName: "HttpClient"),
+                    callerToken: live));
+            Assert.AreEqual(expected: LlmErrorCode.None,
+                actual: LlmCancellation.Classify(
+                    exception: new LlmClientException(message: "503", errorCode: LlmErrorCode.BackendUnavailable,
+                        httpStatus: 503), callerToken: live),
+                message:
                 "With the caller alive a typed fault keeps its own code; the rule has nothing to say about it.");
-            Assert.AreEqual(LlmErrorCode.None, LlmCancellation.Classify(null, live));
-            Assert.AreEqual(LlmErrorCode.None,
-                LlmCancellation.Classify(new IOException("x", new TaskCanceledException()), live),
+            Assert.AreEqual(expected: LlmErrorCode.None,
+                actual: LlmCancellation.Classify(exception: null, callerToken: live));
+            Assert.AreEqual(expected: LlmErrorCode.None,
+                actual: LlmCancellation.Classify(
+                    exception: new IOException(message: "x", innerException: new TaskCanceledException()),
+                    callerToken: live),
+                message:
                 "A nested TaskCanceledException inside a transport error is a failure, not a stop, while the caller listens.");
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(new AggregateException(new OperationCanceledException()), live),
-                "A cancellation a Task continuation wrapped is still a cancellation.");
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: new AggregateException(new OperationCanceledException()),
+                    callerToken: live),
+                message: "A cancellation a Task continuation wrapped is still a cancellation.");
         }
 
         [Test]
@@ -151,42 +205,52 @@ namespace CoreAI.Core.Tests.EditMode
             using CancellationTokenSource deadline = new();
             deadline.Cancel();
 
-            Assert.AreEqual(LlmErrorCode.Timeout,
-                LlmCancellation.Classify(new OperationCanceledException(deadline.Token), caller.Token, deadline.Token),
+            Assert.AreEqual(expected: LlmErrorCode.Timeout,
+                actual: LlmCancellation.Classify(exception: new OperationCanceledException(token: deadline.Token),
+                    callerToken: caller.Token, deadlineToken: deadline.Token),
+                message:
                 "A cancellation observed while the host deadline had fired and the caller was alive is that host's timeout.");
-            Assert.AreEqual(LlmErrorCode.Timeout,
-                LlmCancellation.ClassifyCode(LlmErrorCode.Cancelled, caller.Token, deadline.Token));
-            Assert.AreEqual(LlmErrorCode.ProviderError,
-                LlmCancellation.ClassifyCode(LlmErrorCode.ProviderError, caller.Token, deadline.Token),
-                "The deadline only resolves the cancel/timeout ambiguity; a provider error stays one.");
+            Assert.AreEqual(expected: LlmErrorCode.Timeout,
+                actual: LlmCancellation.ClassifyCode(code: LlmErrorCode.Cancelled, callerToken: caller.Token,
+                    deadlineToken: deadline.Token));
+            Assert.AreEqual(expected: LlmErrorCode.ProviderError,
+                actual: LlmCancellation.ClassifyCode(code: LlmErrorCode.ProviderError, callerToken: caller.Token,
+                    deadlineToken: deadline.Token),
+                message: "The deadline only resolves the cancel/timeout ambiguity; a provider error stays one.");
 
             caller.Cancel();
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(new OperationCanceledException(deadline.Token), caller.Token, deadline.Token),
-                "Both fired: the caller wins.");
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.ClassifyCode(LlmErrorCode.Cancelled, caller.Token, deadline.Token));
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.ClassifyCode(LlmErrorCode.Timeout, caller.Token, deadline.Token));
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.ClassifyCode(LlmErrorCode.ProviderError, caller.Token, deadline.Token),
-                "Both fired: the caller owns the returned failure too.");
-            Assert.AreEqual(LlmErrorCode.Cancelled,
-                LlmCancellation.Classify(new IOException("socket closed"), caller.Token, deadline.Token));
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: new OperationCanceledException(token: deadline.Token),
+                    callerToken: caller.Token, deadlineToken: deadline.Token),
+                message: "Both fired: the caller wins.");
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.ClassifyCode(code: LlmErrorCode.Cancelled, callerToken: caller.Token,
+                    deadlineToken: deadline.Token));
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.ClassifyCode(code: LlmErrorCode.Timeout, callerToken: caller.Token,
+                    deadlineToken: deadline.Token));
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.ClassifyCode(code: LlmErrorCode.ProviderError, callerToken: caller.Token,
+                    deadlineToken: deadline.Token),
+                message: "Both fired: the caller owns the returned failure too.");
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: new IOException(message: "socket closed"),
+                    callerToken: caller.Token, deadlineToken: deadline.Token));
         }
 
         [Test]
         public void LlmCancellation_FindClientException_LooksThroughWrappersAndAggregates()
         {
-            LlmClientException refusal = new("401", LlmErrorCode.AuthExpired, 401);
+            LlmClientException refusal = new(message: "401", errorCode: LlmErrorCode.AuthExpired, httpStatus: 401);
 
-            Assert.AreSame(refusal, LlmCancellation.FindClientException(refusal));
-            Assert.AreSame(refusal, LlmCancellation.FindClientException(
-                new OperationCanceledException("wrapped by a decorator", refusal)));
-            Assert.AreSame(refusal, LlmCancellation.FindClientException(
-                new AggregateException(new IOException("x"), new InvalidOperationException("y", refusal))));
-            Assert.IsNull(LlmCancellation.FindClientException(new IOException("x")));
-            Assert.IsNull(LlmCancellation.FindClientException(null));
+            Assert.AreSame(expected: refusal, actual: LlmCancellation.FindClientException(exception: refusal));
+            Assert.AreSame(expected: refusal, actual: LlmCancellation.FindClientException(
+                exception: new OperationCanceledException(message: "wrapped by a decorator", innerException: refusal)));
+            Assert.AreSame(expected: refusal, actual: LlmCancellation.FindClientException(
+                exception: new AggregateException(new IOException(message: "x"),
+                    new InvalidOperationException(message: "y", innerException: refusal))));
+            Assert.IsNull(anObject: LlmCancellation.FindClientException(exception: new IOException(message: "x")));
+            Assert.IsNull(anObject: LlmCancellation.FindClientException(exception: null));
         }
 
         [Test]
@@ -194,21 +258,23 @@ namespace CoreAI.Core.Tests.EditMode
         {
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            IOException fault = new("socket closed");
+            IOException fault = new(message: "socket closed");
 
-            OperationCanceledException wrapped = LlmCancellation.WrapAsCancellation(fault, caller.Token, "the primary");
+            OperationCanceledException wrapped =
+                LlmCancellation.WrapAsCancellation(fault: fault, callerToken: caller.Token, source: "the primary");
 
-            Assert.AreSame(fault, wrapped.InnerException);
-            Assert.AreEqual(caller.Token, wrapped.CancellationToken);
-            StringAssert.Contains("the primary", wrapped.Message);
-            StringAssert.Contains(nameof(IOException), wrapped.Message);
-            Assert.AreEqual(LlmErrorCode.Cancelled, LlmCancellation.Classify(wrapped, caller.Token));
+            Assert.AreSame(expected: fault, actual: wrapped.InnerException);
+            Assert.AreEqual(expected: caller.Token, actual: wrapped.CancellationToken);
+            StringAssert.Contains(expected: "the primary", actual: wrapped.Message);
+            StringAssert.Contains(expected: nameof(IOException), actual: wrapped.Message);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled,
+                actual: LlmCancellation.Classify(exception: wrapped, callerToken: caller.Token));
         }
 
         [Test]
         public void LlmCompletionResult_WithError_IsACopyThatLeavesTheSourceUntouched()
         {
-            LlmToolCallTrace[] traces = { new("tool", true, 1d, "native") };
+            LlmToolCallTrace[] traces = { new(name: "tool", success: true, durationMs: 1d, source: "native") };
             LlmCompletionResult source = new()
             {
                 Ok = false,
@@ -229,33 +295,35 @@ namespace CoreAI.Core.Tests.EditMode
                 ExecutedToolCalls = traces
             };
 
-            LlmCompletionResult copy = source.WithError(LlmCancellation.CancelledErrorText, LlmErrorCode.Cancelled);
+            LlmCompletionResult copy = source.WithError(error: LlmCancellation.CancelledErrorText,
+                errorCode: LlmErrorCode.Cancelled);
 
-            Assert.AreNotSame(source, copy);
-            Assert.AreEqual(LlmErrorCode.Timeout, source.ErrorCode, "The inner client's instance is not mutated.");
-            Assert.AreEqual("LLM request timed out.", source.Error);
-            Assert.AreEqual(LlmErrorCode.Cancelled, copy.ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, copy.Error);
-            Assert.IsFalse(copy.Ok);
-            Assert.AreEqual("partial", copy.Content);
-            Assert.AreEqual("thinking", copy.ReasoningContent);
-            Assert.AreEqual(504, copy.HttpStatus);
-            Assert.AreEqual(3, copy.RetryAfterSeconds);
-            Assert.AreEqual("{}", copy.ProviderErrorBody);
-            Assert.AreEqual("m", copy.Model);
-            Assert.AreEqual(10, copy.PromptTokens);
-            Assert.AreEqual(4, copy.LastRoundtripPromptTokens);
-            Assert.AreEqual(5, copy.CompletionTokens);
-            Assert.AreEqual(15, copy.TotalTokens);
-            Assert.AreEqual(2, copy.CacheReadTokens);
-            Assert.AreEqual(1, copy.CacheWriteTokens);
-            Assert.AreSame(traces, copy.ExecutedToolCalls);
+            Assert.AreNotSame(expected: source, actual: copy);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: source.ErrorCode,
+                message: "The inner client's instance is not mutated.");
+            Assert.AreEqual(expected: "LLM request timed out.", actual: source.Error);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: copy.ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: copy.Error);
+            Assert.IsFalse(condition: copy.Ok);
+            Assert.AreEqual(expected: "partial", actual: copy.Content);
+            Assert.AreEqual(expected: "thinking", actual: copy.ReasoningContent);
+            Assert.AreEqual(expected: 504, actual: copy.HttpStatus);
+            Assert.AreEqual(expected: 3, actual: copy.RetryAfterSeconds);
+            Assert.AreEqual(expected: "{}", actual: copy.ProviderErrorBody);
+            Assert.AreEqual(expected: "m", actual: copy.Model);
+            Assert.AreEqual(expected: 10, actual: copy.PromptTokens);
+            Assert.AreEqual(expected: 4, actual: copy.LastRoundtripPromptTokens);
+            Assert.AreEqual(expected: 5, actual: copy.CompletionTokens);
+            Assert.AreEqual(expected: 15, actual: copy.TotalTokens);
+            Assert.AreEqual(expected: 2, actual: copy.CacheReadTokens);
+            Assert.AreEqual(expected: 1, actual: copy.CacheWriteTokens);
+            Assert.AreSame(expected: traces, actual: copy.ExecutedToolCalls);
         }
 
         [Test]
         public void LlmStreamChunk_WithError_IsACopyThatLeavesTheSourceUntouched()
         {
-            LlmToolCallTrace[] traces = { new("tool", true, 1d, "native") };
+            LlmToolCallTrace[] traces = { new(name: "tool", success: true, durationMs: 1d, source: "native") };
             LlmStreamChunk source = new()
             {
                 Text = "tail",
@@ -278,42 +346,44 @@ namespace CoreAI.Core.Tests.EditMode
                 BufferedStreamingNoToolBinding = true
             };
 
-            LlmStreamChunk copy = source.WithError(LlmCancellation.CancelledErrorText, LlmErrorCode.Cancelled);
+            LlmStreamChunk copy = source.WithError(error: LlmCancellation.CancelledErrorText,
+                errorCode: LlmErrorCode.Cancelled);
 
-            Assert.AreNotSame(source, copy);
-            Assert.AreEqual(LlmErrorCode.Timeout, source.ErrorCode, "The inner client's instance is not mutated.");
-            Assert.AreEqual(LlmErrorCode.Cancelled, copy.ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, copy.Error);
-            Assert.AreEqual("tail", copy.Text);
-            Assert.IsTrue(copy.StartsNewMessage);
-            Assert.AreEqual("thinking", copy.ReasoningText);
-            Assert.IsTrue(copy.IsDone);
-            Assert.AreEqual(504, copy.HttpStatus);
-            Assert.AreEqual(3, copy.RetryAfterSeconds);
-            Assert.AreEqual("m", copy.Model);
-            Assert.AreEqual(10, copy.PromptTokens);
-            Assert.AreEqual(4, copy.LastRoundtripPromptTokens);
-            Assert.AreEqual(5, copy.CompletionTokens);
-            Assert.AreEqual(15, copy.TotalTokens);
-            Assert.AreEqual(2, copy.CacheReadTokens);
-            Assert.AreEqual(1, copy.CacheWriteTokens);
-            Assert.AreSame(traces, copy.ExecutedToolCalls);
-            Assert.IsTrue(copy.BufferedStreamingUseToolProgressHint);
-            Assert.IsTrue(copy.BufferedStreamingNoToolBinding);
+            Assert.AreNotSame(expected: source, actual: copy);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: source.ErrorCode,
+                message: "The inner client's instance is not mutated.");
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: copy.ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: copy.Error);
+            Assert.AreEqual(expected: "tail", actual: copy.Text);
+            Assert.IsTrue(condition: copy.StartsNewMessage);
+            Assert.AreEqual(expected: "thinking", actual: copy.ReasoningText);
+            Assert.IsTrue(condition: copy.IsDone);
+            Assert.AreEqual(expected: 504, actual: copy.HttpStatus);
+            Assert.AreEqual(expected: 3, actual: copy.RetryAfterSeconds);
+            Assert.AreEqual(expected: "m", actual: copy.Model);
+            Assert.AreEqual(expected: 10, actual: copy.PromptTokens);
+            Assert.AreEqual(expected: 4, actual: copy.LastRoundtripPromptTokens);
+            Assert.AreEqual(expected: 5, actual: copy.CompletionTokens);
+            Assert.AreEqual(expected: 15, actual: copy.TotalTokens);
+            Assert.AreEqual(expected: 2, actual: copy.CacheReadTokens);
+            Assert.AreEqual(expected: 1, actual: copy.CacheWriteTokens);
+            Assert.AreSame(expected: traces, actual: copy.ExecutedToolCalls);
+            Assert.IsTrue(condition: copy.BufferedStreamingUseToolProgressHint);
+            Assert.IsTrue(condition: copy.BufferedStreamingNoToolBinding);
         }
 
         [Test]
         public void LlmCompletionResult_WithError_CopiesEveryOtherSettableProperty()
         {
-            AssertWithErrorCopiesEveryProperty<LlmCompletionResult>(
-                source => source.WithError(LlmCancellation.CancelledErrorText, LlmErrorCode.Cancelled));
+            AssertWithErrorCopiesEveryProperty<LlmCompletionResult>(source =>
+                source.WithError(error: LlmCancellation.CancelledErrorText, errorCode: LlmErrorCode.Cancelled));
         }
 
         [Test]
         public void LlmStreamChunk_WithError_CopiesEveryOtherSettableProperty()
         {
-            AssertWithErrorCopiesEveryProperty<LlmStreamChunk>(
-                source => source.WithError(LlmCancellation.CancelledErrorText, LlmErrorCode.Cancelled));
+            AssertWithErrorCopiesEveryProperty<LlmStreamChunk>(source =>
+                source.WithError(error: LlmCancellation.CancelledErrorText, errorCode: LlmErrorCode.Cancelled));
         }
 
         /// <summary>
@@ -327,78 +397,69 @@ namespace CoreAI.Core.Tests.EditMode
             T pristine = new();
             T source = new();
             List<PropertyInfo> carried = new();
-            foreach (PropertyInfo property in typeof(T).GetProperties(BindingFlags.Instance | BindingFlags.Public))
+            foreach (PropertyInfo property in typeof(T).GetProperties(
+                         bindingAttr: BindingFlags.Instance | BindingFlags.Public))
             {
                 if (!property.CanRead || property.GetSetMethod() == null ||
-                    Array.IndexOf(rewritten, property.Name) >= 0)
-                {
+                    Array.IndexOf(array: rewritten, value: property.Name) >= 0)
                     continue;
-                }
 
-                property.SetValue(source, NonDefaultValue(property.PropertyType, property.Name));
-                Assert.IsFalse(Equals(property.GetValue(pristine), property.GetValue(source)),
-                    $"precondition: {typeof(T).Name}.{property.Name} differs from a new instance.");
-                carried.Add(property);
+                property.SetValue(obj: source,
+                    value: NonDefaultValue(type: property.PropertyType, name: property.Name));
+                Assert.IsFalse(
+                    condition: Equals(objA: property.GetValue(obj: pristine), objB: property.GetValue(obj: source)),
+                    message: $"precondition: {typeof(T).Name}.{property.Name} differs from a new instance.");
+                carried.Add(item: property);
             }
 
-            Assert.IsNotEmpty(carried, "precondition: the type has properties to carry over.");
-            T copy = withError(source);
+            Assert.IsNotEmpty(collection: carried, message: "precondition: the type has properties to carry over.");
+            T copy = withError(arg: source);
 
-            Assert.AreNotSame(source, copy);
+            Assert.AreNotSame(expected: source, actual: copy);
             foreach (PropertyInfo property in carried)
             {
-                object expected = property.GetValue(source);
-                object actual = property.GetValue(copy);
+                object expected = property.GetValue(obj: source);
+                object actual = property.GetValue(obj: copy);
                 if (expected != null && !(expected is string) && !expected.GetType().IsValueType)
-                {
-                    Assert.AreSame(expected, actual, $"{typeof(T).Name}.WithError dropped {property.Name}.");
-                }
+                    Assert.AreSame(expected: expected, actual: actual,
+                        message: $"{typeof(T).Name}.WithError dropped {property.Name}.");
                 else
-                {
-                    Assert.AreEqual(expected, actual, $"{typeof(T).Name}.WithError dropped {property.Name}.");
-                }
+                    Assert.AreEqual(expected: expected, actual: actual,
+                        message: $"{typeof(T).Name}.WithError dropped {property.Name}.");
             }
         }
 
         private static object NonDefaultValue(Type type, string name)
         {
-            Type underlying = Nullable.GetUnderlyingType(type) ?? type;
-            if (underlying == typeof(string))
-            {
-                return "value-of-" + name;
-            }
+            Type underlying = Nullable.GetUnderlyingType(nullableType: type) ?? type;
+            if (underlying == typeof(string)) return "value-of-" + name;
 
-            if (underlying == typeof(bool))
-            {
-                return true;
-            }
+            if (underlying == typeof(bool)) return true;
 
-            if (underlying == typeof(int))
-            {
-                return 7;
-            }
+            if (underlying == typeof(int)) return 7;
 
             if (underlying.IsEnum)
             {
-                Array values = Enum.GetValues(underlying);
-                return values.GetValue(values.Length - 1);
+                Array values = Enum.GetValues(enumType: underlying);
+                return values.GetValue(index: values.Length - 1);
             }
 
             if (type == typeof(IReadOnlyList<LlmToolCallTrace>))
-            {
-                return new[] { new LlmToolCallTrace("tool", true, 1d, "native") };
-            }
+                return new[] { new LlmToolCallTrace(name: "tool", success: true, durationMs: 1d, source: "native") };
 
-            Assert.Fail($"No non-default value for {type.Name} {name}: teach this ratchet the new property type.");
+            Assert.Fail(
+                message: $"No non-default value for {type.Name} {name}: teach this ratchet the new property type.");
             return null;
         }
 
         [Test]
         public void LibraryDeadline_IsPresentedAsTimeoutRatherThanUserStop()
         {
-            string message = LlmErrorPresentation.ToUserMessage(new LlmOperationTimeoutException());
-            Assert.AreEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.Timeout), message);
-            Assert.AreNotEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.Cancelled), message);
+            string message = LlmErrorPresentation.ToUserMessage(exception: new LlmOperationTimeoutException());
+            Assert.AreEqual(expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.Timeout),
+                actual: message);
+            Assert.AreNotEqual(expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.Cancelled),
+                actual: message);
         }
 
         // The canonical backend envelope: error_code + message + details + request_id, plus the error.{code,message} mirror.
@@ -413,15 +474,15 @@ namespace CoreAI.Core.Tests.EditMode
         public void UserMessage_ShowsSentenceOurBackendWroteForThePlayer()
         {
             LlmClientException exception = new(
-                "HTTP error 502: Алена сейчас недоступна: сервис ИИ ответил ошибкой.",
-                LlmErrorCode.BackendUnavailable,
-                502,
-                null,
-                BackendEnvelope);
+                message: "HTTP error 502: Алена сейчас недоступна: сервис ИИ ответил ошибкой.",
+                errorCode: LlmErrorCode.BackendUnavailable,
+                httpStatus: 502,
+                retryAfterSeconds: null,
+                providerErrorBody: BackendEnvelope);
 
             Assert.AreEqual(
-                "Алена сейчас недоступна: сервис ИИ ответил ошибкой.",
-                LlmErrorPresentation.ToUserMessage(exception));
+                expected: "Алена сейчас недоступна: сервис ИИ ответил ошибкой.",
+                actual: LlmErrorPresentation.ToUserMessage(exception: exception));
         }
 
         [Test]
@@ -431,9 +492,11 @@ namespace CoreAI.Core.Tests.EditMode
                 "{\"error_code\":\"ai_upstream_error\",\"request_id\":\"abc\"," +
                 "\"error\":{\"code\":\"ai_upstream_error\",\"message\":\"Учитель отдыхает, попробуй через минуту.\"}}";
             LlmClientException exception = new(
-                "HTTP error 503: whatever", LlmErrorCode.BackendUnavailable, 503, null, envelopeWithoutTopLevelMessage);
+                message: "HTTP error 503: whatever", errorCode: LlmErrorCode.BackendUnavailable, httpStatus: 503,
+                retryAfterSeconds: null, providerErrorBody: envelopeWithoutTopLevelMessage);
 
-            Assert.AreEqual("Учитель отдыхает, попробуй через минуту.", LlmErrorPresentation.ToUserMessage(exception));
+            Assert.AreEqual(expected: "Учитель отдыхает, попробуй через минуту.",
+                actual: LlmErrorPresentation.ToUserMessage(exception: exception));
         }
 
         /// <summary>
@@ -441,6 +504,21 @@ namespace CoreAI.Core.Tests.EditMode
         /// details..." - OpenAI's text, in the provider's own language, with a billing link. Nobody wrote
         /// it for the player.
         /// </summary>
+        [Test]
+        public void InvalidRequest_WithProviderReason_ShowsReasonInBothChatPaths()
+        {
+            const string reason =
+                "Function tools with reasoning_effort are not supported; set reasoning_effort to none.";
+            LlmClientException direct = new(message: "HTTP error 400: " + reason,
+                errorCode: LlmErrorCode.InvalidRequest, httpStatus: 400,
+                providerErrorBody: "{\"error\":{\"message\":\"" + reason + "\"}}");
+            StringAssert.Contains(expected: reason, actual: LlmErrorPresentation.ToUserMessage(exception: direct));
+            Exception streamed = LlmTurnFailure.CreateException(operation: "chat", error: direct.Message,
+                errorCode: LlmErrorCode.InvalidRequest, httpStatus: 400, retryAfterSeconds: null,
+                providerErrorBody: null);
+            StringAssert.Contains(expected: reason, actual: LlmErrorPresentation.ToUserMessage(exception: streamed));
+        }
+
         [Test]
         public void UserMessage_ProviderErrorMessage_IsNotShownVerbatim()
         {
@@ -450,37 +528,38 @@ namespace CoreAI.Core.Tests.EditMode
                 "https://platform.openai.com/docs/guides/error-codes/api-errors.\"," +
                 "\"type\":\"insufficient_quota\",\"param\":null,\"code\":\"insufficient_quota\"}}";
             LlmClientException exception = new(
-                "HTTP error 429: You exceeded your current quota, please check your plan and billing details.",
-                LlmErrorCode.RateLimited,
-                429,
-                null,
-                openAiBody);
+                message: "HTTP error 429: You exceeded your current quota, please check your plan and billing details.",
+                errorCode: LlmErrorCode.RateLimited,
+                httpStatus: 429,
+                retryAfterSeconds: null,
+                providerErrorBody: openAiBody);
 
-            string message = LlmErrorPresentation.ToUserMessage(exception);
+            string message = LlmErrorPresentation.ToUserMessage(exception: exception);
 
-            Assert.AreEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.RateLimited), message);
-            StringAssert.DoesNotContain("billing", message);
-            StringAssert.DoesNotContain("https://", message);
+            Assert.AreEqual(expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.RateLimited),
+                actual: message);
+            StringAssert.DoesNotContain(expected: "billing", actual: message);
+            StringAssert.DoesNotContain(expected: "https://", actual: message);
         }
 
         [Test]
-        public void UserMessage_ProviderTextWithModelAndOrganisationIds_IsNotShownVerbatim()
+        public void UserMessage_ModelFailureShowsTheStatusAndModelButMasksTheOrganization()
         {
             const string body =
                 "{\"error\":{\"message\":\"The model `gpt-4o-2024-11-20` does not exist or you do not have access " +
                 "to it (org-Ab12Cd34Ef).\",\"type\":\"invalid_request_error\",\"code\":\"model_not_found\"}}";
             LlmClientException exception = new(
-                "HTTP error 404: The model `gpt-4o-2024-11-20` does not exist",
-                LlmErrorCode.PermanentProviderError,
-                404,
-                null,
-                body);
+                message: "HTTP error 404: The model `gpt-4o-2024-11-20` does not exist",
+                errorCode: LlmErrorCode.PermanentProviderError,
+                httpStatus: 404,
+                retryAfterSeconds: null,
+                providerErrorBody: body);
 
-            string message = LlmErrorPresentation.ToUserMessage(exception);
+            string message = LlmErrorPresentation.ToUserMessage(exception: exception);
 
-            Assert.AreEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.PermanentProviderError), message);
-            StringAssert.DoesNotContain("gpt-4o", message);
-            StringAssert.DoesNotContain("org-", message);
+            StringAssert.Contains(expected: "HTTP 404", actual: message);
+            StringAssert.Contains(expected: "gpt-4o-2024-11-20", actual: message);
+            StringAssert.DoesNotContain(expected: "org-", actual: message);
         }
 
         /// <summary>
@@ -491,31 +570,32 @@ namespace CoreAI.Core.Tests.EditMode
         public void UserMessage_ExceptionMessageWithoutBackendEnvelope_FallsBackToTypedPhrase()
         {
             LlmClientException exception = new(
-                "HTTP error 502: Upstream gateway is down.",
-                LlmErrorCode.BackendUnavailable,
-                502,
-                null,
-                "<html>502 Bad Gateway</html>");
+                message: "HTTP error 502: Upstream gateway is down.",
+                errorCode: LlmErrorCode.BackendUnavailable,
+                httpStatus: 502,
+                retryAfterSeconds: null,
+                providerErrorBody: "<html>502 Bad Gateway</html>");
 
             Assert.AreEqual(
-                LlmErrorPresentation.ForErrorCode(LlmErrorCode.BackendUnavailable),
-                LlmErrorPresentation.ToUserMessage(exception));
+                expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.BackendUnavailable),
+                actual: LlmErrorPresentation.ToUserMessage(exception: exception));
         }
 
         [Test]
         public void UserMessage_FallsBackToTypedPhraseWhenBodyIsJsonWithoutMessage()
         {
             LlmClientException exception = new(
-                "HTTP error 500: {\"error\":{\"metadata\":{\"raw\":\"...\"}}}",
-                LlmErrorCode.BackendUnavailable,
-                500,
-                null,
-                "{\"error\":{\"metadata\":{\"raw\":\"...\"}}}");
+                message: "HTTP error 500: {\"error\":{\"metadata\":{\"raw\":\"...\"}}}",
+                errorCode: LlmErrorCode.BackendUnavailable,
+                httpStatus: 500,
+                retryAfterSeconds: null,
+                providerErrorBody: "{\"error\":{\"metadata\":{\"raw\":\"...\"}}}");
 
-            string message = LlmErrorPresentation.ToUserMessage(exception);
+            string message = LlmErrorPresentation.ToUserMessage(exception: exception);
 
-            Assert.AreEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.BackendUnavailable), message);
-            StringAssert.DoesNotContain("{", message);
+            Assert.AreEqual(expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.BackendUnavailable),
+                actual: message);
+            StringAssert.DoesNotContain(expected: "{", actual: message);
         }
 
         // ---- Diagnostics that leaked into the backend's message never reach the feed ----
@@ -528,12 +608,14 @@ namespace CoreAI.Core.Tests.EditMode
                 "Object reference not set to an instance of an object.\r\n" +
                 "   at CoreAI.Ai.MeaiOpenAiChatClient.SendAsync(LlmCompletionRequest request)\r\n" +
                 "   at CoreAI.Ai.AiOrchestrator.RunTaskAsync(AiTaskRequest task)";
-            LlmClientException exception = Envelope(trace, LlmErrorCode.BackendUnavailable, 500);
+            LlmClientException exception =
+                Envelope(backendMessage: trace, code: LlmErrorCode.BackendUnavailable, status: 500);
 
-            string message = LlmErrorPresentation.ToUserMessage(exception);
+            string message = LlmErrorPresentation.ToUserMessage(exception: exception);
 
-            Assert.AreEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.BackendUnavailable), message);
-            StringAssert.DoesNotContain("at CoreAI", message);
+            Assert.AreEqual(expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.BackendUnavailable),
+                actual: message);
+            StringAssert.DoesNotContain(expected: "at CoreAI", actual: message);
         }
 
         [Test]
@@ -544,43 +626,54 @@ namespace CoreAI.Core.Tests.EditMode
                 "  File \"/app/app/services/ai_gateway.py\", line 212, in stream\n" +
                 "    raise ValueError(frame)\n" +
                 "ValueError: unexpected frame 27A";
-            LlmClientException exception = Envelope(traceback, LlmErrorCode.ProviderError, 500);
+            LlmClientException exception =
+                Envelope(backendMessage: traceback, code: LlmErrorCode.ProviderError, status: 500);
 
-            string message = LlmErrorPresentation.ToUserMessage(exception);
+            string message = LlmErrorPresentation.ToUserMessage(exception: exception);
 
-            Assert.AreEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.ProviderError), message);
-            StringAssert.DoesNotContain("Traceback", message);
+            Assert.AreEqual(expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.ProviderError),
+                actual: message);
+            StringAssert.DoesNotContain(expected: "Traceback", actual: message);
         }
 
         [Test]
         public void UserMessage_ExceptionLineInBackendMessage_IsNotShown()
         {
             Assert.AreEqual(
-                LlmErrorPresentation.ForErrorCode(LlmErrorCode.BackendUnavailable),
-                LlmErrorPresentation.ToUserMessage(Envelope("TypeError: Failed to fetch", LlmErrorCode.BackendUnavailable, 502)));
+                expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.BackendUnavailable),
+                actual: LlmErrorPresentation.ToUserMessage(exception: Envelope(
+                    backendMessage: "TypeError: Failed to fetch",
+                    code: LlmErrorCode.BackendUnavailable, status: 502)));
             Assert.AreEqual(
-                LlmErrorPresentation.ForErrorCode(LlmErrorCode.ProviderError),
-                LlmErrorPresentation.ToUserMessage(Envelope("ValueError: bad frame", LlmErrorCode.ProviderError, 500)));
+                expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.ProviderError),
+                actual: LlmErrorPresentation.ToUserMessage(exception: Envelope(backendMessage: "ValueError: bad frame",
+                    code: LlmErrorCode.ProviderError, status: 500)));
             Assert.AreEqual(
-                LlmErrorPresentation.ForErrorCode(LlmErrorCode.BackendUnavailable),
-                LlmErrorPresentation.ToUserMessage(Envelope(
-                    "System.Net.Http.HttpRequestException: No connection could be made",
-                    LlmErrorCode.BackendUnavailable, 503)));
+                expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.BackendUnavailable),
+                actual: LlmErrorPresentation.ToUserMessage(exception: Envelope(
+                    backendMessage: "System.Net.Http.HttpRequestException: No connection could be made",
+                    code: LlmErrorCode.BackendUnavailable, status: 503)));
         }
 
         [Test]
         public void IsPresentableToPlayer_AcceptsOrdinarySentencesAndRejectsDiagnostics()
         {
-            Assert.IsTrue(LlmErrorPresentation.IsPresentableToPlayer("Попробуй ещё раз через минуту."));
-            Assert.IsTrue(LlmErrorPresentation.IsPresentableToPlayer("Error: try again in a minute."),
-                "The word \"Error\" inside an ordinary sentence is not an exception line.");
-            Assert.IsTrue(LlmErrorPresentation.IsPresentableToPlayer("We are at capacity right now."),
-                "An \"at\" inside a sentence is not a stack frame.");
-            Assert.IsFalse(LlmErrorPresentation.IsPresentableToPlayer("boom\n    at fetch (app.js:12:3)"));
-            Assert.IsFalse(LlmErrorPresentation.IsPresentableToPlayer("{\"error\":1}"));
-            Assert.IsFalse(LlmErrorPresentation.IsPresentableToPlayer(new string('x', LlmErrorPresentation.MaxUserMessageLength + 1)));
-            Assert.IsFalse(LlmErrorPresentation.IsPresentableToPlayer(""));
-            Assert.IsFalse(LlmErrorPresentation.IsPresentableToPlayer(null));
+            Assert.IsTrue(
+                condition: LlmErrorPresentation.IsPresentableToPlayer(message: "Попробуй ещё раз через минуту."));
+            Assert.IsTrue(
+                condition: LlmErrorPresentation.IsPresentableToPlayer(message: "Error: try again in a minute."),
+                message: "The word \"Error\" inside an ordinary sentence is not an exception line.");
+            Assert.IsTrue(
+                condition: LlmErrorPresentation.IsPresentableToPlayer(message: "We are at capacity right now."),
+                message: "An \"at\" inside a sentence is not a stack frame.");
+            Assert.IsFalse(
+                condition: LlmErrorPresentation.IsPresentableToPlayer(message: "boom\n    at fetch (app.js:12:3)"));
+            Assert.IsFalse(condition: LlmErrorPresentation.IsPresentableToPlayer(message: "{\"error\":1}"));
+            Assert.IsFalse(
+                condition: LlmErrorPresentation.IsPresentableToPlayer(message: new string(c: 'x',
+                    count: LlmErrorPresentation.MaxUserMessageLength + 1)));
+            Assert.IsFalse(condition: LlmErrorPresentation.IsPresentableToPlayer(message: ""));
+            Assert.IsFalse(condition: LlmErrorPresentation.IsPresentableToPlayer(message: null));
         }
 
         // ---- 401: each marker on its own ----
@@ -590,16 +683,17 @@ namespace CoreAI.Core.Tests.EditMode
         {
             // The adapter passed status 401 but classified it under a different code.
             LlmClientException exception = new(
-                "HTTP error 401: invalid api key sk-secret-value",
-                LlmErrorCode.PermanentProviderError,
-                401,
-                null,
-                WithEnvelope("Invalid API key sk-secret-value"));
+                message: "HTTP error 401: invalid api key sk-secret-value",
+                errorCode: LlmErrorCode.PermanentProviderError,
+                httpStatus: 401,
+                retryAfterSeconds: null,
+                providerErrorBody: WithEnvelope(backendMessage: "Invalid API key sk-secret-value"));
 
-            string message = LlmErrorPresentation.ToUserMessage(exception);
+            string message = LlmErrorPresentation.ToUserMessage(exception: exception);
 
-            Assert.AreEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.AuthExpired), message);
-            StringAssert.DoesNotContain("sk-secret-value", message);
+            Assert.AreEqual(expected: LlmErrorPresentation.ApiKeyRequiredMessage,
+                actual: message);
+            StringAssert.DoesNotContain(expected: "sk-secret-value", actual: message);
         }
 
         [Test]
@@ -607,121 +701,229 @@ namespace CoreAI.Core.Tests.EditMode
         {
             // The AuthExpired code without an HTTP status (e.g. from a stream or from local classification).
             LlmClientException exception = new(
-                "token expired sk-secret-value",
-                LlmErrorCode.AuthExpired,
-                null,
-                null,
-                WithEnvelope("Token expired: sk-secret-value"));
+                message: "token expired sk-secret-value",
+                errorCode: LlmErrorCode.AuthExpired,
+                httpStatus: null,
+                retryAfterSeconds: null,
+                providerErrorBody: WithEnvelope(backendMessage: "Token expired: sk-secret-value"));
 
-            string message = LlmErrorPresentation.ToUserMessage(exception);
+            string message = LlmErrorPresentation.ToUserMessage(exception: exception);
 
-            Assert.AreEqual(LlmErrorPresentation.ForErrorCode(LlmErrorCode.AuthExpired), message);
-            StringAssert.DoesNotContain("sk-secret-value", message);
+            Assert.AreEqual(expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.AuthExpired),
+                actual: message);
+            StringAssert.DoesNotContain(expected: "sk-secret-value", actual: message);
         }
 
         [Test]
         public void UserMessage_UsesRetryHintWhenProviderSuppliedOne()
         {
             LlmClientException exception = new(
-                "HTTP error 429: {\"error\":{}}",
-                LlmErrorCode.RateLimited,
-                429,
-                14,
-                "{\"error\":{}}");
+                message: "HTTP error 429: {\"error\":{}}",
+                errorCode: LlmErrorCode.RateLimited,
+                httpStatus: 429,
+                retryAfterSeconds: 14,
+                providerErrorBody: "{\"error\":{}}");
 
-            StringAssert.Contains("14", LlmErrorPresentation.ToUserMessage(exception));
+            StringAssert.Contains(expected: "14", actual: LlmErrorPresentation.ToUserMessage(exception: exception));
         }
 
         [Test]
         public void UserMessage_HandlesPlainExceptionsAndCancellation()
         {
             Assert.AreEqual(
-                LlmErrorPresentation.DefaultUserMessage,
-                LlmErrorPresentation.ToUserMessage(new InvalidOperationException("boom")));
+                expected: LlmErrorPresentation.DefaultUserMessage,
+                actual: LlmErrorPresentation.ToUserMessage(exception: new InvalidOperationException(message: "boom")));
             Assert.AreEqual(
-                LlmErrorPresentation.ForErrorCode(LlmErrorCode.Cancelled),
-                LlmErrorPresentation.ToUserMessage(new OperationCanceledException()));
-            Assert.AreEqual("Custom fallback.", LlmErrorPresentation.ToUserMessage(null, "Custom fallback."));
+                expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.Cancelled),
+                actual: LlmErrorPresentation.ToUserMessage(exception: new OperationCanceledException()));
+            Assert.AreEqual(expected: "Custom fallback.",
+                actual: LlmErrorPresentation.ToUserMessage(exception: null, fallback: "Custom fallback."));
         }
 
         [Test]
         public void ForErrorCode_ClientLimit_IsNotPresentedAsAccountQuota()
         {
-            string local = LlmErrorPresentation.ForErrorCode(LlmErrorCode.ClientLimitExceeded);
-            string account = LlmErrorPresentation.ForErrorCode(LlmErrorCode.QuotaExceeded);
+            string local = LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.ClientLimitExceeded);
+            string account = LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.QuotaExceeded);
 
-            Assert.AreNotEqual(account, local);
-            StringAssert.DoesNotContain("account", local);
-            StringAssert.Contains("session", local);
+            Assert.AreNotEqual(expected: account, actual: local);
+            StringAssert.DoesNotContain(expected: "account", actual: local);
+            StringAssert.Contains(expected: "session", actual: local);
         }
 
         [Test]
-        public void DiagnosticText_KeepsEverythingExceptAuthBodies()
+        public void DiagnosticText_ReportsStatusAndRetryWithoutProviderText()
         {
             LlmClientException providerError = new(
-                "HTTP error 403: blocked",
-                LlmErrorCode.ProviderError,
-                403,
-                7,
-                "{\"error\":{\"message\":\"blocked\"}}");
+                message: "HTTP error 403: blocked",
+                errorCode: LlmErrorCode.ProviderError,
+                httpStatus: 403,
+                retryAfterSeconds: 7,
+                providerErrorBody: "{\"error\":{\"message\":\"blocked\"}}");
 
-            string diagnostics = LlmErrorPresentation.ToDiagnosticText(providerError);
+            string diagnostics = LlmErrorPresentation.ToDiagnosticText(exception: providerError);
 
-            StringAssert.Contains("code=ProviderError", diagnostics);
-            StringAssert.Contains("http=403", diagnostics);
-            StringAssert.Contains("retryAfter=7s", diagnostics);
-            StringAssert.Contains("\"message\":\"blocked\"", diagnostics);
+            StringAssert.Contains(expected: "code=ProviderError", actual: diagnostics);
+            StringAssert.Contains(expected: "http=403", actual: diagnostics);
+            StringAssert.Contains(expected: "retryAfter=7s", actual: diagnostics);
+            StringAssert.DoesNotContain(expected: "blocked", actual: diagnostics);
 
             LlmClientException authError = new(
-                "HTTP error 401: invalid key",
-                LlmErrorCode.AuthExpired,
-                401,
-                null,
-                "{\"error\":{\"message\":\"Invalid API key sk-secret-value\"}}");
+                message: "HTTP error 401: invalid key",
+                errorCode: LlmErrorCode.AuthExpired,
+                httpStatus: 401,
+                retryAfterSeconds: null,
+                providerErrorBody: "{\"error\":{\"message\":\"Invalid API key sk-secret-value\"}}");
 
-            string redacted = LlmErrorPresentation.ToDiagnosticText(authError);
+            string redacted = LlmErrorPresentation.ToDiagnosticText(exception: authError);
 
-            StringAssert.Contains("[redacted auth error body]", redacted);
-            StringAssert.DoesNotContain("sk-secret-value", redacted);
+            StringAssert.Contains(expected: "code=AuthExpired", actual: redacted);
+            StringAssert.DoesNotContain(expected: "Invalid API key", actual: redacted);
+            StringAssert.DoesNotContain(expected: "sk-secret-value", actual: redacted);
+        }
+
+        [TestCase(arg: 401)]
+        [TestCase(arg: 403)]
+        public void ChatAuthorizationFailure_KeepsProviderReasonAndAction_WithoutEchoingTheSentKey(int status)
+        {
+            const string key = "synthetic-exact-key";
+            string body = LlmErrorPresentation.ScrubProviderError(
+                text: "{\"error\":{\"message\":\"Incorrect API key provided: " + key + "\"}}",
+                authorization: "Bearer " + key);
+            string text = LlmErrorPresentation.ForChatTurn(code: LlmErrorCode.AuthExpired, detail: "", status: status,
+                body: body);
+            StringAssert.Contains(expected: "refused the request", actual: text);
+            StringAssert.Contains(expected: "AI Settings > Model", actual: text);
+            StringAssert.Contains(expected: "Incorrect API key provided: [redacted]", actual: text);
+            StringAssert.Contains(expected: status == 401 ? "paste the key and press Save" :
+                "Check that this key may use this model, or pick another model or endpoint", actual: text);
+            if (status == 403) StringAssert.DoesNotContain(expected: "paste the key", actual: text);
+            StringAssert.DoesNotContain(expected: key, actual: text);
+        }
+
+        [Test]
+        public void EndpointContextKeepsTheAddressOnceForFailureAndProgress()
+        {
+            const string endpoint = "'Dead' (http://127.0.0.1:9/v1)";
+            string failure = LlmErrorPresentation.WithEndpointContext(endpoint: endpoint, keySent: false,
+                message: "Nothing answered at http://127.0.0.1:9/v1: the connection was refused.");
+            Assert.AreEqual(expected: endpoint + " - Nothing answered at this address: the connection was refused. No key is set for this endpoint.",
+                actual: failure);
+            Assert.AreEqual(expected: failure, actual: LlmErrorPresentation.WithEndpointContext(endpoint: endpoint, message: failure));
+            Assert.AreEqual(expected: endpoint + " - The request was refused. The key was sent.",
+                actual: LlmErrorPresentation.WithEndpointContext(endpoint: endpoint, message: "The request was refused.", keySent: true));
+            Assert.AreEqual(expected: endpoint + " - Waiting for this address", actual: LlmErrorPresentation.WithEndpointContext(
+                endpoint: endpoint, message: "Waiting for http://127.0.0.1:9/v1"));
+        }
+
+        [Test]
+        public void ChatAuthorizationFailure_KeepsAPlainProviderReason()
+        {
+            const string key = "dummy-key-with+/encoding";
+            string body = LlmErrorPresentation.ScrubProviderError(
+                text: "API key expired for " + Uri.EscapeDataString(stringToEscape: key), authorization: key);
+
+            string text = LlmErrorPresentation.ForChatTurn(code: LlmErrorCode.AuthExpired,
+                detail: "HTTP 401: authentication rejected", status: 401, body: body);
+
+            StringAssert.Contains(expected: "API key expired for [redacted]", actual: text);
+            StringAssert.Contains(expected: "paste the key and press Save", actual: text);
+        }
+
+        [Test]
+        public void ChatToolLoopLimitNamesTheLimitAndTheAction()
+        {
+            string text = LlmErrorPresentation.ForChatTurn(code: LlmErrorCode.ToolLoopLimit,
+                detail: "The model used 3 tool-call rounds without completing the turn");
+            StringAssert.Contains(expected: "3 tool-call rounds", actual: text);
+            StringAssert.Contains(expected: "Tool-loop limit reached", actual: text);
+            StringAssert.Contains(expected: "Break the task into smaller steps", actual: text);
         }
 
         [Test]
         public void ExtractBackendAuthoredMessage_RequiresTheWholeEnvelope()
         {
-            Assert.AreEqual("", LlmErrorPresentation.ExtractBackendAuthoredMessage(
-                "{\"error\":{\"message\":\"provider text\"}}"), "A bare error.message is the shape any provider uses.");
-            Assert.AreEqual("", LlmErrorPresentation.ExtractBackendAuthoredMessage(
-                "{\"error_code\":\"x\",\"message\":\"no request id\"}"));
-            Assert.AreEqual("", LlmErrorPresentation.ExtractBackendAuthoredMessage(
-                "{\"request_id\":\"1\",\"message\":\"no error code\"}"));
-            Assert.AreEqual("", LlmErrorPresentation.ExtractBackendAuthoredMessage("<html>nope</html>"));
-            Assert.AreEqual("", LlmErrorPresentation.ExtractBackendAuthoredMessage(null));
-            Assert.AreEqual("ok", LlmErrorPresentation.ExtractBackendAuthoredMessage(
-                "{\"error_code\":\"x\",\"request_id\":\"1\",\"message\":\" ok \"}"));
+            Assert.AreEqual(expected: "", actual: LlmErrorPresentation.ExtractBackendAuthoredMessage(
+                    providerErrorBody: "{\"error\":{\"message\":\"provider text\"}}"),
+                message: "A bare error.message is the shape any provider uses.");
+            Assert.AreEqual(expected: "", actual: LlmErrorPresentation.ExtractBackendAuthoredMessage(
+                providerErrorBody: "{\"error_code\":\"x\",\"message\":\"no request id\"}"));
+            Assert.AreEqual(expected: "", actual: LlmErrorPresentation.ExtractBackendAuthoredMessage(
+                providerErrorBody: "{\"request_id\":\"1\",\"message\":\"no error code\"}"));
+            Assert.AreEqual(expected: "",
+                actual: LlmErrorPresentation.ExtractBackendAuthoredMessage(providerErrorBody: "<html>nope</html>"));
+            Assert.AreEqual(expected: "",
+                actual: LlmErrorPresentation.ExtractBackendAuthoredMessage(providerErrorBody: null));
+            Assert.AreEqual(expected: "ok", actual: LlmErrorPresentation.ExtractBackendAuthoredMessage(
+                providerErrorBody: "{\"error_code\":\"x\",\"request_id\":\"1\",\"message\":\" ok \"}"));
         }
 
         [Test]
         public void StripHttpErrorPrefix_LeavesOrdinaryTextAlone()
         {
-            Assert.AreEqual("Model is overloaded.", LlmErrorPresentation.StripHttpErrorPrefix("Model is overloaded."));
-            Assert.AreEqual("Model is overloaded.",
-                LlmErrorPresentation.StripHttpErrorPrefix("HTTP error 503: Model is overloaded."));
-            Assert.AreEqual("", LlmErrorPresentation.StripHttpErrorPrefix(null));
+            Assert.AreEqual(expected: "Model is overloaded.",
+                actual: LlmErrorPresentation.StripHttpErrorPrefix(message: "Model is overloaded."));
+            Assert.AreEqual(expected: "Model is overloaded.",
+                actual: LlmErrorPresentation.StripHttpErrorPrefix(message: "HTTP error 503: Model is overloaded."));
+            Assert.AreEqual(expected: "", actual: LlmErrorPresentation.StripHttpErrorPrefix(message: null));
+        }
+
+        [Test]
+        public void ForErrorCode_NotConfigured_DirectsThePlayerToEndpointSetup()
+        {
+            string phrase = LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.NotConfigured);
+
+            StringAssert.Contains(expected: "Open F2 AI Settings", actual: phrase);
+            Assert.AreNotEqual(expected: LlmErrorPresentation.DefaultUserMessage, actual: phrase,
+                message: "a missing module is a configuration fault; 'try again in a moment' would never help");
+        }
+
+        [Test]
+        public void UserMessage_RequestFailedException_IsPresentedFromItsTypedFailure()
+        {
+            LlmRequestFailedException wrapped = new(message: "turn failed",
+                failure: new LlmClientException(message: "HTTP error 429: slow down",
+                    errorCode: LlmErrorCode.RateLimited, httpStatus: 429, retryAfterSeconds: 7));
+
+            Assert.AreEqual(
+                expected: LlmErrorPresentation.ForErrorCode(errorCode: LlmErrorCode.RateLimited, retryAfterSeconds: 7),
+                actual: LlmErrorPresentation.ToUserMessage(exception: wrapped));
+            StringAssert.Contains(expected: "code=RateLimited",
+                actual: LlmErrorPresentation.ToDiagnosticText(exception: wrapped));
+        }
+
+        [Test]
+        public void UserMessage_RequestFailedException_NeverLeaksAnAuthBody()
+        {
+            LlmRequestFailedException wrapped = new(message: "turn failed",
+                failure: new LlmClientException(message: "HTTP error 401", errorCode: LlmErrorCode.ProviderError,
+                    httpStatus: 401, retryAfterSeconds: null,
+                    providerErrorBody: WithEnvelope(backendMessage: "key sk-secret is wrong")));
+
+            string message = LlmErrorPresentation.ToUserMessage(exception: wrapped);
+
+            Assert.That(actual: message, expression: Does.Not.Contain(expected: "sk-secret"));
+            Assert.AreEqual(expected: LlmErrorPresentation.ApiKeyRequiredMessage,
+                actual: message);
         }
 
         // ---- helpers ----
 
         private static LlmClientException Envelope(string backendMessage, LlmErrorCode code, int status)
         {
-            return new LlmClientException($"HTTP error {status}: {backendMessage}", code, status, null, WithEnvelope(backendMessage));
+            return new LlmClientException(message: $"HTTP error {status}: {backendMessage}", errorCode: code,
+                httpStatus: status, retryAfterSeconds: null,
+                providerErrorBody: WithEnvelope(backendMessage: backendMessage));
         }
 
         private static string WithEnvelope(string backendMessage)
         {
-            string escaped = backendMessage.Replace("\\", "\\\\").Replace("\"", "\\\"")
-                .Replace("\r", "\\r").Replace("\n", "\\n");
+            string escaped = backendMessage.Replace(oldValue: "\\", newValue: "\\\\")
+                .Replace(oldValue: "\"", newValue: "\\\"")
+                .Replace(oldValue: "\r", newValue: "\\r").Replace(oldValue: "\n", newValue: "\\n");
             return "{\"error_code\":\"internal_error\",\"message\":\"" + escaped + "\"," +
-                   "\"details\":{},\"request_id\":\"r-1\",\"error\":{\"code\":\"internal_error\",\"message\":\"" + escaped + "\"}}";
+                   "\"details\":{},\"request_id\":\"r-1\",\"error\":{\"code\":\"internal_error\",\"message\":\"" +
+                   escaped + "\"}}";
         }
     }
 }

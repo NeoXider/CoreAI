@@ -3,7 +3,9 @@ using System.Linq;
 using CoreAI.Ai;
 using CoreAI.Session;
 using NUnit.Framework;
+#if !COREAI_PORTABLE_TESTS
 using UnityEngine;
+#endif
 
 namespace CoreAI.Tests.EditMode
 {
@@ -13,19 +15,17 @@ namespace CoreAI.Tests.EditMode
         public void BuiltInAgentRoleIds_AllBuiltInRoles_MatchesConstants()
         {
             CollectionAssert.AreEquivalent(
-                new[]
+                expected: new[]
                 {
-                    BuiltInAgentRoleIds.Creator,
-                    BuiltInAgentRoleIds.Builder,
+                    BuiltInAgentRoleIds.Agent,
                     BuiltInAgentRoleIds.Analyzer,
-                    BuiltInAgentRoleIds.Programmer,
                     BuiltInAgentRoleIds.AiNpc,
-                    BuiltInAgentRoleIds.CoreMechanic,
                     BuiltInAgentRoleIds.PlainChat,
-                    BuiltInAgentRoleIds.SmartChat,
-                    BuiltInAgentRoleIds.Merchant
+                    BuiltInAgentRoleIds.SmartChat
                 },
-                BuiltInAgentRoleIds.AllBuiltInRoles.ToArray());
+                actual: BuiltInAgentRoleIds.AllBuiltInRoles.ToArray());
+            CollectionAssert.AreEquivalent(expected: new[] { ExampleAgentRoleIds.Creator },
+                actual: ExampleAgentRoleIds.All.ToArray(), message: "the example pack is one small documented role");
         }
 
         [Test]
@@ -35,13 +35,15 @@ namespace CoreAI.Tests.EditMode
             List<string> texts = new();
             foreach (string role in BuiltInAgentRoleIds.AllBuiltInRoles)
             {
-                Assert.IsTrue(provider.TryGetSystemPrompt(role, out string sys), role);
-                Assert.IsFalse(string.IsNullOrWhiteSpace(sys), role);
-                StringAssert.Contains("You are", sys, role);
-                texts.Add(sys.Trim());
+                Assert.IsTrue(condition: provider.TryGetSystemPrompt(roleId: role, systemPrompt: out string sys),
+                    message: role);
+                Assert.IsFalse(condition: string.IsNullOrWhiteSpace(value: sys), message: role);
+                StringAssert.Contains(expected: "You are", actual: sys, message: role);
+                texts.Add(item: sys.Trim());
             }
 
-            Assert.AreEqual(texts.Count, texts.Distinct().Count(), "Role prompts must all differ from one another.");
+            Assert.AreEqual(expected: texts.Count, actual: texts.Distinct().Count(),
+                message: "Role prompts must all differ from one another.");
         }
 
         [Test]
@@ -49,43 +51,51 @@ namespace CoreAI.Tests.EditMode
         {
             BuiltInDefaultAgentSystemPromptProvider provider = new();
             NoAgentUserPromptTemplateProvider noUser = new();
-            AiPromptComposer composer = new(provider, noUser, new NullLuaScriptVersionStore());
+            AiPromptComposer composer = new(systemPrompts: provider, userTemplates: noUser,
+                luaScriptVersions: new NullLuaScriptVersionStore());
             foreach (string role in BuiltInAgentRoleIds.AllBuiltInRoles)
             {
-                string s = composer.GetSystemPrompt(role);
-                Assert.IsFalse(string.IsNullOrWhiteSpace(s), role);
+                string s = composer.GetSystemPrompt(roleId: role);
+                Assert.IsFalse(condition: string.IsNullOrWhiteSpace(value: s), message: role);
             }
         }
 
         [Test]
-        public void BuiltInProgrammerPrompt_PointsAtSkillsAndOmitsWorldBuildPrimitives()
+        public void BuiltInAgentPrompt_PointsAtSkillsAndOmitsWorldBuildPrimitives()
         {
             BuiltInDefaultAgentSystemPromptProvider provider = new();
 
-            Assert.IsTrue(provider.TryGetSystemPrompt(BuiltInAgentRoleIds.Programmer, out string prompt));
-            StringAssert.Contains("read_skill('Rbx API')", prompt);
-            StringAssert.Contains("read_skill('Full Lua')", prompt);
-            StringAssert.Contains("coreai_world_find", prompt);
-            StringAssert.Contains("coreai_world_pos", prompt);
-            // The Programmer builds via the Rbx surface; the low-level WorldEdit build primitives
+            Assert.IsTrue(condition: provider.TryGetSystemPrompt(roleId: BuiltInAgentRoleIds.Agent,
+                systemPrompt: out string prompt));
+            StringAssert.Contains(expected: "read_skill('Rbx API')", actual: prompt);
+            StringAssert.Contains(expected: "read_skill('Full Lua')", actual: prompt);
+            // WHY: the Agent builds through the Rbx/Lua surface, not the retired coreai_world_* helpers.
+            StringAssert.Contains(expected: "Use Roblox Lua", actual: prompt);
+            StringAssert.Contains(expected: "workspace", actual: prompt);
+            // The Agent builds via the Rbx surface; the low-level WorldEdit build primitives
             // are no longer registered for it and must not be advertised.
-            Assert.IsFalse(prompt.Contains("coreai_world_spawn"));
-            Assert.IsFalse(prompt.Contains("coreai_world_change"));
-            Assert.IsFalse(prompt.Contains("coreai_world_set_color"));
-            Assert.IsFalse(prompt.Contains("coreai_world_destroy"));
-            Assert.IsFalse(prompt.Contains("unity_list_objects"));
-            Assert.IsFalse(prompt.Contains("unity_set_member"));
-            StringAssert.Contains("Success/Output/Error", prompt);
-            StringAssert.Contains("game.enemies", prompt);
-            StringAssert.Contains("GameObject.Find", prompt);
-            Assert.IsFalse(prompt.Contains("Light.intensity"));
-            Assert.IsFalse(prompt.Contains("unity_create_primitive"));
+            Assert.IsFalse(condition: prompt.Contains(value: "coreai_world_spawn"));
+            Assert.IsFalse(condition: prompt.Contains(value: "coreai_world_change"));
+            Assert.IsFalse(condition: prompt.Contains(value: "coreai_world_set_color"));
+            Assert.IsFalse(condition: prompt.Contains(value: "coreai_world_destroy"));
+            Assert.IsFalse(condition: prompt.Contains(value: "unity_list_objects"));
+            Assert.IsFalse(condition: prompt.Contains(value: "unity_set_member"));
+            // WHY: the Sprint rewrite dropped the literal "Success/Output/Error" from the Agent prompt; script
+            // outcome reporting now lives in the Full Lua skill (read_skill('Full Lua') above), while this prompt
+            // tells the Agent to repair failures from the tool error and draft path and to verify live results.
+            StringAssert.Contains(expected: "Repair failures in place using the tool error and draft path.",
+                actual: prompt);
+            StringAssert.Contains(expected: "game.enemies", actual: prompt);
+            StringAssert.Contains(expected: "GameObject.Find", actual: prompt);
+            Assert.IsFalse(condition: prompt.Contains(value: "Light.intensity"));
+            Assert.IsFalse(condition: prompt.Contains(value: "unity_create_primitive"));
         }
 
+#if !COREAI_PORTABLE_TESTS
         /// <summary>
         /// The Resources layer is the CONSUMER's override slot and is chained ahead of the built-in
         /// prompts, so a default prompt shipped there permanently shadows its C# const: edits to the
-        /// const would then never reach a Unity host. Shipping such a copy once let the Programmer
+        /// const would then never reach a Unity host. Shipping such a copy once let the Agent
         /// prompt drift silently (the shipped text lost the "answer plain questions directly, do NOT
         /// call read_skill" rule), which is what this test exists to prevent recurring.
         /// </summary>
@@ -94,31 +104,35 @@ namespace CoreAI.Tests.EditMode
         {
             foreach (string roleId in BuiltInAgentRoleIds.AllBuiltInRoles)
             {
-                TextAsset shipped = Resources.Load<TextAsset>("AgentPrompts/System/" + roleId);
-                Assert.IsNull(shipped,
-                    $"Resources/AgentPrompts/System/{roleId}.txt ships a copy of a built-in prompt and " +
-                    "shadows BuiltInAgentSystemPromptTexts. Edit the C# const instead and delete the asset.");
+                TextAsset shipped = Resources.Load<TextAsset>(path: "AgentPrompts/System/" + roleId);
+                Assert.IsNull(anObject: shipped,
+                    message: $"Resources/AgentPrompts/System/{roleId}.txt ships a copy of a built-in prompt and " +
+                             "shadows BuiltInAgentSystemPromptTexts. Edit the C# const instead and delete the asset.");
             }
         }
+
+#endif
 
         [Test]
         public void AiPromptComposer_AllBuiltInRoles_BuildUserPayload()
         {
             BuiltInDefaultAgentSystemPromptProvider provider = new();
             NoAgentUserPromptTemplateProvider noUser = new();
-            AiPromptComposer composer = new(provider, noUser, new NullLuaScriptVersionStore());
+            AiPromptComposer composer = new(systemPrompts: provider, userTemplates: noUser,
+                luaScriptVersions: new NullLuaScriptVersionStore());
             GameSessionSnapshot snap = new();
-            snap.Telemetry["wave"] = "3";
-            snap.Telemetry["mode"] = "arena";
-            snap.Telemetry["party"] = "2";
+            snap.Telemetry[key: "wave"] = "3";
+            snap.Telemetry[key: "mode"] = "arena";
+            snap.Telemetry[key: "party"] = "2";
             foreach (string role in BuiltInAgentRoleIds.AllBuiltInRoles)
             {
-                string u = composer.BuildUserPayload(snap, new AiTaskRequest { RoleId = role, Hint = "test" });
-                StringAssert.Contains("\"telemetry\":{", u);
-                StringAssert.Contains("\"wave\":\"3\"", u);
-                StringAssert.Contains("\"mode\":\"arena\"", u);
-                StringAssert.Contains("\"party\":\"2\"", u);
-                StringAssert.Contains("\"hint\":\"test\"", u);
+                string u = composer.BuildUserPayload(snap: snap,
+                    task: new AiTaskRequest { RoleId = role, Hint = "test" });
+                StringAssert.Contains(expected: "\"telemetry\":{", actual: u);
+                StringAssert.Contains(expected: "\"wave\":\"3\"", actual: u);
+                StringAssert.Contains(expected: "\"mode\":\"arena\"", actual: u);
+                StringAssert.Contains(expected: "\"party\":\"2\"", actual: u);
+                StringAssert.Contains(expected: "\"hint\":\"test\"", actual: u);
             }
         }
 
@@ -126,14 +140,15 @@ namespace CoreAI.Tests.EditMode
         public void AiPromptComposer_UserTemplate_ReplacesTelemetryPlaceholders()
         {
             BuiltInDefaultAgentSystemPromptProvider sys = new();
-            FixedUserTemplateProvider user = new("w={wave} m={mode} hint={hint}");
-            AiPromptComposer composer = new(sys, user, new NullLuaScriptVersionStore());
+            FixedUserTemplateProvider user = new(template: "w={wave} m={mode} hint={hint}");
+            AiPromptComposer composer = new(systemPrompts: sys, userTemplates: user,
+                luaScriptVersions: new NullLuaScriptVersionStore());
             GameSessionSnapshot snap = new();
-            snap.Telemetry["wave"] = "7";
-            snap.Telemetry["mode"] = "solo";
-            string u = composer.BuildUserPayload(snap,
-                new AiTaskRequest { RoleId = BuiltInAgentRoleIds.Creator, Hint = "go" });
-            Assert.AreEqual("w=7 m=solo hint=go", u);
+            snap.Telemetry[key: "wave"] = "7";
+            snap.Telemetry[key: "mode"] = "solo";
+            string u = composer.BuildUserPayload(snap: snap,
+                task: new AiTaskRequest { RoleId = ExampleAgentRoleIds.Creator, Hint = "go" });
+            Assert.AreEqual(expected: "w=7 m=solo hint=go", actual: u);
         }
 
         private sealed class FixedUserTemplateProvider : IAgentUserPromptTemplateProvider
@@ -154,34 +169,34 @@ namespace CoreAI.Tests.EditMode
 
         private static readonly string[] AllRoleIdCases = BuiltInAgentRoleIds.AllBuiltInRoles.ToArray();
 
-        [TestCaseSource(nameof(AllRoleIdCases))]
+        [TestCaseSource(sourceName: nameof(AllRoleIdCases))]
         public void StubLlmClient_EachBuiltInRole_ReturnsOk(string roleId)
         {
             StubLlmClient client = new();
-            LlmCompletionResult r = client.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult r = client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = roleId,
                 SystemPrompt = "sys",
                 UserPayload = "payload"
             }).GetAwaiter().GetResult();
-            Assert.IsTrue(r.Ok, roleId);
-            Assert.IsFalse(string.IsNullOrEmpty(r.Content), roleId);
+            Assert.IsTrue(condition: r.Ok, message: roleId);
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: r.Content), message: roleId);
             if (roleId == BuiltInAgentRoleIds.PlainChat ||
                 roleId == BuiltInAgentRoleIds.SmartChat ||
                 roleId == BuiltInAgentRoleIds.AiNpc)
             {
-                StringAssert.StartsWith("[stub]", r.Content);
-                StringAssert.Contains("offline", r.Content.ToLowerInvariant());
+                StringAssert.StartsWith(expected: "[stub]", actual: r.Content);
+                StringAssert.Contains(expected: "offline", actual: r.Content.ToLowerInvariant());
             }
-            else if (roleId == BuiltInAgentRoleIds.Programmer)
+            else if (roleId == BuiltInAgentRoleIds.Agent)
             {
-                StringAssert.Contains("```lua", r.Content, roleId);
-                StringAssert.Contains("report('stub:", r.Content, roleId);
+                StringAssert.Contains(expected: "```lua", actual: r.Content, message: roleId);
+                StringAssert.Contains(expected: "report('stub:", actual: r.Content, message: roleId);
             }
             else
             {
-                StringAssert.Contains("ApplyWaveModifier", r.Content);
-                StringAssert.Contains("\"agentRole\":\"" + roleId + "\"", r.Content);
+                StringAssert.Contains(expected: "ApplyWaveModifier", actual: r.Content);
+                StringAssert.Contains(expected: "\"agentRole\":\"" + roleId + "\"", actual: r.Content);
             }
         }
     }

@@ -27,9 +27,9 @@ namespace CoreAI.Tests.EditMode
 {
     public sealed class UnityHostRegressionTests
     {
-        private readonly List<GameObject> _objects = new List<GameObject>();
-        private readonly List<IDisposable> _leases = new List<IDisposable>();
-        private readonly List<Scene> _scenes = new List<Scene>();
+        private readonly List<GameObject> _objects = new();
+        private readonly List<IDisposable> _leases = new();
+        private readonly List<Scene> _scenes = new();
         private CoreAISettingsAsset _settings;
         private Scene _previousScene;
         private string _sceneAssetFolder;
@@ -48,287 +48,282 @@ namespace CoreAI.Tests.EditMode
         {
             CoreAi.Invalidate();
             for (int i = _objects.Count - 1; i >= 0; i--)
-            {
-                if (_objects[i] != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(_objects[i]);
-                }
-            }
+                if (_objects[index: i] != null)
+                    UnityEngine.Object.DestroyImmediate(obj: _objects[index: i]);
 
-            foreach (IDisposable lease in _leases)
-            {
-                lease.Dispose();
-            }
+            foreach (IDisposable lease in _leases) lease.Dispose();
 
             _objects.Clear();
             _leases.Clear();
-            if (_previousScene.IsValid() && _previousScene.isLoaded)
-            {
-                SceneManager.SetActiveScene(_previousScene);
-            }
+            if (_previousScene.IsValid() && _previousScene.isLoaded) SceneManager.SetActiveScene(scene: _previousScene);
 
             foreach (Scene scene in _scenes)
-            {
                 if (scene.IsValid() && scene.isLoaded)
-                {
-                    EditorSceneManager.CloseScene(scene, true);
-                }
-            }
+                    EditorSceneManager.CloseScene(scene: scene, removeScene: true);
 
             _scenes.Clear();
             if (_sceneAssetFolder != null)
             {
-                Assert.IsTrue(_sceneAssetFolder.StartsWith("Assets/__CoreAIHostRegression_", StringComparison.Ordinal));
-                Assert.IsTrue(Guid.TryParseExact(_sceneAssetFolder.Substring("Assets/__CoreAIHostRegression_".Length),
-                    "N", out _));
-                Assert.IsTrue(AssetDatabase.DeleteAsset(_sceneAssetFolder),
-                    "The fixture must remove only its uniquely owned temporary scene assets.");
+                Assert.IsTrue(condition: _sceneAssetFolder.StartsWith(value: "Assets/__CoreAIHostRegression_",
+                    comparisonType: StringComparison.Ordinal));
+                Assert.IsTrue(condition: Guid.TryParseExact(
+                    input: _sceneAssetFolder.Substring(startIndex: "Assets/__CoreAIHostRegression_".Length),
+                    format: "N", result: out _));
+                Assert.IsTrue(condition: AssetDatabase.DeleteAsset(path: _sceneAssetFolder),
+                    message: "The fixture must remove only its uniquely owned temporary scene assets.");
                 _sceneAssetFolder = null;
             }
 
-            UnityEngine.Object.DestroyImmediate(_settings);
-            typeof(CoreAi).GetMethod("ResetForSubsystemRegistration", BindingFlags.Static | BindingFlags.NonPublic)
-                .Invoke(null, null);
+            UnityEngine.Object.DestroyImmediate(obj: _settings);
+            typeof(CoreAi).GetMethod(name: "ResetForSubsystemRegistration",
+                    bindingAttr: BindingFlags.Static | BindingFlags.NonPublic)
+                .Invoke(obj: null, parameters: null);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void Spawn_MissingParent_RejectsBeforeInstantiation(bool preserveWorld)
         {
-            CoreAiWorldCommandExecutor executor = new CoreAiWorldCommandExecutor(new NullGameLogger());
-            string name = Unique("spawn");
-            CoreAiWorldCommandEnvelope envelope = CoreAiWorldCommandEnvelope.Spawn("empty", name, Vector3.one);
-            envelope.stringValue = Unique("missing");
+            CoreAiWorldCommandExecutor executor = new(logger: new NullGameLogger());
+            string name = Unique(label: "spawn");
+            CoreAiWorldCommandEnvelope envelope =
+                CoreAiWorldCommandEnvelope.Spawn(prefabKeyOrName: "empty", targetName: name, pos: Vector3.one);
+            envelope.stringValue = Unique(label: "missing");
             envelope.worldPositionStays = preserveWorld;
 
-            Assert.IsFalse(Execute(executor, envelope));
-            Assert.IsNull(GameObject.Find(name));
-            StringAssert.Contains("parent not found", executor.LastErrorMessage);
+            Assert.IsFalse(condition: Execute(executor: executor, envelope: envelope));
+            Assert.IsNull(anObject: GameObject.Find(name: name));
+            StringAssert.Contains(expected: "parent not found", actual: executor.LastErrorMessage);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void Change_MissingParent_LeavesEveryTransformFieldUnchanged(bool preserveWorld)
         {
-            GameObject parent = Create("parent");
-            parent.transform.localScale = new Vector3(2f, 3f, 4f);
-            GameObject child = Create("child");
-            child.transform.SetParent(parent.transform, false);
-            child.transform.localPosition = new Vector3(1f, 2f, 3f);
-            child.transform.localRotation = Quaternion.Euler(10f, 20f, 30f);
-            child.transform.localScale = new Vector3(0.5f, 0.75f, 1.25f);
+            GameObject parent = Create(label: "parent");
+            parent.transform.localScale = new Vector3(x: 2f, y: 3f, z: 4f);
+            GameObject child = Create(label: "child");
+            child.transform.SetParent(parent: parent.transform, worldPositionStays: false);
+            child.transform.localPosition = new Vector3(x: 1f, y: 2f, z: 3f);
+            child.transform.localRotation = Quaternion.Euler(x: 10f, y: 20f, z: 30f);
+            child.transform.localScale = new Vector3(x: 0.5f, y: 0.75f, z: 1.25f);
             Vector3 position = child.transform.localPosition;
             Quaternion rotation = child.transform.localRotation;
             Vector3 scale = child.transform.localScale;
-            CoreAiWorldCommandEnvelope envelope = new CoreAiWorldCommandEnvelope
+            CoreAiWorldCommandEnvelope envelope = new()
             {
-                action = "change", targetName = child.name, stringValue = Unique("missing"),
+                action = "change", targetName = child.name, stringValue = Unique(label: "missing"),
                 worldPositionStays = preserveWorld, hasPosition = true, hasRotation = true, hasScale = true,
                 x = 100f, y = 200f, z = 300f, fx = 50f, fy = 60f, fz = 70f, floatValue = 9f
             };
-            CoreAiWorldCommandExecutor executor = new CoreAiWorldCommandExecutor(new NullGameLogger());
+            CoreAiWorldCommandExecutor executor = new(logger: new NullGameLogger());
 
-            Assert.IsFalse(Execute(executor, envelope));
-            Assert.AreSame(parent.transform, child.transform.parent);
-            Assert.AreEqual(position, child.transform.localPosition);
-            Assert.AreEqual(rotation, child.transform.localRotation);
-            Assert.AreEqual(scale, child.transform.localScale);
-            StringAssert.Contains("parent not found", executor.LastErrorMessage);
+            Assert.IsFalse(condition: Execute(executor: executor, envelope: envelope));
+            Assert.AreSame(expected: parent.transform, actual: child.transform.parent);
+            Assert.AreEqual(expected: position, actual: child.transform.localPosition);
+            Assert.AreEqual(expected: rotation, actual: child.transform.localRotation);
+            Assert.AreEqual(expected: scale, actual: child.transform.localScale);
+            StringAssert.Contains(expected: "parent not found", actual: executor.LastErrorMessage);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void Change_DescendantParent_RejectsBeforeTransformChanges(bool preserveWorld)
         {
-            GameObject parent = Create("cycle-parent");
-            GameObject child = Create("cycle-child");
-            child.transform.SetParent(parent.transform, false);
-            CoreAiWorldCommandEnvelope envelope = new CoreAiWorldCommandEnvelope
+            GameObject parent = Create(label: "cycle-parent");
+            GameObject child = Create(label: "cycle-child");
+            child.transform.SetParent(parent: parent.transform, worldPositionStays: false);
+            CoreAiWorldCommandEnvelope envelope = new()
             {
                 action = "change", targetName = parent.name, stringValue = child.name,
                 worldPositionStays = preserveWorld, hasPosition = true, x = 100f
             };
-            CoreAiWorldCommandExecutor executor = new CoreAiWorldCommandExecutor(new NullGameLogger());
+            CoreAiWorldCommandExecutor executor = new(logger: new NullGameLogger());
 
-            Assert.IsFalse(Execute(executor, envelope));
-            Assert.IsNull(parent.transform.parent);
-            Assert.AreEqual(Vector3.zero, parent.transform.position);
-            Assert.AreSame(parent.transform, child.transform.parent);
+            Assert.IsFalse(condition: Execute(executor: executor, envelope: envelope));
+            Assert.IsNull(anObject: parent.transform.parent);
+            Assert.AreEqual(expected: Vector3.zero, actual: parent.transform.position);
+            Assert.AreSame(expected: parent.transform, actual: child.transform.parent);
         }
 
         [Test]
         public void SpawnBatch_MissingParent_CountsFailureWithoutDiscardingValidItem()
         {
-            string valid = Unique("valid");
-            string invalid = Unique("invalid");
-            CoreAiWorldCommandEnvelope envelope = new CoreAiWorldCommandEnvelope
+            string valid = Unique(label: "valid");
+            string invalid = Unique(label: "invalid");
+            CoreAiWorldCommandEnvelope envelope = new()
             {
                 action = "spawn_batch", prefabKeyOrName = "empty",
                 items = new[]
                 {
                     new CoreAiSpawnBatchItem { name = valid },
-                    new CoreAiSpawnBatchItem { name = invalid, parent = Unique("missing") }
+                    new CoreAiSpawnBatchItem { name = invalid, parent = Unique(label: "missing") }
                 }
             };
-            CoreAiWorldCommandExecutor executor = new CoreAiWorldCommandExecutor(new NullGameLogger());
+            CoreAiWorldCommandExecutor executor = new(logger: new NullGameLogger());
 
-            Assert.IsTrue(Execute(executor, envelope));
-            GameObject created = GameObject.Find(valid);
-            if (created != null) _objects.Add(created);
-            Assert.IsNotNull(created);
-            Assert.IsNull(GameObject.Find(invalid));
-            Assert.AreEqual(1, executor.LastSpawnBatchResult.Spawned);
-            Assert.AreEqual(1, executor.LastSpawnBatchResult.Failed);
-            CollectionAssert.AreEqual(new[] { valid }, executor.LastSpawnBatchResult.Names);
+            Assert.IsTrue(condition: Execute(executor: executor, envelope: envelope));
+            GameObject created = GameObject.Find(name: valid);
+            if (created != null) _objects.Add(item: created);
+            Assert.IsNotNull(anObject: created);
+            Assert.IsNull(anObject: GameObject.Find(name: invalid));
+            Assert.AreEqual(expected: 1, actual: executor.LastSpawnBatchResult.Spawned);
+            Assert.AreEqual(expected: 1, actual: executor.LastSpawnBatchResult.Failed);
+            CollectionAssert.AreEqual(expected: new[] { valid }, actual: executor.LastSpawnBatchResult.Names);
         }
 
         [Test]
         public void Facade_ExplicitResolverOverridesAnAlreadyResolvedSceneScope()
         {
-            if (UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(FindObjectsInactive.Include) != null)
-            {
-                Assert.Ignore("The resolver fixture requires no external CoreAI lifetime scope.");
-            }
+            if (UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(
+                    findObjectsInactive: FindObjectsInactive.Include) != null)
+                Assert.Ignore(message: "The resolver fixture requires no external CoreAI lifetime scope.");
 
-            CreateFixtureScene("A");
-            RecordingOrchestrator sceneOrchestrator = new RecordingOrchestrator("scene");
-            CreateScope(sceneOrchestrator);
+            CreateFixtureScene(name: "A");
+            RecordingOrchestrator sceneOrchestrator = new(response: "scene");
+            CreateScope(inner: sceneOrchestrator);
             CoreAiChatService sceneService = CoreAi.GetChatService();
-            RecordingOrchestrator explicitOrchestrator = new RecordingOrchestrator("explicit");
+            RecordingOrchestrator explicitOrchestrator = new(response: "explicit");
 
             CoreAi.SetResolver(() => explicitOrchestrator);
 
-            Assert.AreSame(explicitOrchestrator, CoreAi.GetOrchestrator());
-            Assert.IsTrue(CoreAi.IsReady);
-            Assert.IsTrue(CoreAi.TryGetOrchestrator(out IAiOrchestrationService resolved));
-            Assert.AreSame(explicitOrchestrator, resolved);
-            Assert.IsFalse(CoreAi.TryGetChatService(out _),
+            Assert.AreSame(expected: explicitOrchestrator, actual: CoreAi.GetOrchestrator());
+            Assert.IsTrue(condition: CoreAi.IsReady);
+            Assert.IsTrue(condition: CoreAi.TryGetOrchestrator(orchestrator: out IAiOrchestrationService resolved));
+            Assert.AreSame(expected: explicitOrchestrator, actual: resolved);
+            Assert.IsFalse(condition: CoreAi.TryGetChatService(chatService: out _),
+                message:
                 "Replacing the resolver must release the automatic chat service from the previous composition.");
 
             CoreAi.Invalidate();
 
-            Assert.AreNotSame(sceneService, CoreAi.GetChatService());
-            Assert.AreNotSame(explicitOrchestrator, CoreAi.GetOrchestrator());
+            Assert.AreNotSame(expected: sceneService, actual: CoreAi.GetChatService());
+            Assert.AreNotSame(expected: explicitOrchestrator, actual: CoreAi.GetOrchestrator());
         }
 
         [Test]
         public async Task Facade_AfterFirstAdditiveSceneIsUnloaded_UsesSecondScopeAndQueue()
         {
-            if (UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(FindObjectsInactive.Include) != null)
-            {
-                Assert.Ignore("The replacement fixture requires no external CoreAI lifetime scope.");
-            }
+            if (UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(
+                    findObjectsInactive: FindObjectsInactive.Include) != null)
+                Assert.Ignore(message: "The replacement fixture requires no external CoreAI lifetime scope.");
 
-            RecordingOrchestrator firstInner = new RecordingOrchestrator("first");
-            Scene firstScene = CreateFixtureScene("A");
-            CoreAILifetimeScope firstScope = CreateScope(firstInner);
-            SceneManager.MoveGameObjectToScene(firstScope.gameObject, firstScene);
+            RecordingOrchestrator firstInner = new(response: "first");
+            Scene firstScene = CreateFixtureScene(name: "A");
+            CoreAILifetimeScope firstScope = CreateScope(inner: firstInner);
+            SceneManager.MoveGameObjectToScene(go: firstScope.gameObject, scene: firstScene);
             CoreAiChatService firstService = CoreAi.GetChatService();
-            Assert.AreEqual("first", await CoreAi.AskAsync("one"));
-            Scene secondScene = CreateFixtureScene("B");
-            CoreAILifetimeScope secondScope = CreateScope(new RecordingOrchestrator("second"));
-            SceneManager.MoveGameObjectToScene(secondScope.gameObject, secondScene);
-            Assert.IsTrue(EditorSceneManager.CloseScene(firstScene, true));
+            Assert.AreEqual(expected: "first", actual: await CoreAi.AskAsync(userMessage: "one"));
+            Scene secondScene = CreateFixtureScene(name: "B");
+            CoreAILifetimeScope secondScope = CreateScope(inner: new RecordingOrchestrator(response: "second"));
+            SceneManager.MoveGameObjectToScene(go: secondScope.gameObject, scene: secondScene);
+            Assert.IsTrue(condition: EditorSceneManager.CloseScene(scene: firstScene, removeScene: true));
 
-            Assert.AreEqual("second", await CoreAi.AskAsync("two"));
-            Assert.AreNotSame(firstService, CoreAi.GetChatService());
-            Assert.AreEqual(1, firstInner.Calls, "No request may enter the retired queue.");
+            Assert.AreEqual(expected: "second", actual: await CoreAi.AskAsync(userMessage: "two"));
+            Assert.AreNotSame(expected: firstService, actual: CoreAi.GetChatService());
+            Assert.AreEqual(expected: 1, actual: firstInner.Calls, message: "No request may enter the retired queue.");
         }
 
         [Test]
         public void PanelStop_AfterIdentityProviderChanges_UsesTheAdmittedConnection()
         {
-            ActorContext admitted = new LocalActorIdentityProvider("old-player", "old-connection", "",
-                ActorGrantSet.None, AgentMemoryScope.Empty).GetActorContext("Teacher");
-            IActorIdentityProvider replacement = new LocalActorIdentityProvider("new-player", "new-connection", "",
-                ActorGrantSet.None, AgentMemoryScope.Empty);
-            ActorCancellationRecorder orchestrator = new ActorCancellationRecorder();
-            CoreAiChatService service = new CoreAiChatService(orchestrator, actorIdentityProvider: replacement);
-            GameObject root = Create("panel");
-            root.SetActive(false);
+            ActorContext admitted = new LocalActorIdentityProvider(actorId: "old-player", sessionId: "old-connection",
+                worldId: "",
+                grants: ActorGrantSet.None, memoryScope: AgentMemoryScope.Empty).GetActorContext(roleId: "Teacher");
+            IActorIdentityProvider replacement = new LocalActorIdentityProvider(actorId: "new-player",
+                sessionId: "new-connection", worldId: "",
+                grants: ActorGrantSet.None, memoryScope: AgentMemoryScope.Empty);
+            ActorCancellationRecorder orchestrator = new();
+            CoreAiChatService service = new(orchestrator: orchestrator, actorIdentityProvider: replacement);
+            GameObject root = Create(label: "panel");
+            root.SetActive(value: false);
             CoreAiChatPanel panel = root.AddComponent<CoreAiChatPanel>();
-            panel.SetActorIdentityProvider(replacement);
-            CancellationTokenSource request = new CancellationTokenSource();
-            _leases.Add(request);
-            SetPanelField(panel, "_chatService", service);
-            SetPanelField(panel, "_activeRoleId", "Teacher");
-            SetPanelField(panel, "_activeRequestActor", admitted);
-            SetPanelField(panel, "_activeRequestCts", request);
-            SetPanelField(panel, "_isSending", true);
+            panel.SetActorIdentityProvider(actorIdentityProvider: replacement);
+            CancellationTokenSource request = new();
+            _leases.Add(item: request);
+            SetPanelField(panel: panel, name: "_chatService", value: service);
+            SetPanelField(panel: panel, name: "_activeRoleId", value: "Teacher");
+            SetPanelField(panel: panel, name: "_activeRequestActor", value: admitted);
+            SetPanelField(panel: panel, name: "_activeRequestCts", value: request);
+            SetPanelField(panel: panel, name: "_isSending", value: true);
 
             panel.StopAgent();
 
-            Assert.AreEqual("old-player", orchestrator.StoppedActor.ActorId);
-            Assert.AreEqual("old-connection", orchestrator.StoppedActor.SessionId);
-            Assert.AreEqual("Teacher", orchestrator.StoppedRole);
-            Assert.IsTrue(request.IsCancellationRequested);
-            Assert.AreEqual(0, orchestrator.GlobalCancellationCalls);
+            Assert.AreEqual(expected: "old-player", actual: orchestrator.StoppedActor.ActorId);
+            Assert.AreEqual(expected: "old-connection", actual: orchestrator.StoppedActor.SessionId);
+            Assert.AreEqual(expected: "old-connection", actual: orchestrator.StoppedScope);
+            Assert.AreEqual(expected: "Teacher", actual: orchestrator.StoppedRole);
+            Assert.IsTrue(condition: request.IsCancellationRequested);
+            Assert.AreEqual(expected: 0, actual: orchestrator.GlobalCancellationCalls);
         }
 
         [Test]
         public void NewPlayGeneration_ClearsToolSubscribersHistoryAndBackendSubscribers()
         {
-            MethodInfo reset = typeof(CoreAi).GetMethod("ResetForSubsystemRegistration",
-                BindingFlags.Static | BindingFlags.NonPublic);
+            MethodInfo reset = typeof(CoreAi).GetMethod(name: "ResetForSubsystemRegistration",
+                bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
             int records = 0;
             int starts = 0;
             int executed = 0;
             int backends = 0;
             CoreAi.ClearToolCallHistory();
             IDisposable subscription = CoreAi.SubscribeToolCalls(record => records++);
-            _leases.Add(subscription);
+            _leases.Add(item: subscription);
             CoreAi.OnToolCallStarted += value => starts++;
             CoreAi.OnToolExecuted += (role, tool, args, result) => executed++;
             CoreAiBackend.OnBackendChanged += value => backends++;
-            LlmToolCallStarted first = new LlmToolCallStarted("first", "Role", "tool", "{}");
-            CoreAi.NotifyToolCallStarted(first);
-            CoreAi.NotifyToolExecuted("Role", "tool", null, null);
+            LlmToolCallStarted first = new(traceId: "first", roleId: "Role", toolName: "tool", argumentsJson: "{}");
+            CoreAi.NotifyToolCallStarted(evt: first);
+            CoreAi.NotifyToolExecuted(roleId: "Role", toolName: "tool", arguments: null, result: null);
             InvokeBackendChanged();
-            Assert.AreEqual(1, CoreAi.GetToolCallHistorySnapshot().Count);
+            Assert.AreEqual(expected: 1, actual: CoreAi.GetToolCallHistorySnapshot().Count);
 
             CoreAi.Invalidate();
-            Assert.AreEqual(1, CoreAi.GetToolCallHistorySnapshot().Count,
-                "Manual scene invalidation preserves process subscribers/history.");
-            reset.Invoke(null, null);
-            Assert.AreEqual(0, CoreAi.GetToolCallHistorySnapshot().Count);
+            Assert.AreEqual(expected: 1, actual: CoreAi.GetToolCallHistorySnapshot().Count,
+                message: "Manual scene invalidation preserves process subscribers/history.");
+            reset.Invoke(obj: null, parameters: null);
+            Assert.AreEqual(expected: 0, actual: CoreAi.GetToolCallHistorySnapshot().Count);
             int fresh = 0;
-            _leases.Add(CoreAi.SubscribeToolCalls(record => fresh++));
-            CoreAi.NotifyToolCallStarted(new LlmToolCallStarted("second", "Role", "tool", "{}"));
-            CoreAi.NotifyToolExecuted("Role", "tool", null, null);
+            _leases.Add(item: CoreAi.SubscribeToolCalls(record => fresh++));
+            CoreAi.NotifyToolCallStarted(evt: new LlmToolCallStarted(traceId: "second", roleId: "Role",
+                toolName: "tool", argumentsJson: "{}"));
+            CoreAi.NotifyToolExecuted(roleId: "Role", toolName: "tool", arguments: null, result: null);
             InvokeBackendChanged();
-            Assert.AreEqual(1, records);
-            Assert.AreEqual(1, starts);
-            Assert.AreEqual(1, executed);
-            Assert.AreEqual(1, backends);
-            Assert.AreEqual(1, fresh, "The next generation must receive each event exactly once.");
-            reset.Invoke(null, null);
+            Assert.AreEqual(expected: 1, actual: records);
+            Assert.AreEqual(expected: 1, actual: starts);
+            Assert.AreEqual(expected: 1, actual: executed);
+            Assert.AreEqual(expected: 1, actual: backends);
+            Assert.AreEqual(expected: 1, actual: fresh,
+                message: "The next generation must receive each event exactly once.");
+            reset.Invoke(obj: null, parameters: null);
         }
 
         [Test]
         public void EditorLayouts_AreResolvableByStableGuid()
         {
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
-                AssetDatabase.GUIDToAssetPath(CoreAIChatDemoSceneCreator.ChatUxmlGuid)));
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<StyleSheet>(
-                AssetDatabase.GUIDToAssetPath(CoreAIChatDemoSceneCreator.ChatUssGuid)));
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(AssetDatabase.GUIDToAssetPath(
-                CoreAI.Infrastructure.Llm.Editor.CoreAISettingsAssetEditor.LayoutGuid)));
+            Assert.IsNotNull(anObject: AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
+                assetPath: AssetDatabase.GUIDToAssetPath(guid: CoreAIChatDemoSceneCreator.ChatUxmlGuid)));
+            Assert.IsNotNull(anObject: AssetDatabase.LoadAssetAtPath<StyleSheet>(
+                assetPath: AssetDatabase.GUIDToAssetPath(guid: CoreAIChatDemoSceneCreator.ChatUssGuid)));
+            Assert.IsNotNull(anObject: AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(
+                assetPath: AssetDatabase.GUIDToAssetPath(
+                    guid: Infrastructure.Llm.Editor.CoreAISettingsAssetEditor.LayoutGuid)));
         }
 
-        [TestCase("change", false)]
-        [TestCase("change", true)]
-        [TestCase("spawn_batch", false)]
-        [TestCase("spawn_batch", true)]
+        [TestCase(arg1: "change", arg2: false)]
+        [TestCase(arg1: "change", arg2: true)]
+        [TestCase(arg1: "spawn_batch", arg2: false)]
+        [TestCase(arg1: "spawn_batch", arg2: true)]
         public async Task WorldTool_CancellationRemainsCancellation(string action, bool cancelFromExecutor)
         {
-            using CancellationTokenSource cancellation = new CancellationTokenSource();
-            CancellingExecutor executor = new CancellingExecutor(cancellation.Token);
+            using CancellationTokenSource cancellation = new();
+            CancellingExecutor executor = new(token: cancellation.Token);
             if (!cancelFromExecutor) cancellation.Cancel();
-            WorldLlmTool tool = new WorldLlmTool(executor, _settings, new NullGameLogger());
+            WorldLlmTool tool = new(executor: executor, settings: _settings, logger: new NullGameLogger());
             bool cancelled = false;
             try
             {
-                await tool.ExecuteAsync(action, targetName: "target", x: 1f,
+                await tool.ExecuteAsync(action: action, targetName: "target", x: 1f,
                     itemsJson: "[{\"name\":\"item\",\"prefabKey\":\"empty\"}]",
                     cancellationToken: cancellation.Token);
             }
@@ -337,22 +332,23 @@ namespace CoreAI.Tests.EditMode
                 cancelled = true;
             }
 
-            Assert.IsTrue(cancelled);
-            Assert.AreEqual(cancelFromExecutor ? 1 : 0, executor.Calls);
+            Assert.IsTrue(condition: cancelled);
+            Assert.AreEqual(expected: cancelFromExecutor ? 1 : 0, actual: executor.Calls);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public async Task ComponentTool_CancellationRemainsCancellation(bool cancelFromExecutor)
         {
-            using CancellationTokenSource cancellation = new CancellationTokenSource();
-            CancellingExecutor executor = new CancellingExecutor(cancellation.Token);
+            using CancellationTokenSource cancellation = new();
+            CancellingExecutor executor = new(token: cancellation.Token);
             if (!cancelFromExecutor) cancellation.Cancel();
-            ComponentLlmTool tool = new ComponentLlmTool(executor, _settings, new NullGameLogger());
+            ComponentLlmTool tool = new(executor: executor, settings: _settings, logger: new NullGameLogger());
             bool cancelled = false;
             try
             {
-                await tool.ExecuteAsync("set", "target", "linerenderer", "positioncount",
+                await tool.ExecuteAsync(action: "set", targetName: "target", componentType: "linerenderer",
+                    propertyName: "positioncount",
                     floatValue: 1f, cancellationToken: cancellation.Token);
             }
             catch (OperationCanceledException)
@@ -360,104 +356,123 @@ namespace CoreAI.Tests.EditMode
                 cancelled = true;
             }
 
-            Assert.IsTrue(cancelled);
-            Assert.AreEqual(cancelFromExecutor ? 1 : 0, executor.Calls);
+            Assert.IsTrue(condition: cancelled);
+            Assert.AreEqual(expected: cancelFromExecutor ? 1 : 0, actual: executor.Calls);
         }
 
         private CoreAILifetimeScope CreateScope(RecordingOrchestrator inner)
         {
-            GameObject root = Create("scope");
-            root.SetActive(false);
+            GameObject root = Create(label: "scope");
+            root.SetActive(value: false);
             CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
-            DefaultAgentMemoryScopeProvider provider = new DefaultAgentMemoryScopeProvider();
-            QueuedAiOrchestrator queue = new QueuedAiOrchestrator(inner,
-                new AiOrchestrationQueueOptions { MaxConcurrent = 1 }, provider);
-            _leases.Add(queue);
-            ContainerBuilder builder = new ContainerBuilder();
-            builder.RegisterInstance<IAiOrchestrationService>(queue);
-            builder.RegisterInstance<IActorIdentityProvider>(inner.Identity);
-            builder.RegisterInstance<IAgentMemoryScopeProvider>(provider);
-            builder.RegisterInstance<ICoreAISettings>(_settings);
-            builder.RegisterInstance<IGameLogger>(new NullGameLogger());
-            builder.RegisterInstance<IAgentMemoryStore>(new NullAgentMemoryStore());
+            DefaultAgentMemoryScopeProvider provider = new();
+            QueuedAiOrchestrator queue = new(inner: inner,
+                options: new AiOrchestrationQueueOptions { MaxConcurrent = 1 }, scopeProvider: provider);
+            _leases.Add(item: queue);
+            ContainerBuilder builder = new();
+            builder.RegisterInstance<IAiOrchestrationService>(instance: queue);
+            builder.RegisterInstance<IActorIdentityProvider>(instance: inner.Identity);
+            builder.RegisterInstance<IAgentMemoryScopeProvider>(instance: provider);
+            builder.RegisterInstance<ICoreAISettings>(instance: _settings);
+            builder.RegisterInstance<IGameLogger>(instance: new NullGameLogger());
+            builder.RegisterInstance<IAgentMemoryStore>(instance: new NullAgentMemoryStore());
             IObjectResolver container = builder.Build();
-            typeof(LifetimeScope).GetProperty(nameof(LifetimeScope.Container)).SetValue(scope, container);
+            typeof(LifetimeScope).GetProperty(name: nameof(LifetimeScope.Container))
+                .SetValue(obj: scope, value: container);
             return scope;
         }
 
         private Scene CreateFixtureScene(string name)
         {
-            if (name != "A" && name != "B")
-            {
-                throw new ArgumentOutOfRangeException(nameof(name));
-            }
+            if (name != "A" && name != "B") throw new ArgumentOutOfRangeException(paramName: nameof(name));
 
             if (_sceneAssetFolder == null)
             {
-                string folderName = "__CoreAIHostRegression_" + Guid.NewGuid().ToString("N");
+                string folderName = "__CoreAIHostRegression_" + Guid.NewGuid().ToString(format: "N");
                 _sceneAssetFolder = "Assets/" + folderName;
-                Assert.IsFalse(AssetDatabase.IsValidFolder(_sceneAssetFolder));
-                Assert.IsNotEmpty(AssetDatabase.CreateFolder("Assets", folderName));
+                Assert.IsFalse(condition: AssetDatabase.IsValidFolder(path: _sceneAssetFolder));
+                Assert.IsNotEmpty(
+                    aString: AssetDatabase.CreateFolder(parentFolder: "Assets", newFolderName: folderName));
             }
 
             string path = _sceneAssetFolder + "/" + name + ".unity";
-            string absolutePath = Path.Combine(Application.dataPath, Path.GetFileName(_sceneAssetFolder), name + ".unity");
-            File.WriteAllText(absolutePath,
-                "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n" +
-                "--- !u!1660057539 &9223372036854775807\nSceneRoots:\n" +
-                "  m_ObjectHideFlags: 0\n  m_Roots: []\n", new UTF8Encoding(false));
-            AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-            Scene scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Additive);
-            _scenes.Add(scene);
-            Assert.IsTrue(scene.IsValid() && scene.isLoaded);
-            Assert.AreEqual(0, scene.rootCount);
-            Assert.IsTrue(SceneManager.SetActiveScene(scene));
+            string absolutePath =
+                Path.Combine(path1: Application.dataPath, path2: Path.GetFileName(path: _sceneAssetFolder),
+                    path3: name + ".unity");
+            File.WriteAllText(path: absolutePath,
+                contents: "%YAML 1.1\n%TAG !u! tag:unity3d.com,2011:\n" +
+                          "--- !u!1660057539 &9223372036854775807\nSceneRoots:\n" +
+                          "  m_ObjectHideFlags: 0\n  m_Roots: []\n",
+                encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            AssetDatabase.ImportAsset(path: path, options: ImportAssetOptions.ForceSynchronousImport);
+            Scene scene = EditorSceneManager.OpenScene(scenePath: path, mode: OpenSceneMode.Additive);
+            _scenes.Add(item: scene);
+            Assert.IsTrue(condition: scene.IsValid() && scene.isLoaded);
+            Assert.AreEqual(expected: 0, actual: scene.rootCount);
+            Assert.IsTrue(condition: SceneManager.SetActiveScene(scene: scene));
             return scene;
         }
 
         private GameObject Create(string label)
         {
-            GameObject created = new GameObject(Unique(label));
-            _objects.Add(created);
+            GameObject created = new(name: Unique(label: label));
+            _objects.Add(item: created);
             return created;
         }
 
-        private static string Unique(string label) => "CoreAiHost_" + label + "_" + Guid.NewGuid().ToString("N");
+        private static string Unique(string label)
+        {
+            return "CoreAiHost_" + label + "_" + Guid.NewGuid().ToString(format: "N");
+        }
 
         private static bool Execute(CoreAiWorldCommandExecutor executor, CoreAiWorldCommandEnvelope envelope)
         {
-            return executor.TryExecute(new ApplyAiGameCommand
+            return executor.TryExecute(cmd: new ApplyAiGameCommand
             {
                 CommandTypeId = AiGameCommandTypeIds.WorldCommand,
-                JsonPayload = JsonUtility.ToJson(envelope)
+                JsonPayload = JsonUtility.ToJson(obj: envelope)
             });
         }
 
         private static void InvokeBackendChanged()
         {
             Action<CoreAiBackendStatus> handler = (Action<CoreAiBackendStatus>)typeof(CoreAiBackend)
-                .GetField("OnBackendChanged", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
-            handler?.Invoke(default);
+                .GetField(name: "OnBackendChanged", bindingAttr: BindingFlags.Static | BindingFlags.NonPublic)
+                .GetValue(obj: null);
+            handler?.Invoke(obj: default);
         }
 
         private static void SetPanelField(CoreAiChatPanel panel, string name, object value)
         {
-            typeof(CoreAiChatPanel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)
-                .SetValue(panel, value);
+            typeof(CoreAiChatPanel).GetField(name: name, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(obj: panel, value: value);
         }
 
-        private sealed class ActorCancellationRecorder : IAiOrchestrationService, IActorAiTaskCancellation
+        // WHY: panel Stop goes through CoreAiChatService.StopAgent, which now cancels the admitted actor's
+        // connection scope (IActorScopedAiTaskCancellation), not the role-wide actor seam. Record that seam so
+        // the test still proves the panel uses the admitted connection after the identity provider changed.
+        private sealed class ActorCancellationRecorder : IAiOrchestrationService, IActorScopedAiTaskCancellation
         {
             public ActorContext StoppedActor;
             public string StoppedRole;
+            public string StoppedScope;
             public int GlobalCancellationCalls;
+
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken cancellationToken = default)
-                => Task.FromResult("done");
-            public void CancelTasks(string scope) { GlobalCancellationCalls++; }
-            public void CancelActorTasks(ActorContext actorContext, string roleId = null)
+            {
+                return Task.FromResult(result: "done");
+            }
+
+            public void CancelTasks(string scope)
+            {
+                GlobalCancellationCalls++;
+            }
+
+            public void CancelActorScope(ActorContext actorContext, string roleId, string cancellationScope)
             {
                 StoppedActor = actorContext;
                 StoppedRole = roleId;
+                StoppedScope = cancellationScope;
             }
         }
 
@@ -465,21 +480,28 @@ namespace CoreAI.Tests.EditMode
         {
             private readonly string _response;
             public int Calls { get; private set; }
-            public IActorIdentityProvider Identity { get; } = new LocalActorIdentityProvider("scope-fixture");
-            public RecordingOrchestrator(string response) { _response = response; }
+            public IActorIdentityProvider Identity { get; } = new LocalActorIdentityProvider(actorId: "scope-fixture");
+
+            public RecordingOrchestrator(string response)
+            {
+                _response = response;
+            }
+
             public ActorContext ResolveActorContext(AiTaskRequest request)
             {
-                request.ActorContext ??= Identity.GetActorContext(request.RoleId);
+                request.ActorContext ??= Identity.GetActorContext(roleId: request.RoleId);
                 return request.ActorContext.Value;
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken cancellationToken = default)
             {
                 Calls++;
-                return Task.FromResult(_response);
+                return Task.FromResult(result: _response);
             }
 
-            public void CancelTasks(string scope) { }
+            public void CancelTasks(string scope)
+            {
+            }
         }
 
         private sealed class CancellingExecutor : ICoreAiWorldCommandExecutor, ICoreAiComponentCommandExecutor
@@ -487,18 +509,23 @@ namespace CoreAI.Tests.EditMode
             private readonly CancellationToken _token;
             public int Calls { get; private set; }
             public string[] LastListedAnimations => Array.Empty<string>();
-            public List<Dictionary<string, object>> LastListedObjects => new List<Dictionary<string, object>>();
-            public CancellingExecutor(CancellationToken token) { _token = token; }
+            public List<Dictionary<string, object>> LastListedObjects => new();
+
+            public CancellingExecutor(CancellationToken token)
+            {
+                _token = token;
+            }
+
             public bool TryExecute(ApplyAiGameCommand command)
             {
                 Calls++;
-                throw new OperationCanceledException(_token);
+                throw new OperationCanceledException(token: _token);
             }
 
             public bool TryExecute(ApplyAiGameCommand command, out List<string> listedComponents)
             {
                 listedComponents = new List<string>();
-                return TryExecute(command);
+                return TryExecute(command: command);
             }
         }
     }

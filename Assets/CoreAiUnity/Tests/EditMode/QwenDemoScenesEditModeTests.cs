@@ -1,4 +1,4 @@
-#if UNITY_EDITOR
+#if UNITY_EDITOR && COREAI_HAS_LLMUNITY
 using System;
 using System.Reflection;
 using CoreAI.Ai;
@@ -21,186 +21,200 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void QwenDemos_RequireNativeToolCalls()
         {
-            Type meter = Type.GetType("CoreAI.Demos.QwenDemo.LlmMeter, CoreAI.Demos", true);
-            object mode = meter.GetProperty("ToolChoiceMode")?.GetValue(null);
-            Assert.AreEqual(LlmToolChoiceMode.RequireAny, mode);
+            Type meter = Type.GetType(typeName: "CoreAI.Demos.QwenDemo.LlmMeter, CoreAI.Demos", throwOnError: true);
+            object mode = meter.GetProperty(name: "ToolChoiceMode")?.GetValue(obj: null);
+            Assert.AreEqual(expected: LlmToolChoiceMode.RequireAny, actual: mode);
 
-            MethodInfo build = meter.GetMethod("BuildTaskRequest");
-            AiTaskRequest request = (AiTaskRequest)build.Invoke(null,
-                new object[] { "DemoMage", "мега молния", 160, new[] { "cast_spell" } });
-            Assert.AreEqual(LlmToolChoiceMode.RequireSpecific, request.ForcedToolMode);
-            Assert.AreEqual("cast_spell", request.RequiredToolName);
+            MethodInfo build = meter.GetMethod(name: "BuildTaskRequest");
+            AiTaskRequest request = (AiTaskRequest)build.Invoke(obj: null,
+                parameters: new object[] { "DemoMage", "мега молния", 160, new[] { "cast_spell" } });
+            Assert.AreEqual(expected: LlmToolChoiceMode.RequireSpecific, actual: request.ForcedToolMode);
+            Assert.AreEqual(expected: "cast_spell", actual: request.RequiredToolName);
 
-            AiTaskRequest multiToolRequest = (AiTaskRequest)build.Invoke(null,
-                new object[] { "Demo", "choose", 160, new[] { "first", "second" } });
-            Assert.AreEqual(LlmToolChoiceMode.RequireAny, multiToolRequest.ForcedToolMode);
-            Assert.AreEqual(string.Empty, multiToolRequest.RequiredToolName);
+            AiTaskRequest multiToolRequest = (AiTaskRequest)build.Invoke(obj: null,
+                parameters: new object[] { "Demo", "choose", 160, new[] { "first", "second" } });
+            Assert.AreEqual(expected: LlmToolChoiceMode.RequireAny, actual: multiToolRequest.ForcedToolMode);
+            Assert.AreEqual(expected: string.Empty, actual: multiToolRequest.RequiredToolName);
         }
 
         [Test]
         public void SpellcraftPrompt_MapsRussianLightningToStorm()
         {
             Type spellcraft = Type.GetType(
-                "CoreAI.Demos.QwenDemo.SpellcraftDemo, CoreAI.Demos", true);
-            FieldInfo promptField = spellcraft.GetField("SystemPrompt",
-                BindingFlags.Static | BindingFlags.NonPublic);
+                typeName: "CoreAI.Demos.QwenDemo.SpellcraftDemo, CoreAI.Demos", throwOnError: true);
+            FieldInfo promptField = spellcraft.GetField(name: "SystemPrompt",
+                bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
             string prompt = (string)promptField.GetRawConstantValue();
 
-            StringAssert.Contains("молния, гром, гроза", prompt);
-            StringAssert.Contains("'мега молния' => cast_spell(element='storm', power=3)", prompt);
-            StringAssert.Contains("Never answer with element/power as text", prompt);
+            StringAssert.Contains(expected: "молния, гром, гроза", actual: prompt);
+            StringAssert.Contains(expected: "'мега молния' => cast_spell(element='storm', power=3)", actual: prompt);
+            StringAssert.Contains(expected: "Never answer with element/power as text", actual: prompt);
         }
 
-        [TestCase(null, false)]
-        [TestCase("", false)]
-        [TestCase("   ", false)]
-        [TestCase("native startup failed", true)]
+        [TestCase(arg1: null, arg2: false)]
+        [TestCase(arg1: "", arg2: false)]
+        [TestCase(arg1: "   ", arg2: false)]
+        [TestCase(arg1: "native startup failed", arg2: true)]
         public void HotReload_EmptyRestoredError_DoesNotDisableDemo(string error, bool expected)
         {
-            Type state = Type.GetType("CoreAI.Demos.QwenDemo.QwenDemoState, CoreAI.Demos", true);
-            MethodInfo predicate = state.GetMethod("HasBlockingError");
+            Type state = Type.GetType(typeName: "CoreAI.Demos.QwenDemo.QwenDemoState, CoreAI.Demos",
+                throwOnError: true);
+            MethodInfo predicate = state.GetMethod(name: "HasBlockingError");
 
-            Assert.AreEqual(expected, predicate.Invoke(null, new object[] { error }));
+            Assert.AreEqual(expected: expected,
+                actual: predicate.Invoke(obj: null, parameters: new object[] { error }));
         }
 
         [Test]
         public void CompactGameView_UsesNonOverlappingHudPanels()
         {
-            Type layout = Type.GetType("CoreAI.Demos.QwenDemo.QwenDemoLayout, CoreAI.Demos", true);
+            Type layout = Type.GetType(typeName: "CoreAI.Demos.QwenDemo.QwenDemoLayout, CoreAI.Demos",
+                throwOnError: true);
             object[] args = { 745f, 524f, null, null };
-            layout.GetMethod("Calculate")?.Invoke(null, args);
+            layout.GetMethod(name: "Calculate")?.Invoke(obj: null, parameters: args);
             Rect top = (Rect)args[2];
             Rect log = (Rect)args[3];
 
-            Assert.LessOrEqual(top.xMax, 745f);
-            Assert.LessOrEqual(top.yMax, log.yMin);
-            Assert.LessOrEqual(log.yMax, 524f);
-            Assert.GreaterOrEqual(top.height, 250f);
+            Assert.LessOrEqual(arg1: top.xMax, arg2: 745f);
+            Assert.LessOrEqual(arg1: top.yMax, arg2: log.yMin);
+            Assert.LessOrEqual(arg1: log.yMax, arg2: 524f);
+            Assert.GreaterOrEqual(arg1: top.height, arg2: 250f);
         }
 
-        [TestCase(320f, 360f)]
-        [TestCase(480f, 270f)]
-        [TestCase(745f, 524f)]
-        [TestCase(1920f, 1080f)]
+        [TestCase(arg1: 320f, arg2: 360f)]
+        [TestCase(arg1: 480f, arg2: 270f)]
+        [TestCase(arg1: 745f, arg2: 524f)]
+        [TestCase(arg1: 1920f, arg2: 1080f)]
         public void EverySupportedGameView_UsesBoundedNonOverlappingHudPanels(float width, float height)
         {
-            Type layout = Type.GetType("CoreAI.Demos.QwenDemo.QwenDemoLayout, CoreAI.Demos", true);
+            Type layout = Type.GetType(typeName: "CoreAI.Demos.QwenDemo.QwenDemoLayout, CoreAI.Demos",
+                throwOnError: true);
             object[] args = { width, height, null, null };
-            layout.GetMethod("Calculate")?.Invoke(null, args);
+            layout.GetMethod(name: "Calculate")?.Invoke(obj: null, parameters: args);
             Rect top = (Rect)args[2];
             Rect log = (Rect)args[3];
 
-            Assert.Greater(top.width, 0f);
-            Assert.Greater(top.height, 0f);
-            Assert.Greater(log.height, 0f);
-            Assert.LessOrEqual(top.xMax, width + 0.01f);
-            Assert.LessOrEqual(top.yMax, log.yMin + 0.01f);
-            Assert.LessOrEqual(log.yMax, height + 0.01f);
+            Assert.Greater(arg1: top.width, arg2: 0f);
+            Assert.Greater(arg1: top.height, arg2: 0f);
+            Assert.Greater(arg1: log.height, arg2: 0f);
+            Assert.LessOrEqual(arg1: top.xMax, arg2: width + 0.01f);
+            Assert.LessOrEqual(arg1: top.yMax, arg2: log.yMin + 0.01f);
+            Assert.LessOrEqual(arg1: log.yMax, arg2: height + 0.01f);
         }
 
         [Test]
         public void NarrowPanel_StacksActionButtons()
         {
-            Type layout = Type.GetType("CoreAI.Demos.QwenDemo.QwenDemoLayout, CoreAI.Demos", true);
-            MethodInfo method = layout.GetMethod("StackActionButtons");
+            Type layout = Type.GetType(typeName: "CoreAI.Demos.QwenDemo.QwenDemoLayout, CoreAI.Demos",
+                throwOnError: true);
+            MethodInfo method = layout.GetMethod(name: "StackActionButtons");
 
-            Assert.IsTrue((bool)method.Invoke(null, new object[] { 320f }));
-            Assert.IsFalse((bool)method.Invoke(null, new object[] { 560f }));
+            Assert.IsTrue(condition: (bool)method.Invoke(obj: null, parameters: new object[] { 320f }));
+            Assert.IsFalse(condition: (bool)method.Invoke(obj: null, parameters: new object[] { 560f }));
         }
 
         [Test]
         public void SpellcraftTarget_RemainsInTheWorldLaneBeyondTheCompactHud()
         {
             Type spellcraft = Type.GetType(
-                "CoreAI.Demos.QwenDemo.SpellcraftDemo, CoreAI.Demos", true);
-            FieldInfo targetX = spellcraft.GetField("TargetWorldX",
-                BindingFlags.Static | BindingFlags.NonPublic);
+                typeName: "CoreAI.Demos.QwenDemo.SpellcraftDemo, CoreAI.Demos", throwOnError: true);
+            FieldInfo targetX = spellcraft.GetField(name: "TargetWorldX",
+                bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
 
-            Assert.IsNotNull(targetX);
-            Assert.GreaterOrEqual((float)targetX.GetRawConstantValue(), 5f);
+            Assert.IsNotNull(anObject: targetX);
+            Assert.GreaterOrEqual(arg1: (float)targetX.GetRawConstantValue(), arg2: 5f);
         }
 
         [Test]
         public void ToolsOnlyContract_RejectsMissingFailedUnexpectedAndMultipleCalls()
         {
-            Type contract = Type.GetType("CoreAI.Demos.QwenDemo.QwenToolContract, CoreAI.Demos", true);
-            MethodInfo validate = contract.GetMethod("ValidateExactlyOne");
+            Type contract = Type.GetType(typeName: "CoreAI.Demos.QwenDemo.QwenToolContract, CoreAI.Demos",
+                throwOnError: true);
+            MethodInfo validate = contract.GetMethod(name: "ValidateExactlyOne");
             string[] allowed = { "cast_spell" };
 
-            Assert.IsNotNull(validate.Invoke(null, new object[] { Array.Empty<LlmToolCallTrace>(), allowed }));
-            Assert.IsNotNull(validate.Invoke(null, new object[]
-            {
-                new[] { new LlmToolCallTrace("cast_spell", false, 1, "native", "bad args") }, allowed
-            }));
-            Assert.IsNotNull(validate.Invoke(null, new object[]
-            {
-                new[] { new LlmToolCallTrace("other", true, 1, "native") }, allowed
-            }));
-            Assert.IsNotNull(validate.Invoke(null, new object[]
+            Assert.IsNotNull(anObject: validate.Invoke(obj: null,
+                parameters: new object[] { Array.Empty<LlmToolCallTrace>(), allowed }));
+            Assert.IsNotNull(anObject: validate.Invoke(obj: null, parameters: new object[]
             {
                 new[]
                 {
-                    new LlmToolCallTrace("cast_spell", true, 1, "native"),
-                    new LlmToolCallTrace("cast_spell", true, 1, "native")
+                    new LlmToolCallTrace(name: "cast_spell", success: false, durationMs: 1, source: "native",
+                        detail: "bad args")
                 },
                 allowed
             }));
-            Assert.IsNull(validate.Invoke(null, new object[]
+            Assert.IsNotNull(anObject: validate.Invoke(obj: null, parameters: new object[]
             {
-                new[] { new LlmToolCallTrace("cast_spell", true, 1, "native") }, allowed
+                new[] { new LlmToolCallTrace(name: "other", success: true, durationMs: 1, source: "native") }, allowed
+            }));
+            Assert.IsNotNull(anObject: validate.Invoke(obj: null, parameters: new object[]
+            {
+                new[]
+                {
+                    new LlmToolCallTrace(name: "cast_spell", success: true, durationMs: 1, source: "native"),
+                    new LlmToolCallTrace(name: "cast_spell", success: true, durationMs: 1, source: "native")
+                },
+                allowed
+            }));
+            Assert.IsNull(anObject: validate.Invoke(obj: null, parameters: new object[]
+            {
+                new[] { new LlmToolCallTrace(name: "cast_spell", success: true, durationMs: 1, source: "native") },
+                allowed
             }));
         }
 
         [Test]
         public void DeterminismVerdict_RejectsConsistentToolFailure()
         {
-            Type verdict = Type.GetType("CoreAI.Demos.QwenDemo.QwenDeterminismVerdict, CoreAI.Demos", true);
-            MethodInfo passed = verdict.GetMethod("Passed");
+            Type verdict = Type.GetType(typeName: "CoreAI.Demos.QwenDemo.QwenDeterminismVerdict, CoreAI.Demos",
+                throwOnError: true);
+            MethodInfo passed = verdict.GetMethod(name: "Passed");
 
-            Assert.IsFalse((bool)passed.Invoke(null, new object[] { 5, 0, 5, 0 }));
-            Assert.IsFalse((bool)passed.Invoke(null, new object[] { 5, 4, 1, 1 }));
-            Assert.IsFalse((bool)passed.Invoke(null, new object[] { 5, 5, 0, 2 }));
-            Assert.IsTrue((bool)passed.Invoke(null, new object[] { 5, 5, 0, 1 }));
+            Assert.IsFalse(condition: (bool)passed.Invoke(obj: null, parameters: new object[] { 5, 0, 5, 0 }));
+            Assert.IsFalse(condition: (bool)passed.Invoke(obj: null, parameters: new object[] { 5, 4, 1, 1 }));
+            Assert.IsFalse(condition: (bool)passed.Invoke(obj: null, parameters: new object[] { 5, 5, 0, 2 }));
+            Assert.IsTrue(condition: (bool)passed.Invoke(obj: null, parameters: new object[] { 5, 5, 0, 1 }));
         }
 
-        [TestCase(GenieScenePath, "CoreAI.Demos.QwenDemo.GenieDemo")]
-        [TestCase(SpellcraftScenePath, "CoreAI.Demos.QwenDemo.SpellcraftDemo")]
+        [TestCase(arg1: GenieScenePath, arg2: "CoreAI.Demos.QwenDemo.GenieDemo")]
+        [TestCase(arg1: SpellcraftScenePath, arg2: "CoreAI.Demos.QwenDemo.SpellcraftDemo")]
         public void Scene_HasStandaloneLocalModelComposition(string scenePath, string controllerType)
         {
-            Scene scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+            Scene scene = EditorSceneManager.OpenScene(scenePath: scenePath, mode: OpenSceneMode.Additive);
             try
             {
                 GameObject[] roots = scene.GetRootGameObjects();
-                CoreAILifetimeScope scope = FindInRoots<CoreAILifetimeScope>(roots);
-                Assert.IsNotNull(scope, "Standalone Qwen demo must contain CoreAILifetimeScope.");
-                Assert.IsNotNull(FindInRoots<Camera>(roots), "Standalone Qwen demo must contain a camera.");
-                Assert.IsNotNull(FindBehaviour(roots, controllerType), "Standalone Qwen demo controller is missing.");
-                MonoBehaviour controller = FindBehaviour(roots, controllerType);
-                Assert.IsNotNull(controller.GetType().GetField("_toolTurnGuard",
-                    BindingFlags.Instance | BindingFlags.NonPublic));
-                Assert.IsNotNull(controller.GetType().GetField("_ready",
-                    BindingFlags.Instance | BindingFlags.NonPublic));
-                Assert.IsNull(FindInRoots<LLM>(roots),
-                    "CoreAI must create and configure the LLMUnity host at runtime.");
-                Assert.IsNull(FindInRoots<LLMAgent>(roots),
-                    "CoreAI must create and configure the LLMAgent at runtime.");
+                CoreAILifetimeScope scope = FindInRoots<CoreAILifetimeScope>(roots: roots);
+                Assert.IsNotNull(anObject: scope, message: "Standalone Qwen demo must contain CoreAILifetimeScope.");
+                Assert.IsNotNull(anObject: FindInRoots<Camera>(roots: roots),
+                    message: "Standalone Qwen demo must contain a camera.");
+                Assert.IsNotNull(anObject: FindBehaviour(roots: roots, fullTypeName: controllerType),
+                    message: "Standalone Qwen demo controller is missing.");
+                MonoBehaviour controller = FindBehaviour(roots: roots, fullTypeName: controllerType);
+                Assert.IsNotNull(anObject: controller.GetType().GetField(name: "_toolTurnGuard",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic));
+                Assert.IsNotNull(anObject: controller.GetType().GetField(name: "_ready",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic));
+                Assert.IsNull(anObject: FindInRoots<LLM>(roots: roots),
+                    message: "CoreAI must create and configure the LLMUnity host at runtime.");
+                Assert.IsNull(anObject: FindInRoots<LLMAgent>(roots: roots),
+                    message: "CoreAI must create and configure the LLMAgent at runtime.");
 
                 CoreAISettingsAsset settings = scope.Settings;
-                Assert.IsNotNull(settings, "Standalone Qwen demo must assign dedicated settings.");
-                Assert.AreEqual(LlmExecutionMode.LocalModel, settings.ExecutionMode);
-                StringAssert.Contains("Qwen3.5-0.8B", settings.GgufModelPath);
-                Assert.IsTrue(settings.LlmUnityAutoCreateRuntimeHost);
-                Assert.IsTrue(settings.LlmUnityAutostartLocalServer);
+                Assert.IsNotNull(anObject: settings, message: "Standalone Qwen demo must assign dedicated settings.");
+                Assert.AreEqual(expected: LlmExecutionMode.LocalModel, actual: settings.ExecutionMode);
+                StringAssert.Contains(expected: "Qwen3.5-0.8B", actual: settings.GgufModelPath);
+                Assert.IsTrue(condition: settings.LlmUnityAutoCreateRuntimeHost);
+                Assert.IsTrue(condition: settings.LlmUnityAutostartLocalServer);
 
                 foreach (GameObject root in roots)
-                {
-                    Assert.Zero(GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(root),
-                        $"Scene object '{root.name}' has a missing script.");
-                }
+                    Assert.Zero(actual: GameObjectUtility.GetMonoBehavioursWithMissingScriptCount(go: root),
+                        message: $"Scene object '{root.name}' has a missing script.");
             }
             finally
             {
-                EditorSceneManager.CloseScene(scene, true);
+                EditorSceneManager.CloseScene(scene: scene, removeScene: true);
             }
         }
 
@@ -208,11 +222,8 @@ namespace CoreAI.Tests.EditMode
         {
             foreach (GameObject root in roots)
             {
-                T component = root.GetComponentInChildren<T>(true);
-                if (component != null)
-                {
-                    return component;
-                }
+                T component = root.GetComponentInChildren<T>(includeInactive: true);
+                if (component != null) return component;
             }
 
             return null;
@@ -221,16 +232,10 @@ namespace CoreAI.Tests.EditMode
         private static MonoBehaviour FindBehaviour(GameObject[] roots, string fullTypeName)
         {
             foreach (GameObject root in roots)
-            {
-                foreach (MonoBehaviour behaviour in root.GetComponentsInChildren<MonoBehaviour>(true))
-                {
-                    if (behaviour != null && string.Equals(behaviour.GetType().FullName, fullTypeName,
-                            StringComparison.Ordinal))
-                    {
-                        return behaviour;
-                    }
-                }
-            }
+            foreach (MonoBehaviour behaviour in root.GetComponentsInChildren<MonoBehaviour>(includeInactive: true))
+                if (behaviour != null && string.Equals(a: behaviour.GetType().FullName, b: fullTypeName,
+                        comparisonType: StringComparison.Ordinal))
+                    return behaviour;
 
             return null;
         }

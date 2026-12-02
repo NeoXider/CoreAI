@@ -35,7 +35,7 @@ namespace CoreAI
     {
         const int DefaultConversationRolledSummaryMaxTokens = 2048;
 
-        /// <summary>Max consecutive Programmer Lua repair attempts before stopping the retry loop.</summary>
+        /// <summary>Max consecutive Agent Lua repair attempts before stopping the retry loop.</summary>
         int MaxLuaRepairRetries { get; }
 
         /// <summary>Verbose MEAI pipeline logging (requests, responses, JSON).</summary>
@@ -93,7 +93,7 @@ namespace CoreAI
         bool OverrideTemperature => false;
 
         /// <summary>Primary typed reasoning effort; Default preserves provider or legacy defaults.</summary>
-        LlmReasoningEffort ReasoningEffort => LlmReasoningEffort.Default;
+        LlmReasoningEffort ReasoningEffort => LlmReasoningEffort.Medium;
 
         /// <summary>Primary provider reasoning wire format.</summary>
         LlmReasoningDialect ReasoningDialect => LlmReasoningDialect.Auto;
@@ -120,6 +120,17 @@ namespace CoreAI
         bool LogMeaiToolCallingSteps { get; }
 
         /// <summary>
+        /// How much of a turn's reasoning the diagnostics keep (the turn trace, the request journal, so
+        /// <c>agent_session</c> and the session inspector show it), in characters, the end kept. <c>0</c> keeps only
+        /// its length. Reasoning never goes back to the model whatever this says. Default
+        /// <see cref="DefaultTraceReasoningMaxChars"/> (4,000). Read on every turn.
+        /// </summary>
+        int TraceReasoningMaxChars => DefaultTraceReasoningMaxChars;
+
+        /// <summary>Default of <see cref="TraceReasoningMaxChars"/>.</summary>
+        const int DefaultTraceReasoningMaxChars = 4000;
+
+        /// <summary>
         /// Allow identical back-to-back tool calls. When <c>false</c>, guards against accidental loops but blocks intentional repeats.
         /// </summary>
         bool AllowDuplicateToolCalls { get; }
@@ -140,25 +151,30 @@ namespace CoreAI
         bool EnableStreaming { get; }
 
         /// <summary>
-        /// Run the Lua sandbox on the WebGL player. Default <c>true</c>.
-        /// Lua works on all other players regardless of this flag; it is meant to gate only the WebGL/IL2CPP
-        /// path, which additionally requires link.xml stripping protection (shipped). No Lua runtime reads the
-        /// flag yet, so <c>false</c> does not currently stop Lua on WebGL. The Full reflection tier
-        /// (<c>unity_*</c>) has no WebGL-specific block: it is granted only by the mods composition
-        /// (<c>CoreAiModsLifetimeScope</c>, "Enable Full Lua Access"), on WebGL as on every other player.
+        /// Obsolete and read by nothing; always <c>true</c> by default. It gated the old WebGL/IL2CPP VM path, but the
+        /// Lua-CSharp VM runs on the WebGL player like on every other one. The Full reflection tier (<c>unity_*</c>)
+        /// is granted only by the mods composition (<c>CoreAiModsLifetimeScope</c>, "Enable Full Lua Access").
         /// </summary>
+        [System.Obsolete(
+            message:
+            "Read by nothing: Lua-CSharp runs on the WebGL player like on every other one, so there is no WebGL Lua switch. To ship a build without Lua, leave CoreAiModsLifetimeScope out of the scene (or build without the COREAI_LUA define); to keep mods but not AI-written Lua, leave the lua-builder tool profile off the roles.")]
         bool EnableLuaOnWebGl => true;
+
+        /// <summary>
+        /// The mod folder (a <c>/</c>-separated path such as <c>AI</c> or <c>AI/Made</c>) that <c>manage_mods</c>
+        /// puts a new mod in when the call names no folder and the mod's header declares no category; the tool
+        /// writes it into the mod's header as its <c>category:</c> entry. Empty (the default) keeps such mods at
+        /// the top level and their source exactly as the model wrote it.
+        /// </summary>
+        // WHY empty by default: a default folder has to be written into the header, which adds a line to a
+        // source the model wrote without one, so the text get_source returns and the line numbers of its
+        // errors would no longer match what the model sent. A host opts in by naming a folder.
+        string AiModsDefaultFolder => "";
 
         /// <summary>
         /// Maximum tokens.
         /// </summary>
         int MaxTokens => 0;
-
-        /// <summary>
-        /// When true, overflowing chat history may be summarized via an auxiliary LLM call (extra latency/cost).
-        /// When false, compaction stays on the deterministic bullet rollup.
-        /// </summary>
-        bool EnableLlmContextCompaction => false;
 
         /// <summary>
         /// When true, the pre-flight token estimate is nudged toward observed real prompt tokens (bounded).
@@ -172,40 +188,50 @@ namespace CoreAI
         string TokenCalibrationModelKey => "default";
 
         /// <summary>
-        /// When false, the orchestrator does not cap chat history with a rolling summary partition (full loaded transcript stays in the MEAI tail; risk of context overflow).
+        /// Automatic compaction (the default, on). The conversation sent to the model only grows at its end; when the
+        /// next request would reach <see cref="ConversationCompactionTriggerRatio"/> of the context window (or the role's
+        /// <see cref="AgentMemoryPolicy.RoleMemoryConfig.MaxChatHistoryMessages"/>), one summarizing request turns it
+        /// into a frozen summary, and the conversation continues from it. Off: no summarizing request; at the threshold
+        /// <see cref="ConversationCompactionFallback"/> applies. <c>/compact</c> and
+        /// <see cref="IAiOrchestrationService.CompactConversationAsync"/> work either way. Read on every request.
         /// </summary>
         bool EnableConversationHistorySummarization => true;
 
         /// <summary>
-        /// When greater than zero, overrides the computed recent-history token budget from <see cref="IContextBudgetPolicy"/>.
-        /// </summary>
-        int ConversationHistoryRecentTokenBudgetOverride => 0;
-
-        /// <summary>
-        /// When greater than zero, caps persisted rolling summary text to roughly this many estimated tokens after each rollup.
-        /// An explicit <c>0</c> means unlimited (no cap). Hosts that do not override this property inherit
-        /// <see cref="DefaultConversationRolledSummaryMaxTokens"/> (2048) so fresh installs get the cap.
+        /// The summary budget in estimated tokens: the output cap of the summarizing request. The summary is cut to it
+        /// once, when it is written, and sent unchanged afterwards. <c>0</c> derives it from the window (an eighth of
+        /// it, 256 to 8,192 tokens; 2,048 when the window is unknown). Default
+        /// <see cref="DefaultConversationRolledSummaryMaxTokens"/> (2048).
         /// </summary>
         int ConversationRolledSummaryMaxTokens => DefaultConversationRolledSummaryMaxTokens;
 
         /// <summary>
-        /// Compaction (summarization of older turns) only triggers once estimated history tokens reach this
-        /// fraction of the history budget; below it, all turns are kept verbatim and the stored summary is left untouched.
-        /// Roadmap §2. Invalid values fall back to <see cref="CoreAISettings.DefaultConversationCompactionTriggerRatio"/>.
+        /// Share of the context window (system prompt, tools, conversation, per-turn tail, user payload and the output
+        /// reserve) the next request may reach before the history is compacted; also the in-turn tool loop's threshold.
+        /// A role may set its own (<see cref="AgentMemoryPolicy.SetCompactionTriggerRatio"/>). Invalid values fall back
+        /// to <see cref="CoreAISettings.DefaultConversationCompactionTriggerRatio"/> (0.8).
         /// </summary>
         float ConversationCompactionTriggerRatio => 0.8f;
 
         /// <summary>
-        /// When true, roadmap §7 context editing prunes stale prompt-history entries before compaction.
-        /// This operates only on the in-memory request copy, never on durable chat history.
+        /// The routing profile the summarizing request uses; empty (the default) uses the session's own route, which
+        /// also lets the provider serve the conversation from its prompt cache. A different profile is a different
+        /// prefix, so it pays for the whole conversation once per compaction.
         /// </summary>
-        bool EnableContextPruning => true;
+        string ConversationCompactionRoutingProfileId => "";
 
         /// <summary>
-        /// Number of newest durable <c>tool</c> / <c>## Tool Results</c> messages retained in prompt history
-        /// by roadmap §7 context pruning.
+        /// What happens at the threshold when no summary can be written (the request failed, timed out, returned
+        /// nothing, or automatic compaction is off). Default <see cref="Ai.ConversationCompactionFallback.DropOldest"/>.
         /// </summary>
-        int MaxRetainedToolResultMessages => 3;
+        ConversationCompactionFallback ConversationCompactionFallback => ConversationCompactionFallback.DropOldest;
+
+        /// <summary>
+        /// When true (the default), an exact consecutive duplicate (same role, same trimmed text) is left out of the
+        /// prompt copy of the history. The decision for a message depends only on the message before it, so it never
+        /// changes and the history still only grows at its end. The durable history is never changed.
+        /// </summary>
+        bool EnableContextPruning => true;
 
         /// <summary>
         /// Tool invocation marshaler.
@@ -213,11 +239,16 @@ namespace CoreAI
         ILlmAsyncMarshaler ToolInvocationMarshaler => PassThroughLlmAsyncMarshaler.Instance;
 
         /// <summary>
-        /// When greater than zero, tool result strings longer than this are soft-truncated with an ellipsis
-        /// before being sent back to the model. Prevents a single tool from overflowing the context window.
-        /// Default 8000 chars (~2000 tokens). 0 = no truncation.
+        /// Optional hard cap in characters before a tool result is sent to the model. Zero disables it (default).
+        /// Skill reads are exempt.
         /// </summary>
-        int MaxToolResultChars => 8000;
+        int MaxToolResultChars => 0;
+
+        /// <summary>Size above which a complete tool result gets a cost advisory. Zero disables it.</summary>
+        int ToolResultWarnChars => CoreAISettings.DefaultToolResultWarnChars;
+
+        /// <summary>Context window for tool result delivery when the route has none. Zero disables the assumption.</summary>
+        int AssumedContextWindowTokens => CoreAISettings.DefaultAssumedContextWindowTokens;
 
         /// <summary>
         /// Default per-tool execution timeout in milliseconds. If a tool body does not complete
@@ -244,11 +275,11 @@ namespace CoreAI
         /// <b>Resolution priority (highest first):</b>
         /// per-call <c>AiTaskRequest.MaxToolCallRoundtrips</c> →
         /// per-agent <see cref="AgentBuilder.WithMaxToolCallRoundtrips"/> →
-        /// this global setting. The built-in <c>Programmer</c>, <c>Creator</c> and <c>Builder</c> roles default to <c>0</c>
+        /// this global setting. The built-in <c>Agent</c>, <c>Creator</c> and <c>Builder</c> roles default to <c>0</c>
         /// (unlimited). When the cap is hit, the agent stops and logs a warning explaining how to raise it.
         /// </para>
         /// </summary>
-        int MaxToolCallRoundtrips => 20;
+        int MaxToolCallRoundtrips => 0;
 
         /// <summary>
         /// USD price per 1K prompt/input tokens for the token-budget overlay cost estimate.
@@ -261,18 +292,6 @@ namespace CoreAI
         /// Default 0 = pricing unset; the overlay shows token counts only.
         /// </summary>
         float OutputTokenPricePer1KUsd => 0f;
-
-        /// <summary>
-        /// Maximum number of tool call message pairs (assistant + tool result) to keep in the
-        /// MEAI message list during a single request's tool-calling loop (both the non-streaming
-        /// <c>SmartToolCallingChatClient</c> loop and the streaming loop in <c>MeaiLlmClient</c>).
-        /// When the count exceeds this limit, the oldest tool call pair is removed whole (assistant
-        /// tool-call turn + its tool results together, never split). Default 20, so a fresh install
-        /// bounds context growth out of the box; <c>0</c> is an EXPLICIT opt-out meaning unlimited
-        /// (the model never forgets earlier tool steps in the same turn - useful for very long
-        /// free-build sessions).
-        /// </summary>
-        int MaxToolCallHistoryMessages => 20;
 
         /// <summary>
         /// Maximum number of tool calls within a single batch (one LLM turn) that may execute concurrently.

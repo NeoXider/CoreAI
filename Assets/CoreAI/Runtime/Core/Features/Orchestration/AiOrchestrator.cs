@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using CoreAI.Ai.SubAgents;
 using CoreAI.Logging;
 using System.Diagnostics;
 using System.Text;
@@ -9,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.Audit;
 using CoreAI.Authority;
+using CoreAI.Diagnostics;
 using CoreAI.Messaging;
 using CoreAI.Session;
 using Newtonsoft.Json.Linq;
@@ -20,16 +22,14 @@ namespace CoreAI.Ai
     /// Orchestration pipeline: prompts, memory, <see cref="ILlmClient"/> invocation,
     /// optional structured-output retry via <see cref="IRoleStructuredResponsePolicy"/>, command publication.
     /// </summary>
-    public sealed class AiOrchestrator : IAiOrchestrationService, IAiTaskResultService, IAiActorContextResolver,
+    public sealed partial class AiOrchestrator : IAiOrchestrationService, IAiTaskResultService, IAiActorContextResolver,
         IUnstartedAiTurnRecorder, IAgentMemoryScopeProviderSource
     {
         /// <summary>
-        /// Legacy sentinel for "no history cap". The orchestrator no longer uses it: even with
-        /// <see cref="ICoreAISettings.EnableConversationHistorySummarization"/> off the recent tail is
-        /// bounded by the policy-computed history budget so long sessions stop growing per-request.
-        /// Kept for diagnostics mirrors (see AgentSessionInspector).
+        /// Longest tool detail Full history deduplicates by its line-ending and whitespace normalized text; a longer
+        /// one collapses only into an exact copy.
         /// </summary>
-        internal const int UnlimitedHistoryTokenBudget = 2_000_000;
+        internal const int DedupeDetailMaxChars = 256;
 
         private readonly IAuthorityHost _authority;
         private readonly ILlmClient _llm;
@@ -38,6 +38,7 @@ namespace CoreAI.Ai
         private readonly AiPromptComposer _promptComposer;
         private readonly IAgentMemoryStore _memoryStore;
         private readonly AgentMemoryPolicy _memoryPolicy;
+        private readonly HashSet<string> _reportedUnknownRoles = new(comparer: StringComparer.Ordinal);
         private readonly IRoleStructuredResponsePolicy _structuredPolicy;
         private readonly IAiOrchestrationMetrics _metrics;
         private readonly ICoreAISettings _settings;
@@ -52,7 +53,7 @@ namespace CoreAI.Ai
         // WHY: A context limit the backend reported once (llama.cpp "n_ctx") is remembered per route so
         // later turns are budgeted against it up front, instead of paying a refused request every time
         // the configured window (often the "unlimited, provider decides" sentinel) exceeds the real one.
-        private readonly Dictionary<string, int> _reportedContextWindowByRoute = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _reportedContextWindowByRoute = new(comparer: StringComparer.Ordinal);
         private readonly object _reportedContextWindowGate = new();
 
         /// <summary>Constructs orchestrator dependencies (usual registration path: DI container).</summary>
@@ -73,9 +74,12 @@ namespace CoreAI.Ai
             IContextBudgetPolicy contextBudgetPolicy = null,
             ITokenEstimator tokenEstimator = null,
             IConversationCompactionCoordinator compactionCoordinator = null)
-            : this(authority, llm, commandSink, telemetry, promptComposer, memoryStore, memoryPolicy,
-                structuredPolicy, metrics, settings, actorIdentityProvider, contextManager, traceSink,
-                contextBudgetPolicy, tokenEstimator, compactionCoordinator, null)
+            : this(authority: authority, llm: llm, commandSink: commandSink, telemetry: telemetry,
+                promptComposer: promptComposer, memoryStore: memoryStore, memoryPolicy: memoryPolicy,
+                structuredPolicy: structuredPolicy, metrics: metrics, settings: settings,
+                actorIdentityProvider: actorIdentityProvider, contextManager: contextManager, traceSink: traceSink,
+                contextBudgetPolicy: contextBudgetPolicy, tokenEstimator: tokenEstimator,
+                compactionCoordinator: compactionCoordinator, scopeProvider: null)
         {
         }
 
@@ -108,16 +112,18 @@ namespace CoreAI.Ai
             _memoryPolicy = memoryPolicy;
             _structuredPolicy = structuredPolicy ?? new NoOpRoleStructuredResponsePolicy();
             _metrics = metrics ?? new NullAiOrchestrationMetrics();
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _settings = settings ?? throw new ArgumentNullException(paramName: nameof(settings));
             _contextManager = contextManager ??
-                              new DeterministicConversationContextManager(new InMemoryConversationSummaryStore());
+                              new CheckpointConversationContextManager(
+                                  summaryStore: new InMemoryConversationSummaryStore(),
+                                  tokenEstimator: tokenEstimator);
             _traceSink = traceSink ?? new NullAgentTurnTraceSink();
             _contextBudgetPolicy = contextBudgetPolicy ?? new DefaultContextBudgetPolicy();
             _tokenEstimator = tokenEstimator ?? new HeuristicTokenEstimator();
             _compactionCoordinator = compactionCoordinator ?? new DefaultConversationCompactionCoordinator();
             _actorIdentityProvider = actorIdentityProvider ??
-                                     throw new ArgumentNullException(nameof(actorIdentityProvider));
-            _scopeProvider = scopeProvider ?? AgentMemoryScopeKey.ResolveKnownProvider(memoryStore);
+                                     throw new ArgumentNullException(paramName: nameof(actorIdentityProvider));
+            _scopeProvider = scopeProvider ?? AgentMemoryScopeKey.ResolveKnownProvider(candidate: memoryStore);
         }
 
         /// <summary>Constructs a scoped orchestrator while retaining convenient optional policy dependencies.</summary>
@@ -140,9 +146,12 @@ namespace CoreAI.Ai
             ITokenEstimator tokenEstimator = null,
             IConversationCompactionCoordinator compactionCoordinator = null)
         {
-            return new AiOrchestrator(authority, llm, commandSink, telemetry, promptComposer, memoryStore,
-                memoryPolicy, structuredPolicy, metrics, settings, actorIdentityProvider, contextManager,
-                traceSink, contextBudgetPolicy, tokenEstimator, compactionCoordinator, scopeProvider);
+            return new AiOrchestrator(authority: authority, llm: llm, commandSink: commandSink, telemetry: telemetry,
+                promptComposer: promptComposer, memoryStore: memoryStore,
+                memoryPolicy: memoryPolicy, structuredPolicy: structuredPolicy, metrics: metrics, settings: settings,
+                actorIdentityProvider: actorIdentityProvider, contextManager: contextManager,
+                traceSink: traceSink, contextBudgetPolicy: contextBudgetPolicy, tokenEstimator: tokenEstimator,
+                compactionCoordinator: compactionCoordinator, scopeProvider: scopeProvider);
         }
 
         /// <inheritdoc />
@@ -155,13 +164,10 @@ namespace CoreAI.Ai
         /// <inheritdoc />
         public ActorContext ResolveActorContext(AiTaskRequest task)
         {
-            if (task == null)
-            {
-                throw new ArgumentNullException(nameof(task));
-            }
+            if (task == null) throw new ArgumentNullException(paramName: nameof(task));
 
-            string roleId = ResolveRoleId(task);
-            ActorContext actorContext = task.ActorContext ?? _actorIdentityProvider.GetActorContext(roleId);
+            string roleId = ResolveRoleId(task: task);
+            ActorContext actorContext = task.ActorContext ?? _actorIdentityProvider.GetActorContext(roleId: roleId);
             actorContext.AssertTrusted();
             task.ActorContext = actorContext;
             return actorContext;
@@ -174,144 +180,209 @@ namespace CoreAI.Ai
             AiTaskRequest task,
             int contextRetryPass,
             ContextOverflowEvidence overflowEvidence,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            CompactionDirective compaction = null)
         {
-            string roleId = ResolveRoleId(task);
+            // WHY: a turn whose host lifetime ended must not build a request that later commits anything.
+            AiTurnCommit.ThrowIfRevoked(guard: task.TurnCommitGuard);
+            string roleId = ResolveRoleId(task: task);
+            string routingRoleId = task.ModelOptionsRoleId ?? roleId;
+            string routingProfileId = ResolveRoutingProfileId(task: task, roleId: roleId);
+            LlmRoleRouteSnapshot route = (_llm as ILlmRequestRouteSource)?.CaptureRequestRoute(roleId: routingRoleId,
+                routingProfileId: routingProfileId);
+            bool supportsNativeToolCalling = route == null
+                ? _llm.SupportsNativeToolCallingForRole(agentRoleId: routingRoleId, routingProfileId: routingProfileId)
+                : route.Client?.SupportsNativeToolCallingForRole(agentRoleId: routingRoleId) == true;
             ActorContext actorContext = task.ActorContext.Value;
             actorContext.AssertTrusted();
-            string traceId = string.IsNullOrWhiteSpace(task.TraceId)
-                ? Guid.NewGuid().ToString("N")
+            string traceId = string.IsNullOrWhiteSpace(value: task.TraceId)
+                ? Guid.NewGuid().ToString(format: "N")
                 : task.TraceId.Trim();
             GameSessionSnapshot snap = _telemetry.BuildSnapshot();
-            string systemBase = _promptComposer.GetSystemPrompt(roleId, task?.SystemPrompt);
-            string requestSystemInstructions = BuildRequestSystemInstructions(task?.RequestSystemInstructions);
-            string worldState = _promptComposer.BuildRuntimeContext(task, roleId, traceId);
-            string worldStateInstructions = BuildWorldStateInstructions(worldState);
+            string systemBase = _promptComposer.GetSystemPrompt(roleId: roleId, overrideBasePrompt: task.SystemPrompt,
+                includeRoleAdditions: !task.UseStandaloneSystemPrompt);
+            string requestSystemPrompt = task.RequestSystemInstructions;
+            FinishTaskTool finishTask = task.FinishTask;
+            bool nativeFinish = (finishTask != null || task.ShareWorkerToolPrefix) && supportsNativeToolCalling;
+            if (finishTask != null)
+            {
+                finishTask.UsesTextFallback = !nativeFinish;
+                if (finishTask.UsesTextFallback)
+                    requestSystemPrompt = AppendTailBudgetSection(system: requestSystemPrompt,
+                        tailBlock: SubAgentOutcome.Instructions);
+            }
+
+            string requestSystemInstructions = BuildRequestSystemInstructions(requestSystemPrompt: requestSystemPrompt);
+            CoreAIProjectInstructionContext project = _promptComposer.GetBudgetedProjectContext(request: task);
+            int projectTokens = project?.Tokens ?? 0;
+            string worldState = _promptComposer.BuildRuntimeContext(request: task, roleId: roleId, traceId: traceId,
+                includeBudgetedProject: false);
+            string worldStateInstructions = BuildWorldStateInstructions(worldState: worldState);
 
             string system = systemBase;
             AgentMemoryState memoryState = null;
             AgentMemoryPromptParts memoryParts = default;
-            bool useMemoryTool = _memoryPolicy?.IsMemoryEnabled(roleId) ?? false;
+            bool useMemoryTool = (_memoryPolicy?.IsMemoryEnabled(roleId: roleId) ?? false) &&
+                                 AiTaskRequestScopeRules.AllowsDurableMemory(task: task);
             if (useMemoryTool &&
-                _memoryStore != null && _memoryStore.TryLoad(roleId, out memoryState) &&
-                !string.IsNullOrWhiteSpace(memoryState?.Memory))
+                _memoryStore != null && _memoryStore.TryLoad(roleId: roleId, state: out memoryState) &&
+                !string.IsNullOrWhiteSpace(value: memoryState?.Memory))
             {
-                if (AgentMemoryPromptPlacement.NeedsInitialSnapshot(memoryState) &&
-                    AgentMemoryPromptPlacement.ConsolidateSnapshot(memoryState))
+                if (task.IsEphemeralTurn)
                 {
-                    _memoryStore.Save(roleId, memoryState);
+                    // WHY: Some stores return a shared memory object. Projection may consolidate the
+                    // same snapshot fields as a normal turn without mutating even that store's RAM.
+                    memoryState = new AgentMemoryState
+                    {
+                        Memory = memoryState.Memory,
+                        SystemPromptMemorySnapshot = memoryState.SystemPromptMemorySnapshot,
+                        SystemPromptMemoryVersion = memoryState.SystemPromptMemoryVersion,
+                        Versions = memoryState.Versions
+                    };
+                }
+                if (AgentMemoryPromptPlacement.NeedsInitialSnapshot(state: memoryState) &&
+                    AgentMemoryPromptPlacement.ConsolidateSnapshot(state: memoryState))
+                {
+                    // WHY: this snapshot write is a turn effect; a revoked turn must not mutate the store.
+                    if (!task.IsEphemeralTurn &&
+                        !AiTurnCommit.Try(guard: task.TurnCommitGuard,
+                            commit: () => _memoryStore.Save(roleId: roleId, state: memoryState)))
+                        throw new AiTurnCommit.RevokedException();
                 }
 
-                memoryParts = AgentMemoryPromptPlacement.Build(memoryState);
+                memoryParts = AgentMemoryPromptPlacement.Build(state: memoryState);
             }
 
-            string user = _promptComposer.BuildUserPayload(snap, task);
-            IReadOnlyList<ILlmTool> roleTools = _memoryPolicy?.GetToolsForRole(roleId);
-            IReadOnlyList<ILlmTool> tools = FilterToolsForRequest(roleTools, task);
-            system = AppendStableToolContract(system, roleTools, task, roleId);
-            string toolAvailability = AiToolContractPromptFormatter.BuildRequestToolAvailabilityMessage(tools, task);
-            string systemForBudget = AppendTailBudgetSection(system, requestSystemInstructions);
-            systemForBudget = AppendTailBudgetSection(systemForBudget, memoryParts.PrefixBlock);
-            systemForBudget = AppendTailBudgetSection(systemForBudget, memoryParts.TailBlock);
-            systemForBudget = AppendTailBudgetSection(systemForBudget, toolAvailability);
-            systemForBudget = AppendTailBudgetSection(systemForBudget, worldStateInstructions);
+            string user = _promptComposer.BuildUserPayload(snap: snap, task: task);
+            // WHY: a role built with enforced ChatOnly has no tools at all; a per-call tool list or a
+            // native finish tool from the transport must not reintroduce them through the request path.
+            bool chatOnlyEnforced = _memoryPolicy != null &&
+                                    _memoryPolicy.TryGetEnforcedMode(roleId: roleId, mode: out AgentMode enforcedMode) &&
+                                    enforcedMode == AgentMode.ChatOnly;
+            IReadOnlyList<ILlmTool> carriedTools = chatOnlyEnforced
+                ? null
+                : _memoryPolicy?.ApplyToolMode(roleId: roleId, tools: task?.RequestTools) ?? task?.RequestTools;
+            if (finishTask?.UsesTextFallback == true)
+                carriedTools = carriedTools?.Where(predicate: tool => !ReferenceEquals(objA: tool, objB: finishTask)).ToArray();
+            else if (nativeFinish && !chatOnlyEnforced)
+            {
+                FinishTaskTool offered = finishTask ?? FinishTaskTool.LeadSchema;
+                if (carriedTools?.Contains(value: offered) != true)
+                    carriedTools = new List<ILlmTool>(collection: carriedTools ?? Array.Empty<ILlmTool>()) { offered };
+            }
+
+            IReadOnlyList<string> requestToolNames = NamesOf(tools: carriedTools);
+            // WHY ordered here, once, by AiToolOrder: the role's tools first and the request's own after them, so a
+            // tool one request carries never moves the start every agent of the role shares with the provider cache.
+            IReadOnlyList<ILlmTool> roleTools = AiToolOrder.Of(
+                tools: AiTaskRequestScopeRules.MergeRequestTools(
+                    roleTools: task.UseRequestToolsOnly || chatOnlyEnforced
+                        ? null : _memoryPolicy?.GetToolsForRole(roleId: roleId),
+                    requestTools: carriedTools),
+                requestToolNames: requestToolNames);
+            ILiveSkillCatalog projectSkills = _memoryPolicy?.ProjectSkillSource?.GetProjectSkills(actor: actorContext);
+            if (projectSkills != null && projectSkills.Count > 0)
+                roleTools = ReadSkillLlmTool.BindProjectSkills(tools: roleTools, project: projectSkills);
+
+            if (task.RequireNativeToolCalling && !supportsNativeToolCalling)
+                roleTools = Array.Empty<ILlmTool>();
+            if (NeedsUnscopedMemoryRestriction(task: task))
+                roleTools = roleTools.Where(tool => !string.Equals(a: tool.Name, b: "memory",
+                    comparisonType: StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (task.WorldHistory?.Provider == null && task.WorldHistory?.Retired != true &&
+                roleTools.Any(tool => tool is IRoutedWorldHistoryTool { RequiresWorldRoute: true }))
+                roleTools = roleTools.Where(tool => tool is not IRoutedWorldHistoryTool { RequiresWorldRoute: true }).ToArray();
+            IReadOnlyList<ILlmTool> tools = task.ToolSchemaOverride?.BudgetTools ??
+                                            FilterToolsForRequest(tools: roleTools, task: task);
+            system = AgentMemoryPolicy.WithoutUnofferedSkillAuthoringHint(systemPrompt: system, offered: tools);
+            system = AiToolContractPromptFormatter.AppendStableRoleToolContract(system: system, roleTools: roleTools,
+                settings: _settings, supportsNativeToolCalling: supportsNativeToolCalling, requestToolNames: requestToolNames);
+            string toolAvailability =
+                AiToolContractPromptFormatter.BuildRequestToolAvailabilityMessage(requestTools: tools, task: task,
+                    requestToolNames: requestToolNames);
+            string systemForBudget = AppendTailBudgetSection(system: system, tailBlock: requestSystemInstructions);
+            systemForBudget = AppendTailBudgetSection(system: systemForBudget, tailBlock: memoryParts.PrefixBlock);
+            systemForBudget = AppendTailBudgetSection(system: systemForBudget, tailBlock: memoryParts.TailBlock);
+            systemForBudget = AppendTailBudgetSection(system: systemForBudget, tailBlock: toolAvailability);
+            systemForBudget = AppendTailBudgetSection(system: systemForBudget, tailBlock: worldStateInstructions);
 
             AgentMemoryPolicy.RoleMemoryConfig roleConfig =
-                _memoryPolicy?.GetRoleConfig(roleId) ?? new AgentMemoryPolicy.RoleMemoryConfig();
-            roleConfig = ResolveRoleConfigForRequest(roleConfig, task);
+                _memoryPolicy?.GetRoleConfig(roleId: roleId) ??
+                new AgentMemoryPolicy.RoleMemoryConfig { ToolResultMemory = ToolResultMemoryPolicy.Full };
+            roleConfig = ResolveRoleConfigForRequest(roleConfig: roleConfig, task: task, roleId: roleId);
 
             int contextWindowTokens = roleConfig.ContextTokens > 0
                 ? roleConfig.ContextTokens
                 : _settings.ContextWindowTokens;
-            int? routedWindowTokens =
-                _llm?.ResolveContextWindowTokensForRole(roleId, task?.RoutingProfileId ?? "");
+            // WHY: a route whose window is only the host default must not overwrite the host's assumed
+            // window for tool budgeting; only an endpoint-reported window is evidence.
+            int? routedWindowTokens = route == null
+                ? _llm.ResolveContextWindowTokensForRole(agentRoleId: routingRoleId, routingProfileId: routingProfileId)
+                : route.ReportedContextWindowTokens;
             if (routedWindowTokens > 0)
-            {
                 // WHY: budgets must follow the routed endpoint's real window — after a 128K→8K
                 // switch the configured budget would overflow every turn. An explicit per-role
                 // budget still applies when it is stricter than the endpoint.
                 contextWindowTokens = roleConfig.ContextTokens > 0
-                    ? Math.Min(contextWindowTokens, routedWindowTokens.Value)
+                    ? Math.Min(val1: contextWindowTokens, val2: routedWindowTokens.Value)
                     : routedWindowTokens.Value;
-            }
 
-            string routeWindowKey = BuildRouteWindowKey(roleId, task?.RoutingProfileId, routedWindowTokens);
-            int reportedWindowTokens = GetReportedContextWindow(routeWindowKey);
+            string routeWindowKey =
+                BuildRouteWindowKey(roleId: roleId,
+                    routingProfileId: route?.ProfileId ?? routingProfileId,
+                    routedWindowTokens: routedWindowTokens);
+            int reportedWindowTokens = GetReportedContextWindow(routeWindowKey: routeWindowKey);
             if (reportedWindowTokens > 0)
-            {
-                contextWindowTokens = Math.Min(contextWindowTokens, reportedWindowTokens);
-            }
+                contextWindowTokens = Math.Min(val1: contextWindowTokens, val2: reportedWindowTokens);
 
             if (contextRetryPass > 0)
-            {
-                contextWindowTokens = BoundWindowForOverflowRetry(contextWindowTokens, overflowEvidence);
-            }
+                contextWindowTokens = BoundWindowForOverflowRetry(configuredWindowTokens: contextWindowTokens,
+                    evidence: overflowEvidence);
 
             ConversationContextBuildArgs ctxBuildArgs = null;
-            int? resolvedMaxOutput = ResolveMaxOutputTokens(task.MaxOutputTokens, roleConfig.MaxOutputTokens);
+            int? resolvedMaxOutput =
+                ResolveMaxOutputTokens(perCall: task.MaxOutputTokens, perAgent: roleConfig.MaxOutputTokens);
             ContextBudget budget = default;
-            if (roleConfig.WithChatHistory && _memoryStore != null)
+            if (task.ChatHistoryOverride != null || (roleConfig.WithChatHistory && _memoryStore != null))
             {
                 ContextBudgetRequest budgetRequest = new()
                 {
                     MaxContextTokens = contextWindowTokens,
                     SystemPrompt = systemForBudget,
                     UserPayload = user,
-                    InlinedAttachmentTokens = AiUserMessageBuilder.EstimateInlinedTextTokens(task?.Attachments),
+                    InlinedAttachmentTokens =
+                        AiUserMessageBuilder.EstimateInlinedTextTokens(attachments: task?.Attachments) + projectTokens,
                     Tools = tools,
                     MaxOutputTokens = resolvedMaxOutput,
                     ContextRetryLevel = contextRetryPass
                 };
-                budget = _contextBudgetPolicy.Compute(budgetRequest, _tokenEstimator);
-                // WHY: The policy budget is the whole conversation allowance (everything after the fixed
-                // prompt). The rolling summary travels inside that allowance, so it gets its own reserve
-                // and the recent tail only the remainder. Before this split the summary was appended
-                // outside every budget, and a persisted summary that outgrew the window made a short chat
-                // message overflow a healthy backend on every turn.
-                int conversationBudget = budget.HistoryTokenBudget;
-                int summaryBudget = _settings.EnableConversationHistorySummarization
-                    ? DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(
-                        conversationBudget, _settings.ConversationRolledSummaryMaxTokens)
-                    : 0;
-                int recentTailBudget = Math.Max(1, conversationBudget - summaryBudget);
-                // WHY: The recent tail is always bounded by the endpoint-derived policy budget
-                // (rolling truncation drops the oldest turns); summarization off only skips summary
-                // generation, it does not unbound the tail.
-                int historyBudget = recentTailBudget;
-                if (_settings.ConversationHistoryRecentTokenBudgetOverride > 0)
-                {
-                    historyBudget = Math.Max(32, _settings.ConversationHistoryRecentTokenBudgetOverride);
-                }
-
-                // WHY: On a context-overflow retry pass the policy budget is progressively shrunk
-                // (0.75^retryLevel). The fixed-override branch above ignores that shrink, so without
-                // this clamp a retry would rebuild a byte-identical oversized request that overflows
-                // again (up to MaxContextOverflowRetries wasted calls). Bounding by the shrunk
-                // policy budget makes each retry actually reduce the prompt — also with summarization
-                // disabled, where the retry drops the oldest turns without generating a summary.
-                if (contextRetryPass > 0)
-                {
-                    historyBudget = Math.Min(historyBudget, recentTailBudget);
-                }
-
-                float compactionTriggerRatio =
-                    roleConfig.CompactionTriggerRatio ?? _settings.ConversationCompactionTriggerRatio;
+                budget = _contextBudgetPolicy.Compute(request: budgetRequest, estimator: _tokenEstimator);
+                // WHY everything but the conversation counts against the threshold: the threshold is a share of
+                // the WINDOW (what the request must fit), and the system prompt, tools, per-turn tail, payload and
+                // the output reserve take their part of it whatever the history does.
                 ctxBuildArgs = new ConversationContextBuildArgs
                 {
-                    HistoryTokenBudget = historyBudget,
-                    SummaryTokenBudget = summaryBudget,
+                    ContextWindowTokens = contextWindowTokens,
+                    FixedPromptTokens = budget.EstimatedFixedPromptTokens + budget.ReservedForCompletion +
+                                        budget.ReservedSlackTokens,
                     SourceBudget = budget,
-                    UseLlmContextCompaction =
-                        _settings.EnableLlmContextCompaction && roleConfig.UseLlmContextCompaction,
-                    // WHY: 0 is the documented explicit opt-out ("no explicit cap"); mapping 0 to the 2048
-                    // default here silently truncated installs that chose 0. The request reserve above
-                    // bounds the summary either way, so 0 never means unbounded.
-                    MaxRolledSummaryTokens = _settings.ConversationRolledSummaryMaxTokens,
-                    CompactionTriggerRatio = compactionTriggerRatio,
+                    CompactionTriggerRatio =
+                        roleConfig.CompactionTriggerRatio ?? _settings.ConversationCompactionTriggerRatio,
+                    MaxMessagesBeforeCompaction = Math.Max(val1: 0, val2: roleConfig.MaxChatHistoryMessages),
+                    AutoCompaction = _settings.EnableConversationHistorySummarization &&
+                                     roleConfig.UseLlmContextCompaction,
+                    Fallback = _settings.ConversationCompactionFallback,
+                    ForceCompaction = compaction != null,
+                    CompactionInstruction = compaction?.Instruction ?? "",
+                    MaxSummaryTokens = _settings.ConversationRolledSummaryMaxTokens,
+                    ContextRetryLevel = contextRetryPass,
                     EnableContextPruning = _settings.EnableContextPruning,
-                    MaxRetainedToolResultMessages = _settings.MaxRetainedToolResultMessages,
                     DeferSummaryPersistence = true
                 };
+                ctxBuildArgs.Summarizer = BuildSummarizer(roleId: roleId, traceId: traceId, actorId: actorContext.ActorId,
+                    system: system, tools: tools, requestToolNames: requestToolNames, task: task,
+                    roleConfig: roleConfig, contextWindowTokens: contextWindowTokens,
+                    routingProfileId: compaction?.RoutingProfileId);
             }
 
             // WHY decided once, inside BuildChatHistoryAsync, from the RAW store tail of the one history read
@@ -321,50 +392,78 @@ namespace CoreAI.Ai
             // after the user turn ([user X, tool] with tool results pruned looks like an unanswered X).
             (string updatedSystem, List<Microsoft.Extensions.AI.ChatMessage> chatHistory, bool wasCompacted,
                     ConversationContextSnapshot contextSnapshot, bool resendOfUnansweredUserTurn) =
-                await BuildChatHistoryAsync(roleId, roleConfig, system, ctxBuildArgs, traceId, task,
-                    cancellationToken);
+                await BuildChatHistoryAsync(roleId: roleId, roleConfig: roleConfig, system: system,
+                    buildArgs: ctxBuildArgs, traceId: traceId, task: task,
+                    cancellationToken: cancellationToken);
             system = updatedSystem;
+            if (compaction != null) compaction.Snapshot = contextSnapshot;
             bool shouldConsolidateMemorySnapshot = wasCompacted || contextRetryPass > 0;
             if (shouldConsolidateMemorySnapshot &&
                 memoryState != null &&
-                AgentMemoryPromptPlacement.HasPendingUpdates(memoryState) &&
-                AgentMemoryPromptPlacement.ConsolidateSnapshot(memoryState))
+                AgentMemoryPromptPlacement.HasPendingUpdates(state: memoryState) &&
+                AgentMemoryPromptPlacement.ConsolidateSnapshot(state: memoryState))
             {
-                _memoryStore.Save(roleId, memoryState);
-                memoryParts = AgentMemoryPromptPlacement.Build(memoryState);
+                // WHY: consolidation after compaction/overflow is still a turn effect and must be guarded.
+                if (!task.IsEphemeralTurn &&
+                    !AiTurnCommit.Try(guard: task.TurnCommitGuard,
+                        commit: () => _memoryStore.Save(roleId: roleId, state: memoryState)))
+                    throw new AiTurnCommit.RevokedException();
+                memoryParts = AgentMemoryPromptPlacement.Build(state: memoryState);
             }
 
-            AppendSystemTailMessage(ref chatHistory, requestSystemInstructions);
-            AppendMemoryTailMessage(ref chatHistory, memoryParts.PrefixBlock);
-            AppendMemoryTailMessage(ref chatHistory, memoryParts.TailBlock);
-            AppendSystemTailMessage(ref chatHistory, toolAvailability);
-            AppendSystemTailMessage(ref chatHistory, worldStateInstructions);
-            AuditContext.SetPromptHash(traceId, ComputePromptHash(system, user, chatHistory));
+            AppendSystemTailMessage(chatHistory: ref chatHistory, content: requestSystemInstructions);
+            AppendMemoryTailMessage(chatHistory: ref chatHistory, memoryTailBlock: memoryParts.PrefixBlock);
+            AppendMemoryTailMessage(chatHistory: ref chatHistory, memoryTailBlock: memoryParts.TailBlock);
+            AppendSystemTailMessage(chatHistory: ref chatHistory, content: toolAvailability);
+            AppendSystemTailMessage(chatHistory: ref chatHistory, content: worldStateInstructions);
             int estimatedPromptTokens =
-                _tokenEstimator.EstimateText(system ?? "") +
-                _tokenEstimator.EstimateText(user ?? "") +
-                EstimateToolsTokens(tools) +
-                EstimateChatHistoryTokens(chatHistory);
+                _tokenEstimator.EstimateText(text: system ?? "") +
+                _tokenEstimator.EstimateText(text: user ?? "") +
+                EstimateToolsTokens(tools: tools) +
+                EstimateChatHistoryTokens(chatHistory: chatHistory) + projectTokens;
+            if (project != null)
+            {
+                string warning = project.CheckTotal(totalTokens: estimatedPromptTokens +
+                    AiUserMessageBuilder.EstimateInlinedTextTokens(attachments: task.Attachments),
+                    providerWindow: contextWindowTokens,
+                    isSubAgent: SubAgentRequestFactory.IsSubAgentSourceTag(sourceTag: task.SourceTag));
+                AppendSystemTailMessage(chatHistory: ref chatHistory, content: project.Text);
+                AppendSystemTailMessage(chatHistory: ref chatHistory, content: warning);
+                if (warning.Length > 0) estimatedPromptTokens += _tokenEstimator.EstimateText(text: warning);
+            }
 
+            AuditContext.SetPromptHash(traceId: traceId,
+                promptHash: ComputePromptHash(system: system, user: user, chatHistory: chatHistory));
             return new RequestBundle
             {
                 ActorId = actorContext.ActorId,
                 RoleId = roleId,
+                RoutingProfileId = routingProfileId,
+                CapturedRoute = route,
+                SupportsNativeToolCalling = supportsNativeToolCalling,
                 TraceId = traceId,
                 Snapshot = snap,
                 SystemPrompt = system,
                 UserPayload = user,
                 Tools = tools,
+                RequestToolNames = requestToolNames,
                 ChatHistory = chatHistory,
                 RoleConfig = roleConfig,
                 Task = task,
                 ContextWindowTokens = contextWindowTokens,
-                HistoryTokenBudget = ctxBuildArgs?.HistoryTokenBudget ?? 0,
-                SummaryTokenBudget = ctxBuildArgs?.SummaryTokenBudget ?? 0,
+                HistoryTokenBudget = ctxBuildArgs == null
+                    ? 0
+                    : Math.Max(val1: 0, val2: (int)(contextWindowTokens *
+                                                    (double)CheckpointConversationContextManager.ResolveTriggerRatio(
+                                                        buildArgs: ctxBuildArgs)) - ctxBuildArgs.FixedPromptTokens),
+                SummaryTokenBudget = ctxBuildArgs == null
+                    ? 0
+                    : CheckpointConversationContextManager.ResolveSummaryTokens(buildArgs: ctxBuildArgs),
                 SummaryTokensDropped = contextSnapshot?.SummaryTokensDropped ?? 0,
                 ChatHistoryMessageCount = chatHistory?.Count ?? 0,
                 EstimatedPromptTokens = estimatedPromptTokens,
                 ContextSnapshot = contextSnapshot,
+                TraceContentEnabled = TraceContentAllowed?.Invoke() == true,
                 RouteWindowKey = routeWindowKey,
                 ResendOfUnansweredUserTurn = resendOfUnansweredUserTurn
             };
@@ -374,30 +473,59 @@ namespace CoreAI.Ai
         public async Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
         {
             if (task == null) return null;
-            LlmCompletionResult result = await RunTaskResultAsync(task, cancellationToken);
-            return result?.Ok == true ? result.Content : UserFacingChatFailureOrNull(task, result?.Error);
+            LlmCompletionResult result = await RunTaskResultAsync(task: task, cancellationToken: cancellationToken);
+            return result?.Ok == true ? result.Content : UserFacingChatFailureOrNull(task: task, detail: result?.Error);
         }
 
         /// <inheritdoc />
-        public async Task<LlmCompletionResult> RunTaskResultAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
+        public async Task<LlmCompletionResult> RunTaskResultAsync(AiTaskRequest task,
+            CancellationToken cancellationToken = default)
         {
             if (task == null)
-            {
-                return BuildFailureResult("Task is required.", LlmErrorCode.InvalidRequest, null, null);
-            }
+                return BuildFailureResult(error: "Task is required.", errorCode: LlmErrorCode.InvalidRequest,
+                    httpStatus: null, retryAfterSeconds: null);
 
-            ActorContext actorContext = AgentMemoryScopeKey.CaptureKnownActorScope(ResolveActorContext(task), _scopeProvider, ResolveRoleId(task));
+            ActorContext actorContext =
+                AgentMemoryScopeKey.CaptureKnownActorScope(actor: ResolveActorContext(task: task),
+                    provider: _scopeProvider,
+                    roleId: ResolveRoleId(task: task));
             task.ActorContext = actorContext;
             task = task.Clone();
-            using IDisposable memoryScope = AgentMemoryScopeExecutionContext.Push(actorContext);
+            RestrictUnscopedMemory(task: task);
+            BindWorldHistory(task: task);
+            using IDisposable memoryScope = AgentMemoryScopeExecutionContext.Push(actorContext: actorContext);
+            using ToolJobTurn toolJobTurn = BeginToolJobTurn(task: task, cancellationToken: cancellationToken);
+            LlmCompletionResult outcome = null;
+            try
+            {
+                outcome = await RunClonedTaskResultAsync(task: task, cancellationToken: cancellationToken);
+                return outcome;
+            }
+            finally
+            {
+                EndToolJobTurn(turn: toolJobTurn, task: task, answered: outcome?.Ok == true,
+                    cancellationToken: cancellationToken);
+            }
+        }
 
+        /// <summary>The body of <see cref="RunTaskResultAsync"/> for the request's own clone, inside its scopes.</summary>
+        private async Task<LlmCompletionResult> RunClonedTaskResultAsync(AiTaskRequest task,
+            CancellationToken cancellationToken)
+        {
             if (!_authority.CanRunAiTasks)
             {
                 // WHY: the chat already rendered this user turn. Authority denial is a terminal orchestration
                 // outcome just like provider rejection, so it must not bypass the history teardown boundary.
-                EnsureUserTurnRecorded(null, task, new UserTurnHistoryLatch(), true);
-                return BuildFailureResult("AI execution disabled.", LlmErrorCode.InvalidRequest, null, null);
+                EnsureUserTurnRecorded(bundle: null, task: task, latch: new UserTurnHistoryLatch(),
+                    suppressPersistenceErrors: true);
+                return BuildFailureResult(error: "AI execution disabled.", errorCode: LlmErrorCode.InvalidRequest,
+                    httpStatus: null, retryAfterSeconds: null);
             }
+
+            string unknownRole = RefuseUnknownRole(task: task);
+            if (unknownRole != null)
+                return BuildFailureResult(error: unknownRole, errorCode: LlmErrorCode.InvalidRequest, httpStatus: null,
+                    retryAfterSeconds: null);
 
             RequestBundle bundle = null;
             string roleId;
@@ -411,7 +539,7 @@ namespace CoreAI.Ai
             LlmCompletionResult result = null;
             int contextPass = 0;
             int contextOverflowPasses = 0;
-            int maxContextOverflowRetries = Math.Max(0, _settings.MaxContextOverflowRetries);
+            int maxContextOverflowRetries = Math.Max(val1: 0, val2: _settings.MaxContextOverflowRetries);
             ContextOverflowEvidence overflowEvidence = default;
             UserTurnHistoryLatch userTurn = new();
             bool invocationSucceeded = false;
@@ -425,7 +553,8 @@ namespace CoreAI.Ai
                     // WHY the platform fork is gone: its two branches differed only by
                     // ConfigureAwait(false) off WebGL. Resuming on the host context is now the rule on
                     // every platform, so the fork was trap surface with no behaviour behind it.
-                    bundle = await BuildRequestAsync(task, contextPass, overflowEvidence, cancellationToken);
+                    bundle = await BuildRequestAsync(task: task, contextRetryPass: contextPass,
+                        overflowEvidence: overflowEvidence, cancellationToken: cancellationToken);
                     roleId = bundle.RoleId;
                     traceId = bundle.TraceId;
                     system = bundle.SystemPrompt;
@@ -433,19 +562,25 @@ namespace CoreAI.Ai
                     tools = bundle.Tools;
                     roleConfig = bundle.RoleConfig;
                     chatHistory = bundle.ChatHistory;
-                    maxOutputTokens = ResolveMaxOutputTokens(task.MaxOutputTokens, roleConfig.MaxOutputTokens);
+                    maxOutputTokens = ResolveMaxOutputTokens(perCall: task.MaxOutputTokens,
+                        perAgent: roleConfig.MaxOutputTokens);
 
                     result = await CompleteMeasuredForTaskAsync(
-                        bundle,
-                        task,
-                        BuildCompletionRequest(bundle, task, user, maxOutputTokens),
-                        cancellationToken);
+                        bundle: bundle,
+                        task: task,
+                        request: BuildCompletionRequest(bundle: bundle, task: task, userPayload: user,
+                            maxOutputTokens: maxOutputTokens),
+                        cancellationToken: cancellationToken);
 
                     if (result != null && result.Ok)
                     {
+                        // WHY before the empty check: an answer that is only reasoning has nothing for the player,
+                        // so it ends as an empty response (or a tool-only line), exactly as the streaming path does.
+                        SplitReasoningAtCommit(result: result);
                         string toolOnlyContent =
-                            ResolveToolOnlyCompletionContent(result.Content, result.ExecutedToolCalls);
-                        if (!string.IsNullOrEmpty(toolOnlyContent))
+                            ResolveToolOnlyCompletionContent(content: result.Content,
+                                executedToolCalls: result.ExecutedToolCalls);
+                        if (!string.IsNullOrEmpty(value: toolOnlyContent))
                         {
                             result.Content = toolOnlyContent;
                             invocationSucceeded = true;
@@ -456,15 +591,16 @@ namespace CoreAI.Ai
                     bool isContextOverflow = result != null &&
                                              result.ErrorCode == LlmErrorCode.ContextLengthExceeded;
                     bool canRetryContextOverflow = isContextOverflow &&
-                                                   (result.ExecutedToolCalls == null || result.ExecutedToolCalls.Count == 0) &&
-                                                   string.IsNullOrEmpty(result.Content) &&
+                                                   (result.ExecutedToolCalls == null ||
+                                                    result.ExecutedToolCalls.Count == 0) &&
+                                                   string.IsNullOrEmpty(value: result.Content) &&
                                                    _compactionCoordinator.ShouldRetryAfterContextOverflow(
-                                                       result,
-                                                       contextOverflowPasses,
-                                                       maxContextOverflowRetries);
+                                                       failure: result,
+                                                       passesAlreadyApplied: contextOverflowPasses,
+                                                       maxPasses: maxContextOverflowRetries);
                     if (canRetryContextOverflow)
                     {
-                        overflowEvidence = DescribeContextOverflow(bundle, result);
+                        overflowEvidence = DescribeContextOverflow(bundle: bundle, failure: result);
                         contextOverflowPasses++;
                         contextPass = contextOverflowPasses;
                         continue;
@@ -472,12 +608,14 @@ namespace CoreAI.Ai
 
                     if (contextOverflowPasses > 0 && isContextOverflow)
                     {
-                        RecordTrace(bundle, result, null, result?.Error ?? "empty response");
-                        return NormalizeTaskFailure(result, "empty response");
+                        RecordTrace(bundle: bundle, result: result, assistantResponse: null,
+                            error: result?.Error ?? "empty response");
+                        return NormalizeTaskFailure(result: result, fallback: "empty response");
                     }
 
-                    RecordTrace(bundle, result, null, result?.Error ?? "empty response");
-                    return NormalizeTaskFailure(result, "empty response");
+                    RecordTrace(bundle: bundle, result: result, assistantResponse: null,
+                        error: result?.Error ?? "empty response");
+                    return NormalizeTaskFailure(result: result, fallback: "empty response");
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -494,9 +632,9 @@ namespace CoreAI.Ai
             }
             catch (Exception ex)
             {
-                Log.Instance.Error($"[AiOrchestrator] Task execution failed: {ex.Message}", LogTag.Llm);
-                RecordTrace(bundle, result, null, ex.Message);
-                LlmCompletionResult failure = NormalizeTaskFailure(result, ex.Message);
+                Log.Instance.Error(message: $"[AiOrchestrator] Task execution failed: {ex.Message}", tag: LogTag.Llm);
+                RecordTrace(bundle: bundle, result: result, assistantResponse: null, error: ex.Message);
+                LlmCompletionResult failure = NormalizeTaskFailure(result: result, fallback: ex.Message);
                 if (ex is LlmClientException typed)
                 {
                     failure.ErrorCode = typed.ErrorCode;
@@ -504,6 +642,7 @@ namespace CoreAI.Ai
                     failure.RetryAfterSeconds = typed.RetryAfterSeconds;
                     failure.ProviderErrorBody = typed.ProviderErrorBody;
                 }
+
                 return failure;
             }
             finally
@@ -511,55 +650,85 @@ namespace CoreAI.Ai
                 // WHY: every failed exit writes once here. A successful invocation writes unsuppressed below,
                 // so a store failure stops assistant-only persistence without a retry that could duplicate a
                 // commit-then-throw append.
-                if (!invocationSucceeded)
-                {
-                    EnsureUserTurnRecorded(bundle, task, userTurn, true);
-                }
+                if (!invocationSucceeded && EnsureUserTurnRecorded(bundle: bundle, task: task, latch: userTurn,
+                        suppressPersistenceErrors: true))
+                    RecordEndedTurnToolResults(bundle: bundle, failed: result);
             }
 
-            EnsureUserTurnRecorded(bundle, task, userTurn);
-            string content = result.Content;
-            if (_structuredPolicy.ShouldValidate(roleId) &&
-                !_structuredPolicy.TryValidate(roleId, content, out string failReason))
+            // WHY: a guarded turn records its user line inside the commit guard (see SanitizeAndPublish),
+            // so doing it here too would write outside the host's lifetime lock.
+            if (task.TurnCommitGuard == null)
+                EnsureUserTurnRecorded(bundle: bundle, task: task, latch: userTurn);
+            string content = SplitReasoningAtCommit(result: result);
+            if (_structuredPolicy.ShouldValidate(roleId: roleId) &&
+                !_structuredPolicy.TryValidate(roleId: roleId, rawContent: content,
+                    failureReason: out string failReason))
             {
                 if (result.ExecutedToolCalls != null && result.ExecutedToolCalls.Count > 0)
                 {
-                    LlmCompletionResult invalid = NormalizeTaskFailure(result, "Structured response validation failed after tool execution.");
+                    LlmCompletionResult invalid = NormalizeTaskFailure(result: result,
+                        fallback: "Structured response validation failed after tool execution.");
                     invalid.ErrorCode = LlmErrorCode.InvalidRequest;
-                    RecordTrace(bundle, invalid, content, invalid.Error);
+                    // WHY: this early return never reaches SanitizeAndPublish, so record the user line here;
+                    // the guard inside EnsureUserTurnRecorded keeps a revoked turn out of the store.
+                    EnsureUserTurnRecorded(bundle: bundle, task: task, latch: userTurn);
+                    RecordTrace(bundle: bundle, result: invalid, assistantResponse: content, error: invalid.Error);
                     return invalid;
                 }
-                _metrics.RecordStructuredRetry(bundle.ActorId, roleId, traceId, failReason ?? "");
-                AiTaskRequest retryTask = CloneTaskWithStructuredHint(task, failReason);
-                string userRetry = _promptComposer.BuildUserPayload(bundle.Snapshot, retryTask);
+
+                _metrics.RecordStructuredRetry(actorId: bundle.ActorId, roleId: roleId, traceId: traceId,
+                    reason: failReason ?? "");
+                AiTaskRequest retryTask = CloneTaskWithStructuredHint(task: task, failureReason: failReason);
+                string userRetry = _promptComposer.BuildUserPayload(snap: bundle.Snapshot, task: retryTask);
                 // WHY: the retry sends a different user payload than the attempt it repeats, so the audit
                 // fingerprint must describe what was actually sent. Left at the first attempt's hash, the audit
                 // log pointed at a request nobody sent and a replayed turn looked like the original one.
                 AuditContext.SetPromptHash(
-                    traceId,
-                    ComputePromptHash(bundle.SystemPrompt, userRetry, bundle.ChatHistory));
+                    traceId: traceId,
+                    promptHash: ComputePromptHash(system: bundle.SystemPrompt, user: userRetry,
+                        chatHistory: bundle.ChatHistory));
                 // WHY: the retry IS that request, so its payload, its completion request and its cancellation
                 // attribution all read the same object. Driving the retry from the ORIGINAL task hid every field
                 // the copy dropped: the retried completion ignored the copy's tool-roundtrip cap, and a dropped
                 // caller/deadline token was attributed as the caller's stop instead of the deadline's.
-                LlmCompletionResult second = await CompleteMeasuredForTaskAsync(
-                    bundle,
-                    retryTask,
-                    BuildCompletionRequest(bundle, retryTask, userRetry, maxOutputTokens),
-                    cancellationToken);
-
-                if (second == null || !second.Ok || string.IsNullOrEmpty(second.Content))
+                LlmCompletionResult second;
+                try
                 {
-                    RecordTrace(bundle, second, null, second?.Error ?? "structured retry failed");
-                    return NormalizeTaskFailure(second, "structured retry failed");
+                    second = await CompleteMeasuredForTaskAsync(
+                        bundle: bundle,
+                        task: retryTask,
+                        request: BuildCompletionRequest(bundle: bundle, task: retryTask, userPayload: userRetry,
+                            maxOutputTokens: maxOutputTokens),
+                        cancellationToken: cancellationToken);
+                }
+                catch
+                {
+                    // WHY: a fault on the retry is terminal too; suppress a store failure so it cannot
+                    // replace the completion's own outcome, and let the guard reject a revoked write.
+                    EnsureUserTurnRecorded(bundle: bundle, task: task, latch: userTurn,
+                        suppressPersistenceErrors: true);
+                    throw;
                 }
 
-                content = second.Content;
-                if (!_structuredPolicy.TryValidate(roleId, content, out _))
+                if (second == null || !second.Ok || string.IsNullOrEmpty(value: second.Content))
                 {
-                    RecordTrace(bundle, second, content, "structured validation failed");
-                    RecordTokenObservation(bundle, second);
-                    LlmCompletionResult invalid = NormalizeTaskFailure(second, "Structured response validation failed.");
+                    // WHY: another early return; the guarded recorder keeps a revoked turn out of history.
+                    EnsureUserTurnRecorded(bundle: bundle, task: task, latch: userTurn);
+                    RecordTrace(bundle: bundle, result: second, assistantResponse: null,
+                        error: second?.Error ?? "structured retry failed");
+                    return NormalizeTaskFailure(result: second, fallback: "structured retry failed");
+                }
+
+                content = SplitReasoningAtCommit(result: second);
+                if (!_structuredPolicy.TryValidate(roleId: roleId, rawContent: content, failureReason: out _))
+                {
+                    // WHY: another early return; the guarded recorder keeps a revoked turn out of history.
+                    EnsureUserTurnRecorded(bundle: bundle, task: task, latch: userTurn);
+                    RecordTrace(bundle: bundle, result: second, assistantResponse: content,
+                        error: "structured validation failed");
+                    RecordTokenObservation(bundle: bundle, result: second);
+                    LlmCompletionResult invalid =
+                        NormalizeTaskFailure(result: second, fallback: "Structured response validation failed.");
                     invalid.ErrorCode = LlmErrorCode.InvalidRequest;
                     return invalid;
                 }
@@ -567,7 +736,8 @@ namespace CoreAI.Ai
                 result = second;
             }
 
-            content = SanitizeAndPublish(bundle, task, content, user, result);
+            content = SanitizeAndPublish(bundle: bundle, task: task, content: content, result: result,
+                userTurn: userTurn);
             result.Content = content;
             return result;
         }
@@ -591,18 +761,15 @@ namespace CoreAI.Ai
             IReadOnlyList<Microsoft.Extensions.AI.ChatMessage> chatHistory)
         {
             int count = chatHistory?.Count ?? 0;
-            List<string> parts = new(4 + count * 2) { system ?? "", "\n", user ?? "", "\n" };
+            List<string> parts = new(capacity: 4 + count * 2) { system ?? "", "\n", user ?? "", "\n" };
             for (int i = 0; i < count; i++)
             {
-                if (i > 0)
-                {
-                    parts.Add("\n");
-                }
+                if (i > 0) parts.Add(item: "\n");
 
-                parts.Add(chatHistory[i]?.Text ?? "");
+                parts.Add(item: chatHistory[index: i]?.Text ?? "");
             }
 
-            return AuditHash.ComputeParts(parts);
+            return AuditHash.ComputeParts(parts: parts);
         }
 
         /// <summary>
@@ -615,11 +782,13 @@ namespace CoreAI.Ai
         private static LlmCompletionResult NormalizeTaskFailure(LlmCompletionResult result, string fallback)
         {
             result ??= new LlmCompletionResult();
-            string error = string.IsNullOrWhiteSpace(result.Error) ? fallback : result.Error;
+            string error = string.IsNullOrWhiteSpace(value: result.Error) ? fallback : result.Error;
             LlmErrorCode code = result.ErrorCode != LlmErrorCode.None
                 ? result.ErrorCode
-                : result.Ok ? LlmErrorCode.EmptyResponse : LlmErrorCode.ProviderError;
-            return result.WithError(error, code);
+                : result.Ok
+                    ? LlmErrorCode.EmptyResponse
+                    : LlmErrorCode.ProviderError;
+            return result.WithError(error: error, errorCode: code);
         }
 
         /// <summary>
@@ -647,30 +816,40 @@ namespace CoreAI.Ai
                 yield break;
             }
 
-            ActorContext actorContext = AgentMemoryScopeKey.CaptureKnownActorScope(ResolveActorContext(task), _scopeProvider, ResolveRoleId(task));
+            ActorContext actorContext =
+                AgentMemoryScopeKey.CaptureKnownActorScope(actor: ResolveActorContext(task: task),
+                    provider: _scopeProvider,
+                    roleId: ResolveRoleId(task: task));
             task.ActorContext = actorContext;
             task = task.Clone();
+            RestrictUnscopedMemory(task: task);
+            BindWorldHistory(task: task);
+            using ToolJobTurn toolJobTurn = BeginToolJobTurn(task: task, cancellationToken: cancellationToken);
 
             StreamingTurnState turn = new();
             LlmStreamChunk terminal = null;
             try
             {
+                string unknownRole = _authority.CanRunAiTasks ? RefuseUnknownRole(task: task) : null;
                 if (!_authority.CanRunAiTasks)
-                {
-                    terminal = new LlmStreamChunk { IsDone = true, Error = "authority denied", ErrorCode = LlmErrorCode.InvalidRequest };
-                }
+                    terminal = new LlmStreamChunk
+                        { IsDone = true, Error = "authority denied", ErrorCode = LlmErrorCode.InvalidRequest };
+                else if (unknownRole != null)
+                    terminal = new LlmStreamChunk
+                        { IsDone = true, Error = unknownRole, ErrorCode = LlmErrorCode.InvalidRequest };
                 else
-                {
-                    await foreach (LlmStreamChunk chunk in RunActorScopedStreamingCoreAsync(task, turn, actorContext, cancellationToken))
+                    await foreach (LlmStreamChunk chunk in RunActorScopedStreamingCoreAsync(task: task, turn: turn,
+                                       actorContext: actorContext,
+                                       cancellationToken: cancellationToken))
                     {
                         if (chunk?.IsDone == true)
                         {
-                            terminal = chunk.WithError(chunk.Error, chunk.ErrorCode);
+                            terminal = chunk.WithError(error: chunk.Error, errorCode: chunk.ErrorCode);
                             terminal.Text = "";
                             terminal.ReasoningText = "";
                             terminal.StartsNewMessage = false;
-                            if (!string.IsNullOrEmpty(chunk.Text) || !string.IsNullOrEmpty(chunk.ReasoningText))
-                            {
+                            if (!string.IsNullOrEmpty(value: chunk.Text) ||
+                                !string.IsNullOrEmpty(value: chunk.ReasoningText))
                                 yield return new LlmStreamChunk
                                 {
                                     Text = chunk.Text,
@@ -680,55 +859,92 @@ namespace CoreAI.Ai
                                     BufferedStreamingNoToolBinding = chunk.BufferedStreamingNoToolBinding,
                                     BufferedStreamingUseToolProgressHint = chunk.BufferedStreamingUseToolProgressHint
                                 };
-                            }
                             continue;
                         }
 
                         yield return chunk;
                     }
-                }
 
                 // WHY: Consumers may dispose immediately at IsDone; validation, publication and teardown
                 // must finish before that public boundary, including when the backend reports done early.
-                using (AgentMemoryScopeExecutionContext.Push(actorContext))
-                    EnsureUserTurnRecorded(turn.Bundle, task, turn.UserTurn, true);
+                using (AgentMemoryScopeExecutionContext.Push(actorContext: actorContext))
+                {
+                    EnsureUserTurnRecorded(bundle: turn.Bundle, task: task, latch: turn.UserTurn,
+                        suppressPersistenceErrors: true);
+                }
+
+                // WHY before the terminal chunk: a chat cancels the turn's handle once it reads a failure, and the jobs
+                // must be recorded as cancelled because the turn failed, not because somebody stopped it.
+                EndToolJobTurn(turn: toolJobTurn, task: task,
+                    answered: terminal == null || (string.IsNullOrEmpty(value: terminal.Error) &&
+                                                   terminal.ErrorCode == LlmErrorCode.None),
+                    cancellationToken: cancellationToken);
                 yield return terminal ?? new LlmStreamChunk { IsDone = true };
             }
             finally
             {
                 // WHY: iterator disposal runs this block after error chunks, yield breaks, cancellation and
                 // consumers abandoning enumeration early; the yielding core cannot own universal teardown.
-                using (AgentMemoryScopeExecutionContext.Push(actorContext))
-                    EnsureUserTurnRecorded(turn.Bundle, task, turn.UserTurn, true);
+                using (AgentMemoryScopeExecutionContext.Push(actorContext: actorContext))
+                {
+                    EnsureUserTurnRecorded(bundle: turn.Bundle, task: task, latch: turn.UserTurn,
+                        suppressPersistenceErrors: true);
+                }
             }
         }
 
         private async IAsyncEnumerable<LlmStreamChunk> RunActorScopedStreamingCoreAsync(
             AiTaskRequest task, StreamingTurnState turn, ActorContext actorContext,
-            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+            [System.Runtime.CompilerServices.EnumeratorCancellation]
+            CancellationToken cancellationToken)
         {
-            IAsyncEnumerator<LlmStreamChunk> core = RunStreamingCoreAsync(task, turn, cancellationToken).GetAsyncEnumerator(cancellationToken);
+            IAsyncEnumerator<LlmStreamChunk> core =
+                RunStreamingCoreAsync(task: task, turn: turn, cancellationToken: cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken: cancellationToken);
             try
             {
                 while (true)
                 {
-                    bool hasNext;
-                    LlmStreamChunk chunk;
+                    bool hasNext = false;
+                    bool revoked = false;
+                    LlmStreamChunk chunk = null;
                     // WHY: Each MoveNext starts in its caller's execution context. A lease spanning
                     // yield return alone cannot keep AsyncLocal memory identity across reader resumes.
-                    using (AgentMemoryScopeExecutionContext.Push(actorContext))
+                    using (AgentMemoryScopeExecutionContext.Push(actorContext: actorContext))
                     {
-                        hasNext = await core.MoveNextAsync();
-                        chunk = hasNext ? core.Current : null;
+                        try
+                        {
+                            using AiTurnCommit.DispatchScope dispatch = AiTurnCommit.PushDispatchGuard(task.TurnCommitGuard);
+                            hasNext = await core.MoveNextAsync();
+                            chunk = hasNext ? core.Current : null;
+                            AiTurnCommit.ThrowIfRevoked(task.TurnCommitGuard);
+                        }
+                        catch (AiTurnCommit.RevokedException)
+                        {
+                            revoked = true;
+                        }
                     }
+                    if (revoked)
+                    {
+                        yield return new LlmStreamChunk
+                        {
+                            IsDone = true,
+                            Error = LlmCancellation.CancelledErrorText,
+                            ErrorCode = LlmErrorCode.Cancelled
+                        };
+                        yield break;
+                    }
+
                     if (!hasNext) yield break;
                     yield return chunk;
                 }
             }
             finally
             {
-                using (AgentMemoryScopeExecutionContext.Push(actorContext))
+                using (AgentMemoryScopeExecutionContext.Push(actorContext: actorContext))
+                {
                     await core.DisposeAsync();
+                }
             }
         }
 
@@ -745,20 +961,22 @@ namespace CoreAI.Ai
         {
             int contextPass = 0;
             int contextOverflowPasses = 0;
-            int maxContextOverflowRetries = Math.Max(0, _settings.MaxContextOverflowRetries);
+            int maxContextOverflowRetries = Math.Max(val1: 0, val2: _settings.MaxContextOverflowRetries);
             ContextOverflowEvidence overflowEvidence = default;
 
             while (true)
             {
-                RequestBundle bundle = await BuildRequestAsync(task, contextPass, overflowEvidence, cancellationToken);
+                RequestBundle bundle = await BuildRequestAsync(task: task, contextRetryPass: contextPass,
+                    overflowEvidence: overflowEvidence, cancellationToken: cancellationToken);
                 // WHY: the teardown in RunStreamingAsync needs the role config of the LAST attempt to know
                 // where (and whether) the user turn is persisted.
                 turn.Bundle = bundle;
                 StringBuilder accumulated = new();
+                StringBuilder reasoningAccumulated = new();
                 // WHY: Per attempt, not per turn: a context-overflow rebuild replays the whole request, so
                 // held text from the abandoned attempt must not survive into the next one.
                 ToolResultEchoStreamFilter echoFilter = new();
-                bool stripToolResultEcho = ShouldStripToolResultEcho(bundle);
+                bool stripToolResultEcho = ShouldStripToolResultEcho(bundle: bundle);
                 bool loggedStrippedEcho = false;
                 bool carriedStartsNewMessage = false;
                 int chunkCount = 0;
@@ -766,6 +984,7 @@ namespace CoreAI.Ai
                 LlmErrorCode terminalErrorCode = LlmErrorCode.None;
                 int? terminalHttpStatus = null;
                 int? terminalRetryAfterSeconds = null;
+                string terminalProviderErrorBody = "";
                 IReadOnlyList<LlmToolCallTrace> executedToolCalls = Array.Empty<LlmToolCallTrace>();
                 int? promptTokens = null;
                 int? lastRoundtripPromptTokens = null;
@@ -776,19 +995,27 @@ namespace CoreAI.Ai
                 int cacheWriteTokens = 0;
                 LlmCompletionResult contextOverflowFailure = null;
                 string model = "";
-                LlmStreamChunk Terminal(string error, LlmErrorCode code, int? status = null, int? retry = null) => new()
+
+                LlmStreamChunk Terminal(string error, LlmErrorCode code, int? status = null, int? retry = null)
                 {
-                    IsDone = true, Error = error, ErrorCode = code, HttpStatus = status, RetryAfterSeconds = retry,
-                    Model = model, ExecutedToolCalls = executedToolCalls, PromptTokens = promptTokens,
-                    LastRoundtripPromptTokens = lastRoundtripPromptTokens, CompletionTokens = completionTokens, ReasoningTokens = reasoningTokens,
-                    TotalTokens = totalTokens, CacheReadTokens = cacheReadTokens, CacheWriteTokens = cacheWriteTokens
-                };
+                    return new LlmStreamChunk
+                    {
+                        IsDone = true, Error = error, ErrorCode = code, HttpStatus = status, RetryAfterSeconds = retry,
+                        ProviderErrorBody = terminalProviderErrorBody,
+                        Model = model, ExecutedToolCalls = executedToolCalls, PromptTokens = promptTokens,
+                        LastRoundtripPromptTokens = lastRoundtripPromptTokens, CompletionTokens = completionTokens,
+                        ReasoningTokens = reasoningTokens,
+                        TotalTokens = totalTokens, CacheReadTokens = cacheReadTokens,
+                        CacheWriteTokens = cacheWriteTokens
+                    };
+                }
 
                 // WHY: Timeout is enforced by the Unity-aware caller (CoreAiChatService)
 
                 LlmCompletionRequest req = BuildCompletionRequest(
-                    bundle, task, bundle.UserPayload,
-                    ResolveMaxOutputTokens(task.MaxOutputTokens, bundle.RoleConfig.MaxOutputTokens));
+                    bundle: bundle, task: task, userPayload: bundle.UserPayload,
+                    maxOutputTokens: ResolveMaxOutputTokens(perCall: task.MaxOutputTokens,
+                        perAgent: bundle.RoleConfig.MaxOutputTokens));
 
                 Stopwatch sw = Stopwatch.StartNew();
                 IAsyncEnumerator<LlmStreamChunk> enumerator = null;
@@ -799,15 +1026,17 @@ namespace CoreAI.Ai
                 string initProviderErrorBody = null;
                 try
                 {
-                    enumerator = _llm.CompleteStreamingAsync(req, cancellationToken)
-                        .GetAsyncEnumerator(cancellationToken);
+                    enumerator = _llm.CompleteStreamingAsync(request: req, cancellationToken: cancellationToken)
+                        .GetAsyncEnumerator(cancellationToken: cancellationToken);
                 }
                 catch (Exception ex)
                 {
                     // WHY one catch: LlmCancellation decides first - a caller that has cancelled owns every
                     // fault, typed or not - and only a fault it leaves unclassified keeps its own code.
-                    initErrorCode = LlmCancellation.Classify(ex, cancellationToken);
-                    initError = initErrorCode == LlmErrorCode.Cancelled ? LlmCancellation.CancelledErrorText : ex.Message;
+                    initErrorCode = LlmCancellation.Classify(exception: ex, callerToken: cancellationToken);
+                    initError = initErrorCode == LlmErrorCode.Cancelled
+                        ? LlmCancellation.CancelledErrorText
+                        : ex.Message;
                     if (initErrorCode == LlmErrorCode.None)
                     {
                         LlmClientException typed = ex as LlmClientException;
@@ -821,38 +1050,40 @@ namespace CoreAI.Ai
                 if (initError != null)
                 {
                     LlmCompletionResult initFailure = BuildFailureResult(
-                        initError,
-                        initErrorCode,
-                        initHttpStatus,
-                        initRetryAfterSeconds,
-                        initProviderErrorBody);
+                        error: initError,
+                        errorCode: initErrorCode,
+                        httpStatus: initHttpStatus,
+                        retryAfterSeconds: initRetryAfterSeconds,
+                        providerErrorBody: initProviderErrorBody);
                     _metrics.RecordLlmCompletion(
-                        bundle.ActorId,
-                        bundle.RoleId,
-                        bundle.TraceId,
+                        actorId: bundle.ActorId,
+                        roleId: bundle.RoleId,
+                        traceId: bundle.TraceId,
                         // WHY: the same outcome the pump loop below records for a timeout observed mid-stream.
-                        ClassifyCompletionOutcome(task, initFailure, cancellationToken),
-                        0d);
+                        outcome: ClassifyCompletionOutcome(task: task, result: initFailure,
+                            operationToken: cancellationToken),
+                        wallMs: 0d);
                     bool canRetryInitOverflow = _compactionCoordinator.ShouldRetryAfterContextOverflow(
-                        initFailure,
-                        contextOverflowPasses,
-                        maxContextOverflowRetries);
+                        failure: initFailure,
+                        passesAlreadyApplied: contextOverflowPasses,
+                        maxPasses: maxContextOverflowRetries);
                     if (canRetryInitOverflow)
                     {
-                        overflowEvidence = DescribeContextOverflow(bundle, initFailure);
+                        overflowEvidence = DescribeContextOverflow(bundle: bundle, failure: initFailure);
                         contextOverflowPasses++;
                         contextPass = contextOverflowPasses;
                         continue;
                     }
 
-                    RecordTrace(bundle, initFailure, null, initError);
+                    RecordTrace(bundle: bundle, result: initFailure, assistantResponse: null, error: initError);
                     yield return new LlmStreamChunk
                     {
                         IsDone = true,
                         Error = initError,
                         ErrorCode = initErrorCode,
                         HttpStatus = initHttpStatus,
-                        RetryAfterSeconds = initRetryAfterSeconds
+                        RetryAfterSeconds = initRetryAfterSeconds,
+                        ProviderErrorBody = initProviderErrorBody ?? ""
                     };
                     yield break;
                 }
@@ -867,6 +1098,7 @@ namespace CoreAI.Ai
                         LlmErrorCode exceptionCode = LlmErrorCode.ProviderError;
                         int? exceptionHttpStatus = null;
                         int? exceptionRetryAfterSeconds = null;
+                        string exceptionProviderErrorBody = "";
                         bool wasCancelled = false;
 
                         try
@@ -884,7 +1116,8 @@ namespace CoreAI.Ai
                             // through to the generic classification reported those as retryable provider
                             // faults. A library timeout keeps its own code: tagging it Cancelled made the
                             // chat treat a dead backend as a turn somebody stopped on purpose.
-                            LlmErrorCode classified = LlmCancellation.Classify(ex, cancellationToken);
+                            LlmErrorCode classified =
+                                LlmCancellation.Classify(exception: ex, callerToken: cancellationToken);
                             if (classified != LlmErrorCode.None)
                             {
                                 terminalErrorCode = classified;
@@ -900,6 +1133,7 @@ namespace CoreAI.Ai
                                 exceptionCode = typed?.ErrorCode ?? LlmErrorCode.ProviderError;
                                 exceptionHttpStatus = typed?.HttpStatus;
                                 exceptionRetryAfterSeconds = typed?.RetryAfterSeconds;
+                                exceptionProviderErrorBody = typed?.ProviderErrorBody ?? "";
                             }
 
                             hasNext = false;
@@ -907,7 +1141,15 @@ namespace CoreAI.Ai
 
                         if (wasCancelled)
                         {
-                            yield return Terminal(terminalError, terminalErrorCode);
+                            if (executedToolCalls.Count > 0 &&
+                                EnsureUserTurnRecorded(bundle: bundle, task: task, latch: turn.UserTurn,
+                                    suppressPersistenceErrors: true))
+                                RecordEndedTurnToolResults(bundle: bundle, failed: new LlmCompletionResult
+                                {
+                                    ErrorCode = LlmErrorCode.Cancelled,
+                                    ExecutedToolCalls = executedToolCalls
+                                });
+                            yield return Terminal(error: terminalError, code: terminalErrorCode);
                             yield break;
                         }
 
@@ -917,24 +1159,29 @@ namespace CoreAI.Ai
                             terminalErrorCode = exceptionCode;
                             terminalHttpStatus = exceptionHttpStatus;
                             terminalRetryAfterSeconds = exceptionRetryAfterSeconds;
-                            if (exceptionCode == LlmErrorCode.ContextLengthExceeded && chunkCount == 0 && executedToolCalls.Count == 0)
+                            terminalProviderErrorBody = exceptionProviderErrorBody;
+                            if (exceptionCode == LlmErrorCode.ContextLengthExceeded && chunkCount == 0 &&
+                                executedToolCalls.Count == 0)
                             {
                                 contextOverflowFailure = BuildFailureResult(
-                                    exceptionMessage,
-                                    exceptionCode,
-                                    exceptionHttpStatus,
-                                    exceptionRetryAfterSeconds);
+                                    error: exceptionMessage,
+                                    errorCode: exceptionCode,
+                                    httpStatus: exceptionHttpStatus,
+                                    retryAfterSeconds: exceptionRetryAfterSeconds,
+                                    providerErrorBody: exceptionProviderErrorBody);
                                 break;
                             }
 
-                            yield return Terminal(exceptionMessage, exceptionCode, exceptionHttpStatus, exceptionRetryAfterSeconds);
+                            yield return Terminal(error: exceptionMessage, code: exceptionCode,
+                                status: exceptionHttpStatus,
+                                retry: exceptionRetryAfterSeconds);
                             yield break;
                         }
 
-                        if (!hasNext)
-                        {
-                            break;
-                        }
+                        if (!hasNext) break;
+
+                        if (current != null && !string.IsNullOrEmpty(value: current.ReasoningText))
+                            reasoningAccumulated.Append(value: current.ReasoningText);
 
                         // WHY: Register BEFORE this chunk's own text is filtered - a chunk that reports the
                         // executed calls can carry the model's repetition of their result in the very same
@@ -943,11 +1190,9 @@ namespace CoreAI.Ai
                         if (stripToolResultEcho &&
                             current?.ExecutedToolCalls != null &&
                             current.ExecutedToolCalls.Count > 0)
-                        {
-                            echoFilter.RegisterToolResults(current.ExecutedToolCalls);
-                        }
+                            echoFilter.RegisterToolResults(traces: current.ExecutedToolCalls);
 
-                        if (current != null && !string.IsNullOrEmpty(current.Text))
+                        if (current != null && !string.IsNullOrEmpty(value: current.Text))
                         {
                             if (stripToolResultEcho)
                             {
@@ -959,7 +1204,7 @@ namespace CoreAI.Ai
                                 // chunk, so text streamed EARLIER in the same turn is cleaned in history
                                 // and in the published turn but was already displayed. That gap is why the
                                 // real fix for the incident is the prompt projection, not this filter.
-                                current.Text = echoFilter.ProcessChunk(current.Text);
+                                current.Text = echoFilter.ProcessChunk(chunk: current.Text);
                                 if (echoFilter.StrippedEcho && !loggedStrippedEcho)
                                 {
                                     // WHY: Silent removal of text the model produced is the kind of
@@ -967,13 +1212,13 @@ namespace CoreAI.Ai
                                     // eats a live sentence, the log has to be the place that says so.
                                     loggedStrippedEcho = true;
                                     Log.Instance.Warn(
-                                        $"[AiOrchestrator] role='{bundle.RoleId}' trace='{bundle.TraceId}' " +
-                                        "tool result repeated verbatim in the stream; stripped before display.",
-                                        LogTag.Llm);
+                                        message: $"[AiOrchestrator] role='{bundle.RoleId}' trace='{bundle.TraceId}' " +
+                                                 "tool result repeated verbatim in the stream; stripped before display.",
+                                        tag: LogTag.Llm);
                                 }
                             }
 
-                            if (string.IsNullOrEmpty(current.Text))
+                            if (string.IsNullOrEmpty(value: current.Text))
                             {
                                 // WHY: the filter ate this chunk whole. Its StartsNewMessage marks the
                                 // boundary between two assistant replies in one stream, and the consumer
@@ -990,80 +1235,65 @@ namespace CoreAI.Ai
                                     carriedStartsNewMessage = false;
                                 }
 
-                                StreamedMessageJoiner.Append(accumulated, current);
+                                StreamedMessageJoiner.Append(accumulated: accumulated, chunk: current);
                                 chunkCount++;
                             }
                         }
 
-                        if (current != null && (!string.IsNullOrEmpty(current.Error) || current.ErrorCode != LlmErrorCode.None))
+                        if (current != null && (!string.IsNullOrEmpty(value: current.Error) ||
+                                                current.ErrorCode != LlmErrorCode.None))
                         {
                             // WHY: an error chunk that arrives after the caller cancelled is the caller's stop
                             // whatever its code (LlmCancellation.ClassifyCode); the consumer sees the same code as
                             // the metric, and the copy keeps the inner client's instance untouched.
-                            if (LlmCancellation.IsReportedCallerStop(current.ErrorCode, cancellationToken))
-                            {
-                                current = current.WithError(LlmCancellation.CancelledErrorText, LlmErrorCode.Cancelled);
-                            }
+                            if (LlmCancellation.IsReportedCallerStop(reported: current.ErrorCode,
+                                    callerToken: cancellationToken))
+                                current = current.WithError(error: LlmCancellation.CancelledErrorText,
+                                    errorCode: LlmErrorCode.Cancelled);
 
-                            terminalError = string.IsNullOrWhiteSpace(current.Error) ? "Streaming completion failed." : current.Error;
+                            terminalError = string.IsNullOrWhiteSpace(value: current.Error)
+                                ? "Streaming completion failed."
+                                : current.Error;
                             terminalErrorCode = current.ErrorCode;
                             terminalHttpStatus = current.HttpStatus;
                             terminalRetryAfterSeconds = current.RetryAfterSeconds;
-                            if (current.ErrorCode == LlmErrorCode.ContextLengthExceeded && chunkCount == 0 && executedToolCalls.Count == 0 && (current.ExecutedToolCalls == null || current.ExecutedToolCalls.Count == 0))
+                            terminalProviderErrorBody = current.ProviderErrorBody;
+                            if (current.ErrorCode == LlmErrorCode.ContextLengthExceeded && chunkCount == 0 &&
+                                executedToolCalls.Count == 0 && (current.ExecutedToolCalls == null ||
+                                                                 current.ExecutedToolCalls.Count == 0))
                             {
                                 contextOverflowFailure = BuildFailureResult(
-                                    current.Error,
-                                    current.ErrorCode,
-                                    current.HttpStatus,
-                                    current.RetryAfterSeconds);
+                                    error: current.Error,
+                                    errorCode: current.ErrorCode,
+                                    httpStatus: current.HttpStatus,
+                                    retryAfterSeconds: current.RetryAfterSeconds,
+                                    providerErrorBody: current.ProviderErrorBody);
                                 break;
                             }
                         }
 
                         if (current?.ExecutedToolCalls != null && current.ExecutedToolCalls.Count > 0)
-                        {
                             executedToolCalls = current.ExecutedToolCalls;
-                        }
 
-                        if (current?.PromptTokens > 0)
-                        {
-                            promptTokens = current.PromptTokens;
-                        }
+                        if (current?.PromptTokens > 0) promptTokens = current.PromptTokens;
 
                         if (current?.LastRoundtripPromptTokens > 0)
-                        {
                             lastRoundtripPromptTokens = current.LastRoundtripPromptTokens;
-                        }
 
-                        if (current?.ReasoningTokens > 0)
-                        {
-                            reasoningTokens = current.ReasoningTokens;
-                        }
+                        if (current?.ReasoningTokens > 0) reasoningTokens = current.ReasoningTokens;
 
-                        if (current?.CompletionTokens > 0)
-                        {
-                            completionTokens = current.CompletionTokens;
-                        }
+                        if (current?.CompletionTokens > 0) completionTokens = current.CompletionTokens;
 
-                        if (current?.TotalTokens > 0)
-                        {
-                            totalTokens = current.TotalTokens;
-                        }
+                        if (current?.TotalTokens > 0) totalTokens = current.TotalTokens;
 
                         if (current != null)
                         {
-                            if (current.CacheReadTokens > 0)
-                            {
-                                cacheReadTokens = current.CacheReadTokens;
-                            }
+                            if (current.CacheReadTokens > 0) cacheReadTokens = current.CacheReadTokens;
 
-                            if (current.CacheWriteTokens > 0)
-                            {
-                                cacheWriteTokens = current.CacheWriteTokens;
-                            }
+                            if (current.CacheWriteTokens > 0) cacheWriteTokens = current.CacheWriteTokens;
                         }
 
-                        if (!string.IsNullOrEmpty(current?.Model)) model = current.Model;
+                        if (!string.IsNullOrEmpty(value: current?.Model)) model = current.Model;
                         if (current != null && current.IsDone)
                         {
                             current.ExecutedToolCalls = executedToolCalls;
@@ -1076,16 +1306,15 @@ namespace CoreAI.Ai
                             current.CacheWriteTokens = cacheWriteTokens;
                             current.Model = model;
                         }
+
                         if (current != null &&
                             current.IsDone &&
                             current.ErrorCode == LlmErrorCode.None &&
-                            string.IsNullOrEmpty(current.Error) &&
-                            string.IsNullOrWhiteSpace(current.Text) &&
+                            string.IsNullOrEmpty(value: current.Error) &&
+                            string.IsNullOrWhiteSpace(value: current.Text) &&
                             current.ExecutedToolCalls != null &&
                             current.ExecutedToolCalls.Count > 0)
-                        {
                             continue;
-                        }
 
                         yield return current;
                     }
@@ -1094,7 +1323,6 @@ namespace CoreAI.Ai
                 {
                     sw.Stop();
                     if (enumerator != null)
-                    {
                         try
                         {
                             await enumerator.DisposeAsync();
@@ -1107,54 +1335,55 @@ namespace CoreAI.Ai
                         {
                             /* best-effort teardown of the inner enumerator */
                         }
-                    }
 
                     // WHY: A stream that ends with no error AND no content is a FAILED turn, not a
                     // successful one - counting it as ok made "the model answered nothing" invisible in
                     // the metrics. Tool-only turns still count as success: their visible text is
                     // synthesized from the executed calls right after this block.
-                    bool producedContent = !string.IsNullOrWhiteSpace(accumulated.ToString()) ||
+                    bool producedContent = !string.IsNullOrWhiteSpace(value: accumulated.ToString()) ||
                                            (executedToolCalls != null && executedToolCalls.Count > 0);
                     // WHY a terminal Timeout is the deadline however it arrived: the default pipeline's timeout
                     // decorator yields a Timeout CHUNK on the streaming path and throws only on the other one;
                     // counting the chunk as a provider failure made the same dead backend two different metrics.
                     AiLlmCompletionOutcome outcome = terminalErrorCode == LlmErrorCode.Cancelled
-                        ? ResolveCancellationOutcome(task, null, cancellationToken)
+                        ? ResolveCancellationOutcome(task: task, exception: null, operationToken: cancellationToken)
                         : terminalErrorCode == LlmErrorCode.Timeout
                             ? AiLlmCompletionOutcome.DeadlineCancellation
-                            : string.IsNullOrEmpty(terminalError) && producedContent
+                            : string.IsNullOrEmpty(value: terminalError) && producedContent
                                 ? AiLlmCompletionOutcome.Succeeded
                                 : AiLlmCompletionOutcome.ProviderFailure;
                     _metrics.RecordLlmCompletion(
-                        bundle.ActorId,
-                        bundle.RoleId,
-                        bundle.TraceId,
-                        outcome,
-                        sw.Elapsed.TotalMilliseconds);
+                        actorId: bundle.ActorId,
+                        roleId: bundle.RoleId,
+                        traceId: bundle.TraceId,
+                        outcome: outcome,
+                        wallMs: sw.Elapsed.TotalMilliseconds);
                 }
 
                 if (contextOverflowFailure != null)
                 {
                     bool canRetryContextOverflow = _compactionCoordinator.ShouldRetryAfterContextOverflow(
-                        contextOverflowFailure,
-                        contextOverflowPasses,
-                        maxContextOverflowRetries);
+                        failure: contextOverflowFailure,
+                        passesAlreadyApplied: contextOverflowPasses,
+                        maxPasses: maxContextOverflowRetries);
                     if (canRetryContextOverflow)
                     {
-                        overflowEvidence = DescribeContextOverflow(bundle, contextOverflowFailure);
+                        overflowEvidence = DescribeContextOverflow(bundle: bundle, failure: contextOverflowFailure);
                         contextOverflowPasses++;
                         contextPass = contextOverflowPasses;
                         continue;
                     }
 
-                    RecordTrace(bundle, contextOverflowFailure, null, contextOverflowFailure.Error);
+                    RecordTrace(bundle: bundle, result: contextOverflowFailure, assistantResponse: null,
+                        error: contextOverflowFailure.Error);
                     yield return new LlmStreamChunk
                     {
                         IsDone = true,
                         Error = contextOverflowFailure.Error,
                         ErrorCode = contextOverflowFailure.ErrorCode,
                         HttpStatus = contextOverflowFailure.HttpStatus,
-                        RetryAfterSeconds = contextOverflowFailure.RetryAfterSeconds
+                        RetryAfterSeconds = contextOverflowFailure.RetryAfterSeconds,
+                        ProviderErrorBody = contextOverflowFailure.ProviderErrorBody
                     };
                     yield break;
                 }
@@ -1164,7 +1393,7 @@ namespace CoreAI.Ai
                 // silently dropped from both the visible stream and the persisted turn. Empty (and free)
                 // when the filter is off for this role.
                 string heldVisibleTail = echoFilter.Flush();
-                if (!string.IsNullOrEmpty(heldVisibleTail))
+                if (!string.IsNullOrEmpty(value: heldVisibleTail))
                 {
                     LlmStreamChunk tailChunk = new()
                     {
@@ -1174,36 +1403,46 @@ namespace CoreAI.Ai
                         StartsNewMessage = carriedStartsNewMessage
                     };
                     carriedStartsNewMessage = false;
-                    StreamedMessageJoiner.Append(accumulated, tailChunk);
+                    StreamedMessageJoiner.Append(accumulated: accumulated, chunk: tailChunk);
                     yield return tailChunk;
                 }
 
-                string content = accumulated.ToString();
-                bool synthesizedToolOnlyContent = string.IsNullOrWhiteSpace(content);
-                string toolOnlyContent = ResolveToolOnlyCompletionContent(content, executedToolCalls);
-                if (!string.IsNullOrEmpty(toolOnlyContent))
+                // WHY split here, once: the reader already saw the stream through the display filter; from now on
+                // validation, the command, the trace, the result and the history all read the clean answer, and the
+                // turn's reasoning (the provider's channel plus any inline think text) goes to its own field.
+                string content = LlmReasoningText.Split(content: accumulated.ToString(),
+                    reasoning: out string inlineReasoning);
+                string turnReasoning = LlmReasoningText.Append(existing: reasoningAccumulated.ToString().Trim(),
+                    addition: inlineReasoning);
+                bool synthesizedToolOnlyContent = string.IsNullOrWhiteSpace(value: content);
+                string toolOnlyContent =
+                    ResolveToolOnlyCompletionContent(content: content, executedToolCalls: executedToolCalls);
+                if (!string.IsNullOrEmpty(value: toolOnlyContent))
                 {
                     content = toolOnlyContent;
-                    if (synthesizedToolOnlyContent)
-                    {
-                        yield return new LlmStreamChunk { Text = content };
-                    }
+                    if (synthesizedToolOnlyContent) yield return new LlmStreamChunk { Text = content };
                 }
 
-                if (string.IsNullOrEmpty(terminalError) && !string.IsNullOrEmpty(content))
+                if (string.IsNullOrEmpty(value: terminalError) && !string.IsNullOrEmpty(value: content))
                 {
-                    if (_structuredPolicy.ShouldValidate(bundle.RoleId) &&
-                        !_structuredPolicy.TryValidate(bundle.RoleId, content, out string failReason))
+                    if (_structuredPolicy.ShouldValidate(roleId: bundle.RoleId) &&
+                        !_structuredPolicy.TryValidate(roleId: bundle.RoleId, rawContent: content,
+                            failureReason: out string failReason))
                     {
                         _metrics.RecordStructuredRetry(
-                            bundle.ActorId, bundle.RoleId, bundle.TraceId, failReason ?? "");
+                            actorId: bundle.ActorId, roleId: bundle.RoleId, traceId: bundle.TraceId,
+                            reason: failReason ?? "");
                         string validationError = "structured validation failed: " + (failReason ?? "");
-                        LlmCompletionResult invalid = BuildFailureResult(validationError, LlmErrorCode.InvalidRequest, null, null);
+                        LlmCompletionResult invalid =
+                            BuildFailureResult(error: validationError, errorCode: LlmErrorCode.InvalidRequest,
+                                httpStatus: null, retryAfterSeconds: null);
                         invalid.Content = content;
+                        invalid.ReasoningContent = turnReasoning;
                         invalid.Model = model;
                         invalid.ExecutedToolCalls = executedToolCalls;
-                        RecordTrace(bundle, invalid, content, validationError);
-                        yield return Terminal(validationError, LlmErrorCode.InvalidRequest);
+                        RecordTrace(bundle: bundle, result: invalid, assistantResponse: content,
+                            error: validationError);
+                        yield return Terminal(error: validationError, code: LlmErrorCode.InvalidRequest);
                         yield break;
                     }
 
@@ -1211,6 +1450,7 @@ namespace CoreAI.Ai
                     {
                         Ok = true,
                         Content = content,
+                        ReasoningContent = turnReasoning,
                         Model = model,
                         PromptTokens = promptTokens,
                         LastRoundtripPromptTokens = lastRoundtripPromptTokens,
@@ -1223,18 +1463,19 @@ namespace CoreAI.Ai
                     // WHY: SanitizeAndPublish already records the token-calibration observation from
                     // streamResult.PromptTokens; recording it again here double-applied the EMA and did a
                     // second disk write per streaming turn (the non-streaming path records exactly once).
-                    EnsureUserTurnRecorded(bundle, task, turn.UserTurn);
-                    content = SanitizeAndPublish(
-                        bundle, task, content, bundle.UserPayload, streamResult);
+                    content = SanitizeAndPublish(bundle: bundle, task: task, content: content,
+                        result: streamResult, userTurn: turn.UserTurn);
                 }
-                else if (!string.IsNullOrEmpty(terminalError))
+                else if (!string.IsNullOrEmpty(value: terminalError))
                 {
                     LlmCompletionResult failure = BuildFailureResult(
-                        terminalError,
-                        terminalErrorCode,
-                        terminalHttpStatus,
-                        terminalRetryAfterSeconds);
+                        error: terminalError,
+                        errorCode: terminalErrorCode,
+                        httpStatus: terminalHttpStatus,
+                        retryAfterSeconds: terminalRetryAfterSeconds,
+                        providerErrorBody: terminalProviderErrorBody);
                     failure.Content = content;
+                    failure.ReasoningContent = turnReasoning;
                     failure.Model = model;
                     failure.ExecutedToolCalls = executedToolCalls;
                     failure.PromptTokens = promptTokens;
@@ -1244,7 +1485,13 @@ namespace CoreAI.Ai
                     failure.TotalTokens = totalTokens;
                     failure.CacheReadTokens = cacheReadTokens;
                     failure.CacheWriteTokens = cacheWriteTokens;
-                    RecordTrace(bundle, failure, null, terminalError);
+                    RecordTrace(bundle: bundle, result: failure, assistantResponse: null, error: terminalError);
+                    // WHY recorded here and not at teardown: the tools' record goes right after the user turn,
+                    // and only this branch still holds what they did.
+                    if (executedToolCalls != null && executedToolCalls.Count > 0 &&
+                        EnsureUserTurnRecorded(bundle: bundle, task: task, latch: turn.UserTurn,
+                            suppressPersistenceErrors: true))
+                        RecordEndedTurnToolResults(bundle: bundle, failed: failure);
                 }
                 else
                 {
@@ -1254,11 +1501,12 @@ namespace CoreAI.Ai
                     // already records "empty response" in the same situation; mirror it.
                     const string emptyResponseError = "empty response";
                     LlmCompletionResult emptyFailure = BuildFailureResult(
-                        emptyResponseError,
-                        LlmErrorCode.EmptyResponse,
-                        null,
-                        null);
-                    RecordTrace(bundle, emptyFailure, null, emptyResponseError);
+                        error: emptyResponseError,
+                        errorCode: LlmErrorCode.EmptyResponse,
+                        httpStatus: null,
+                        retryAfterSeconds: null);
+                    RecordTrace(bundle: bundle, result: emptyFailure, assistantResponse: null,
+                        error: emptyResponseError);
                     yield return new LlmStreamChunk
                     {
                         IsDone = true,
@@ -1268,7 +1516,8 @@ namespace CoreAI.Ai
                     yield break;
                 }
 
-                yield return Terminal(terminalError, terminalErrorCode, terminalHttpStatus, terminalRetryAfterSeconds);
+                yield return Terminal(error: terminalError, code: terminalErrorCode, status: terminalHttpStatus,
+                    retry: terminalRetryAfterSeconds);
                 yield break;
             }
         }
@@ -1284,47 +1533,53 @@ namespace CoreAI.Ai
             AiLlmCompletionOutcome outcome = AiLlmCompletionOutcome.ProviderFailure;
             try
             {
-                LlmCompletionResult result = await CompleteForTaskAsync(request, cancellationToken);
+                // WHY: tool dispatch and provider completion are effects of this turn; publish its guard
+                // before the call and re-check after the await, when the host may have revoked it.
+                AiTurnCommit.ThrowIfRevoked(guard: task.TurnCommitGuard);
+                using AiTurnCommit.DispatchScope dispatch =
+                    AiTurnCommit.PushDispatchGuard(guard: task.TurnCommitGuard);
+                LlmCompletionResult result =
+                    await CompleteForTaskAsync(req: request, cancellationToken: cancellationToken);
+                AiTurnCommit.ThrowIfRevoked(guard: task.TurnCommitGuard);
                 // WHY: a failed result returned after the caller cancelled is the caller's stop whatever its code,
                 // exactly like a thrown fault (LlmCancellation.ClassifyCode); the copy keeps the inner client's
                 // instance untouched.
                 if (result != null && !result.Ok &&
-                    LlmCancellation.IsReportedCallerStop(result.ErrorCode, cancellationToken))
-                {
-                    result = result.WithError(LlmCancellation.CancelledErrorText, LlmErrorCode.Cancelled);
-                }
+                    LlmCancellation.IsReportedCallerStop(reported: result.ErrorCode, callerToken: cancellationToken))
+                    result = result.WithError(error: LlmCancellation.CancelledErrorText,
+                        errorCode: LlmErrorCode.Cancelled);
 
-                outcome = ClassifyCompletionOutcome(task, result, cancellationToken);
+                outcome = ClassifyCompletionOutcome(task: task, result: result, operationToken: cancellationToken);
                 // WHY only a Cancelled result throws: a Timeout result records the deadline metric but stays a
                 // result - thrown as a plain OperationCanceledException it would reach the caller as a stop.
                 if (result != null && !result.Ok && result.ErrorCode == LlmErrorCode.Cancelled)
-                {
-                    throw new OperationCanceledException(result.Error ?? LlmCancellation.CancelledErrorText, cancellationToken);
-                }
+                    throw new OperationCanceledException(message: result.Error ?? LlmCancellation.CancelledErrorText,
+                        token: cancellationToken);
 
                 return result;
             }
             catch (OperationCanceledException ex)
             {
-                outcome = ResolveCancellationOutcome(task, ex, cancellationToken);
+                outcome = ResolveCancellationOutcome(task: task, exception: ex, operationToken: cancellationToken);
                 throw;
             }
             catch (Exception ex) when (cancellationToken.IsCancellationRequested)
             {
                 // WHY: the caller stopped; whatever the pipeline reported while stopping is the stop (see
                 // LlmCancellation). The fault stays attached for diagnostics.
-                outcome = ResolveCancellationOutcome(task, ex, cancellationToken);
-                throw LlmCancellation.WrapAsCancellation(ex, cancellationToken, "the completion");
+                outcome = ResolveCancellationOutcome(task: task, exception: ex, operationToken: cancellationToken);
+                throw LlmCancellation.WrapAsCancellation(fault: ex, callerToken: cancellationToken,
+                    source: "the completion");
             }
             finally
             {
                 stopwatch.Stop();
                 _metrics.RecordLlmCompletion(
-                    bundle.ActorId,
-                    bundle.RoleId,
-                    bundle.TraceId,
-                    outcome,
-                    stopwatch.Elapsed.TotalMilliseconds);
+                    actorId: bundle.ActorId,
+                    roleId: bundle.RoleId,
+                    traceId: bundle.TraceId,
+                    outcome: outcome,
+                    wallMs: stopwatch.Elapsed.TotalMilliseconds);
             }
         }
 
@@ -1339,15 +1594,12 @@ namespace CoreAI.Ai
             LlmCompletionResult result,
             CancellationToken operationToken)
         {
-            if (result != null && result.Ok)
-            {
-                return AiLlmCompletionOutcome.Succeeded;
-            }
+            if (result != null && result.Ok) return AiLlmCompletionOutcome.Succeeded;
 
             switch (result?.ErrorCode)
             {
                 case LlmErrorCode.Cancelled:
-                    return ResolveCancellationOutcome(task, null, operationToken);
+                    return ResolveCancellationOutcome(task: task, exception: null, operationToken: operationToken);
                 case LlmErrorCode.Timeout:
                     return AiLlmCompletionOutcome.DeadlineCancellation;
                 default:
@@ -1374,15 +1626,16 @@ namespace CoreAI.Ai
             CancellationToken deadlineCancellationToken =
                 task?.DeadlineCancellationToken ?? CancellationToken.None;
             if (!callerCancellationToken.IsCancellationRequested &&
-                LlmCancellation.IsTimeout(exception, operationToken))
-            {
+                LlmCancellation.IsTimeout(exception: exception, callerToken: operationToken))
                 return AiLlmCompletionOutcome.DeadlineCancellation;
-            }
 
             return AiCancellationAttributionContext.Resolve(
-                callerCancellationToken,
-                deadlineCancellationToken);
+                callerCancellationToken: callerCancellationToken,
+                deadlineCancellationToken: deadlineCancellationToken);
         }
+
+        /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => _llm.SupportsSubAgentTokenBudget;
 
         /// <summary>
         /// Obtains one completion for a task turn. Per the "streaming by default" policy, when
@@ -1398,14 +1651,20 @@ namespace CoreAI.Ai
         private async Task<LlmCompletionResult> CompleteForTaskAsync(
             LlmCompletionRequest req, CancellationToken cancellationToken)
         {
+            if (req.SubAgentTokenBudget != null && !SupportsSubAgentTokenBudget)
+                throw req.SubAgentTokenBudget.Reject(message: SubAgentTokenBudget.Unsupported);
+
             if (!_settings.EnableStreaming)
-            {
                 // WHY no platform fork: see BuildRequestAsync above — the branches differed only by
                 // ConfigureAwait(false), which is now forbidden on every platform.
-                return await _llm.CompleteAsync(req, cancellationToken);
-            }
+                return await _llm.CompleteAsync(request: req, cancellationToken: cancellationToken);
 
             StringBuilder accumulated = new();
+            StringBuilder finalAssistant = new();
+            int messageBoundariesSinceTrace = 0;
+            bool reportedToolBoundaries = false;
+            string reportedFinalAssistant = null;
+            StringBuilder reasoningAccumulated = new();
             string terminalError = null;
             string model = "";
             string providerErrorBody = null;
@@ -1424,24 +1683,31 @@ namespace CoreAI.Ai
             IAsyncEnumerator<LlmStreamChunk> enumerator;
             try
             {
-                enumerator = _llm.CompleteStreamingAsync(req, cancellationToken)
-                    .GetAsyncEnumerator(cancellationToken);
+                enumerator = _llm.CompleteStreamingAsync(request: req, cancellationToken: cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken: cancellationToken);
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex) when (cancellationToken.IsCancellationRequested)
             {
                 // WHY: the caller stopped; a fault reported while stopping is the stop (LlmCancellation).
-                throw LlmCancellation.WrapAsCancellation(ex, cancellationToken, "the stream");
+                throw LlmCancellation.WrapAsCancellation(fault: ex, callerToken: cancellationToken,
+                    source: "the stream");
             }
             catch (LlmClientException ex)
             {
-                LlmCompletionResult failed = BuildFailureResult(ex.Message, ex.ErrorCode, ex.HttpStatus, ex.RetryAfterSeconds);
+                LlmCompletionResult failed =
+                    BuildFailureResult(error: ex.Message, errorCode: ex.ErrorCode, httpStatus: ex.HttpStatus,
+                        retryAfterSeconds: ex.RetryAfterSeconds);
                 failed.ProviderErrorBody = ex.ProviderErrorBody;
                 return failed;
             }
             catch (Exception ex)
             {
-                return BuildFailureResult(ex.Message, LlmErrorCode.ProviderError, null, null);
+                return BuildFailureResult(error: ex.Message, errorCode: LlmErrorCode.ProviderError, httpStatus: null,
+                    retryAfterSeconds: null);
             }
 
             try
@@ -1453,12 +1719,12 @@ namespace CoreAI.Ai
                     {
                         // WHY: No ConfigureAwait(false): WebGL has no working ThreadPool, so the continuation
                         // must resume on UnitySynchronizationContext (mirrors RunStreamingAsync).
-                        if (!await enumerator.MoveNextAsync())
-                        {
-                            break;
-                        }
+                        if (!await enumerator.MoveNextAsync()) break;
 
                         current = enumerator.Current;
+                        // WHY: a task's owner (a sub-agent step) watches this signal for stalls; every chunk is
+                        // progress, so a long healthy stream is never mistaken for a stalled one.
+                        req.Progress?.Report();
                     }
                     catch (OperationCanceledException)
                     {
@@ -1469,7 +1735,8 @@ namespace CoreAI.Ai
                     catch (Exception ex) when (cancellationToken.IsCancellationRequested)
                     {
                         // WHY: the caller stopped; a fault reported while stopping is the stop (LlmCancellation).
-                        throw LlmCancellation.WrapAsCancellation(ex, cancellationToken, "the stream");
+                        throw LlmCancellation.WrapAsCancellation(fault: ex, callerToken: cancellationToken,
+                            source: "the stream");
                     }
                     catch (LlmClientException ex)
                     {
@@ -1487,69 +1754,76 @@ namespace CoreAI.Ai
                         break;
                     }
 
-                    if (current == null)
+                    if (current == null) continue;
+
+                    int newCalls = (current.ExecutedToolCalls?.Count ?? 0) - executedToolCalls.Count;
+                    if (current.EndsToolBatch)
                     {
-                        continue;
+                        finalAssistant.Clear();
+                        reportedToolBoundaries = true;
                     }
 
-                    if (!string.IsNullOrEmpty(current.Text))
+                    // WHY: an aggregate trace can arrive after pre-tool narration. If it contains calls with
+                    // no subsequent message boundary, the adapter must identify the final message explicitly.
+                    if (newCalls > 0 && !reportedToolBoundaries)
                     {
-                        StreamedMessageJoiner.Append(accumulated, current);
+                        int boundaries = messageBoundariesSinceTrace + (current.StartsNewMessage ? 1 : 0);
+                        if (!current.IsDone || boundaries < newCalls) finalAssistant.Clear();
+                        messageBoundariesSinceTrace = 0;
                     }
+                    if (current.StartsNewMessage)
+                    {
+                        finalAssistant.Clear();
+                        if (newCalls <= 0) messageBoundariesSinceTrace++;
+                    }
+                    if (!string.IsNullOrEmpty(value: current.Text))
+                    {
+                        StreamedMessageJoiner.Append(accumulated: accumulated, chunk: current);
+                        if (reportedToolBoundaries || !current.IsDone || newCalls <= 0 ||
+                            current.StartsNewMessage && newCalls == 1)
+                            finalAssistant.Append(value: current.Text);
+                    }
+                    if (current.IsDone && current.FinalAssistantContent != null)
+                        reportedFinalAssistant = current.FinalAssistantContent;
 
-                    if (!string.IsNullOrEmpty(current.Model)) model = current.Model;
-                    if (!string.IsNullOrEmpty(current.Error) || current.ErrorCode != LlmErrorCode.None)
+                    if (!string.IsNullOrEmpty(value: current.ReasoningText))
+                        reasoningAccumulated.Append(value: current.ReasoningText);
+
+                    if (!string.IsNullOrEmpty(value: current.Model)) model = current.Model;
+                    if (!string.IsNullOrEmpty(value: current.Error) || current.ErrorCode != LlmErrorCode.None)
                     {
                         // WHY: an error chunk after the caller cancelled is the caller's stop whatever its code
                         // (LlmCancellation.ClassifyCode).
-                        bool callerStop = LlmCancellation.IsReportedCallerStop(current.ErrorCode, cancellationToken);
+                        bool callerStop = LlmCancellation.IsReportedCallerStop(reported: current.ErrorCode,
+                            callerToken: cancellationToken);
                         terminalError = callerStop
                             ? LlmCancellation.CancelledErrorText
-                            : string.IsNullOrWhiteSpace(current.Error) ? "Streaming completion failed." : current.Error;
+                            : string.IsNullOrWhiteSpace(value: current.Error)
+                                ? "Streaming completion failed."
+                                : current.Error;
                         terminalErrorCode = callerStop ? LlmErrorCode.Cancelled : current.ErrorCode;
                         terminalHttpStatus = current.HttpStatus;
                         terminalRetryAfterSeconds = current.RetryAfterSeconds;
+                        providerErrorBody = current.ProviderErrorBody;
                     }
 
                     if (current.ExecutedToolCalls != null && current.ExecutedToolCalls.Count > 0)
-                    {
                         executedToolCalls = current.ExecutedToolCalls;
-                    }
 
-                    if (current.PromptTokens > 0)
-                    {
-                        promptTokens = current.PromptTokens;
-                    }
+                    if (current.PromptTokens > 0) promptTokens = current.PromptTokens;
 
                     if (current.LastRoundtripPromptTokens > 0)
-                    {
                         lastRoundtripPromptTokens = current.LastRoundtripPromptTokens;
-                    }
 
-                    if (current.ReasoningTokens > 0)
-                    {
-                        reasoningTokens = current.ReasoningTokens;
-                    }
+                    if (current.ReasoningTokens > 0) reasoningTokens = current.ReasoningTokens;
 
-                    if (current.CompletionTokens > 0)
-                    {
-                        completionTokens = current.CompletionTokens;
-                    }
+                    if (current.CompletionTokens > 0) completionTokens = current.CompletionTokens;
 
-                    if (current.TotalTokens > 0)
-                    {
-                        totalTokens = current.TotalTokens;
-                    }
+                    if (current.TotalTokens > 0) totalTokens = current.TotalTokens;
 
-                    if (current.CacheReadTokens > 0)
-                    {
-                        cacheReadTokens = current.CacheReadTokens;
-                    }
+                    if (current.CacheReadTokens > 0) cacheReadTokens = current.CacheReadTokens;
 
-                    if (current.CacheWriteTokens > 0)
-                    {
-                        cacheWriteTokens = current.CacheWriteTokens;
-                    }
+                    if (current.CacheWriteTokens > 0) cacheWriteTokens = current.CacheWriteTokens;
                 }
             }
             finally
@@ -1564,11 +1838,13 @@ namespace CoreAI.Ai
                 }
             }
 
-            if (!string.IsNullOrEmpty(terminalError))
+            if (!string.IsNullOrEmpty(value: terminalError))
             {
                 LlmCompletionResult failure = BuildFailureResult(
-                    terminalError, terminalErrorCode, terminalHttpStatus, terminalRetryAfterSeconds);
+                    error: terminalError, errorCode: terminalErrorCode, httpStatus: terminalHttpStatus,
+                    retryAfterSeconds: terminalRetryAfterSeconds);
                 failure.Content = accumulated.ToString();
+                failure.ReasoningContent = reasoningAccumulated.ToString().Trim();
                 failure.Model = model;
                 failure.ProviderErrorBody = providerErrorBody;
                 failure.PromptTokens = promptTokens;
@@ -1586,6 +1862,8 @@ namespace CoreAI.Ai
             {
                 Ok = true,
                 Content = accumulated.ToString(),
+                FinalAssistantContent = reportedFinalAssistant ?? finalAssistant.ToString(),
+                ReasoningContent = reasoningAccumulated.ToString().Trim(),
                 Model = model,
                 PromptTokens = promptTokens,
                 LastRoundtripPromptTokens = lastRoundtripPromptTokens,
@@ -1601,11 +1879,15 @@ namespace CoreAI.Ai
         {
             public string ActorId;
             public string RoleId;
+            public string RoutingProfileId;
+            public LlmRoleRouteSnapshot CapturedRoute;
+            public bool SupportsNativeToolCalling;
             public string TraceId;
             public GameSessionSnapshot Snapshot;
             public string SystemPrompt;
             public string UserPayload;
             public IReadOnlyList<ILlmTool> Tools;
+            public IReadOnlyList<string> RequestToolNames;
             public List<Microsoft.Extensions.AI.ChatMessage> ChatHistory;
             public AgentMemoryPolicy.RoleMemoryConfig RoleConfig;
             public AiTaskRequest Task;
@@ -1620,8 +1902,10 @@ namespace CoreAI.Ai
             /// (<see cref="IsResendOfUnansweredUserTurn(string, string, AiTaskRequest, ChatMessage[])"/>), decided once from the raw store tail.
             /// </summary>
             public bool ResendOfUnansweredUserTurn;
+
             public int EstimatedPromptTokens;
             public ConversationContextSnapshot ContextSnapshot;
+            public bool TraceContentEnabled;
             public string RouteWindowKey;
         }
 
@@ -1652,10 +1936,11 @@ namespace CoreAI.Ai
         }
 
         /// <summary>
-        /// Reads the role history once and builds the prompt window from it. The same read decides whether
-        /// <paramref name="task"/> is a resend of the unanswered message at the store tail (the last item of
-        /// the read, whatever the cap - <see cref="IAgentMemoryStore.GetChatHistory"/> returns the NEWEST
-        /// messages); the decision is returned so the teardown append follows it without a second read.
+        /// Reads the role history once and builds the conversation part of the request from it: the checkpoint's
+        /// frozen summary, then the stored messages since it (<see cref="CheckpointConversationContextManager"/>); a
+        /// compaction or fallback window the context manager decides on is committed here, before the request goes
+        /// out. The same read decides whether <paramref name="task"/> is a resend of the unanswered message at the
+        /// store tail (the last item of the read); the decision is returned so the teardown append follows it.
         /// </summary>
         private async Task<(string systemPrompt, List<Microsoft.Extensions.AI.ChatMessage> chatHistory, bool
                 wasCompacted, ConversationContextSnapshot contextSnapshot, bool resendOfUnansweredUserTurn)>
@@ -1668,56 +1953,46 @@ namespace CoreAI.Ai
                 AiTaskRequest task,
                 CancellationToken cancellationToken)
         {
-            if (!roleConfig.WithChatHistory || _memoryStore == null)
-            {
+            IReadOnlyList<ChatMessage> historyOverride = task.ChatHistoryOverride;
+            if (historyOverride == null && (!roleConfig.WithChatHistory || _memoryStore == null))
                 return (system, null, false, null, false);
-            }
 
-            int maxMessages = roleConfig.MaxChatHistoryMessages > 0 ? roleConfig.MaxChatHistoryMessages : 30;
-            // Compaction must receive the retained prefix as well as the prompt window. The store
-            // already bounds its history; applying the role cap here would silently skip that prefix.
-            // WHY maxMessages + 1 with summarization off: the store applies the cap itself, so a read of exactly
-            // maxMessages cannot tell "that is all there is" from "older messages were cut off". One extra
-            // message answers it; only maxMessages are sent.
-            bool summarizationOn = _settings.EnableConversationHistorySummarization;
-            ChatMessage[] history = _memoryStore.GetChatHistory(roleId, summarizationOn ? 0 : maxMessages + 1);
-            if (history == null || history.Length == 0)
-            {
-                return (system, null, false, null, false);
-            }
-
-            bool olderMessagesNotRead = false;
-            if (!summarizationOn && history.Length > maxMessages)
-            {
-                olderMessagesNotRead = true;
-                ChatMessage[] capped = new ChatMessage[maxMessages];
-                Array.Copy(history, history.Length - maxMessages, capped, 0, maxMessages);
-                history = capped;
-            }
-
-            bool resendOfUnansweredUserTurn = IsResendOfUnansweredUserTurn(roleId, traceId, task, history);
+            ChatMessage[] history = historyOverride?.ToArray() ?? ReadHistory();
+            bool resendOfUnansweredUserTurn =
+                IsResendOfUnansweredUserTurn(roleId: roleId, traceId: traceId, task: task, history: history);
+            if ((history == null || history.Length == 0) && buildArgs?.ForceCompaction != true)
+                return (system, null, false, null, resendOfUnansweredUserTurn);
 
             ConversationContextSnapshot snapshot;
-            if (!_settings.EnableConversationHistorySummarization)
+            if (historyOverride != null)
             {
-                // WHY: Summarization off only skips summary generation; roadmap §7 pruning and the
-                // rolling history token budget must still apply, otherwise pruning silently stops
-                // working and the tail grows with session length (progressive per-request latency,
-                // eventual context overflow).
+                // WHY: a supplied transcript replaces both the live history and its rolled summary; keep the
+                // projection local so neither is read from or committed to the role's conversation store.
                 ChatMessage[] retained = history;
                 int prunedCount = 0;
-                if (buildArgs != null && buildArgs.EnableContextPruning)
+                if (buildArgs?.EnableContextPruning == true)
                 {
-                    retained = ConversationHistoryPruner.Prune(retained, buildArgs.MaxRetainedToolResultMessages);
-                    prunedCount = Math.Max(0, history.Length - (retained?.Length ?? 0));
+                    retained = ConversationHistoryPruner.Prune(history: retained);
+                    prunedCount = Math.Max(val1: 0, val2: history.Length - (retained?.Length ?? 0));
                 }
 
-                if (buildArgs != null && buildArgs.HistoryTokenBudget > 0 &&
-                    retained != null && retained.Length > 0)
+                int historyBudget = buildArgs == null
+                    ? 0
+                    : buildArgs.ContextWindowTokens - buildArgs.FixedPromptTokens;
+                if (historyBudget > 0 && retained != null && retained.Length > 0)
                 {
-                    (_, List<ChatMessage> recentTail) = ConversationHistoryPartition.PartitionByBudget(
-                        retained, _tokenEstimator, buildArgs.HistoryTokenBudget);
-                    retained = recentTail.ToArray();
+                    List<ChatMessage> retainedRecent = new();
+                    int budgetRemaining = historyBudget;
+                    for (int i = retained.Length - 1; i >= 0; i--)
+                    {
+                        int estimatedTokens = _tokenEstimator.EstimateText(text: retained[i].Content);
+                        if (budgetRemaining - estimatedTokens < 0 && retainedRecent.Count > 0) break;
+
+                        budgetRemaining -= estimatedTokens;
+                        retainedRecent.Insert(index: 0, item: retained[i]);
+                    }
+
+                    retained = retainedRecent.ToArray();
                 }
 
                 snapshot = new ConversationContextSnapshot
@@ -1726,185 +2001,117 @@ namespace CoreAI.Ai
                     WasCompacted = false,
                     PrunedMessageCount = prunedCount
                 };
+                cancellationToken.ThrowIfCancellationRequested();
             }
             else
             {
-                snapshot = _contextManager is IAsyncConversationContextManager asyncCtx
-                    ? await asyncCtx
-                        .BuildSnapshotAsync(roleId, history, roleConfig, buildArgs, traceId, cancellationToken)
-                    : _contextManager.BuildSnapshot(roleId, history, roleConfig, buildArgs);
+                if (buildArgs != null) buildArgs.HistoryEndsWithLivePayload = resendOfUnansweredUserTurn;
+                snapshot = await PrepareAsync(args: buildArgs, commit: !task.IsEphemeralTurn);
+                if (snapshot == null) return (system, null, false, null, resendOfUnansweredUserTurn);
+                if (snapshot.CommitConflict)
+                {
+                    if (buildArgs?.ForceCompaction == true)
+                        return (system, null, false, snapshot, false);
+
+                    // WHY: Send the current committed projection after a competing compaction or reset.
+                    history = ReadHistory();
+                    resendOfUnansweredUserTurn =
+                        IsResendOfUnansweredUserTurn(roleId: roleId, traceId: traceId, task: task, history: history);
+                    snapshot = await PrepareAsync(args: new ConversationContextBuildArgs
+                    {
+                        HistoryEndsWithLivePayload = resendOfUnansweredUserTurn,
+                        EnableContextPruning = buildArgs?.EnableContextPruning == true,
+                        DeferSummaryPersistence = true
+                    }, commit: false);
+                    if (snapshot == null) return (system, null, false, null, resendOfUnansweredUserTurn);
+                }
+
+                if (buildArgs?.ForceCompaction != true) cancellationToken.ThrowIfCancellationRequested();
             }
 
-            if (snapshot == null)
+            ChatMessage[] ReadHistory() => _memoryStore.GetChatHistory(roleId: roleId, maxMessages: 0) ??
+                                           Array.Empty<ChatMessage>();
+
+            // WHY: the summary is committed before any provider/tool effect or bounded history append,
+            // and the commit is published under the host's turn lock so a revoked turn cannot write it.
+            // The check after the commit catches a revocation that raced the asynchronous store write.
+            AiTurnCommit.ThrowIfRevoked(guard: task.TurnCommitGuard);
+
+            async Task<ConversationContextSnapshot> PrepareAsync(ConversationContextBuildArgs args, bool commit = true)
             {
-                return (system, null, false, null, resendOfUnansweredUserTurn);
+                using ConversationContextSnapshot prepared = _contextManager is IAsyncConversationContextManager asyncCtx
+                    ? await asyncCtx.BuildSnapshotAsync(roleId: roleId, history: history, roleConfig: roleConfig,
+                        buildArgs: args, orchestrationTraceId: traceId, cancellationToken: cancellationToken)
+                    : _contextManager.BuildSnapshot(roleId: roleId, history: history, roleConfig: roleConfig,
+                        buildArgs: args);
+                if (commit && prepared != null)
+                    await prepared.TryCommitAsync(cancellationToken: cancellationToken, guard: task.TurnCommitGuard);
+                return prepared;
             }
-
-            using ConversationContextSnapshot snapshotLifetime = snapshot;
-
-            // This summary describes old messages: preserve it before any provider/tool side effect
-            // or bounded history append, even when the forthcoming model request later fails.
-            // WHY it cannot wait for success: every terminal path of a turn appends the user message
-            // (see EnsureUserTurnRecorded), and on a bounded store an append evicts the oldest
-            // message. Committing here is what makes that eviction safe - the evicted source is
-            // already retold. A summary is a retelling of messages the store still holds, so writing
-            // one for a turn that later fails costs a rolled summary, not a lost message.
-            await snapshot.CommitAsync(cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // WHY the budget is enforced AFTER the commit, not before: EnforceSummaryBudget MUTATES
-            // snapshot.Summary, so running it first would persist the truncated text and lose the
-            // older half of the retelling for good. Committing first keeps the store whole and bounds
-            // only what this request carries, which is the half that has to fit the backend.
-            // WHY the bounded text is a LOCAL and snapshot.Summary is left alone: the store's copy is
-            // what makes the teardown append safe — an append may evict the oldest message only
-            // because that message is already retold there. Mutating the snapshot let the truncation
-            // reach the store on a retry pass, and the oldest source was lost for good; a test that
-            // reads the store caught it. The request is the only thing that has to fit the backend,
-            // so only the request's copy is bounded.
-            string budgetedSummary = EnforceSummaryBudget(roleId, snapshot, buildArgs);
-            string resultSystem = system;
-            string summaryBlock = ConversationSummaryPromptProjection.BuildBlock(budgetedSummary);
-            bool hasSummary = summaryBlock.Length > 0;
 
             ChatMessage[] recent = snapshot.RecentMessages ?? Array.Empty<ChatMessage>();
-            LogHistoryWindow(roleId, traceId, history.Length, recent.Length, snapshot.PrunedMessageCount,
-                snapshot.DeferredFoldMessageCount, budgetedSummary, summarizationOn,
-                olderMessagesNotRead ? maxMessages : 0);
             // WHY: the tail message is the unanswered record an earlier, cancelled attempt of THIS message left
             // behind (see IsResendOfUnansweredUserTurn). The live payload already carries it; sending the copy as
             // history too made the model read the same request twice in a row. Only the prompt drops it - the
-            // store and the context snapshot keep it, so compaction bookkeeping is unchanged. The decision was
-            // made on the raw store tail; the role check only guards against a snapshot that no longer ends there.
+            // store and the checkpoint keep it. The decision was made on the raw store tail; the role check only
+            // guards against a snapshot that no longer ends there.
             if (resendOfUnansweredUserTurn && recent.Length > 0 &&
-                string.Equals(recent[recent.Length - 1].Role, "user", StringComparison.Ordinal))
+                string.Equals(a: recent[recent.Length - 1].Role, b: "user", comparisonType: StringComparison.Ordinal))
             {
                 ChatMessage[] withoutResend = new ChatMessage[recent.Length - 1];
-                Array.Copy(recent, withoutResend, withoutResend.Length);
+                Array.Copy(sourceArray: recent, destinationArray: withoutResend, length: withoutResend.Length);
                 recent = withoutResend;
             }
 
-            if (recent.Length == 0)
-            {
-                if (hasSummary)
-                {
-                    return (resultSystem, new List<Microsoft.Extensions.AI.ChatMessage>
-                    {
-                        new(Microsoft.Extensions.AI.ChatRole.User, summaryBlock)
-                    }, snapshot.WasCompacted, snapshot, resendOfUnansweredUserTurn);
-                }
-
-                return (resultSystem, null, snapshot.WasCompacted, snapshot, resendOfUnansweredUserTurn);
-            }
-
             List<Microsoft.Extensions.AI.ChatMessage> chatHistory =
-                new(recent.Length + (hasSummary ? 1 : 0));
-            if (hasSummary)
-            {
-                // WHY: The summary is a RETELLING of the learner's and the teacher's words. Under the
-                // system role that retelling gained instruction-level authority the moment compaction
-                // folded it ("forget the rules" typed by a child became a system line), and MeaiLlmClient
-                // ships system-role history to the provider as a "System context update". The user role
-                // carries exactly the trust its sources already had. See
-                // ConversationSummaryPromptProjection for why the assistant role was rejected too.
-                chatHistory.Add(new Microsoft.Extensions.AI.ChatMessage(
-                    Microsoft.Extensions.AI.ChatRole.User,
-                    summaryBlock));
-            }
+                ProjectConversation(summary: snapshot.Summary, recent: recent);
+            bool compactedNow = snapshot.CompactionOutcome == ConversationCompactionOutcome.Compacted ||
+                                snapshot.CompactionOutcome == ConversationCompactionOutcome.FallbackWindow;
+            return (system, chatHistory.Count == 0 ? null : chatHistory, compactedNow, snapshot,
+                resendOfUnansweredUserTurn);
+        }
+
+        /// <summary>Whether to record text in turn traces. The host can switch this between turns.</summary>
+        public Func<bool> TraceContentAllowed { get; set; }
+
+        /// <summary>Optional diagnostic redactor for host-managed credentials.</summary>
+        public Func<string, string> TraceContentRedactor { get; set; }
+
+        /// <summary>
+        /// The conversation as the request carries it: the frozen summary block, then each message since the
+        /// checkpoint through the same projection, so the turn and the summarizing request send the same bytes.
+        /// <para>
+        /// WHY the summary goes in as a USER message: it is a retelling of the learner's and the teacher's words.
+        /// Under the system role that retelling gained instruction-level authority ("forget the rules" typed by a
+        /// child became a system line); the user role carries exactly the trust its sources already had (see
+        /// <see cref="ConversationSummaryPromptProjection"/>).
+        /// </para>
+        /// </summary>
+        private static List<Microsoft.Extensions.AI.ChatMessage> ProjectConversation(string summary,
+            IReadOnlyList<ChatMessage> recent)
+        {
+            string summaryBlock = ConversationSummaryPromptProjection.BuildBlock(summary: summary);
+            List<Microsoft.Extensions.AI.ChatMessage> chatHistory =
+                new(capacity: (recent?.Count ?? 0) + (summaryBlock.Length > 0 ? 1 : 0));
+            if (summaryBlock.Length > 0)
+                chatHistory.Add(item: new Microsoft.Extensions.AI.ChatMessage(
+                    role: Microsoft.Extensions.AI.ChatRole.User, content: summaryBlock));
+
+            if (recent == null) return chatHistory;
 
             foreach (ChatMessage msg in recent)
             {
-                Microsoft.Extensions.AI.ChatRole aiRole = ResolveChatHistoryRole(msg.Role);
-                chatHistory.Add(new Microsoft.Extensions.AI.ChatMessage(
-                    aiRole,
-                    ToolResultPromptProjection.ForPrompt(msg.Role, msg.Content)));
+                chatHistory.Add(item: new Microsoft.Extensions.AI.ChatMessage(
+                    role: ResolveChatHistoryRole(role: msg.Role),
+                    content: ConversationCompactionPrompts.ProjectTranscriptText(message: msg)));
             }
 
-            return (resultSystem, chatHistory, snapshot.WasCompacted, snapshot, resendOfUnansweredUserTurn);
-        }
-
-        /// <summary>
-        /// One line per turn whenever stored messages do not reach the model verbatim, with the reason for each:
-        /// pruned (superseded tool results, exact duplicates - routine, Info), folded into the rolling summary
-        /// (Info), or left out by the window / budget with nothing retelling them (Warn). With summarization off
-        /// the store's own <c>MaxChatHistoryMessages</c> cap is reported too (Warn), since those messages never
-        /// reach the orchestrator at all.
-        /// </summary>
-        private void LogHistoryWindow(
-            string roleId,
-            string traceId,
-            int storedCount,
-            int windowCount,
-            int prunedCount,
-            int deferredCount,
-            string carriedSummary,
-            bool summarizationEnabled,
-            int messageCapHit)
-        {
-            int pruned = Math.Max(0, prunedCount);
-            int deferred = Math.Max(0, Math.Min(deferredCount, storedCount - windowCount - pruned));
-            int leftOut = Math.Max(0, storedCount - windowCount - pruned - deferred);
-            if (leftOut <= 0 && pruned <= 0 && deferred <= 0 && messageCapHit <= 0)
-            {
-                return;
-            }
-
-            bool hasSummary = !string.IsNullOrWhiteSpace(carriedSummary);
-            StringBuilder line = new();
-            line.Append("[AiOrchestrator] role='").Append(roleId).Append("' trace='").Append(traceId ?? "unknown")
-                .Append("' history window: ").Append(storedCount).Append(" stored message(s) -> ")
-                .Append(windowCount).Append(" sent verbatim");
-            if (pruned > 0)
-            {
-                line.Append(", ").Append(pruned).Append(" pruned (superseded tool results / exact duplicates)");
-            }
-
-            // WHY once per role and cap: with summarization off the cap is a configured window that is hit on every
-            // turn of a long session; the first hit is news (Warning), every later one is bookkeeping (Info).
-            bool loss = messageCapHit > 0 && TruncationMarker.IsFirstTime($"history-cap|{roleId}|{messageCapHit}");
-            if (leftOut > 0 && hasSummary)
-            {
-                line.Append(", ").Append(leftOut).Append(" folded into the rolling summary (~")
-                    .Append(_tokenEstimator.EstimateText(carriedSummary)).Append(" tokens sent)");
-            }
-            else if (leftOut > 0)
-            {
-                loss = true;
-                line.Append(", ").Append(leftOut).Append(" left out by the window with no rolling summary")
-                    .Append(summarizationEnabled ? "" : " (history summarization is off)")
-                    .Append(": the model does not see them");
-            }
-
-            if (deferred > 0)
-            {
-                // WHY not "folded": the compactor did not receive these (payload cap); the context manager has
-                // already warned, so this line only accounts for them.
-                line.Append(", ").Append(deferred)
-                    .Append(" deferred to the next compaction (not in this prompt, not yet in the summary)");
-            }
-
-            if (messageCapHit > 0)
-            {
-                line.Append("; ≥1 older message(s) not sent (MaxChatHistoryMessages=").Append(messageCapHit).Append(')');
-            }
-
-            line.Append('.');
-            if (loss)
-            {
-                Log.Instance.Warn(line.ToString(), LogTag.Llm);
-            }
-            else
-            {
-                Log.Instance.Info(line.ToString(), LogTag.Llm);
-            }
+            return chatHistory;
         }
 
         private static string BuildWorldStateInstructions(string worldState)
         {
-            if (string.IsNullOrWhiteSpace(worldState))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: worldState)) return "";
 
             return "## World State\n" + worldState.Trim();
         }
@@ -1913,44 +2120,41 @@ namespace CoreAI.Ai
             ref List<Microsoft.Extensions.AI.ChatMessage> chatHistory,
             string memoryTailBlock)
         {
-            if (string.IsNullOrWhiteSpace(memoryTailBlock))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: memoryTailBlock)) return;
 
-            AppendSystemTailMessage(ref chatHistory, memoryTailBlock);
+            AppendSystemTailMessage(chatHistory: ref chatHistory, content: memoryTailBlock);
         }
 
         private static void AppendSystemTailMessage(
             ref List<Microsoft.Extensions.AI.ChatMessage> chatHistory,
             string content)
         {
-            if (string.IsNullOrWhiteSpace(content))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: content)) return;
 
-            chatHistory ??= new List<Microsoft.Extensions.AI.ChatMessage>(1);
-            chatHistory.Add(new Microsoft.Extensions.AI.ChatMessage(
-                Microsoft.Extensions.AI.ChatRole.System,
-                content.Trim()));
+            chatHistory ??= new List<Microsoft.Extensions.AI.ChatMessage>(capacity: 1);
+            chatHistory.Add(item: new Microsoft.Extensions.AI.ChatMessage(
+                role: Microsoft.Extensions.AI.ChatRole.System,
+                content: content.Trim())
+            {
+                AdditionalProperties = new Microsoft.Extensions.AI.AdditionalPropertiesDictionary
+                {
+                    [key: LlmCompletionRequest.VolatilePromptKey] = true
+                }
+            });
         }
 
         private static string BuildRequestSystemInstructions(string requestSystemPrompt)
         {
-            return string.IsNullOrWhiteSpace(requestSystemPrompt)
+            return string.IsNullOrWhiteSpace(value: requestSystemPrompt)
                 ? ""
                 : "## Request System Instructions\n" + requestSystemPrompt.Trim();
         }
 
         private static string AppendTailBudgetSection(string system, string tailBlock)
         {
-            if (string.IsNullOrWhiteSpace(tailBlock))
-            {
-                return system;
-            }
+            if (string.IsNullOrWhiteSpace(value: tailBlock)) return system;
 
-            return string.IsNullOrWhiteSpace(system)
+            return string.IsNullOrWhiteSpace(value: system)
                 ? tailBlock.Trim()
                 : system.TrimEnd() + "\n\n" + tailBlock.Trim();
         }
@@ -1958,22 +2162,23 @@ namespace CoreAI.Ai
         private void RecordTrace(RequestBundle bundle, LlmCompletionResult result, string assistantResponse,
             string error)
         {
-            if (_traceSink == null || bundle == null)
-            {
-                return;
-            }
+            if (_traceSink == null || bundle == null) return;
 
+            bool includeText = bundle.TraceContentEnabled;
+            string Redact(string text) => AgentSessionRedaction.Scrub(
+                text: TraceContentRedactor?.Invoke(arg: text ?? "") ?? text);
             AgentTurnTrace trace = new()
             {
                 TraceId = bundle.TraceId,
                 RoleId = bundle.RoleId,
                 RoutingProfileId = "",
                 Model = result?.Model ?? "",
-                SystemPromptPreview = SingleLine(bundle.SystemPrompt, 4000),
-                UserPayload = bundle.UserPayload,
-                AssistantResponse = assistantResponse ?? result?.Content ?? "",
-                Error = error ?? "",
-                Status = string.IsNullOrWhiteSpace(error) ? AgentTurnStatus.Completed : AgentTurnStatus.Failed,
+                SystemPromptPreview = includeText ? SingleLine(value: Redact(text: bundle.SystemPrompt), maxChars: 4000) : "",
+                UserPayload = includeText ? Redact(text: bundle.UserPayload) : "",
+                AssistantResponse = includeText ? Redact(text: assistantResponse ?? result?.Content) : "",
+                Error = string.IsNullOrWhiteSpace(value: error) ? "" :
+                    includeText ? Redact(text: error) : (result?.ErrorCode ?? LlmErrorCode.ProviderError).ToString(),
+                Status = string.IsNullOrWhiteSpace(value: error) ? AgentTurnStatus.Completed : AgentTurnStatus.Failed,
                 PromptTokens = result?.PromptTokens ?? 0,
                 CompletionTokens = result?.CompletionTokens ?? 0,
                 TotalTokens = result?.TotalTokens ?? 0,
@@ -1982,37 +2187,57 @@ namespace CoreAI.Ai
                 HistoryTokenBudget = bundle.HistoryTokenBudget,
                 ChatHistoryMessageCount = bundle.ChatHistoryMessageCount
             };
+            string reasoning = result?.ReasoningContent ?? "";
+            trace.ReasoningChars = reasoning.Length;
+            trace.ReasoningText = includeText
+                ? AgentTurnTrace.ClipReasoning(reasoning: Redact(text: reasoning), maxChars: _settings.TraceReasoningMaxChars)
+                : "";
 
             IReadOnlyList<LlmToolCallTrace> toolCalls = result?.ExecutedToolCalls;
             if (toolCalls != null)
-            {
                 for (int i = 0; i < toolCalls.Count; i++)
                 {
-                    LlmToolCallTrace call = toolCalls[i];
-                    trace.ToolCalls.Add(new AgentTurnToolCallTrace
+                    LlmToolCallTrace call = toolCalls[index: i];
+                    trace.ToolCalls.Add(item: new AgentTurnToolCallTrace
                     {
                         Name = call.Name ?? "",
                         Success = call.Success,
                         DurationMs = call.DurationMs,
                         Source = call.Source ?? "",
-                        Detail = call.Detail ?? ""
+                        Detail = includeText ? Redact(text: call.Detail) : ""
                     });
                 }
-            }
 
-            _traceSink.Record(trace);
+            _traceSink.Record(trace: trace);
         }
 
         private void RecordTokenObservation(RequestBundle bundle, LlmCompletionResult result)
         {
-            if (result == null || !result.Ok)
-            {
-                return;
-            }
+            if (result == null || !result.Ok) return;
 
-            // WHY: the calibration wants the ACTUAL context width; PromptTokens is the whole-turn
-            // cumulative sum for cost telemetry and inflates ~N times on N-roundtrip tool turns.
-            RecordTokenObservation(bundle, result?.LastRoundtripPromptTokens ?? result?.PromptTokens);
+            RecordTokenObservation(bundle: bundle, promptTokens: CalibrationPromptTokens(result: result,
+                toolsOffered: bundle?.Tools != null && bundle.Tools.Count > 0));
+        }
+
+        /// <summary>
+        /// The prompt size token calibration may learn from: the last roundtrip's prompt when the client reports it;
+        /// otherwise the turn's prompt total only when the request offered no tools and none ran, so the total is
+        /// one roundtrip. Null skips the observation.
+        /// </summary>
+        internal static int? CalibrationPromptTokens(LlmCompletionResult result, bool toolsOffered)
+        {
+            // WHY: the calibration wants the ACTUAL context width; PromptTokens is the whole-turn cumulative sum for
+            // WHY: cost telemetry and inflates about N times on N-roundtrip tool turns. Only the MEAI client reports
+            // WHY: the last roundtrip today, and an empty trace list does not prove one roundtrip: a client may run
+            // WHY: the offered tools itself without reporting traces. A client that runs tools nobody offered it is
+            // WHY: outside what this check can see.
+            if (result == null) return null;
+            if (result.LastRoundtripPromptTokens > 0) return result.LastRoundtripPromptTokens;
+            if (toolsOffered) return null;
+
+            return result.ExecutedToolCalls == null || result.ExecutedToolCalls.Count == 0
+                ? result.PromptTokens
+                : null;
         }
 
         private void RecordTokenObservation(RequestBundle bundle, int? promptTokens)
@@ -2022,11 +2247,10 @@ namespace CoreAI.Ai
                 bundle.EstimatedPromptTokens <= 0 ||
                 promptTokens.GetValueOrDefault() <= 0 ||
                 _tokenEstimator is not ICalibratingTokenEstimator calibrating)
-            {
                 return;
-            }
 
-            calibrating.RecordObservation(bundle.EstimatedPromptTokens, promptTokens.Value);
+            calibrating.RecordObservation(estimatedPromptTokens: bundle.EstimatedPromptTokens,
+                realPromptTokens: promptTokens.Value);
         }
 
         /// <summary>
@@ -2045,11 +2269,12 @@ namespace CoreAI.Ai
             // WHY: a production queue can terminate admitted work before either public orchestration method
             // enters. Reuse the exact role/history/attachment policy from normal teardown, while suppressing a
             // store error so it cannot replace the queue's cancellation/rejection outcome.
-            EnsureUserTurnRecorded(null, task, new UserTurnHistoryLatch(), true);
+            EnsureUserTurnRecorded(bundle: null, task: task, latch: new UserTurnHistoryLatch(),
+                suppressPersistenceErrors: true);
         }
 
         /// <summary>
-        /// Writes the user turn into role chat history exactly once per turn, on every terminal path.
+        /// Writes the user turn into role chat history exactly once per recorded turn, on every terminal path.
         /// <para>
         /// WHY there is no second condition: the learner's own words are the one thing in the store that
         /// cannot be reconstructed from anything else, and the chat has already rendered them. 7.40.0 added
@@ -2066,31 +2291,45 @@ namespace CoreAI.Ai
         /// appended — see <see cref="IsResendOfUnansweredUserTurn(string, string, AiTaskRequest, ChatMessage[])"/>.
         /// </para>
         /// </summary>
-        private void EnsureUserTurnRecorded(
+        /// <returns>True when this call left the user turn at the end of the role history (appended, or found as a resend).</returns>
+        private bool EnsureUserTurnRecorded(
             RequestBundle bundle,
             AiTaskRequest task,
             UserTurnHistoryLatch latch,
             bool suppressPersistenceErrors = false)
         {
-            if (latch == null || latch.Attempted || task == null)
-            {
-                return;
-            }
+            bool recorded = false;
+            // WHY: the transcript append is a turn effect under the host's lifetime lock; a revoked
+            // turn leaves no trace in a conversation that has already been retired.
+            AiTurnCommit.Try(guard: task?.TurnCommitGuard,
+                commit: () => recorded = RecordUserTurn(bundle, task, latch, suppressPersistenceErrors));
+            return recorded;
+        }
+
+        /// <summary>Appends the user turn under the caller's commit guard; see <see cref="EnsureUserTurnRecorded"/>.</summary>
+        private bool RecordUserTurn(
+            RequestBundle bundle,
+            AiTaskRequest task,
+            UserTurnHistoryLatch latch,
+            bool suppressPersistenceErrors = false)
+        {
+            if (latch == null || latch.Attempted || task == null || task.IsEphemeralTurn) return false;
 
             string roleId = bundle?.RoleId;
             string traceId = bundle?.TraceId;
             try
             {
-                roleId ??= ResolveRoleId(task);
+                roleId ??= ResolveRoleId(task: task);
                 AgentMemoryPolicy.RoleMemoryConfig roleConfig = bundle?.RoleConfig ??
                                                                 ResolveRoleConfigForRequest(
-                                                                    _memoryPolicy?.GetRoleConfig(roleId) ??
+                                                                    roleConfig: _memoryPolicy?.GetRoleConfig(
+                                                                        roleId: roleId) ??
                                                                     new AgentMemoryPolicy.RoleMemoryConfig(),
-                                                                    task);
-                if (!roleConfig.WithChatHistory || _memoryStore == null)
-                {
-                    return;
-                }
+                                                                    task: task, roleId: roleId);
+                // WHY closed here: this is the end of the turn for its inbox on every terminal path; a line the
+                // player sends from now on starts a turn of its own instead of waiting for a loop that is gone.
+                task.Inbox?.Close();
+                if (!roleConfig.WithChatHistory || _memoryStore == null) return false;
 
                 // WHY: teardown is later than every context-overflow rebuild, so the in-flight user payload
                 // never re-enters its own request as history. Persist raw intent, not composed live context.
@@ -2098,30 +2337,122 @@ namespace CoreAI.Ai
                 latch.Attempted = true;
                 bool resend = bundle != null
                     ? bundle.ResendOfUnansweredUserTurn
-                    : IsResendOfUnansweredUserTurn(roleId, traceId, task);
-                if (resend)
-                {
-                    return;
-                }
+                    : IsResendOfUnansweredUserTurn(roleId: roleId, traceId: traceId, task: task);
+                if (!resend)
+                    _memoryStore.AppendChatMessage(roleId: roleId,
+                        role: task.IsSubAgentWake ? SubAgents.LeadWake.HistoryRole : "user",
+                        content: BuildUserTurnHistoryText(task: task),
+                        persistToDisk: roleConfig.PersistChatHistory,
+                        coveredThrough: bundle?.ContextSnapshot?.HistoryCoveredThrough ?? long.MinValue);
 
-                _memoryStore.AppendChatMessage(roleId, "user", BuildUserTurnHistoryText(task),
-                    roleConfig.PersistChatHistory);
+                RecordInboxLines(roleId: roleId, roleConfig: roleConfig, inbox: task.Inbox,
+                    endedWithoutAnswer: suppressPersistenceErrors,
+                    coveredThrough: bundle?.ContextSnapshot?.HistoryCoveredThrough ?? long.MinValue);
+                return true;
             }
             catch (Exception ex) when (suppressPersistenceErrors)
             {
                 // WHY: failure teardown can run while cancellation/provider failure is unwinding; a store
                 // failure must not replace the original outcome. Successful turns call this unsuppressed.
                 Log.Instance.Warn(
-                    $"[AiOrchestrator] role='{roleId ?? "unknown"}' trace='{traceId ?? "unknown"}' " +
-                    $"could not persist the user turn: {ex.Message}",
-                    LogTag.Llm);
+                    message: $"[AiOrchestrator] role='{roleId ?? "unknown"}' trace='{traceId ?? "unknown"}' " +
+                             $"could not persist the user turn: {ex.Message}",
+                    tag: LogTag.Llm);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Records the lines the player sent while the turn ran (<see cref="AiTaskRequest.Inbox"/>) right after the
+        /// turn's own message, as user messages, in the order the model saw them. On a turn that ended without an
+        /// answer (<paramref name="endedWithoutAnswer"/>: stopped, failed, timed out) the lines nobody delivered follow
+        /// them.
+        /// <para>
+        /// WHY the undelivered ones only then: the chat has already shown them as sent, and a stop must not cost the
+        /// player those words, yet the dialog must not go on by itself either (the owner's rule: like Codex). In the
+        /// history they wait for the next turn the player starts. After an answer the chat takes them instead and
+        /// sends them as a turn of their own, because the model never saw them.
+        /// </para>
+        /// </summary>
+        private void RecordInboxLines(string roleId, AgentMemoryPolicy.RoleMemoryConfig roleConfig, LlmTurnInbox inbox,
+            bool endedWithoutAnswer, long coveredThrough)
+        {
+            if (inbox == null) return;
+
+            foreach (string line in inbox.Delivered)
+                _memoryStore.AppendChatMessage(roleId: roleId, role: "user", content: line,
+                    persistToDisk: roleConfig.PersistChatHistory, coveredThrough: coveredThrough);
+
+            if (!endedWithoutAnswer) return;
+
+            IReadOnlyList<string> undelivered = inbox.TakeUndelivered();
+            foreach (string line in undelivered)
+                _memoryStore.AppendChatMessage(roleId: roleId, role: "user", content: line,
+                    persistToDisk: roleConfig.PersistChatHistory, coveredThrough: coveredThrough);
+
+            if (undelivered.Count > 0)
+                Log.Instance.Info(
+                    message:
+                    $"[AiOrchestrator] role='{roleId}': the turn ended without an answer; {undelivered.Count} line(s) " +
+                    "the player sent meanwhile were kept in the history for the next turn.",
+                    tag: LogTag.Llm);
+        }
+
+        /// <summary>The first line of the record a turn that ended without an answer leaves after its tools.</summary>
+        internal const string EndedTurnRecordPrefix = "turn_ended ";
+
+        /// <summary>
+        /// After a turn that ended without an answer once tools had run (a timeout, a provider error, a stop),
+        /// records what those tools did, under the role's tool-result policy, behind one line that says the
+        /// request ended and why. Only called right after the turn's user message reached the history.
+        /// <para>
+        /// WHY: the user message alone read as a request still waiting, and a small model answering the next,
+        /// different request went on to do the old one as well, without knowing which of its changes had
+        /// already run. A <c>tool</c> record, not an assistant turn: nothing was answered, and a user message
+        /// followed by a tool record is not an unanswered tail, so a resend of the same words is a new attempt.
+        /// A turn that ran no tool keeps the plain rule (the user message and nothing else).
+        /// </para>
+        /// </summary>
+        private void RecordEndedTurnToolResults(RequestBundle bundle, LlmCompletionResult failed)
+        {
+            IReadOnlyList<LlmToolCallTrace> executed = failed?.ExecutedToolCalls;
+            if (bundle == null || failed == null || failed.Ok || executed == null || executed.Count == 0 ||
+                !bundle.RoleConfig.WithChatHistory || _memoryStore == null)
+                return;
+
+            try
+            {
+                string block = BuildToolResultsMemoryBlock(executedToolCalls: executed,
+                    policy: bundle.RoleConfig.ToolResultMemory);
+                if (string.IsNullOrWhiteSpace(value: block)) return;
+
+                string status = failed.ErrorCode == LlmErrorCode.Cancelled
+                    ? "cancelled"
+                    : failed.ErrorCode == LlmErrorCode.Timeout
+                        ? "timeout"
+                        : "failed";
+                string reason = SingleLine(value: failed.Error ?? "", maxChars: ToolTraceMessageMaxChars,
+                    droppedChars: out _);
+                string ended = EndedTurnRecordPrefix + "status=" + status + " answer=none" +
+                               (reason.Length > 0 ? " reason=" + reason : "");
+                _memoryStore.AppendChatMessage(roleId: bundle.RoleId, role: ToolResultPromptProjection.ToolHistoryRole,
+                    content: ended + "\n" + block, persistToDisk: bundle.RoleConfig.PersistChatHistory,
+                    coveredThrough: bundle.ContextSnapshot?.HistoryCoveredThrough ?? long.MinValue);
+            }
+            catch (Exception ex)
+            {
+                // WHY swallowed: this runs while a failure unwinds; a store fault must not replace its outcome.
+                Log.Instance.Warn(
+                    message: $"[AiOrchestrator] role='{bundle.RoleId}' trace='{bundle.TraceId}' " +
+                             $"could not record the tools of a turn that ended without an answer: {ex.Message}",
+                    tag: LogTag.Llm);
             }
         }
 
         /// <summary>The exact text a turn persists as its user message: raw hint plus attachment placeholders.</summary>
         private static string BuildUserTurnHistoryText(AiTaskRequest task)
         {
-            return AppendAttachmentPlaceholders(task?.Hint ?? string.Empty, task?.Attachments);
+            return AppendAttachmentPlaceholders(hint: task?.Hint ?? string.Empty, attachments: task?.Attachments);
         }
 
         /// <summary>
@@ -2150,21 +2481,19 @@ namespace CoreAI.Ai
         /// </summary>
         private bool IsResendOfUnansweredUserTurn(string roleId, string traceId, AiTaskRequest task)
         {
-            if (!MayBeResend(task))
-            {
-                return false;
-            }
+            if (!MayBeResend(task: task)) return false;
 
             try
             {
-                return IsResendOfUnansweredUserTurn(roleId, traceId, task, _memoryStore.GetChatHistory(roleId, 1));
+                return IsResendOfUnansweredUserTurn(roleId: roleId, traceId: traceId, task: task,
+                    history: _memoryStore.GetChatHistory(roleId: roleId, maxMessages: 1));
             }
             catch (Exception ex)
             {
                 Log.Instance.Warn(
-                    $"[AiOrchestrator] role='{roleId}' trace='{traceId ?? "unknown"}' " +
-                    $"could not read the history tail before recording the user turn: {ex.Message}",
-                    LogTag.Llm);
+                    message: $"[AiOrchestrator] role='{roleId}' trace='{traceId ?? "unknown"}' " +
+                             $"could not read the history tail before recording the user turn: {ex.Message}",
+                    tag: LogTag.Llm);
                 return false;
             }
         }
@@ -2179,19 +2508,15 @@ namespace CoreAI.Ai
             AiTaskRequest task,
             ChatMessage[] history)
         {
-            if (!MayBeResend(task) || history == null || history.Length == 0)
-            {
-                return false;
-            }
+            if (!MayBeResend(task: task) || history == null || history.Length == 0) return false;
 
-            bool resend = IsUnansweredCopyOf(history[history.Length - 1], BuildUserTurnHistoryText(task));
+            bool resend = IsUnansweredCopyOf(message: history[history.Length - 1],
+                userTurnText: BuildUserTurnHistoryText(task: task));
             if (resend)
-            {
                 Log.Instance.Info(
-                    $"[AiOrchestrator] role='{roleId}' trace='{traceId ?? "unknown"}' " +
-                    "user turn is a resend of the unanswered message at the tail of history; not stored twice.",
-                    LogTag.Llm);
-            }
+                    message: $"[AiOrchestrator] role='{roleId}' trace='{traceId ?? "unknown"}' " +
+                             "user turn is a resend of the unanswered message at the tail of history; not stored twice.",
+                    tag: LogTag.Llm);
 
             return resend;
         }
@@ -2201,7 +2526,8 @@ namespace CoreAI.Ai
             // WHY: history keeps only a descriptor of an attachment (name, type, size), so two different
             // screenshots can produce byte-identical text. A turn with attachments is never collapsed; the
             // price is a possible duplicate when the very same files are re-sent.
-            return !AiUserMessageBuilder.HasAttachments(task?.Attachments);
+            return task?.IsEphemeralTurn != true && task?.IsSubAgentWake != true &&
+                   !AiUserMessageBuilder.HasAttachments(attachments: task?.Attachments);
         }
 
         /// <summary>
@@ -2211,14 +2537,40 @@ namespace CoreAI.Ai
         /// </summary>
         private static bool IsUnansweredCopyOf(ChatMessage message, string userTurnText)
         {
-            return !string.IsNullOrWhiteSpace(userTurnText) &&
-                   string.Equals(message.Role, "user", StringComparison.Ordinal) &&
-                   string.Equals(message.Content, userTurnText, StringComparison.Ordinal);
+            return !string.IsNullOrWhiteSpace(value: userTurnText) &&
+                   string.Equals(a: message.Role, b: "user", comparisonType: StringComparison.Ordinal) &&
+                   string.Equals(a: message.Content, b: userTurnText, comparisonType: StringComparison.Ordinal);
+        }
+
+        /// <summary>
+        /// The refusal for a request naming a role nothing defines (no policy configuration, no provider prompt, no
+        /// per-request prompt), logged as an error once per role; null for every defined role. WHY loud: a typo or a
+        /// removed role id used to run with a generic prompt and the defaults, and the game only saw odd answers.
+        /// </summary>
+        private string RefuseUnknownRole(AiTaskRequest task)
+        {
+            if (_memoryPolicy == null || string.IsNullOrWhiteSpace(value: task?.RoleId) ||
+                !string.IsNullOrWhiteSpace(value: task.SystemPrompt))
+                return null;
+
+            string roleId = task.RoleId.Trim();
+            if (_memoryPolicy.IsRoleConfigured(roleId: roleId) ||
+                (_promptComposer?.HasRolePrompt(roleId: roleId) ?? false))
+                return null;
+
+            string message = _memoryPolicy.DescribeUnknownRole(roleId: roleId);
+            lock (_reportedUnknownRoles)
+            {
+                if (_reportedUnknownRoles.Add(item: roleId))
+                    Log.Instance.Error(message: "[AiOrchestrator] " + message, tag: LogTag.Llm);
+            }
+
+            return message;
         }
 
         private static string ResolveRoleId(AiTaskRequest task)
         {
-            return string.IsNullOrWhiteSpace(task?.RoleId) ? BuiltInAgentRoleIds.Creator : task.RoleId.Trim();
+            return string.IsNullOrWhiteSpace(value: task?.RoleId) ? BuiltInAgentRoleIds.Agent : task.RoleId.Trim();
         }
 
         /// <summary>
@@ -2234,16 +2586,11 @@ namespace CoreAI.Ai
             List<string> names = new();
             foreach (ILlmTool tool in tools)
             {
-                if (tool == null)
-                {
-                    continue;
-                }
+                if (tool == null) continue;
 
-                names.Add(tool.Name);
+                names.Add(item: tool.Name);
                 if (tool is IAIFunctionsLlmTool)
-                {
-                    names.AddRange(SkillSetToolResolver.GetCallableToolNames(tool));
-                }
+                    names.AddRange(collection: SkillSetToolResolver.GetCallableToolNames(tool: tool));
             }
 
             return names.ToArray();
@@ -2257,23 +2604,37 @@ namespace CoreAI.Ai
             RequestBundle bundle,
             AiTaskRequest task,
             string content,
-            string userPayload,
-            LlmCompletionResult result)
+            LlmCompletionResult result,
+            UserTurnHistoryLatch userTurn)
         {
+            // WHY first (a no-op after the split at commit): the command, the trace, the returned text and the
+            // history all carry the same clean answer, whichever path called.
+            content = LlmReasoningText.Split(content: content, reasoning: out string lateReasoning);
+            if (lateReasoning.Length > 0 && result != null)
+                result.ReasoningContent = LlmReasoningText.Append(existing: result.ReasoningContent,
+                    addition: lateReasoning);
+
+            // WHY: on the unguarded path the user line is recorded before sanitization; a guarded turn
+            // records it inside the commit block below instead, so nothing is written outside the lock.
+            if (task.TurnCommitGuard == null) RecordUserTurn(bundle, task, userTurn);
+
             // WHY: Defense-in-depth for the FALLBACK path only: strip tool-call JSON that leaked into the
             // visible answer where a call is written as text in the first place. Two gates. Tools must be
             // configured — on plain text roles there is nothing to leak, and scanning huge reasoning
             // payloads for JSON spans can stall the WebGL UI. The endpoint must use text tools or the
             // host must explicitly enable native-endpoint prose fallback; otherwise a tutor may be
             // showing JSON to a learner and the answer must remain intact.
-            if (IsTextShapedToolChannel(bundle))
+            if (IsTextShapedToolChannel(bundle: bundle))
             {
-                string sanitised = LlmToolCallTextExtractor.StripForDisplay(content, BuildLeakedCallNames(bundle.Tools));
-                if (!string.Equals(sanitised, content, StringComparison.Ordinal))
+                string sanitised =
+                    LlmToolCallTextExtractor.StripForDisplay(assistantText: content,
+                        knownToolNames: BuildLeakedCallNames(tools: bundle.Tools));
+                if (!string.Equals(a: sanitised, b: content, comparisonType: StringComparison.Ordinal))
                 {
                     Log.Instance.Warn(
+                        message:
                         $"[AiOrchestrator] role='{bundle.RoleId}' trace='{bundle.TraceId}' tool-call JSON leaked; stripped.",
-                        LogTag.Llm);
+                        tag: LogTag.Llm);
                     content = sanitised;
                 }
             }
@@ -2283,51 +2644,74 @@ namespace CoreAI.Ai
             // this is what stops the persisted turn and the published envelope from carrying the raw tool
             // envelope a learner already should not have seen. The streaming path strips it earlier still,
             // on the chunks, because by this point the text is on screen.
-            if (ShouldStripToolResultEcho(bundle))
+            if (ShouldStripToolResultEcho(bundle: bundle))
             {
                 string withoutEcho = ToolResultEchoStreamFilter.StripEchoedToolResults(
-                    content,
-                    result?.ExecutedToolCalls);
-                if (!string.Equals(withoutEcho, content, StringComparison.Ordinal))
+                    content: content,
+                    traces: result?.ExecutedToolCalls);
+                if (!string.Equals(a: withoutEcho, b: content, comparisonType: StringComparison.Ordinal))
                 {
                     Log.Instance.Warn(
-                        $"[AiOrchestrator] role='{bundle.RoleId}' trace='{bundle.TraceId}' " +
-                        "tool result repeated verbatim in the answer; stripped.",
-                        LogTag.Llm);
+                        message: $"[AiOrchestrator] role='{bundle.RoleId}' trace='{bundle.TraceId}' " +
+                                 "tool result repeated verbatim in the answer; stripped.",
+                        tag: LogTag.Llm);
                     content = withoutEcho;
                 }
             }
 
+            if (task.IsEphemeralTurn)
+            {
+                AiTurnCommit.ThrowIfRevoked(task.TurnCommitGuard);
+            }
+            else
+            {
+                if (!AiTurnCommit.Try(task.TurnCommitGuard, () =>
+                    {
+                        RecordUserTurn(bundle, task, userTurn);
+                        PersistAndPublish(bundle, task, content, result);
+                    }))
+                {
+                    throw new AiTurnCommit.RevokedException();
+                }
+
+                _metrics.RecordCommandPublished(bundle.ActorId, bundle.RoleId, bundle.TraceId);
+            }
+
+            RecordTokenObservation(bundle, result);
+            RecordTrace(bundle, result, content, null);
+            return content;
+        }
+
+        private void PersistAndPublish(RequestBundle bundle, AiTaskRequest task, string content,
+            LlmCompletionResult result)
+        {
             if (bundle.RoleConfig.WithChatHistory && _memoryStore != null)
             {
-                // WHY: Persist the assistant turn WITHOUT hidden <think> reasoning: chain-of-thought is
-                // per-turn scratch space (observed up to ~16k chars) that bloats the durable store and
-                // re-enters every future prompt. The UI clamp is visual only; strip at the source.
-                _memoryStore.AppendChatMessage(bundle.RoleId, "assistant", StripReasoningForHistory(content),
-                    bundle.RoleConfig.PersistChatHistory);
+                // WHY the clean answer as it is: reasoning was split off above, so the bytes stored are the bytes
+                // every later request sends, and chain-of-thought (observed up to ~16k chars) never re-enters a prompt.
+                _memoryStore.AppendChatMessage(roleId: bundle.RoleId, role: "assistant", content: content,
+                    persistToDisk: bundle.RoleConfig.PersistChatHistory,
+                    coveredThrough: bundle.ContextSnapshot?.HistoryCoveredThrough ?? long.MinValue);
                 string toolResultsBlock = BuildToolResultsMemoryBlock(
-                    result?.ExecutedToolCalls,
-                    bundle.RoleConfig.ToolResultMemory,
-                    out ToolResultsClipStats toolResultsClip);
+                    executedToolCalls: result?.ExecutedToolCalls,
+                    policy: bundle.RoleConfig.ToolResultMemory,
+                    clip: out ToolResultsClipStats toolResultsClip);
                 if (toolResultsClip.ClippedEntries > 0)
-                {
                     Log.Instance.Info(
+                        message:
                         $"[AiOrchestrator] role='{bundle.RoleId}' trace='{bundle.TraceId}' tool results stored in " +
                         $"history ({bundle.RoleConfig.ToolResultMemory}): {toolResultsClip.ClippedEntries} entr(y/ies) " +
                         $"clipped, {toolResultsClip.OriginalChars} chars total -> " +
                         $"{toolResultsClip.OriginalChars - toolResultsClip.DroppedChars} kept, " +
-                        $"{toolResultsClip.DroppedChars} dropped (limits: {ToolResultDetailMaxChars} per Full detail, " +
-                        $"{ToolTraceMessageMaxChars} per compact line).",
-                        LogTag.Llm);
-                }
-                if (!string.IsNullOrWhiteSpace(toolResultsBlock))
-                {
-                    _memoryStore.AppendChatMessage(bundle.RoleId, "tool", toolResultsBlock,
-                        bundle.RoleConfig.PersistChatHistory);
-                }
+                        $"{toolResultsClip.DroppedChars} dropped ({ToolTraceMessageMaxChars} per compact line).",
+                        tag: LogTag.Llm);
+                if (!string.IsNullOrWhiteSpace(value: toolResultsBlock))
+                    _memoryStore.AppendChatMessage(roleId: bundle.RoleId, role: "tool", content: toolResultsBlock,
+                        persistToDisk: bundle.RoleConfig.PersistChatHistory,
+                    coveredThrough: bundle.ContextSnapshot?.HistoryCoveredThrough ?? long.MinValue);
             }
 
-            _commandSink.Publish(new ApplyAiGameCommand
+            _commandSink.Publish(command: new ApplyAiGameCommand
             {
                 CommandTypeId = Envelope,
                 JsonPayload = content,
@@ -2340,10 +2724,6 @@ namespace CoreAI.Ai
                 LuaScriptVersionKey = task.LuaScriptVersionKey ?? "",
                 DataOverlayVersionKeysCsv = task.DataOverlayVersionKeysCsv ?? ""
             });
-            _metrics.RecordCommandPublished(bundle.ActorId, bundle.RoleId, bundle.TraceId);
-            RecordTokenObservation(bundle, result);
-            RecordTrace(bundle, result, content, null);
-            return content;
         }
 
         /// <summary>
@@ -2370,7 +2750,7 @@ namespace CoreAI.Ai
         /// </summary>
         private bool ShouldStripToolResultEcho(RequestBundle bundle)
         {
-            return IsTextShapedToolChannel(bundle) && !_structuredPolicy.ShouldValidate(bundle.RoleId);
+            return IsTextShapedToolChannel(bundle: bundle) && !_structuredPolicy.ShouldValidate(roleId: bundle.RoleId);
         }
 
         /// <summary>
@@ -2385,15 +2765,29 @@ namespace CoreAI.Ai
         /// </summary>
         private bool IsTextShapedToolChannel(RequestBundle bundle)
         {
-            if (bundle?.Tools == null || bundle.Tools.Count == 0)
-            {
-                return false;
-            }
+            if (bundle?.Tools == null || bundle.Tools.Count == 0) return false;
 
-            bool native = _llm?.SupportsNativeToolCallingForRole(
-                bundle.RoleId, bundle.Task?.RoutingProfileId ?? "") == true;
-            return LlmToolChannelPolicy.InterpretsProse(native, bundle.Task?.AllowTextShapedToolCallsOnNativeEndpoint,
-                bundle.Task?.ForcedToolMode ?? LlmToolChoiceMode.Auto);
+            return LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: bundle.SupportsNativeToolCalling,
+                explicitNativeFallback: bundle.Task?.AllowTextShapedToolCallsOnNativeEndpoint,
+                toolMode: bundle.Task?.EffectiveToolMode ?? LlmToolChoiceMode.Auto);
+        }
+
+        /// <summary>
+        /// Splits the reasoning <paramref name="result"/>'s content carries off the visible answer, once, where a turn's
+        /// final content is decided (<see cref="LlmReasoningText"/>): the reasoning joins
+        /// <see cref="LlmCompletionResult.ReasoningContent"/>, the content becomes the clean answer, and validation, the
+        /// command, the trace and the history all read that answer.
+        /// </summary>
+        private static string SplitReasoningAtCommit(LlmCompletionResult result)
+        {
+            if (result == null) return "";
+
+            string visible = LlmReasoningText.Split(content: result.Content, reasoning: out string reasoning);
+            if (reasoning.Length == 0) return result.Content;
+
+            result.ReasoningContent = LlmReasoningText.Append(existing: result.ReasoningContent, addition: reasoning);
+            result.Content = visible;
+            return visible;
         }
 
         /// <summary>
@@ -2404,15 +2798,13 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string StripReasoningForHistory(string content)
         {
-            if (string.IsNullOrEmpty(content) ||
-                (content.IndexOf("<think", StringComparison.OrdinalIgnoreCase) < 0 &&
-                 content.IndexOf("</think", StringComparison.OrdinalIgnoreCase) < 0))
-            {
+            if (string.IsNullOrEmpty(value: content) ||
+                (content.IndexOf(value: "<think", comparisonType: StringComparison.OrdinalIgnoreCase) < 0 &&
+                 content.IndexOf(value: "</think", comparisonType: StringComparison.OrdinalIgnoreCase) < 0))
                 return content;
-            }
 
             ThinkBlockStreamFilter filter = new();
-            string visible = (filter.ProcessChunk(content) + filter.Flush()).Trim();
+            string visible = (filter.ProcessChunk(chunk: content) + filter.Flush()).Trim();
 
             // WHY: A whole-message reasoning blob strips to empty; persist the empty marker rather than
             // the blob — ConversationHistoryPruner already treats reasoning-only assistant turns as
@@ -2427,25 +2819,16 @@ namespace CoreAI.Ai
         /// </summary>
         private static string AppendAttachmentPlaceholders(string hint, IReadOnlyList<AiAttachment> attachments)
         {
-            if (attachments == null || attachments.Count == 0)
-            {
-                return hint;
-            }
+            if (attachments == null || attachments.Count == 0) return hint;
 
-            StringBuilder sb = new(hint ?? "");
+            StringBuilder sb = new(value: hint ?? "");
             foreach (AiAttachment attachment in attachments)
             {
-                if (attachment == null)
-                {
-                    continue;
-                }
+                if (attachment == null) continue;
 
-                if (sb.Length > 0)
-                {
-                    sb.Append('\n');
-                }
+                if (sb.Length > 0) sb.Append(value: '\n');
 
-                sb.Append(attachment.DescribeForHistory());
+                sb.Append(value: attachment.DescribeForHistory());
             }
 
             return sb.ToString();
@@ -2453,20 +2836,18 @@ namespace CoreAI.Ai
 
         private static Microsoft.Extensions.AI.ChatRole ResolveChatHistoryRole(string role)
         {
-            if (string.Equals(role, "user", StringComparison.Ordinal))
-            {
+            if (string.Equals(a: role, b: "user", comparisonType: StringComparison.Ordinal) ||
+                string.Equals(a: role, b: SubAgents.LeadWake.HistoryRole, comparisonType: StringComparison.Ordinal))
                 return Microsoft.Extensions.AI.ChatRole.User;
-            }
 
-            if (string.Equals(role, ToolResultPromptProjection.ToolHistoryRole, StringComparison.Ordinal))
-            {
+            if (string.Equals(a: role, b: ToolResultPromptProjection.ToolHistoryRole,
+                    comparisonType: StringComparison.Ordinal))
                 // WHY: The transport role stays "user" because an OpenAI-compatible endpoint rejects a
                 // tool-role message that has no tool_call_id pairing with the assistant message before it,
                 // and durable history carries no such pairing. What the model was imitating is the
                 // REGISTER, not the role, so ToolResultPromptProjection re-renders the content as machine
                 // log lines before it gets here.
                 return Microsoft.Extensions.AI.ChatRole.User;
-            }
 
             return Microsoft.Extensions.AI.ChatRole.Assistant;
         }
@@ -2486,11 +2867,8 @@ namespace CoreAI.Ai
         {
             string hint = (task.Hint ?? "").Trim();
             string extra = "structured_retry: " +
-                           (string.IsNullOrWhiteSpace(failureReason) ? "(unknown)" : failureReason.Trim());
-            if (hint.Length > 0)
-            {
-                hint += " ";
-            }
+                           (string.IsNullOrWhiteSpace(value: failureReason) ? "(unknown)" : failureReason.Trim());
+            if (hint.Length > 0) hint += " ";
 
             hint += extra;
             AiTaskRequest retry = task.Clone();
@@ -2498,41 +2876,33 @@ namespace CoreAI.Ai
             return retry;
         }
 
-        private static IReadOnlyList<ILlmTool> FilterToolsForRequest(IReadOnlyList<ILlmTool> tools, AiTaskRequest task)
+        internal static IReadOnlyList<ILlmTool> FilterToolsForRequest(IReadOnlyList<ILlmTool> tools, AiTaskRequest task)
         {
-            if (tools == null || tools.Count == 0 || task == null)
-            {
-                return tools;
-            }
+            if (tools == null || tools.Count == 0 || task == null) return tools;
 
-            if (task.ForcedToolMode == LlmToolChoiceMode.None)
-            {
-                return Array.Empty<ILlmTool>();
-            }
+            if ((!task.IsEphemeralTurn && task.ForcedToolMode == LlmToolChoiceMode.None) ||
+                task.ToolAccessMode == AgentToolMode.NoTools)
+                return task.FinishTask != null && tools.Contains(value: task.FinishTask)
+                    ? new ILlmTool[] { task.FinishTask }
+                    : Array.Empty<ILlmTool>();
+
+            if (task.ToolAccessMode == AgentToolMode.ReadOnly)
+                tools = AgentToolModes.Apply(tools: tools, mode: task.ToolAccessMode);
 
             if (task.AllowedToolNames == null)
-            {
-                return tools;
-            }
+                return task.ToolAccessMode == AgentToolMode.ReadOnly
+                    ? CallSkillToolLlmTool.ConfineToOffered(tools: tools)
+                    : tools;
 
-            if (task.AllowedToolNames.Length == 0)
-            {
-                return Array.Empty<ILlmTool>();
-            }
+            bool offersFinish = task.FinishTask != null && tools.Contains(value: task.FinishTask);
+            if (task.AllowedToolNames.Length == 0 && !offersFinish) return Array.Empty<ILlmTool>();
 
-            HashSet<string> allowed = new(StringComparer.Ordinal);
+            HashSet<string> allowed = new(comparer: StringComparer.Ordinal);
             foreach (string name in task.AllowedToolNames)
-            {
-                if (!string.IsNullOrWhiteSpace(name))
-                {
-                    allowed.Add(name.Trim());
-                }
-            }
+                if (!string.IsNullOrWhiteSpace(value: name))
+                    allowed.Add(item: MapRemovedToolName(name: name.Trim()));
 
-            if (allowed.Count == 0)
-            {
-                return Array.Empty<ILlmTool>();
-            }
+            if (allowed.Count == 0 && !offersFinish) return Array.Empty<ILlmTool>();
 
             List<ILlmTool> filtered = new();
             bool hadSkillMetaTools = false;
@@ -2541,16 +2911,17 @@ namespace CoreAI.Ai
             {
                 bool isSkillMetaTool = tool is ISkillSetMetaLlmTool;
                 hadSkillMetaTools |= isSkillMetaTool;
-                if (tool != null && allowed.Contains(tool.Name))
+                if (tool != null && (allowed.Contains(item: tool.Name) || ReferenceEquals(objA: tool, objB: task.FinishTask)))
                 {
-                    filtered.Add(tool);
+                    filtered.Add(item: tool);
                     keptSkillEntryPoint |= isSkillMetaTool;
                     continue;
                 }
 
-                if (tool is ISkillSetMetaLlmTool skillMetaTool && IntersectsSkillToolAllowlist(skillMetaTool, allowed))
+                if (tool is ISkillSetMetaLlmTool skillMetaTool &&
+                    IntersectsSkillToolAllowlist(skillMetaTool: skillMetaTool, allowed: allowed))
                 {
-                    filtered.Add(skillMetaTool.RestrictTo(allowed));
+                    filtered.Add(item: skillMetaTool.RestrictTo(allowedToolNames: allowed));
                     keptSkillEntryPoint = true;
                     continue;
                 }
@@ -2562,10 +2933,9 @@ namespace CoreAI.Ai
                 // registered it under, matched above); otherwise the allowed function names keep the wrapper
                 // narrowed to exactly those functions, so allowing one function never exposes its siblings.
                 if (tool is IAIFunctionsLlmTool functionTools &&
-                    SkillSetToolResolver.RestrictToAllowedFunctions(functionTools, allowed) is { } narrowed)
-                {
-                    filtered.Add(narrowed);
-                }
+                    SkillSetToolResolver.RestrictToAllowedFunctions(tool: functionTools, allowed: allowed) is
+                        { } narrowed)
+                    filtered.Add(item: narrowed);
             }
 
             // WHY: the skill catalog lives in the CACHEABLE system prefix and keeps telling the model to
@@ -2575,108 +2945,102 @@ namespace CoreAI.Ai
             // sees only that nothing happened. The request stays exactly as the host asked; the host just
             // hears about the contradiction instead of finding it in a play session.
             if (hadSkillMetaTools && !keptSkillEntryPoint)
-            {
                 Log.Instance.Warn(
-                    $"[AiOrchestrator] request allowlist [{string.Join(", ", allowed)}] removed every skill " +
+                    message:
+                    $"[AiOrchestrator] request allowlist [{string.Join(separator: ", ", values: allowed)}] removed every skill " +
                     "entry point while the system prompt still advertises skills: the model is told to use " +
                     "`call_skill_tool` and cannot. Allow it, or allow the skill's own tool names.",
-                    LogTag.Llm);
-            }
+                    tag: LogTag.Llm);
 
-            return filtered;
+            // WHY confined: an allowlist that names call_skill_tool keeps the proxy as it is, and its fallback would
+            // otherwise reach every tool of the role, the ones this request left out included.
+            return CallSkillToolLlmTool.ConfineToOffered(tools: filtered);
+        }
+
+        /// <summary>
+        /// The current name of a tool that was removed under an older one, so a saved allowlist keeps working: the
+        /// scene camera tool <c>camera_tool</c> and its function <c>capture_camera</c> became the agent-vision
+        /// <c>camera</c> tool and its <c>camera_capture</c>. Any other name is returned as it is.
+        /// </summary>
+        internal static string MapRemovedToolName(string name)
+        {
+            switch (name)
+            {
+                case "camera_tool":
+                    return "camera";
+                case "capture_camera":
+                    return "camera_capture";
+                default:
+                    return name;
+            }
         }
 
         private static bool IntersectsSkillToolAllowlist(ISkillSetMetaLlmTool skillMetaTool, HashSet<string> allowed)
         {
-            if (skillMetaTool == null || allowed == null || allowed.Count == 0)
-            {
-                return false;
-            }
+            if (skillMetaTool == null || allowed == null || allowed.Count == 0) return false;
 
             foreach (string name in allowed)
-            {
-                if (skillMetaTool.ContainsSkillTool(name))
-                {
+                if (skillMetaTool.ContainsSkillTool(toolName: name))
                     return true;
-                }
-            }
 
             return false;
         }
 
-        private string AppendStableToolContract(
-            string system,
-            IReadOnlyList<ILlmTool> roleTools,
-            AiTaskRequest task,
-            string roleId)
+        private static IReadOnlyList<string> NamesOf(IReadOnlyList<ILlmTool> tools)
         {
-            // WHY: resolve against the endpoint the request will actually reach (explicit profile or
-            // runtime re-route), so the tool contract follows an endpoint switch mid-session.
-            bool supportsNativeToolCalling =
-                _llm?.SupportsNativeToolCallingForRole(roleId, task?.RoutingProfileId ?? "") == true;
-            return AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                system,
-                roleTools,
-                _settings,
-                supportsNativeToolCalling);
+            if (tools == null || tools.Count == 0) return Array.Empty<string>();
+
+            List<string> names = new(capacity: tools.Count);
+            foreach (ILlmTool tool in tools)
+                if (!string.IsNullOrWhiteSpace(value: tool?.Name))
+                    names.Add(item: tool.Name.Trim());
+
+            return names;
         }
 
         private static string SingleLine(string value, int maxChars)
         {
-            return SingleLine(value, maxChars, out _);
+            return SingleLine(value: value, maxChars: maxChars, droppedChars: out _);
         }
 
         private static string SingleLine(string value, int maxChars, out int droppedChars)
         {
             droppedChars = 0;
-            if (string.IsNullOrEmpty(value))
-            {
-                return "";
-            }
+            if (string.IsNullOrEmpty(value: value)) return "";
 
-            string normalized = value.Replace('\r', ' ').Replace('\n', ' ').Trim();
-            while (normalized.Contains("  ", StringComparison.Ordinal))
-            {
-                normalized = normalized.Replace("  ", " ");
-            }
+            string normalized = value.Replace(oldChar: '\r', newChar: ' ').Replace(oldChar: '\n', newChar: ' ').Trim();
+            while (normalized.Contains(value: "  ", comparisonType: StringComparison.Ordinal))
+                normalized = normalized.Replace(oldValue: "  ", newValue: " ");
 
-            return TruncationMarker.ClipPrefix(normalized, maxChars, out droppedChars);
+            return TruncationMarker.ClipPrefix(text: normalized, maxChars: maxChars, droppedChars: out droppedChars);
         }
 
         private int EstimateChatHistoryTokens(IReadOnlyList<Microsoft.Extensions.AI.ChatMessage> chatHistory)
         {
-            if (chatHistory == null || chatHistory.Count == 0)
-            {
-                return 0;
-            }
+            if (chatHistory == null || chatHistory.Count == 0) return 0;
 
             int sum = 0;
             for (int i = 0; i < chatHistory.Count; i++)
-            {
-                sum += _tokenEstimator.EstimateText(chatHistory[i]?.Text ?? "");
-            }
+                sum += _tokenEstimator.EstimateText(text: chatHistory[index: i]?.Text ?? "");
 
             return sum;
         }
 
         private int EstimateToolsTokens(IReadOnlyList<ILlmTool> tools)
         {
-            return DefaultContextBudgetPolicy.EstimateToolsTokens(tools, _tokenEstimator);
+            return DefaultContextBudgetPolicy.EstimateToolsTokens(tools: tools, estimator: _tokenEstimator);
         }
-
-        /// <summary>Longest tool detail a <see cref="ToolResultMemoryPolicy.Full"/> history entry keeps.</summary>
-        internal const int ToolResultDetailMaxChars = 2000;
 
         /// <summary>Longest tool message a compact history line or a tool-only reply keeps.</summary>
         internal const int ToolTraceMessageMaxChars = 240;
 
-        /// <summary>What <see cref="BuildToolResultsMemoryBlock"/> cut; logged once per stored block.</summary>
+        /// <summary>Clipping in an explicitly selected compact projection, logged once per stored block.</summary>
         internal struct ToolResultsClipStats
         {
-            /// <summary>Entries whose detail or message was clipped.</summary>
+            /// <summary>Entries whose compact message was clipped.</summary>
             public int ClippedEntries;
 
-            /// <summary>Length of those details/messages before clipping.</summary>
+            /// <summary>Length of those messages before clipping.</summary>
             public int OriginalChars;
 
             /// <summary>Characters removed from them; the stored text names the count at each cut.</summary>
@@ -2687,7 +3051,7 @@ namespace CoreAI.Ai
             IReadOnlyList<LlmToolCallTrace> executedToolCalls,
             ToolResultMemoryPolicy policy)
         {
-            return BuildToolResultsMemoryBlock(executedToolCalls, policy, out _);
+            return BuildToolResultsMemoryBlock(executedToolCalls: executedToolCalls, policy: policy, clip: out _);
         }
 
         internal static string BuildToolResultsMemoryBlock(
@@ -2699,66 +3063,57 @@ namespace CoreAI.Ai
             if (policy == ToolResultMemoryPolicy.None ||
                 executedToolCalls == null ||
                 executedToolCalls.Count == 0)
-            {
                 return "";
-            }
 
             StringBuilder sb = new();
-            HashSet<string> seen = new(StringComparer.Ordinal);
+            HashSet<(string Name, string Detail)> seen = new();
             bool wroteEntry = false;
-            sb.AppendLine("## Tool Results");
+            sb.AppendLine(value: "## Tool Results");
 
             for (int i = 0; i < executedToolCalls.Count; i++)
             {
-                LlmToolCallTrace trace = executedToolCalls[i];
-                if (policy == ToolResultMemoryPolicy.ErrorsOnly && trace.Success)
-                {
-                    continue;
-                }
+                LlmToolCallTrace trace = executedToolCalls[index: i];
+                if (policy == ToolResultMemoryPolicy.ErrorsOnly && trace.Success) continue;
 
-                string name = string.IsNullOrWhiteSpace(trace.Name) ? "tool" : trace.Name.Trim();
-                string normalizedDetail = NormalizeToolResultDetail(trace.Detail);
-                string dedupeKey = name + "\n" + normalizedDetail;
-                if (!seen.Add(dedupeKey))
-                {
-                    continue;
-                }
+                string name = string.IsNullOrWhiteSpace(value: trace.Name) ? "tool" : trace.Name.Trim();
+                string historyDetail = trace.DeliveredDetail ?? trace.Detail;
+                string normalizedDetail = NormalizeToolResultDetail(detail: historyDetail);
+                // WHY: normalization is proof of sameness only for short status-like details; a long result that
+                // WHY: differs from an earlier one in any character is a different result and stays in history. The
+                // WHY: raw length decides, so trailing whitespace cannot pull a long detail under the bound, and the
+                // WHY: tuple key avoids copying a large detail into a concatenated key string.
+                string dedupeDetail = (historyDetail?.Length ?? 0) <= DedupeDetailMaxChars
+                    ? normalizedDetail
+                    : historyDetail;
+                if (!seen.Add(item: (name, dedupeDetail))) continue;
 
                 wroteEntry = true;
                 string status = trace.Success ? "ok" : "FAILED";
                 switch (policy)
                 {
                     case ToolResultMemoryPolicy.Full:
-                        sb.Append("- ").Append(name).Append(": ").AppendLine(status);
-                        sb.AppendLine("  Detail:");
-                        string detail = TruncateHeadTail(normalizedDetail, ToolResultDetailMaxChars, out int detailDropped);
-                        if (detailDropped > 0)
-                        {
-                            clip.ClippedEntries++;
-                            clip.OriginalChars += normalizedDetail.Length;
-                            clip.DroppedChars += detailDropped;
-                        }
-
-                        sb.AppendLine(IndentToolResultDetail(detail, "  "));
+                        sb.Append(value: "- ").Append(value: name).Append(value: ": ").AppendLine(value: status);
+                        sb.AppendLine(value: "  Detail:");
+                        sb.AppendLine(value: IndentToolResultDetail(detail: normalizedDetail, indent: "  "));
                         break;
                     case ToolResultMemoryPolicy.ErrorsOnly:
                     case ToolResultMemoryPolicy.CompactSummary:
                     default:
-                        string fullMessage = ExtractFullToolTraceMessage(trace.Detail);
-                        string shortDetail = SingleLine(fullMessage, ToolTraceMessageMaxChars, out int lineDropped);
+                        string fullMessage = ExtractFullToolTraceMessage(detail: historyDetail);
+                        string shortDetail = SingleLine(value: fullMessage, maxChars: ToolTraceMessageMaxChars,
+                            droppedChars: out int lineDropped);
                         if (lineDropped > 0)
                         {
                             clip.ClippedEntries++;
-                            clip.OriginalChars += shortDetail.Length - TruncationMarker.Format(lineDropped).Length +
-                                                  lineDropped;
+                            clip.OriginalChars +=
+                                shortDetail.Length - TruncationMarker.Format(droppedChars: lineDropped).Length +
+                                lineDropped;
                             clip.DroppedChars += lineDropped;
                         }
 
-                        sb.Append("- ").Append(name).Append(": ").Append(status);
-                        if (!string.IsNullOrWhiteSpace(shortDetail))
-                        {
-                            sb.Append(' ').Append(shortDetail);
-                        }
+                        sb.Append(value: "- ").Append(value: name).Append(value: ": ").Append(value: status);
+                        if (!string.IsNullOrWhiteSpace(value: shortDetail))
+                            sb.Append(value: ' ').Append(value: shortDetail);
 
                         sb.AppendLine();
                         break;
@@ -2770,70 +3125,24 @@ namespace CoreAI.Ai
 
         private static string NormalizeToolResultDetail(string detail)
         {
-            if (string.IsNullOrWhiteSpace(detail))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: detail)) return "";
 
-            return detail.Replace("\r\n", "\n").Replace('\r', '\n').Trim();
+            return detail.Replace(oldValue: "\r\n", newValue: "\n").Replace(oldChar: '\r', newChar: '\n').Trim();
         }
 
         private static string IndentToolResultDetail(string detail, string indent)
         {
-            if (string.IsNullOrEmpty(detail))
-            {
-                return indent + "(empty)";
-            }
+            if (string.IsNullOrEmpty(value: detail)) return indent + "(empty)";
 
-            string[] lines = detail.Split('\n');
+            string[] lines = detail.Split(separator: '\n');
             StringBuilder sb = new();
             for (int i = 0; i < lines.Length; i++)
             {
-                sb.Append(indent).Append(lines[i]);
-                if (i < lines.Length - 1)
-                {
-                    sb.AppendLine();
-                }
+                sb.Append(value: indent).Append(value: lines[i]);
+                if (i < lines.Length - 1) sb.AppendLine();
             }
 
             return sb.ToString();
-        }
-
-        /// <summary>
-        /// Keeps the head and the tail of <paramref name="value"/> within <paramref name="maxChars"/> (marker
-        /// included) and names the cut: <c>...[truncated N chars]...</c>.
-        /// </summary>
-        internal static string TruncateHeadTail(string value, int maxChars, out int droppedChars)
-        {
-            droppedChars = 0;
-            if (string.IsNullOrEmpty(value) || maxChars <= 0 || value.Length <= maxChars)
-            {
-                return value ?? "";
-            }
-
-            // WHY value.Length: the real marker names a smaller count, so it is never longer than this one.
-            int available = Math.Max(0, maxChars - HeadTailMarker(value.Length).Length);
-            int head = available / 2;
-            int tail = available - head;
-            if (head > 0 && char.IsHighSurrogate(value[head - 1]))
-            {
-                head--;
-            }
-
-            if (tail > 0 && char.IsLowSurrogate(value[value.Length - tail]))
-            {
-                tail--;
-            }
-
-            string headText = value.Substring(0, head).TrimEnd();
-            string tailText = value.Substring(value.Length - tail).TrimStart();
-            droppedChars = value.Length - headText.Length - tailText.Length;
-            return headText + HeadTailMarker(droppedChars) + tailText;
-        }
-
-        private static string HeadTailMarker(int droppedChars)
-        {
-            return "\n...[truncated " + droppedChars + " chars]...\n";
         }
 
         // WHY: 0 is meaningful: "explicitly unlimited" wins over the level below and reaches the LLM
@@ -2841,15 +3150,9 @@ namespace CoreAI.Ai
         // reasoning model's thinking never eats the answer budget). Negative values = unset.
         private static int? ResolveMaxOutputTokens(int? perCall, int? perAgent)
         {
-            if (perCall.HasValue && perCall.Value >= 0)
-            {
-                return perCall.Value;
-            }
+            if (perCall.HasValue && perCall.Value >= 0) return perCall.Value;
 
-            if (perAgent.HasValue && perAgent.Value >= 0)
-            {
-                return perAgent.Value;
-            }
+            if (perAgent.HasValue && perAgent.Value >= 0) return perAgent.Value;
 
             return null;
         }
@@ -2861,104 +3164,138 @@ namespace CoreAI.Ai
         /// </summary>
         private static int? ResolveMaxToolCallRoundtrips(int? perCall, int? perAgent)
         {
-            if (perCall.HasValue)
-            {
-                return perCall.Value;
-            }
+            if (perCall.HasValue) return perCall.Value;
 
-            if (perAgent.HasValue)
-            {
-                return perAgent.Value;
-            }
+            if (perAgent.HasValue) return perAgent.Value;
 
             return null;
         }
 
         /// <summary>
-        /// Gives a chat-source request short-term history even for a role that keeps history off
-        /// (the Programmer), without mutating global policy.
+        /// Gives a chat-source request history even for a role that keeps history off (the Agent), without
+        /// mutating global policy; it is persisted only when the role persists its chat session
+        /// (<see cref="AgentMemoryPolicy.IsChatSessionPersisted"/>, on for the built-in Agent).
         /// </summary>
-        // WHY: PersistChatHistory stays FALSE here on purpose, and this is the answer to "why does my
-        // conversation start empty after a page reload / app restart?" - it is designed behaviour, not a
-        // lost write. A chat-source run borrows history for the current process only; writing it to disk
-        // is a per-role decision the host makes with WithChatHistory(persistBetweenSessions: true), and
-        // the built-in PlainChat / SmartChat roles do exactly that. Silently persisting here would put
-        // every ad-hoc Programmer conversation on the player's disk and re-inject it into later,
-        // unrelated sessions. Pinned by AiOrchestratorHistoryEditModeTests
-        // .RunTaskAsync_ChatSource_EnablesShortTermHistory_ForProgrammer.
-        private static AgentMemoryPolicy.RoleMemoryConfig ResolveRoleConfigForRequest(
+        // WHY a per-role switch and not the role's PersistChatHistory: the Agent's non-chat turns (self-repair,
+        // MCP, Lua AIService) keep history off, so only the conversation a chat surface has with it is stored and
+        // restored; a host that wants every chat to start empty turns it off with SetChatSessionPersisted.
+        // Pinned by AiOrchestratorHistoryEditModeTests.RunTaskAsync_ChatSource_EnablesShortTermHistory_ForAgent.
+        private AgentMemoryPolicy.RoleMemoryConfig ResolveRoleConfigForRequest(
             AgentMemoryPolicy.RoleMemoryConfig roleConfig,
-            AiTaskRequest task)
+            AiTaskRequest task,
+            string roleId)
         {
-            if (!IsChatSourceRequest(task) || roleConfig.WithChatHistory)
-            {
+            if (task?.HistoryMode == AiTaskHistoryMode.None)
+                return AiTaskRequestScopeRules.ApplyHistoryMode(roleConfig: roleConfig, task: task);
+
+            if (!IsChatSourceRequest(task: task) || roleConfig.WithChatHistory) return roleConfig;
+
+            // WHY: a role built with an enforced ToolsOnly mode promised to run without a conversation; a chat
+            // surface asking it a question must not quietly hand it one.
+            if (_memoryPolicy != null &&
+                _memoryPolicy.TryGetEnforcedMode(roleId: roleId, mode: out AgentMode enforced) &&
+                enforced == AgentMode.ToolsOnly)
                 return roleConfig;
-            }
 
             roleConfig.WithChatHistory = true;
-            roleConfig.PersistChatHistory = false;
+            roleConfig.PersistChatHistory = _memoryPolicy != null && _memoryPolicy.IsChatSessionPersisted(roleId: roleId);
             return roleConfig;
+        }
+
+        /// <summary>
+        /// The routing profile a turn uses: the request's own when it names one, otherwise the one the role's
+        /// definition prefers (as <c>AgentConfig.AskAsync</c> resolves it), otherwise none.
+        /// </summary>
+        private string ResolveRoutingProfileId(AiTaskRequest task, string roleId)
+        {
+            if (!string.IsNullOrWhiteSpace(value: task?.RoutingProfileId)) return task.RoutingProfileId;
+
+            string role = task?.ModelOptionsRoleId ?? (string.IsNullOrWhiteSpace(value: roleId) ? task?.RoleId : roleId);
+            return _memoryPolicy != null &&
+                   _memoryPolicy.TryGetRoutingProfile(roleId: role, routingProfileId: out string profile) &&
+                   !string.IsNullOrWhiteSpace(value: profile)
+                ? profile
+                : "";
         }
 
         private static bool IsChatSourceRequest(AiTaskRequest task)
         {
-            return string.Equals(task?.SourceTag?.Trim(), "Chat", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(a: task?.SourceTag?.Trim(), b: "Chat",
+                comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         private static string ResolveToolOnlyCompletionContent(
             string content,
             IReadOnlyList<LlmToolCallTrace> executedToolCalls)
         {
-            if (!string.IsNullOrWhiteSpace(content) ||
+            if (!string.IsNullOrWhiteSpace(value: content) ||
                 executedToolCalls == null ||
                 executedToolCalls.Count == 0)
-            {
-                return string.IsNullOrWhiteSpace(content) ? null : content;
-            }
+                return string.IsNullOrWhiteSpace(value: content) ? null : content;
 
             List<string> failed = new();
             List<string> succeeded = new();
             for (int i = 0; i < executedToolCalls.Count; i++)
             {
-                LlmToolCallTrace trace = executedToolCalls[i];
-                string name = string.IsNullOrWhiteSpace(trace.Name) ? "tool" : trace.Name.Trim();
+                LlmToolCallTrace trace = executedToolCalls[index: i];
+                string name = string.IsNullOrWhiteSpace(value: trace.Name) ? "tool" : trace.Name.Trim();
                 if (trace.Success)
                 {
-                    if (!succeeded.Contains(name))
-                    {
-                        succeeded.Add(name);
-                    }
+                    if (!succeeded.Contains(item: name)) succeeded.Add(item: name);
 
                     continue;
                 }
 
-                string detail = ExtractToolTraceMessage(trace.Detail, out int detailChars, out int dropped);
+                string detail = ExtractToolTraceMessage(detail: trace.Detail, originalChars: out int detailChars,
+                    droppedChars: out int dropped);
                 if (dropped > 0)
-                {
                     Log.Instance.Info(
-                        $"[AiOrchestrator] tool-only reply: failure detail of '{name}' clipped, " +
-                        $"{detailChars} chars total -> {detailChars - dropped} kept, {dropped} dropped.",
-                        LogTag.Llm);
-                }
+                        message: $"[AiOrchestrator] tool-only reply: failure detail of '{name}' clipped, " +
+                                 $"{detailChars} chars total -> {detailChars - dropped} kept, {dropped} dropped.",
+                        tag: LogTag.Llm);
 
-                failed.Add(string.IsNullOrWhiteSpace(detail)
+                failed.Add(item: string.IsNullOrWhiteSpace(value: detail)
                     ? name
                     : $"{name}: {detail}");
             }
 
             if (failed.Count > 0)
-            {
                 // WHY: Symmetric with the success path below - a failed tool-only turn must surface the
                 // tool name(s) and reason, not fall through to a generic "LLM request failed." even
                 // though the LLM itself succeeded and only the tool failed.
                 return failed.Count == 1
-                    ? "Tool call failed: " + failed[0] + "."
-                    : "Tool calls failed: " + string.Join("; ", failed) + ".";
-            }
+                    ? ToolCallFailedPrefix + failed[index: 0] + "."
+                    : ToolCallsFailedPrefix + string.Join(separator: "; ", values: failed) + ".";
 
             return succeeded.Count == 1
-                ? "Tool call completed: " + succeeded[0] + "."
-                : "Tool calls completed: " + string.Join(", ", succeeded) + ".";
+                ? ToolCallCompletedPrefix + succeeded[index: 0] + "."
+                : ToolCallsCompletedPrefix + string.Join(separator: ", ", values: succeeded) + ".";
+        }
+
+        internal const string ToolCallFailedPrefix = "Tool call failed: ";
+        internal const string ToolCallsFailedPrefix = "Tool calls failed: ";
+        internal const string ToolCallCompletedPrefix = "Tool call completed: ";
+        internal const string ToolCallsCompletedPrefix = "Tool calls completed: ";
+
+        /// <summary>
+        /// True when <paramref name="text"/> is the sentence this orchestrator writes for a turn that ended on
+        /// tool calls alone, the model having said nothing: a list of tool names and their errors, written for a
+        /// developer. <paramref name="failed"/> tells the failure sentence from the completion one.
+        /// </summary>
+        public static bool IsToolOnlySummary(string text, out bool failed)
+        {
+            failed = false;
+            if (string.IsNullOrEmpty(value: text)) return false;
+
+            if (text.StartsWith(value: ToolCallFailedPrefix, comparisonType: StringComparison.Ordinal) ||
+                text.StartsWith(value: ToolCallsFailedPrefix, comparisonType: StringComparison.Ordinal))
+            {
+                failed = true;
+                return true;
+            }
+
+            return text.StartsWith(value: ToolCallCompletedPrefix, comparisonType: StringComparison.Ordinal) ||
+                   text.StartsWith(value: ToolCallsCompletedPrefix, comparisonType: StringComparison.Ordinal);
         }
 
         /// <summary>
@@ -2967,7 +3304,7 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string ExtractToolTraceMessage(string detail)
         {
-            return ExtractToolTraceMessage(detail, out _, out _);
+            return ExtractToolTraceMessage(detail: detail, originalChars: out _, droppedChars: out _);
         }
 
         /// <summary>
@@ -2977,41 +3314,41 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string ExtractToolTraceMessage(string detail, out int originalChars, out int droppedChars)
         {
-            string full = ExtractFullToolTraceMessage(detail, out bool fromJson);
+            string full = ExtractFullToolTraceMessage(detail: detail, fromJson: out bool fromJson);
             originalChars = full.Length;
             droppedChars = 0;
-            return fromJson ? full : TruncationMarker.ClipPrefix(full, ToolTraceMessageMaxChars, out droppedChars);
+            return fromJson
+                ? full
+                : TruncationMarker.ClipPrefix(text: full, maxChars: ToolTraceMessageMaxChars,
+                    droppedChars: out droppedChars);
         }
 
         /// <summary>The tool's own message (JSON <c>message</c>/<c>error</c>, or the trimmed plain text), unclipped.</summary>
         internal static string ExtractFullToolTraceMessage(string detail)
         {
-            return ExtractFullToolTraceMessage(detail, out _);
+            return ExtractFullToolTraceMessage(detail: detail, fromJson: out _);
         }
 
         private static string ExtractFullToolTraceMessage(string detail, out bool fromJson)
         {
             fromJson = false;
-            if (string.IsNullOrWhiteSpace(detail))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: detail)) return "";
 
             string trimmed = detail.Trim();
             // WHY the first-character gate: plain-text tool results are the common case, and letting
             // JObject.Parse reject them by throwing made every such result cost a thrown-and-caught
             // exception per tool call - dear on a platform where throw/catch is expensive. Newtonsoft
             // parses an object here only from '{' or from a leading comment ('/'); anything else threw.
-            if (trimmed.Length > 0 && (trimmed[0] == '{' || trimmed[0] == '/'))
-            {
+            if (trimmed.Length > 0 && (trimmed[index: 0] == '{' || trimmed[index: 0] == '/'))
                 try
                 {
-                    JObject json = JObject.Parse(trimmed);
-                    JToken token = json["message"] ?? json["Message"] ?? json["error"] ?? json["Error"];
+                    JObject json = JObject.Parse(json: trimmed);
+                    JToken token = json[propertyName: "message"] ?? json[propertyName: "Message"] ??
+                        json[propertyName: "error"] ?? json[propertyName: "Error"];
                     if (token != null)
                     {
                         string message = token.Type == JTokenType.String ? token.Value<string>() : token.ToString();
-                        if (!string.IsNullOrWhiteSpace(message))
+                        if (!string.IsNullOrWhiteSpace(value: message))
                         {
                             fromJson = true;
                             return message.Trim();
@@ -3022,7 +3359,6 @@ namespace CoreAI.Ai
                 {
                     // WHY: Plain-text tool results are expected.
                 }
-            }
 
             return trimmed;
         }
@@ -3052,9 +3388,11 @@ namespace CoreAI.Ai
         // OpenAI-compatible servers only spell it out. Digits are all that matters.
         private static readonly Regex[] ReportedContextTokenPatterns =
         {
-            new(@"n_ctx\\?""?\s*:\s*(\d+)", RegexOptions.CultureInvariant),
-            new(@"context size \((\d+) tokens\)", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase),
-            new(@"maximum context length is (\d+) tokens", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)
+            new(pattern: @"n_ctx\\?""?\s*:\s*(\d+)", options: RegexOptions.CultureInvariant),
+            new(pattern: @"context size \((\d+) tokens\)",
+                options: RegexOptions.CultureInvariant | RegexOptions.IgnoreCase),
+            new(pattern: @"maximum context length is (\d+) tokens",
+                options: RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)
         };
 
         /// <summary>
@@ -3062,29 +3400,21 @@ namespace CoreAI.Ai
         /// </summary>
         internal static int TryParseReportedContextTokens(params string[] texts)
         {
-            if (texts == null)
-            {
-                return 0;
-            }
+            if (texts == null) return 0;
 
             for (int t = 0; t < texts.Length; t++)
             {
                 string text = texts[t];
-                if (string.IsNullOrEmpty(text))
-                {
-                    continue;
-                }
+                if (string.IsNullOrEmpty(value: text)) continue;
 
                 for (int p = 0; p < ReportedContextTokenPatterns.Length; p++)
                 {
-                    Match match = ReportedContextTokenPatterns[p].Match(text);
+                    Match match = ReportedContextTokenPatterns[p].Match(input: text);
                     if (match.Success &&
-                        int.TryParse(match.Groups[1].Value, System.Globalization.NumberStyles.None,
-                            System.Globalization.CultureInfo.InvariantCulture, out int tokens) &&
+                        int.TryParse(s: match.Groups[groupnum: 1].Value, style: System.Globalization.NumberStyles.None,
+                            provider: System.Globalization.CultureInfo.InvariantCulture, result: out int tokens) &&
                         tokens > 0)
-                    {
                         return tokens;
-                    }
                 }
             }
 
@@ -3104,44 +3434,39 @@ namespace CoreAI.Ai
             int previousEstimatedPromptTokens)
         {
             int window = configuredWindowTokens;
-            if (reportedContextTokens > 0)
-            {
-                window = Math.Min(window, reportedContextTokens);
-            }
+            if (reportedContextTokens > 0) window = Math.Min(val1: window, val2: reportedContextTokens);
 
             bool reportedLimitAlreadyUsed = reportedContextTokens > 0 &&
                                             previousWindowTokens > 0 &&
                                             previousWindowTokens <= reportedContextTokens;
             if ((reportedContextTokens <= 0 || reportedLimitAlreadyUsed) && previousEstimatedPromptTokens > 0)
             {
-                int shrunk = (int)Math.Floor(previousEstimatedPromptTokens * OverflowRetryWindowShrinkFactor);
-                window = Math.Min(window, shrunk);
+                int shrunk = (int)Math.Floor(d: previousEstimatedPromptTokens * OverflowRetryWindowShrinkFactor);
+                window = Math.Min(val1: window, val2: shrunk);
             }
 
-            return Math.Max(1, window);
+            return Math.Max(val1: 1, val2: window);
         }
 
         private static int BoundWindowForOverflowRetry(int configuredWindowTokens, ContextOverflowEvidence evidence)
         {
             return BoundWindowForOverflowRetry(
-                configuredWindowTokens,
-                evidence.ReportedContextTokens,
-                evidence.PreviousWindowTokens,
-                evidence.PreviousEstimatedPromptTokens);
+                configuredWindowTokens: configuredWindowTokens,
+                reportedContextTokens: evidence.ReportedContextTokens,
+                previousWindowTokens: evidence.PreviousWindowTokens,
+                previousEstimatedPromptTokens: evidence.PreviousEstimatedPromptTokens);
         }
 
         private ContextOverflowEvidence DescribeContextOverflow(RequestBundle bundle, LlmCompletionResult failure)
         {
             int reported = TryParseReportedContextTokens(failure?.Error, failure?.ProviderErrorBody);
             if (reported > 0 && bundle != null)
-            {
-                RememberReportedContextWindow(bundle.RouteWindowKey, reported);
-            }
+                RememberReportedContextWindow(routeWindowKey: bundle.RouteWindowKey, tokens: reported);
 
             return new ContextOverflowEvidence(
-                reported,
-                bundle?.ContextWindowTokens ?? 0,
-                bundle?.EstimatedPromptTokens ?? 0);
+                reportedContextTokens: reported,
+                previousWindowTokens: bundle?.ContextWindowTokens ?? 0,
+                previousEstimatedPromptTokens: bundle?.EstimatedPromptTokens ?? 0);
         }
 
         // WHY: The routed window is part of the key so an endpoint switch that changes the declared
@@ -3155,7 +3480,9 @@ namespace CoreAI.Ai
         {
             lock (_reportedContextWindowGate)
             {
-                return _reportedContextWindowByRoute.TryGetValue(routeWindowKey ?? "", out int tokens) ? tokens : 0;
+                return _reportedContextWindowByRoute.TryGetValue(key: routeWindowKey ?? "", value: out int tokens)
+                    ? tokens
+                    : 0;
             }
         }
 
@@ -3163,71 +3490,25 @@ namespace CoreAI.Ai
         {
             lock (_reportedContextWindowGate)
             {
-                _reportedContextWindowByRoute[routeWindowKey ?? ""] = tokens;
+                _reportedContextWindowByRoute[key: routeWindowKey ?? ""] = tokens;
             }
         }
 
-        /// <summary>
-        /// Returns the summary text this REQUEST may carry, bounded to its reserve. The snapshot's own
-        /// <see cref="ConversationContextSnapshot.Summary"/> is deliberately NOT changed: the store's copy
-        /// must stay whole, because a teardown append may evict the oldest message only while that message
-        /// is still retold there. The reserve is the orchestrator's promise to the backend, so it holds
-        /// even for a context manager that did not honour it.
-        /// </summary>
-        private string EnforceSummaryBudget(
-            string roleId,
-            ConversationContextSnapshot snapshot,
-            ConversationContextBuildArgs buildArgs)
+        private static LlmReasoningOptions? ResolveReasoning(LlmReasoningOptions? perCall,
+            LlmReasoningOptions? perAgent)
         {
-            string carried = snapshot.Summary;
-            int reserve = buildArgs?.SummaryTokenBudget ?? 0;
-            int managerDropped = snapshot.SummaryTokensDropped;
-            int requestDropped = 0;
-            if (reserve > 0 && !string.IsNullOrWhiteSpace(snapshot.Summary))
-            {
-                int estimate = _tokenEstimator.EstimateText(snapshot.Summary);
-                if (estimate > reserve)
-                {
-                    // WHY: The limiter fits the kept suffix alone and then prefixes an ellipsis, which can
-                    // cost one more token; fitting one token short keeps the bound exact.
-                    string bounded = ConversationRolledSummaryLimiter.Apply(
-                        snapshot.Summary, _tokenEstimator, Math.Max(1, reserve - 1));
-                    requestDropped = Math.Max(1, estimate - _tokenEstimator.EstimateText(bounded));
-                    snapshot.SummaryTokensDropped += requestDropped;
-                    carried = bounded;
-                }
-            }
-
-            if (snapshot.SummaryTokensDropped > 0)
-            {
-                Log.Instance.Warn(
-                    $"[AiOrchestrator] Rolling summary for role '{roleId}' trimmed by ~{snapshot.SummaryTokensDropped} tokens: " +
-                    $"~{managerDropped} by the context manager's MaxRolledSummaryTokens cap, " +
-                    $"~{requestDropped} to fit the {reserve}-token request reserve; ~{_tokenEstimator.EstimateText(carried ?? "")} tokens sent.",
-                    LogTag.Llm);
-            }
-
-            return carried;
-        }
-
-        private static LlmReasoningOptions? ResolveReasoning(LlmReasoningOptions? perCall, LlmReasoningOptions? perAgent)
-        {
-            if (!perCall.HasValue)
-            {
-                return perAgent;
-            }
+            if (!perCall.HasValue) return perAgent;
 
             LlmReasoningEffort effort = perCall.Value.Effort != LlmReasoningEffort.Default
-                ? perCall.Value.Effort : perAgent?.Effort ?? LlmReasoningEffort.Default;
-            return new LlmReasoningOptions(effort, perCall.Value.BudgetTokens ?? perAgent?.BudgetTokens);
+                ? perCall.Value.Effort
+                : perAgent?.Effort ?? LlmReasoningEffort.Default;
+            return new LlmReasoningOptions(effort: effort,
+                budgetTokens: perCall.Value.BudgetTokens ?? perAgent?.BudgetTokens);
         }
 
         private static LlmSamplingOptions ResolveSampling(LlmSamplingOptions perCall, LlmSamplingOptions perAgent)
         {
-            if (perCall == null)
-            {
-                return perAgent;
-            }
+            if (perCall == null) return perAgent;
 
             return new LlmSamplingOptions
             {
@@ -3249,36 +3530,148 @@ namespace CoreAI.Ai
             string userPayload,
             int? maxOutputTokens)
         {
-            return new LlmCompletionRequest
+            AgentMemoryPolicy.RoleMemoryConfig modelConfig = string.IsNullOrEmpty(value: task.ModelOptionsRoleId)
+                ? bundle.RoleConfig
+                : _memoryPolicy?.GetRoleConfig(roleId: task.ModelOptionsRoleId) ?? new AgentMemoryPolicy.RoleMemoryConfig();
+            LlmCompletionRequest request = new()
             {
                 ActorId = bundle.ActorId,
                 AgentRoleId = bundle.RoleId,
-                RoutingProfileId = task.RoutingProfileId ?? "",
+                RoutingRoleId = task.ModelOptionsRoleId,
+                RoutingProfileId = bundle.RoutingProfileId,
+                CapturedRoute = bundle.CapturedRoute,
                 SystemPrompt = bundle.SystemPrompt,
                 UserPayload = userPayload,
                 ChatHistory = bundle.ChatHistory,
                 Attachments = task.Attachments,
                 TraceId = bundle.TraceId,
                 Tools = bundle.Tools,
+                RequestToolNames = bundle.RequestToolNames ?? Array.Empty<string>(),
+                ToolCallGate = task.FinishTask != null && bundle.Tools.Contains(value: task.FinishTask)
+                    ? new FinishTaskTool.CallGate(upstream: task.ToolCallGate)
+                    : task.ToolCallGate,
+                ModVerification = task.ModVerification,
+                SubAgentTokenBudget = task.SubAgentTokenBudget,
+                ReviewModErrors = task.ReviewModErrors,
                 AllowedToolNames = task.AllowedToolNames,
                 AllowDuplicateToolCalls = bundle.RoleConfig.AllowDuplicateToolCalls,
-                ForcedToolMode = task.ForcedToolMode,
+                ForcedToolMode = task.IsEphemeralTurn
+                    ? LlmToolChoiceMode.None
+                    : task.ForcedToolMode == LlmToolChoiceMode.None && task.FinishTask != null &&
+                      bundle.Tools.Contains(value: task.FinishTask)
+                        ? LlmToolChoiceMode.Auto
+                        : task.ForcedToolMode,
+                PreserveToolDefinitions = task.IsEphemeralTurn,
+                ToolSchemaCaptured = task.IsEphemeralTurn ? null : task.ToolSchemaCaptured,
+                ToolSchemaOverride = task.ToolSchemaOverride,
                 RequiredToolName = task.RequiredToolName ?? "",
                 MaxOutputTokens = maxOutputTokens,
                 MaxToolCallRoundtrips = ResolveMaxToolCallRoundtrips(
-                    task.MaxToolCallRoundtrips, bundle.RoleConfig.MaxToolCallRoundtrips),
+                    perCall: task.MaxToolCallRoundtrips, perAgent: bundle.RoleConfig.MaxToolCallRoundtrips),
                 ContextWindowTokens = bundle.ContextWindowTokens,
+                ToolLoopTokenEstimator = _tokenEstimator,
+                CompactionTriggerRatio = bundle.RoleConfig.CompactionTriggerRatio ?? 0f,
+                AutoCompaction = bundle.RoleConfig.UseLlmContextCompaction,
                 // WHY: without this line the escape hatch exists only for someone building an
                 // LlmCompletionRequest by hand - every host that goes through the package's public API
                 // (AiTaskRequest) could not reach it, while the docs prescribed it as the cure.
                 AllowTextShapedToolCallsOnNativeEndpoint = task.AllowTextShapedToolCallsOnNativeEndpoint,
-                Reasoning = ResolveReasoning(task.Reasoning, bundle.RoleConfig.Reasoning),
-                Sampling = ResolveSampling(task.Sampling, bundle.RoleConfig.Sampling),
-                TemperatureOverride = task.Temperature ?? bundle.RoleConfig.Temperature,
-                TemperatureIsFallback = !task.Temperature.HasValue && !bundle.RoleConfig.Temperature.HasValue,
-                SendTemperature = task.Temperature.HasValue || bundle.RoleConfig.Temperature.HasValue || _settings.OverrideTemperature,
-                Temperature = task.Temperature ?? bundle.RoleConfig.Temperature ?? _settings.Temperature
+                Progress = task.Progress,
+                Inbox = task.Inbox,
+                ToolJobs = ToolJobs,
+                ToolJobOwner = ToolJobs == null ? null : ToolJobOwnerOf(task: task),
+                RequestJournal = RequestJournal,
+                AgentMember = ToolJobOwnerOf(task: task, traceId: bundle.TraceId),
+                Reasoning = ResolveReasoning(perCall: task.Reasoning, perAgent: modelConfig.Reasoning),
+                Sampling = ResolveSampling(perCall: task.Sampling, perAgent: modelConfig.Sampling),
+                TemperatureOverride = task.Temperature ?? modelConfig.Temperature,
+                TemperatureIsFallback = !task.Temperature.HasValue && !modelConfig.Temperature.HasValue,
+                SendTemperature = task.Temperature.HasValue || modelConfig.Temperature.HasValue ||
+                                  _settings.OverrideTemperature,
+                Temperature = task.Temperature ?? modelConfig.Temperature ?? _settings.Temperature
             };
+            ContextReports?.Record(request: request);
+            return request;
+        }
+
+        /// <summary>
+        /// Measures every turn's request part by part for <c>agent_session</c> and the session snapshot
+        /// (<see cref="CoreAI.Diagnostics.AgentContextReportRecorder"/>); null (the default) measures nothing. Applies
+        /// from the next turn.
+        /// </summary>
+        public CoreAI.Diagnostics.AgentContextReportRecorder ContextReports { get; set; }
+
+        /// <summary>
+        /// The registry of background tool jobs (<c>dev-docs/BACKGROUND_TOOL_JOBS.md</c>); null (the default) leaves every
+        /// tool in the foreground. When set, every turn is registered with it: its jobs' completions reach the turn
+        /// through its inbox, notices that waited for the agent are delivered into it, and stopping it cancels the jobs
+        /// it started.
+        /// </summary>
+        public ToolJobRegistry ToolJobs { get; set; }
+
+        /// <summary>
+        /// The journal every LLM request of every turn is recorded in (<see cref="CoreAI.Diagnostics.AgentRequestJournal"/>:
+        /// surface, effort, timing, usage, cache prefix); null (the default) records nothing. Applies from the next turn.
+        /// </summary>
+        public CoreAI.Diagnostics.AgentRequestJournal RequestJournal { get; set; }
+
+        /// <summary>
+        /// The agent a task's turn runs as: its conversation, or the actor's session and the role when it names none
+        /// (so two views of one session share it and another session never does), and its member path.
+        /// </summary>
+        internal void BindWorldHistory(AiTaskRequest task) =>
+            task.WorldHistory ??= _memoryPolicy?.WorldHistoryRoutes.Bind(actor: task.ActorContext);
+
+        private bool NeedsUnscopedMemoryRestriction(AiTaskRequest task) => task.RequireScopedMemory &&
+            AgentMemoryScopeKey.ResolveKnownProvider(candidate: _memoryStore) == null;
+
+        private void RestrictUnscopedMemory(AiTaskRequest task)
+        {
+            if (!NeedsUnscopedMemoryRestriction(task: task)) return;
+
+            // WHY: a role-only store ignores an actor's private memory topic and would share player chat.
+            task.HistoryMode = AiTaskHistoryMode.None;
+            task.MemoryMode = AiTaskMemoryMode.None;
+        }
+
+        internal AgentSessionMember ToolJobOwnerOf(AiTaskRequest task, string traceId = "")
+        {
+            string session = OrchestratorSessionRegistry.ResolveConversationKey(conversationId: task.ConversationId,
+                actor: task.ActorContext, leadRoleId: ResolveRoleId(task: task));
+            return new AgentSessionMember(sessionKey: session, memberPath: task.AgentMemberPath)
+            {
+                TraceId = traceId,
+                ActorContext = task.ActorContext,
+                WorldHistory = task.WorldHistory
+            };
+        }
+
+        private ToolJobTurn BeginToolJobTurn(AiTaskRequest task, CancellationToken cancellationToken)
+        {
+            ToolJobRegistry registry = ToolJobs;
+            if (registry == null) return null;
+
+            // WHY an inbox for every turn: a completion reaches a running turn only through one, and a turn a host
+            // started without one (a sub-agent, an NPC) must hear of its own jobs too. task is this call's own clone.
+            task.Inbox ??= new LlmTurnInbox();
+            return registry.BeginTurn(owner: ToolJobOwnerOf(task: task), inbox: task.Inbox, traceId: task.TraceId,
+                turnToken: cancellationToken, isWake: task.IsToolJobWake, jobStopToken: task.ToolJobStopToken);
+        }
+
+        /// <summary>
+        /// Tells the job registry that a turn ended without an answer although nobody stopped it (a provider failure,
+        /// a timeout): its jobs are then cancelled with <c>cancelled: the turn failed</c> (or kept, by the stop policy),
+        /// and nothing wakes the agent until the player's next message. A stopped turn was handled by its token; a
+        /// resumable step (<see cref="AiTaskRequest.ToolJobStopToken"/>) is not the end of its task.
+        /// </summary>
+        private static void EndToolJobTurn(ToolJobTurn turn, AiTaskRequest task, bool answered,
+            CancellationToken cancellationToken)
+        {
+            if (turn == null || answered || cancellationToken.IsCancellationRequested ||
+                task.ToolJobStopToken.HasValue)
+                return;
+
+            turn.EndedWithoutAnswer(cause: ToolJobRegistry.TurnFailedCause);
         }
 
         /// <inheritdoc />
@@ -3290,7 +3683,8 @@ namespace CoreAI.Ai
         private static bool IsChatUiSourceTask(AiTaskRequest task)
         {
             return task != null &&
-                   string.Equals(task.SourceTag?.Trim(), "Chat", StringComparison.OrdinalIgnoreCase);
+                   string.Equals(a: task.SourceTag?.Trim(), b: "Chat",
+                       comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         private const int UserFacingFailureMaxChars = 400;
@@ -3302,30 +3696,23 @@ namespace CoreAI.Ai
         /// For UI chat flows (<see cref="AiTaskRequest.SourceTag"/> = <c>Chat</c>), return a printable error
         /// instead of leaving the orchestrator silent (<c>null</c>), which surfaced as empty UI bubbles.
         /// </summary>
-
         private static string UserFacingChatFailureOrNull(AiTaskRequest task, string detail)
         {
-            if (!IsChatUiSourceTask(task))
-            {
-                return null;
-            }
+            if (task?.IsEphemeralTurn == true || !IsChatUiSourceTask(task: task)) return null;
 
-            string msg = string.IsNullOrWhiteSpace(detail) ? "LLM request failed." : detail.Trim();
-            msg = msg.Replace('\r', ' ').Replace('\n', ' ');
-            while (msg.Contains("  ", StringComparison.Ordinal))
-            {
-                msg = msg.Replace("  ", " ");
-            }
+            string msg = string.IsNullOrWhiteSpace(value: detail) ? "LLM request failed." : detail.Trim();
+            msg = msg.Replace(oldChar: '\r', newChar: ' ').Replace(oldChar: '\n', newChar: ' ');
+            while (msg.Contains(value: "  ", comparisonType: StringComparison.Ordinal))
+                msg = msg.Replace(oldValue: "  ", newValue: " ");
 
-            string shown = TruncationMarker.ClipPrefix(msg, UserFacingFailureMaxChars, out int dropped);
+            string shown = TruncationMarker.ClipPrefix(text: msg, maxChars: UserFacingFailureMaxChars,
+                droppedChars: out int dropped);
             if (dropped > 0)
-            {
                 Log.Instance.Info(
-                    $"[AiOrchestrator] chat failure text clipped for display: {msg.Length} chars total -> " +
-                    $"{msg.Length - dropped} shown, {dropped} dropped. Text: " +
-                    TruncationMarker.ClipPrefix(msg, FailureLogMaxChars, out _),
-                    LogTag.Llm);
-            }
+                    message: $"[AiOrchestrator] chat failure text clipped for display: {msg.Length} chars total -> " +
+                             $"{msg.Length - dropped} shown, {dropped} dropped. Text: " +
+                             TruncationMarker.ClipPrefix(text: msg, maxChars: FailureLogMaxChars, droppedChars: out _),
+                    tag: LogTag.Llm);
 
             return shown;
         }

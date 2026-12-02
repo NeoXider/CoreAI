@@ -30,7 +30,7 @@ namespace CoreAI.Tests.EditMode
 
             public AgentMemoryScope GetScope(string roleId)
             {
-                return new AgentMemoryScope("", UserId, "", "");
+                return new AgentMemoryScope(tenantId: "", userId: UserId, sessionId: "", topicId: "");
             }
         }
 
@@ -54,7 +54,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 LastRequest = request;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "Hello" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "Hello" });
             }
         }
 
@@ -118,9 +118,10 @@ namespace CoreAI.Tests.EditMode
             IAgentMemoryScopeProvider provider)
         {
             IConversationSummaryStore summaries =
-                new ScopedConversationSummaryStoreDecorator(new InMemoryConversationSummaryStore(), provider);
+                new ScopedConversationSummaryStoreDecorator(inner: new InMemoryConversationSummaryStore(),
+                    scopeProvider: provider);
             ScopedAgentMemoryStoreDecorator memory =
-                new(new InMemoryAgentMemoryStore(), provider, summaries);
+                new(inner: new InMemoryAgentMemoryStore(), scopeProvider: provider, conversationSummaries: summaries);
             return (memory, summaries);
         }
 
@@ -129,49 +130,49 @@ namespace CoreAI.Tests.EditMode
         {
             MutableScopeProvider provider = new();
             (ScopedAgentMemoryStoreDecorator memory, IConversationSummaryStore summaries) =
-                MakeScopedStores(provider);
+                MakeScopedStores(provider: provider);
 
             provider.UserId = "student-a";
-            memory.AppendChatMessage(Role, "user", "lesson-a turn", false);
-            summaries.SaveSummary(Role, "lesson-a summary");
+            memory.AppendChatMessage(roleId: Role, role: "user", content: "lesson-a turn", persistToDisk: false);
+            summaries.SaveSummary(roleId: Role, summary: "lesson-a summary");
 
             provider.UserId = "student-b";
-            memory.AppendChatMessage(Role, "user", "lesson-b turn", false);
-            summaries.SaveSummary(Role, "lesson-b summary");
+            memory.AppendChatMessage(roleId: Role, role: "user", content: "lesson-b turn", persistToDisk: false);
+            summaries.SaveSummary(roleId: Role, summary: "lesson-b summary");
 
             provider.UserId = "student-a";
-            memory.ClearChatHistory(Role);
+            memory.ClearChatHistory(roleId: Role);
 
-            Assert.IsEmpty(memory.GetChatHistory(Role));
-            Assert.AreEqual("", summaries.LoadSummary(Role),
-                "The summary was folded from the erased turns; it must go with them.");
+            Assert.IsEmpty(collection: memory.GetChatHistory(roleId: Role));
+            Assert.AreEqual(expected: "", actual: summaries.LoadSummary(roleId: Role),
+                message: "The summary was folded from the erased turns; it must go with them.");
 
             provider.UserId = "student-b";
-            Assert.AreEqual(1, memory.GetChatHistory(Role).Length);
-            Assert.AreEqual("lesson-b summary", summaries.LoadSummary(Role),
-                "Another learner's summary under the same role must be untouched.");
+            Assert.AreEqual(expected: 1, actual: memory.GetChatHistory(roleId: Role).Length);
+            Assert.AreEqual(expected: "lesson-b summary", actual: summaries.LoadSummary(roleId: Role),
+                message: "Another learner's summary under the same role must be untouched.");
         }
 
         [Test]
         public void Clear_LongTermMemory_LeavesHistoryAndSummaryAlone()
         {
             (ScopedAgentMemoryStoreDecorator memory, IConversationSummaryStore summaries) =
-                MakeScopedStores(new DefaultAgentMemoryScopeProvider());
-            memory.Save(Role, new AgentMemoryState { Memory = "learner profile" });
-            memory.AppendChatMessage(Role, "user", "turn", false);
-            summaries.SaveSummary(Role, "summary");
+                MakeScopedStores(provider: new DefaultAgentMemoryScopeProvider());
+            memory.Save(roleId: Role, state: new AgentMemoryState { Memory = "learner profile" });
+            memory.AppendChatMessage(roleId: Role, role: "user", content: "turn", persistToDisk: false);
+            summaries.SaveSummary(roleId: Role, summary: "summary");
 
-            memory.Clear(Role);
+            memory.Clear(roleId: Role);
 
             // WHY: Clear() is the long-term MEMORY reset (learner profile); the conversation and its
             // summary are a different lifetime and must survive it - the mirror of ClearChatHistory.
-            Assert.IsFalse(memory.TryLoad(Role, out _));
-            Assert.AreEqual(1, memory.GetChatHistory(Role).Length);
-            Assert.AreEqual("summary", summaries.LoadSummary(Role));
+            Assert.IsFalse(condition: memory.TryLoad(roleId: Role, state: out _));
+            Assert.AreEqual(expected: 1, actual: memory.GetChatHistory(roleId: Role).Length);
+            Assert.AreEqual(expected: "summary", actual: summaries.LoadSummary(roleId: Role));
         }
 
         /// <summary>
-        /// End-to-end RedoSchool scenario: the previous lesson was rolled up into a summary; the new mission
+        /// End-to-end host scenario: the previous lesson was rolled up into a summary; the new mission
         /// calls <c>memoryStore.ClearChatHistory</c> and knows nothing about the summary store. Not one line of
         /// the previous recap may reach the prompt of the first turn of the new lesson.
         /// </summary>
@@ -179,54 +180,56 @@ namespace CoreAI.Tests.EditMode
         public async Task RunTaskAsync_AfterClearChatHistory_NextTurnCarriesNoLineOfThePreviousLesson()
         {
             (ScopedAgentMemoryStoreDecorator memory, IConversationSummaryStore summaries) =
-                MakeScopedStores(new DefaultAgentMemoryScopeProvider());
+                MakeScopedStores(provider: new DefaultAgentMemoryScopeProvider());
             for (int i = 0; i < 10; i++)
-            {
                 memory.AppendChatMessage(
-                    Role,
-                    i % 2 == 0 ? "user" : "assistant",
-                    $"old-lesson-{i}-".PadRight(1000, 'x'),
-                    true);
-            }
+                    roleId: Role,
+                    role: i % 2 == 0 ? "user" : "assistant",
+                    content: $"old-lesson-{i}-".PadRight(totalWidth: 1000, paddingChar: 'x'),
+                    persistToDisk: true);
 
             AgentMemoryPolicy policy = new();
-            // WHY: A 4096-token role window over ten 1000-char turns forces compaction on the first run
-            // while its summary reserve still holds the retelling of the folded turns - the same setup
-            // AiOrchestratorHistoryEditModeTests uses to produce a summary.
-            policy.ConfigureChatHistory(Role, true, 4096, false, 50);
+            // WHY: A 4096-token role window over ten 1000-char turns reaches the compaction threshold on the first
+            // run, so the turn's own model writes a summary (which ends with the last user request verbatim).
+            policy.ConfigureChatHistory(roleId: Role, enabled: true, tokens: 4096, persist: false,
+                maxChatHistoryMessages: 50);
             TestSettings settings = new();
             TestLlmClient llm = new();
             AiOrchestrator orchestrator = new(
-                new TestAuthority(), llm, new TestSink(), new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null, null, policy, settings),
-                memory, policy, null, null, settings,
+                authority: new TestAuthority(), llm: llm, commandSink: new TestSink(), telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: policy, settings: settings),
+                memoryStore: memory, memoryPolicy: policy, structuredPolicy: null, metrics: null, settings: settings,
                 // WHY: The anonymous local actor with an empty scope resolves to the bare role key, the
                 // same key the host uses OUTSIDE a turn - so seeding, the turn and the reset all hit one file.
-                new LocalActorIdentityProvider(),
-                new DeterministicConversationContextManager(summaries));
+                actorIdentityProvider: new LocalActorIdentityProvider(),
+                contextManager: new CheckpointConversationContextManager(summaryStore: summaries));
 
-            await orchestrator.RunTaskAsync(new AiTaskRequest { RoleId = Role, Hint = "продолжаем" });
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest { RoleId = Role, Hint = "продолжаем" });
 
-            Assert.IsNotNull(llm.LastRequest?.ChatHistory);
-            Assert.IsTrue(llm.LastRequest.ChatHistory.Any(m =>
-                    (m.Text ?? "").Contains(ConversationSummaryPromptProjection.Header) &&
-                    (m.Text ?? "").Contains("old-lesson-0")),
-                "Precondition: the first lesson was folded into a summary.");
-            Assert.IsNotEmpty(summaries.LoadSummary(Role), "Precondition: the summary was persisted.");
+            Assert.IsNotNull(anObject: llm.LastRequest?.ChatHistory);
+            Assert.IsTrue(condition: llm.LastRequest.ChatHistory.Any(m =>
+                    (m.Text ?? "").Contains(value: ConversationSummaryPromptProjection.Header) &&
+                    (m.Text ?? "").Contains(value: "old-lesson-8")),
+                message: "Precondition: the first lesson was compacted into a summary.");
+            Assert.IsNotEmpty(aString: summaries.LoadSummary(roleId: Role),
+                message: "Precondition: the summary was persisted.");
 
-            memory.ClearChatHistory(Role);
-            memory.AppendChatMessage(Role, "user", "new-lesson-hello", true);
+            memory.ClearChatHistory(roleId: Role);
+            memory.AppendChatMessage(roleId: Role, role: "user", content: "new-lesson-hello", persistToDisk: true);
 
-            await orchestrator.RunTaskAsync(new AiTaskRequest { RoleId = Role, Hint = "новый урок" });
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest { RoleId = Role, Hint = "новый урок" });
 
-            Assert.IsNotNull(llm.LastRequest?.ChatHistory);
-            Assert.IsFalse(llm.LastRequest.ChatHistory.Any(m =>
-                    (m.Text ?? "").Contains(ConversationSummaryPromptProjection.Header)),
-                "After a history reset the next turn must carry no summary block at all.");
-            Assert.IsFalse(llm.LastRequest.ChatHistory.Any(m => (m.Text ?? "").Contains("old-lesson")),
-                "Not a single line of the previous lesson may reach the model.");
-            Assert.IsTrue(llm.LastRequest.ChatHistory.Any(m => (m.Text ?? "").Contains("new-lesson-hello")));
-            Assert.AreEqual("", summaries.LoadSummary(Role));
+            Assert.IsNotNull(anObject: llm.LastRequest?.ChatHistory);
+            Assert.IsFalse(condition: llm.LastRequest.ChatHistory.Any(m =>
+                    (m.Text ?? "").Contains(value: ConversationSummaryPromptProjection.Header)),
+                message: "After a history reset the next turn must carry no summary block at all.");
+            Assert.IsFalse(
+                condition: llm.LastRequest.ChatHistory.Any(m => (m.Text ?? "").Contains(value: "old-lesson")),
+                message: "Not a single line of the previous lesson may reach the model.");
+            Assert.IsTrue(
+                condition: llm.LastRequest.ChatHistory.Any(m => (m.Text ?? "").Contains(value: "new-lesson-hello")));
+            Assert.AreEqual(expected: "", actual: summaries.LoadSummary(roleId: Role));
         }
     }
 }

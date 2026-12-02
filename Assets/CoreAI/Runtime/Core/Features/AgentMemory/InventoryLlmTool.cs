@@ -13,7 +13,7 @@ namespace CoreAI.Ai
 
         public InventoryLlmTool(InventoryTool.IInventoryProvider provider)
         {
-            _provider = provider ?? throw new ArgumentNullException(nameof(provider));
+            _provider = provider ?? throw new ArgumentNullException(paramName: nameof(provider));
         }
 
         public string Name => "get_inventory";
@@ -32,7 +32,7 @@ namespace CoreAI.Ai
 
         public AIFunction CreateAIFunction()
         {
-            InventoryTool tool = new(_provider);
+            InventoryTool tool = new(provider: _provider);
             return tool.CreateAIFunction();
         }
     }

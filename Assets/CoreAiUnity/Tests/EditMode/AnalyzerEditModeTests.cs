@@ -23,10 +23,10 @@ namespace CoreAI.Tests.EditMode
         public void SetUp()
         {
             _promptComposer = new AiPromptComposer(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new StubUserTemplateProvider(),
-                new NullLuaScriptVersionStore(),
-                null);
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new StubUserTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore(),
+                dataOverlayVersions: null);
             _stubLlm = new StubLlmClient();
             _telemetry = new SessionTelemetryCollector();
         }
@@ -36,25 +36,25 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void Analyzer_SystemPrompt_IsNotEmpty()
         {
-            string prompt = _promptComposer.GetSystemPrompt("Analyzer");
-            Assert.IsNotNull(prompt);
-            Assert.Greater(prompt.Length, 50, "Analyzer system prompt should be substantial");
+            string prompt = _promptComposer.GetSystemPrompt(roleId: "Analyzer");
+            Assert.IsNotNull(anObject: prompt);
+            Assert.Greater(arg1: prompt.Length, arg2: 50, message: "Analyzer system prompt should be substantial");
         }
 
         [Test]
         public void Analyzer_SystemPrompt_ContainsAnalysisKeywords()
         {
-            string prompt = _promptComposer.GetSystemPrompt("Analyzer").ToLowerInvariant();
-            StringAssert.Contains("analy", prompt); // analyze/analysis
-            StringAssert.Contains("telemetry", prompt); // reads telemetry
+            string prompt = _promptComposer.GetSystemPrompt(roleId: "Analyzer").ToLowerInvariant();
+            StringAssert.Contains(expected: "analy", actual: prompt); // analyze/analysis
+            StringAssert.Contains(expected: "telemetry", actual: prompt); // reads telemetry
         }
 
         [Test]
         public void Analyzer_SystemPrompt_DifferentFromCreator()
         {
-            string analyzerPrompt = _promptComposer.GetSystemPrompt("Analyzer");
-            string creatorPrompt = _promptComposer.GetSystemPrompt("Creator");
-            Assert.AreNotEqual(analyzerPrompt, creatorPrompt);
+            string analyzerPrompt = _promptComposer.GetSystemPrompt(roleId: "Analyzer");
+            string creatorPrompt = _promptComposer.GetSystemPrompt(roleId: "Creator");
+            Assert.AreNotEqual(expected: analyzerPrompt, actual: creatorPrompt);
         }
 
         #endregion
@@ -64,30 +64,30 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void Analyzer_ReceivesTelemetry_InUserPayload()
         {
-            _telemetry.SetTelemetry("wave", 3);
+            _telemetry.SetTelemetry(key: "wave", value: 3);
             GameSessionSnapshot snapshot = _telemetry.BuildSnapshot();
 
-            string userPayload = _promptComposer.BuildUserPayload(snapshot, new AiTaskRequest
+            string userPayload = _promptComposer.BuildUserPayload(snap: snapshot, task: new AiTaskRequest
             {
                 RoleId = "Analyzer",
                 Hint = "Analyze player death rate"
             });
 
-            Assert.IsNotNull(userPayload);
-            Assert.Greater(userPayload.Length, 10);
+            Assert.IsNotNull(anObject: userPayload);
+            Assert.Greater(arg1: userPayload.Length, arg2: 10);
         }
 
         [Test]
         public void Analyzer_EmptyTelemetry_HandlesGracefully()
         {
             GameSessionSnapshot snapshot = _telemetry.BuildSnapshot();
-            string userPayload = _promptComposer.BuildUserPayload(snapshot, new AiTaskRequest
+            string userPayload = _promptComposer.BuildUserPayload(snap: snapshot, task: new AiTaskRequest
             {
                 RoleId = "Analyzer",
                 Hint = ""
             });
 
-            Assert.IsNotNull(userPayload);
+            Assert.IsNotNull(anObject: userPayload);
         }
 
         #endregion
@@ -100,8 +100,8 @@ namespace CoreAI.Tests.EditMode
             AnalyzerResponsePolicy policy = new();
             string content = @"{""metric"": ""player_death_rate"", ""value"": 0.35, ""status"": ""balanced""}";
 
-            Assert.IsTrue(policy.ShouldValidate("Analyzer"));
-            Assert.IsTrue(policy.TryValidate("Analyzer", content, out _));
+            Assert.IsTrue(condition: policy.ShouldValidate(roleId: "Analyzer"));
+            Assert.IsTrue(condition: policy.TryValidate(roleId: "Analyzer", rawContent: content, failureReason: out _));
         }
 
         [Test]
@@ -110,8 +110,9 @@ namespace CoreAI.Tests.EditMode
             AnalyzerResponsePolicy policy = new();
             string content = "The game seems balanced enough.";
 
-            Assert.IsFalse(policy.TryValidate("Analyzer", content, out string reason));
-            StringAssert.Contains("Expected JSON", reason);
+            Assert.IsFalse(condition: policy.TryValidate(roleId: "Analyzer", rawContent: content,
+                failureReason: out string reason));
+            StringAssert.Contains(expected: "Expected JSON", actual: reason);
         }
 
         [Test]
@@ -121,7 +122,7 @@ namespace CoreAI.Tests.EditMode
             string content =
                 @"{""recommendation"": ""increase enemy HP by 10%"", ""analysis"": ""players die too fast""}";
 
-            Assert.IsTrue(policy.TryValidate("Analyzer", content, out _));
+            Assert.IsTrue(condition: policy.TryValidate(roleId: "Analyzer", rawContent: content, failureReason: out _));
         }
 
         #endregion
@@ -131,17 +132,17 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task Analyzer_StubLlm_ReturnsJsonResponse()
         {
-            LlmCompletionResult result = await _stubLlm.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await _stubLlm.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Analyzer",
-                SystemPrompt = _promptComposer.GetSystemPrompt("Analyzer"),
+                SystemPrompt = _promptComposer.GetSystemPrompt(roleId: "Analyzer"),
                 UserPayload = "Analyze wave 3",
                 TraceId = "test123"
             });
 
-            Assert.IsNotNull(result);
-            Assert.IsTrue(result.Ok);
-            Assert.IsNotNull(result.Content);
+            Assert.IsNotNull(anObject: result);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.IsNotNull(anObject: result.Content);
         }
 
         #endregion
@@ -160,19 +161,20 @@ namespace CoreAI.Tests.EditMode
             NullAiOrchestrationMetrics metrics = new();
 
             AiOrchestrator orchestrator = new(
-                authority,
-                _stubLlm,
-                commandSink,
-                _telemetry,
-                _promptComposer,
-                memoryStore,
-                memoryPolicy,
-                structuredPolicy,
-                metrics, UnityEngine.ScriptableObject.CreateInstance<Infrastructure.Llm.CoreAISettingsAsset>(),
-                new LocalActorIdentityProvider("analyzer-test"));
+                authority: authority,
+                llm: _stubLlm,
+                commandSink: commandSink,
+                telemetry: _telemetry,
+                promptComposer: _promptComposer,
+                memoryStore: memoryStore,
+                memoryPolicy: memoryPolicy,
+                structuredPolicy: structuredPolicy,
+                metrics: metrics,
+                settings: UnityEngine.ScriptableObject.CreateInstance<Infrastructure.Llm.CoreAISettingsAsset>(),
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "analyzer-test"));
 
             // Act
-            await orchestrator.RunTaskAsync(new AiTaskRequest
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = "Analyzer",
                 Hint = "Analyze current session balance",
@@ -180,10 +182,11 @@ namespace CoreAI.Tests.EditMode
             });
 
             // Assert
-            Assert.IsTrue(commandSink.PublishedCommands.Count > 0, "Should publish at least one command");
-            ApplyAiGameCommand envelope = commandSink.PublishedCommands[0];
-            Assert.AreEqual("Analyzer", envelope.SourceRoleId);
-            Assert.IsNotNull(envelope.JsonPayload);
+            Assert.IsTrue(condition: commandSink.PublishedCommands.Count > 0,
+                message: "Should publish at least one command");
+            ApplyAiGameCommand envelope = commandSink.PublishedCommands[index: 0];
+            Assert.AreEqual(expected: "Analyzer", actual: envelope.SourceRoleId);
+            Assert.IsNotNull(anObject: envelope.JsonPayload);
         }
 
         #endregion
@@ -196,7 +199,7 @@ namespace CoreAI.Tests.EditMode
 
             public void Publish(ApplyAiGameCommand command)
             {
-                PublishedCommands.Add(command);
+                PublishedCommands.Add(item: command);
             }
         }
 

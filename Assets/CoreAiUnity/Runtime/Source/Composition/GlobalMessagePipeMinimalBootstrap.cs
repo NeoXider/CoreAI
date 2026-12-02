@@ -16,24 +16,21 @@ namespace CoreAI.Composition
         /// </summary>
         public static void EnsureInitializedForLlmDiagnostics()
         {
-            if (GlobalMessagePipe.IsInitialized)
-            {
-                return;
-            }
+            if (GlobalMessagePipe.IsInitialized) return;
 
             ContainerBuilder builder = new();
             MessagePipeOptions opts = builder.RegisterMessagePipe();
-            builder.RegisterMessageBroker<LlmBackendSelected>(opts);
-            builder.RegisterMessageBroker<LlmRequestStarted>(opts);
-            builder.RegisterMessageBroker<LlmRequestCompleted>(opts);
-            builder.RegisterMessageBroker<LlmUsageReported>(opts);
-            builder.RegisterMessageBroker<LlmToolCallStarted>(opts);
-            builder.RegisterMessageBroker<LlmToolCallCompleted>(opts);
-            builder.RegisterMessageBroker<LlmToolCallFailed>(opts);
-            builder.RegisterMessageBroker<LlmAuthExpired>(opts);
+            builder.RegisterMessageBroker<LlmBackendSelected>(options: opts);
+            builder.RegisterMessageBroker<LlmRequestStarted>(options: opts);
+            builder.RegisterMessageBroker<LlmRequestCompleted>(options: opts);
+            builder.RegisterMessageBroker<LlmUsageReported>(options: opts);
+            builder.RegisterMessageBroker<LlmToolCallStarted>(options: opts);
+            builder.RegisterMessageBroker<LlmToolCallCompleted>(options: opts);
+            builder.RegisterMessageBroker<LlmToolCallFailed>(options: opts);
+            builder.RegisterMessageBroker<LlmAuthExpired>(options: opts);
 
             IObjectResolver resolver = builder.Build();
-            GlobalMessagePipe.SetProvider(resolver.AsServiceProvider());
+            GlobalMessagePipe.SetProvider(provider: resolver.AsServiceProvider());
         }
     }
 }

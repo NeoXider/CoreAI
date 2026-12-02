@@ -18,75 +18,77 @@ namespace CoreAI.Tests.EditMode.Audit
         [SetUp]
         public void SetUp()
         {
-            _testFolder = Path.Combine(Application.temporaryCachePath, "AuditTests_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_testFolder);
+            _testFolder = Path.Combine(path1: Application.temporaryCachePath,
+                path2: "AuditTests_" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: _testFolder);
         }
 
         [TearDown]
         public void TearDown()
         {
             _writer?.Dispose();
-            if (Directory.Exists(_testFolder))
-            {
+            if (Directory.Exists(path: _testFolder))
                 try
                 {
-                    Directory.Delete(_testFolder, true);
+                    Directory.Delete(path: _testFolder, recursive: true);
                 }
                 catch
                 {
                 }
-            }
         }
 
         [Test]
         public void Record_QueuesEntry()
         {
-            using AuditLogWriter writer = new(_testFolder);
+            using AuditLogWriter writer = new(folder: _testFolder);
             Assert.DoesNotThrow(() =>
-                writer.Record(AuditEntry.ForToolCall(
-                    0, "t", "a", "m", "ph", "test", "{}", "allowed", "ok", "", 0)));
+                writer.Record(entry: AuditEntry.ForToolCall(
+                    seq: 0, traceId: "t", actor: "a", model: "m", promptHash: "ph", toolName: "test", args: "{}",
+                    policyDecision: "allowed", result: "ok", resultDetail: "", durationMs: 0)));
         }
 
         [Test]
         public void Flush_PreservesRoleInWrittenJsonLineAndHashChain()
         {
-            _writer = new AuditLogWriter(_testFolder);
-            _writer.Record(AuditEntry.ForToolCall(
-                0, "trace-role", "actor", "model", "prompt", "tool", "{}", "allowed", "ok", "", 0,
+            _writer = new AuditLogWriter(folder: _testFolder);
+            _writer.Record(entry: AuditEntry.ForToolCall(
+                seq: 0, traceId: "trace-role", actor: "actor", model: "model", promptHash: "prompt", toolName: "tool",
+                args: "{}", policyDecision: "allowed", result: "ok", resultDetail: "", durationMs: 0,
                 role: "Teacher"));
             _writer.FlushForTesting();
 
-            string[] lines = File.ReadAllLines(_writer.FilePath);
-            Assert.AreEqual(1, lines.Length);
-            Newtonsoft.Json.Linq.JObject line = Newtonsoft.Json.Linq.JObject.Parse(lines[0]);
-            Assert.AreEqual("Teacher", (string)line["Role"]);
-            Assert.AreEqual("Teacher", AuditLogVerifier.ReadAll(_writer.FilePath)[0].Role);
-            AuditVerifyResult verification = AuditLogVerifier.Verify(_writer.FilePath);
-            Assert.IsTrue(verification.Ok, verification.Error);
+            string[] lines = File.ReadAllLines(path: _writer.FilePath);
+            Assert.AreEqual(expected: 1, actual: lines.Length);
+            Newtonsoft.Json.Linq.JObject line = Newtonsoft.Json.Linq.JObject.Parse(json: lines[0]);
+            Assert.AreEqual(expected: "Teacher", actual: (string)line[propertyName: "Role"]);
+            Assert.AreEqual(expected: "Teacher",
+                actual: AuditLogVerifier.ReadAll(filePath: _writer.FilePath)[index: 0].Role);
+            AuditVerifyResult verification = AuditLogVerifier.Verify(filePath: _writer.FilePath);
+            Assert.IsTrue(condition: verification.Ok, message: verification.Error);
         }
 
         [Test]
         public void AuditContext_SetAndGetPromptHash()
         {
-            AuditContext.SetPromptHash("trace-1", "hash-value");
-            Assert.AreEqual("hash-value", AuditContext.GetPromptHash("trace-1"));
+            AuditContext.SetPromptHash(traceId: "trace-1", promptHash: "hash-value");
+            Assert.AreEqual(expected: "hash-value", actual: AuditContext.GetPromptHash(traceId: "trace-1"));
         }
 
         [Test]
         public void AuditContext_SetAndGetModel()
         {
-            AuditContext.SetModel("trace-1", "gpt-4");
-            Assert.AreEqual("gpt-4", AuditContext.GetModel("trace-1"));
+            AuditContext.SetModel(traceId: "trace-1", model: "gpt-4");
+            Assert.AreEqual(expected: "gpt-4", actual: AuditContext.GetModel(traceId: "trace-1"));
         }
 
         [Test]
         public void AuditContext_Cleanup_RemovesEntries()
         {
-            AuditContext.SetPromptHash("trace-1", "hash");
-            AuditContext.SetModel("trace-1", "gpt-4");
-            AuditContext.Cleanup("trace-1");
-            Assert.AreEqual("", AuditContext.GetPromptHash("trace-1"));
-            Assert.AreEqual("", AuditContext.GetModel("trace-1"));
+            AuditContext.SetPromptHash(traceId: "trace-1", promptHash: "hash");
+            AuditContext.SetModel(traceId: "trace-1", model: "gpt-4");
+            AuditContext.Cleanup(traceId: "trace-1");
+            Assert.AreEqual(expected: "", actual: AuditContext.GetPromptHash(traceId: "trace-1"));
+            Assert.AreEqual(expected: "", actual: AuditContext.GetModel(traceId: "trace-1"));
         }
 
         [Test]
@@ -94,40 +96,40 @@ namespace CoreAI.Tests.EditMode.Audit
         {
             NullAuditLog log = NullAuditLog.Instance;
             Assert.DoesNotThrow(() =>
-                log.Record(AuditEntry.ForToolCall(0, "t", "a", "m", "ph", "test", "{}", "allowed", "ok", "", 0)));
+                log.Record(entry: AuditEntry.ForToolCall(seq: 0, traceId: "t", actor: "a", model: "m", promptHash: "ph",
+                    toolName: "test", args: "{}", policyDecision: "allowed", result: "ok", resultDetail: "",
+                    durationMs: 0)));
         }
 
         private static void RecordN(AuditLogWriter writer, int count)
         {
             for (int i = 0; i < count; i++)
-            {
-                writer.Record(AuditEntry.ForToolCall(
-                    0, $"trace-{i}", "creator", "gpt-4", "ph",
-                    "test_tool", $"{{\"i\":{i}}}", "allowed",
-                    "ok", "", i));
-            }
+                writer.Record(entry: AuditEntry.ForToolCall(
+                    seq: 0, traceId: $"trace-{i}", actor: "creator", model: "gpt-4", promptHash: "ph",
+                    toolName: "test_tool", args: $"{{\"i\":{i}}}", policyDecision: "allowed",
+                    result: "ok", resultDetail: "", durationMs: i));
         }
 
         [Test]
         public void Burst_1000Entries_AllFlushedAndVerifyOk()
         {
-            _writer = new AuditLogWriter(_testFolder);
-            RecordN(_writer, 1000);
+            _writer = new AuditLogWriter(folder: _testFolder);
+            RecordN(writer: _writer, count: 1000);
             _writer.FlushForTesting();
 
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(_writer.FilePath);
-            Assert.AreEqual(1000, entries.Count);
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: _writer.FilePath);
+            Assert.AreEqual(expected: 1000, actual: entries.Count);
 
-            AuditVerifyResult result = AuditLogVerifier.Verify(_writer.FilePath);
-            Assert.IsTrue(result.Ok, result.Error);
-            Assert.AreEqual(1000, result.LineCount);
+            AuditVerifyResult result = AuditLogVerifier.Verify(filePath: _writer.FilePath);
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
+            Assert.AreEqual(expected: 1000, actual: result.LineCount);
         }
 
         [Test]
         public void Dispose_WithQueuedEntries_DrainsEntireQueueToFile()
         {
-            _writer = new AuditLogWriter(_testFolder);
-            RecordN(_writer, 500);
+            _writer = new AuditLogWriter(folder: _testFolder);
+            RecordN(writer: _writer, count: 500);
             string path = _writer.FilePath;
 
             // No FlushForTesting() — Dispose alone must join the background worker and have it
@@ -135,17 +137,17 @@ namespace CoreAI.Tests.EditMode.Audit
             _writer.Dispose();
             _writer = null;
 
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(path);
-            Assert.AreEqual(500, entries.Count);
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: path);
+            Assert.AreEqual(expected: 500, actual: entries.Count);
 
-            AuditVerifyResult result = AuditLogVerifier.Verify(path);
-            Assert.IsTrue(result.Ok, result.Error);
+            AuditVerifyResult result = AuditLogVerifier.Verify(filePath: path);
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
 
         [Test]
         public void ConcurrentRecord_FromFourThreads_AllEntriesPresentAndChainVerifies()
         {
-            _writer = new AuditLogWriter(_testFolder);
+            _writer = new AuditLogWriter(folder: _testFolder);
             const int perThread = 250;
             const int threadCount = 4;
 
@@ -156,80 +158,77 @@ namespace CoreAI.Tests.EditMode.Audit
                 tasks[t] = Task.Run(() =>
                 {
                     for (int i = 0; i < perThread; i++)
-                    {
-                        _writer.Record(AuditEntry.ForToolCall(
-                            0, $"trace-{threadIndex}-{i}", "creator", "gpt-4",
-                            "ph", "test_tool", $"{{\"i\":{i}}}",
-                            "allowed", "ok", "", i));
-                    }
+                        _writer.Record(entry: AuditEntry.ForToolCall(
+                            seq: 0, traceId: $"trace-{threadIndex}-{i}", actor: "creator", model: "gpt-4",
+                            promptHash: "ph", toolName: "test_tool", args: $"{{\"i\":{i}}}",
+                            policyDecision: "allowed", result: "ok", resultDetail: "", durationMs: i));
                 });
             }
 
-            Task.WaitAll(tasks);
+            Task.WaitAll(tasks: tasks);
 
             _writer.FlushForTesting();
 
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(_writer.FilePath);
-            Assert.AreEqual(perThread * threadCount, entries.Count);
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: _writer.FilePath);
+            Assert.AreEqual(expected: perThread * threadCount, actual: entries.Count);
 
-            AuditVerifyResult result = AuditLogVerifier.Verify(_writer.FilePath);
-            Assert.IsTrue(result.Ok, result.Error);
+            AuditVerifyResult result = AuditLogVerifier.Verify(filePath: _writer.FilePath);
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
 
         [Test]
         public void WriteFailure_RequeuesBatch_ChainStillVerifiesAfterRecovery()
         {
-            _writer = new AuditLogWriter(_testFolder);
-            RecordN(_writer, 3);
+            _writer = new AuditLogWriter(folder: _testFolder);
+            RecordN(writer: _writer, count: 3);
 
             bool failNext = true;
             _writer.SimulateWriteFailureForTesting = () =>
             {
-                if (!failNext)
-                {
-                    return false;
-                }
+                if (!failNext) return false;
 
                 failNext = false;
                 return true;
             };
 
             UnityEngine.TestTools.LogAssert.Expect(
-                LogType.Warning,
-                new System.Text.RegularExpressions.Regex(@"\[AuditLogWriter\] Write failed"));
+                type: LogType.Warning,
+                message: new System.Text.RegularExpressions.Regex(pattern: @"\[AuditLogWriter\] Write failed"));
 
             _writer.FlushForTesting(); // simulated I/O failure: must requeue, not lose or half-commit entries
 
-            Assert.AreEqual(0, AuditLogVerifier.ReadAll(_writer.FilePath).Count, "Failed write must not reach disk.");
+            Assert.AreEqual(expected: 0, actual: AuditLogVerifier.ReadAll(filePath: _writer.FilePath).Count,
+                message: "Failed write must not reach disk.");
 
             _writer.SimulateWriteFailureForTesting = null;
             _writer.FlushForTesting(); // retry succeeds
 
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(_writer.FilePath);
-            Assert.AreEqual(3, entries.Count, "No entries should be lost or duplicated across the retry.");
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: _writer.FilePath);
+            Assert.AreEqual(expected: 3, actual: entries.Count,
+                message: "No entries should be lost or duplicated across the retry.");
 
-            AuditVerifyResult result = AuditLogVerifier.Verify(_writer.FilePath);
-            Assert.IsTrue(result.Ok, result.Error);
+            AuditVerifyResult result = AuditLogVerifier.Verify(filePath: _writer.FilePath);
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
 
         [Test]
         public void BoundedQueue_DropOldest_AuditsDroppedCountMarker()
         {
-            _writer = new AuditLogWriter(_testFolder);
+            _writer = new AuditLogWriter(folder: _testFolder);
 
             // Enqueue well past the bounded-queue limit (10_000) without flushing, forcing drop-oldest.
-            RecordN(_writer, 10_500);
-            Assert.Greater(_writer.DroppedCount, 0,
-                "Expected the bounded queue to drop the oldest entries under sustained backlog.");
+            RecordN(writer: _writer, count: 10_500);
+            Assert.Greater(arg1: _writer.DroppedCount, arg2: 0,
+                message: "Expected the bounded queue to drop the oldest entries under sustained backlog.");
 
             _writer.FlushForTesting();
 
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(_writer.FilePath);
-            Assert.IsTrue(entries.Any(e => e.Kind == AuditEntryKind.QueueDropped),
-                "Expected a QueueDropped marker entry auditing the backpressure.");
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: _writer.FilePath);
+            Assert.IsTrue(condition: entries.Any(e => e.Kind == AuditEntryKind.QueueDropped),
+                message: "Expected a QueueDropped marker entry auditing the backpressure.");
 
-            AuditVerifyResult result = AuditLogVerifier.Verify(_writer.FilePath);
-            Assert.IsTrue(result.Ok, result.Error);
+            AuditVerifyResult result = AuditLogVerifier.Verify(filePath: _writer.FilePath);
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
     }
 }

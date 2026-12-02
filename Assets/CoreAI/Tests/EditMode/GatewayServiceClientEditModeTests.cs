@@ -18,349 +18,432 @@ namespace CoreAI.Tests.EditMode
     public sealed class GatewayServiceClientEditModeTests
     {
         private SynchronizationContext _previous;
-        [SetUp] public void SetUp()
+
+        [SetUp]
+        public void SetUp()
         {
             _previous = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
-        [TearDown] public void TearDown() => SynchronizationContext.SetSynchronizationContext(_previous);
+
+        [TearDown]
+        public void TearDown()
+        {
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previous);
+        }
 
         [Test]
         public async Task EntitlementV1_UsesEscapedRoleDynamicBearer_AndPreservesDenial()
         {
-            SideTransport transport = new SideTransport
+            SideTransport transport = new()
             {
                 Result = new GatewayHttpResponse
                 {
                     StatusCode = 200,
-                    BodyText = "{\"allowed\":false,\"reason_code\":\"quota_exceeded\",\"message\":\"denied\",\"retry_after_seconds\":8}"
+                    BodyText =
+                        "{\"allowed\":false,\"reason_code\":\"quota_exceeded\",\"message\":\"denied\",\"retry_after_seconds\":8}"
                 }
             };
             string token = "first";
-            GatewayServiceClient client = new GatewayServiceClient(Options(), transport, () => "Bearer " + token);
-            GatewayEntitlementSnapshot first = await client.CheckEntitlementAsync("role /?");
+            GatewayServiceClient client = new(options: Options(), transport: transport, () => "Bearer " + token);
+            GatewayEntitlementSnapshot first = await client.CheckEntitlementAsync(roleId: "role /?");
             token = "second";
-            await client.CheckEntitlementAsync("next");
-            Assert.That(first.IsAvailable, Is.True);
-            Assert.That(first.Allowed, Is.False);
-            Assert.That(first.ReasonCode, Is.EqualTo("quota_exceeded"));
-            Assert.That(first.RetryAfterSeconds, Is.EqualTo(8));
-            Assert.That(transport.Requests[0].Method, Is.EqualTo("GET"));
-            Assert.That(transport.Requests[0].Url,
-                Is.EqualTo("https://gateway.test/v1/entitlement?role_id=role%20%2F%3F"));
-            Assert.That(transport.Requests[1].Headers.Single(pair => pair.Key == "Authorization").Value,
-                Is.EqualTo("Bearer second"));
+            await client.CheckEntitlementAsync(roleId: "next");
+            Assert.That(actual: first.IsAvailable, expression: Is.True);
+            Assert.That(actual: first.Allowed, expression: Is.False);
+            Assert.That(actual: first.ReasonCode, expression: Is.EqualTo(expected: "quota_exceeded"));
+            Assert.That(actual: first.RetryAfterSeconds, expression: Is.EqualTo(expected: 8));
+            Assert.That(actual: transport.Requests[index: 0].Method, expression: Is.EqualTo(expected: "GET"));
+            Assert.That(actual: transport.Requests[index: 0].Url,
+                expression: Is.EqualTo(expected: "https://gateway.test/v1/entitlement?role_id=role%20%2F%3F"));
+            Assert.That(actual: transport.Requests[index: 1].Headers.Single(pair => pair.Key == "Authorization").Value,
+                expression: Is.EqualTo(expected: "Bearer second"));
         }
 
-        [TestCase("{}")]
-        [TestCase("{")]
-        [TestCase("null")]
-        [TestCase("{\"allowed\":0}")]
-        [TestCase("{\"allowed\":\"true\"}")]
+        [TestCase(arg: "{}")]
+        [TestCase(arg: "{")]
+        [TestCase(arg: "null")]
+        [TestCase(arg: "{\"allowed\":0}")]
+        [TestCase(arg: "{\"allowed\":\"true\"}")]
         public async Task InvalidOrMissingAllowed_IsUnavailable(string body)
         {
-            SideTransport transport = new SideTransport
+            SideTransport transport = new()
             {
                 Result = new GatewayHttpResponse { StatusCode = 200, BodyText = body }
             };
-            GatewayEntitlementSnapshot result = await new GatewayServiceClient(Options(), transport)
-                .CheckEntitlementAsync("role");
-            Assert.That(result.IsAvailable, Is.False);
+            GatewayEntitlementSnapshot result = await new GatewayServiceClient(options: Options(), transport: transport)
+                .CheckEntitlementAsync(roleId: "role");
+            Assert.That(actual: result.IsAvailable, expression: Is.False);
         }
 
-        [TestCase(GatewayPreflightUnavailablePolicy.Allow, true)]
-        [TestCase(GatewayPreflightUnavailablePolicy.Deny, false)]
+        [TestCase(arg1: GatewayPreflightUnavailablePolicy.Allow, arg2: true)]
+        [TestCase(arg1: GatewayPreflightUnavailablePolicy.Deny, arg2: false)]
         public async Task UnavailablePreflight_UsesExplicitConfiguredPolicy(
             GatewayPreflightUnavailablePolicy behavior, bool allowed)
         {
-            SideTransport transport = new SideTransport { Failure = new IOException("sensitive") };
-            GatewayEntitlementPolicy policy = new GatewayEntitlementPolicy(
-                new GatewayServiceClient(Options(), transport), behavior);
+            SideTransport transport = new() { Failure = new IOException(message: "sensitive") };
+            GatewayEntitlementPolicy policy = new(
+                service: new GatewayServiceClient(options: Options(), transport: transport), unavailable: behavior);
             if (!allowed)
             {
                 LlmClientException failure = Assert.ThrowsAsync<LlmClientException>(async () =>
-                    await policy.CheckAsync(new LlmCompletionRequest(), new LlmRouteProfile()));
-                Assert.That(failure.ErrorCode, Is.EqualTo(LlmErrorCode.BackendUnavailable));
+                    await policy.CheckAsync(request: new LlmCompletionRequest(), profile: new LlmRouteProfile()));
+                Assert.That(actual: failure.ErrorCode,
+                    expression: Is.EqualTo(expected: LlmErrorCode.BackendUnavailable));
                 return;
             }
-            LlmEntitlementDecision decision = await policy.CheckAsync(new LlmCompletionRequest(), new LlmRouteProfile());
-            Assert.That(decision.IsAllowed, Is.True);
+
+            LlmEntitlementDecision decision =
+                await policy.CheckAsync(request: new LlmCompletionRequest(), profile: new LlmRouteProfile());
+            Assert.That(actual: decision.IsAllowed, expression: Is.True);
         }
 
-        [TestCase(GatewayPreflightUnavailablePolicy.Allow)]
-        [TestCase(GatewayPreflightUnavailablePolicy.Deny)]
+        [TestCase(arg: GatewayPreflightUnavailablePolicy.Allow)]
+        [TestCase(arg: GatewayPreflightUnavailablePolicy.Deny)]
         public async Task ValidDenial_NeverBecomesAllow(GatewayPreflightUnavailablePolicy behavior)
         {
-            SideTransport transport = new SideTransport
+            SideTransport transport = new()
             {
                 Result = new GatewayHttpResponse { StatusCode = 200, BodyText = "{\"allowed\":false}" }
             };
             LlmEntitlementDecision decision = await new GatewayEntitlementPolicy(
-                new GatewayServiceClient(Options(), transport), behavior)
-                .CheckAsync(new LlmCompletionRequest(), new LlmRouteProfile());
-            Assert.That(decision.IsAllowed, Is.False);
+                    service: new GatewayServiceClient(options: Options(), transport: transport), unavailable: behavior)
+                .CheckAsync(request: new LlmCompletionRequest(), profile: new LlmRouteProfile());
+            Assert.That(actual: decision.IsAllowed, expression: Is.False);
         }
 
-        [TestCase(401)]
-        [TestCase(403)]
-        [TestCase(402)]
-        [TestCase(429)]
-        [TestCase(503)]
+        [TestCase(arg: 401)]
+        [TestCase(arg: 403)]
+        [TestCase(arg: 402)]
+        [TestCase(arg: 429)]
+        [TestCase(arg: 503)]
         public async Task FailedPreflight_StatusAndRetryRemainUnavailable(int status)
         {
-            SideTransport transport = new SideTransport
+            SideTransport transport = new()
             {
                 Result = new GatewayHttpResponse
                 {
                     StatusCode = status, BodyText = "{}",
-                    Headers = new Dictionary<string, IEnumerable<string>> { ["Retry-After"] = new[] { "7" } }
+                    Headers = new Dictionary<string, IEnumerable<string>> { [key: "Retry-After"] = new[] { "7" } }
                 }
             };
-            GatewayEntitlementSnapshot result = await new GatewayServiceClient(Options(), transport)
-                .CheckEntitlementAsync("role");
-            Assert.That(result.IsAvailable, Is.False);
-            Assert.That(result.HttpStatus, Is.EqualTo(status));
-            Assert.That(result.RetryAfterSeconds, Is.EqualTo(7));
+            GatewayEntitlementSnapshot result = await new GatewayServiceClient(options: Options(), transport: transport)
+                .CheckEntitlementAsync(roleId: "role");
+            Assert.That(actual: result.IsAvailable, expression: Is.False);
+            Assert.That(actual: result.HttpStatus, expression: Is.EqualTo(expected: status));
+            Assert.That(actual: result.RetryAfterSeconds, expression: Is.EqualTo(expected: 7));
         }
 
         [Test]
         public async Task ServiceCallerCancellation_Propagates()
         {
-            using CancellationTokenSource stop = new CancellationTokenSource();
-            SideTransport transport = new SideTransport
+            using CancellationTokenSource stop = new();
+            SideTransport transport = new()
             {
                 OnSend = request => stop.Cancel(),
                 Failure = new OperationCanceledException()
             };
-            GatewayServiceClient client = new GatewayServiceClient(Options(), transport);
-            Assert.CatchAsync<OperationCanceledException>(
-                async () => await client.CheckEntitlementAsync("role", stop.Token));
+            GatewayServiceClient client = new(options: Options(), transport: transport);
+            Assert.CatchAsync<OperationCanceledException>(async () =>
+                await client.CheckEntitlementAsync(roleId: "role", cancellationToken: stop.Token));
             await Task.CompletedTask;
         }
 
         [Test]
         public async Task ServiceResponseLimit_IsMeasuredInUtf8Bytes()
         {
-            SideTransport transport = new SideTransport
+            SideTransport transport = new()
             {
                 Result = new GatewayHttpResponse { StatusCode = 200, BodyText = "{\"allowed\":true,\"x\":\"☃\"}" }
             };
             GatewayClientOptions options = Options();
-            options.MaxResponseBytes = Encoding.UTF8.GetByteCount(transport.Result.BodyText) - 1;
-            GatewayEntitlementSnapshot result = await new GatewayServiceClient(options, transport)
-                .CheckEntitlementAsync("role");
-            Assert.That(result.IsAvailable, Is.False);
+            options.MaxResponseBytes = Encoding.UTF8.GetByteCount(s: transport.Result.BodyText) - 1;
+            GatewayEntitlementSnapshot result = await new GatewayServiceClient(options: options, transport: transport)
+                .CheckEntitlementAsync(roleId: "role");
+            Assert.That(actual: result.IsAvailable, expression: Is.False);
         }
 
         [Test]
         public async Task UsageV1_PreservesObservedSchemaAndMeasuredZero()
         {
-            SideTransport transport = new SideTransport
+            SideTransport transport = new()
             {
                 Result = new GatewayHttpResponse { StatusCode = 204 }
             };
-            GatewayUsageSink sink = new GatewayUsageSink(new GatewayServiceClient(Options(), transport));
-            await sink.RecordAsync(new LlmUsageRecord
+            GatewayUsageSink sink = new(service: new GatewayServiceClient(options: Options(), transport: transport));
+            await sink.RecordAsync(record: new LlmUsageRecord
             {
                 TraceId = "trace", RoleId = "role", RoutingProfileId = "route", Model = "served",
                 PromptTokens = 0, CompletionTokens = 0, TotalTokens = 0, Success = true,
                 ReasoningTokens = 4, CacheReadTokens = 5
             });
-            JObject payload = JObject.Parse(transport.Requests.Single().JsonBody);
-            Assert.That(payload.Properties().Select(property => property.Name), Is.EquivalentTo(new[]
-            {
-                "trace_id", "role_id", "routing_profile_id", "model", "prompt_tokens",
-                "completion_tokens", "total_tokens", "streaming", "success", "estimated"
-            }));
-            Assert.That((bool)payload["estimated"], Is.False);
-            Assert.That((int)payload["total_tokens"], Is.Zero);
-            Assert.That(transport.Requests.Single().Method, Is.EqualTo("POST"));
+            JObject payload = JObject.Parse(json: transport.Requests.Single().JsonBody);
+            Assert.That(actual: payload.Properties().Select(property => property.Name), expression: Is.EquivalentTo(
+                expected: new[]
+                {
+                    "trace_id", "role_id", "routing_profile_id", "model", "prompt_tokens",
+                    "completion_tokens", "total_tokens", "streaming", "success", "estimated"
+                }));
+            Assert.That(actual: (bool)payload[propertyName: "estimated"], expression: Is.False);
+            Assert.That(actual: (int)payload[propertyName: "total_tokens"], expression: Is.Zero);
+            Assert.That(actual: transport.Requests.Single().Method, expression: Is.EqualTo(expected: "POST"));
         }
 
         [Test]
         public async Task UsageRejectedStatus_IsNotReportedAsSuccess()
         {
-            SideTransport transport = new SideTransport
+            SideTransport transport = new()
             {
                 Result = new GatewayHttpResponse { StatusCode = 429 }
             };
-            GatewayServiceClient client = new GatewayServiceClient(Options(), transport);
-            LlmClientException error = Assert.ThrowsAsync<LlmClientException>(
-                async () => await client.ReportUsageAsync(new GatewayUsagePayload()));
-            Assert.That(error.HttpStatus, Is.EqualTo(429));
+            GatewayServiceClient client = new(options: Options(), transport: transport);
+            LlmClientException error = Assert.ThrowsAsync<LlmClientException>(async () =>
+                await client.ReportUsageAsync(payload: new GatewayUsagePayload()));
+            Assert.That(actual: error.HttpStatus, expression: Is.EqualTo(expected: 429));
             await Task.CompletedTask;
         }
 
         [Test]
         public async Task HttpTransport_CapsBody_DisposesResponse_AndLeavesInjectedClientOwnedByCaller()
         {
-            TrackedContent body = new TrackedContent(new string('x', 32));
+            TrackedContent body = new(body: new string(c: 'x', count: 32));
             int responses = 0;
-            FakeHandler handler = new FakeHandler(() => new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = responses++ == 0 ? body : new StringContent("ok") });
-            using HttpClient http = new HttpClient(handler);
-            using (HttpClientGatewayTransport transport = new HttpClientGatewayTransport(http))
+            FakeHandler handler = new(() => new HttpResponseMessage(statusCode: HttpStatusCode.OK)
+                { Content = responses++ == 0 ? body : new StringContent(content: "ok") });
+            using HttpClient http = new(handler: handler);
+            using (HttpClientGatewayTransport transport = new(client: http))
             {
                 Assert.ThrowsAsync<InvalidDataException>(async () => await transport.SendAsync(
-                    new GatewayHttpRequest { Url = "https://gateway.test/usage", MaxResponseBytes = 4 }));
+                    request: new GatewayHttpRequest { Url = "https://gateway.test/usage", MaxResponseBytes = 4 }));
             }
-            Assert.That(body.Disposed, Is.True);
-            using HttpResponseMessage after = await http.GetAsync("https://gateway.test/owned");
-            Assert.That(handler.Calls, Is.EqualTo(2));
+
+            Assert.That(actual: body.Disposed, expression: Is.True);
+            using HttpResponseMessage after = await http.GetAsync(requestUri: "https://gateway.test/owned");
+            Assert.That(actual: handler.Calls, expression: Is.EqualTo(expected: 2));
         }
 
         [Test]
         public async Task HttpTransport_CallerCancellationInterruptsStalledBody()
         {
-            BlockingBody body = new BlockingBody();
-            FakeHandler handler = new FakeHandler(() => new HttpResponseMessage(HttpStatusCode.OK)
-            { Content = new StreamContent(body) });
-            using HttpClient http = new HttpClient(handler);
-            using HttpClientGatewayTransport transport = new HttpClientGatewayTransport(http);
-            using CancellationTokenSource stop = new CancellationTokenSource();
-            Task request = transport.SendAsync(new GatewayHttpRequest { Url = "https://gateway.test/check" }, stop.Token);
+            BlockingBody body = new();
+            FakeHandler handler = new(() => new HttpResponseMessage(statusCode: HttpStatusCode.OK)
+                { Content = new StreamContent(content: body) });
+            using HttpClient http = new(handler: handler);
+            using HttpClientGatewayTransport transport = new(client: http);
+            using CancellationTokenSource stop = new();
+            Task request =
+                transport.SendAsync(request: new GatewayHttpRequest { Url = "https://gateway.test/check" },
+                    cancellationToken: stop.Token);
             await body.Entered.Task;
             stop.Cancel();
             Assert.CatchAsync<OperationCanceledException>(async () => await request);
-            Assert.That(body.Disposed, Is.True);
+            Assert.That(actual: body.Disposed, expression: Is.True);
         }
 
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task ThrowingCancellation_StillCleansOwnedClientAndPreservesBorrowedClient(bool ownsClient)
         {
-            ThrowingCancellationHandler handler = new ThrowingCancellationHandler();
-            using HttpClient http = new HttpClient(handler);
-            HttpClientGatewayTransport transport = new HttpClientGatewayTransport(http, ownsClient);
-            Task pending = transport.SendAsync(new GatewayHttpRequest { Url = "https://gateway.test/check" });
+            ThrowingCancellationHandler handler = new();
+            using HttpClient http = new(handler: handler);
+            HttpClientGatewayTransport transport = new(client: http, ownsClient: ownsClient);
+            Task pending = transport.SendAsync(request: new GatewayHttpRequest { Url = "https://gateway.test/check" });
             await handler.Entered.Task;
             Exception disposalFailure = null;
-            try { transport.Dispose(); }
-            catch (Exception failure) { disposalFailure = failure; }
+            try
+            {
+                transport.Dispose();
+            }
+            catch (Exception failure)
+            {
+                disposalFailure = failure;
+            }
+
             transport.Dispose();
             handler.FailPending();
             Assert.CatchAsync<Exception>(async () => await pending);
-            if (disposalFailure != null) Assert.That(disposalFailure, Is.InstanceOf<AggregateException>());
-            Assert.That(handler.ThrowingCallbacks, Is.EqualTo(1));
-            Assert.That(handler.Disposals, Is.EqualTo(ownsClient ? 1 : 0));
+            if (disposalFailure != null)
+                Assert.That(actual: disposalFailure, expression: Is.InstanceOf<AggregateException>());
+            Assert.That(actual: handler.ThrowingCallbacks, expression: Is.EqualTo(expected: 1));
+            Assert.That(actual: handler.Disposals, expression: Is.EqualTo(expected: ownsClient ? 1 : 0));
             Assert.ThrowsAsync<ObjectDisposedException>(async () => await transport.SendAsync(
-                new GatewayHttpRequest { Url = "https://gateway.test/after" }));
+                request: new GatewayHttpRequest { Url = "https://gateway.test/after" }));
             if (!ownsClient)
             {
-                using HttpResponseMessage after = await http.GetAsync("https://gateway.test/borrowed");
-                Assert.That(after.StatusCode, Is.EqualTo(HttpStatusCode.OK));
-                Assert.That(handler.Disposals, Is.Zero);
+                using HttpResponseMessage after = await http.GetAsync(requestUri: "https://gateway.test/borrowed");
+                Assert.That(actual: after.StatusCode, expression: Is.EqualTo(expected: HttpStatusCode.OK));
+                Assert.That(actual: handler.Disposals, expression: Is.Zero);
             }
         }
 
-        [TestCase("http://remote.test/v1", false)]
-        [TestCase("http://192.168.1.20:8080/v1", false)]
-        [TestCase("http://127.0.0.1/v1", false)]
-        [TestCase("https://user:secret@gateway.test/v1", false)]
+        [TestCase(arg1: "http://remote.test/v1", arg2: false)]
+        [TestCase(arg1: "http://192.168.1.20:8080/v1", arg2: false)]
+        [TestCase(arg1: "http://127.0.0.1/v1", arg2: false)]
+        [TestCase(arg1: "https://user:secret@gateway.test/v1", arg2: false)]
         public void UnsafeDestination_IsRejectedWithoutEchoingCredential(string endpoint, bool allowLoopback)
         {
             ArgumentException failure = Assert.Throws<ArgumentException>(() =>
-                GatewayClientOptions.ValidateEndpoint(endpoint, allowLoopback));
-            Assert.That(failure.Message, Does.Not.Contain(endpoint));
+                GatewayClientOptions.ValidateEndpoint(endpoint: endpoint, allowInsecureHttp: allowLoopback));
+            Assert.That(actual: failure.Message, expression: Does.Not.Contain(expected: endpoint));
         }
 
-        [TestCase("http://127.0.0.1:8080/v1")]
-        [TestCase("http://192.168.1.20:8080/v1")]
+        [TestCase(arg: "http://127.0.0.1:8080/v1")]
+        [TestCase(arg: "http://192.168.1.20:8080/v1")]
         public void ExplicitInsecureHttpOptIn_AcceptsSelectedHost(string endpoint)
         {
-            Assert.That(GatewayClientOptions.ValidateEndpoint(endpoint, true).Scheme, Is.EqualTo(Uri.UriSchemeHttp));
+            Assert.That(
+                actual: GatewayClientOptions.ValidateEndpoint(endpoint: endpoint, allowInsecureHttp: true).Scheme,
+                expression: Is.EqualTo(expected: Uri.UriSchemeHttp));
         }
 
-        private static GatewayClientOptions Options() => new GatewayClientOptions
-        { GatewayBaseUrl = "https://gateway.test/v1" };
+        private static GatewayClientOptions Options()
+        {
+            return new GatewayClientOptions
+                { GatewayBaseUrl = "https://gateway.test/v1" };
+        }
 
         private sealed class SideTransport : IGatewayHttpTransport
         {
-            public readonly List<GatewayHttpRequest> Requests = new List<GatewayHttpRequest>();
+            public readonly List<GatewayHttpRequest> Requests = new();
             public GatewayHttpResponse Result;
             public Exception Failure;
             public Action<GatewayHttpRequest> OnSend;
+
             public Task<GatewayHttpResponse> SendAsync(GatewayHttpRequest request,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                Requests.Add(request);
-                OnSend?.Invoke(request);
-                return Failure == null ? Task.FromResult(Result) : Task.FromException<GatewayHttpResponse>(Failure);
+                Requests.Add(item: request);
+                OnSend?.Invoke(obj: request);
+                return Failure == null
+                    ? Task.FromResult(result: Result)
+                    : Task.FromException<GatewayHttpResponse>(exception: Failure);
             }
         }
 
 
         private sealed class ThrowingCancellationHandler : HttpMessageHandler
         {
-            public readonly TaskCompletionSource<bool> Entered = new TaskCompletionSource<bool>();
-            private readonly TaskCompletionSource<HttpResponseMessage> _pending = new TaskCompletionSource<HttpResponseMessage>();
+            public readonly TaskCompletionSource<bool> Entered = new();
+            private readonly TaskCompletionSource<HttpResponseMessage> _pending = new();
             private CancellationTokenRegistration _registration;
             private int _calls;
             public int ThrowingCallbacks;
             public int Disposals;
+
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
             {
                 if (++_calls != 1)
-                    return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("ok") });
+                    return Task.FromResult(result: new HttpResponseMessage(statusCode: HttpStatusCode.OK)
+                        { Content = new StringContent(content: "ok") });
                 _registration = token.Register(() =>
                 {
                     ThrowingCallbacks++;
-                    throw new InvalidOperationException("Cancellation callback failed.");
+                    throw new InvalidOperationException(message: "Cancellation callback failed.");
                 });
-                Entered.TrySetResult(true);
+                Entered.TrySetResult(result: true);
                 return _pending.Task;
             }
-            public void FailPending() => _pending.TrySetException(new IOException("Late cancelled request completion."));
+
+            public void FailPending()
+            {
+                _pending.TrySetException(exception: new IOException(message: "Late cancelled request completion."));
+            }
+
             protected override void Dispose(bool disposing)
             {
                 Disposals++;
                 _registration.Dispose();
-                base.Dispose(disposing);
+                base.Dispose(disposing: disposing);
             }
         }
 
         private sealed class FakeHandler : HttpMessageHandler
         {
             private readonly Func<HttpResponseMessage> _response;
-            public FakeHandler(Func<HttpResponseMessage> response) => _response = response;
+
+            public FakeHandler(Func<HttpResponseMessage> response)
+            {
+                _response = response;
+            }
+
             public int Calls;
+
             protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
                 CancellationToken cancellationToken)
             {
-                Calls++; return Task.FromResult(_response());
+                Calls++;
+                return Task.FromResult(result: _response());
             }
         }
 
         private sealed class TrackedContent : StringContent
         {
-            public TrackedContent(string body) : base(body) { }
+            public TrackedContent(string body) : base(content: body)
+            {
+            }
+
             public bool Disposed;
-            protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }
+
+            protected override void Dispose(bool disposing)
+            {
+                Disposed = true;
+                base.Dispose(disposing: disposing);
+            }
         }
 
         private sealed class BlockingBody : Stream
         {
-            public readonly TaskCompletionSource<bool> Entered = new TaskCompletionSource<bool>();
+            public readonly TaskCompletionSource<bool> Entered = new();
             public bool Disposed;
             public override bool CanRead => true;
             public override bool CanSeek => false;
             public override bool CanWrite => false;
             public override long Length => throw new NotSupportedException();
-            public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+            public override long Position
+            {
+                get => throw new NotSupportedException();
+                set => throw new NotSupportedException();
+            }
+
             public override async Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken token)
             {
-                Entered.TrySetResult(true);
-                await Task.Delay(Timeout.Infinite, token);
+                Entered.TrySetResult(result: true);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: token);
                 return 0;
             }
-            public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-            public override void Flush() { }
-            public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-            public override void SetLength(long length) => throw new NotSupportedException();
-            public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-            protected override void Dispose(bool disposing) { Disposed = true; base.Dispose(disposing); }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Flush()
+            {
+            }
+
+            public override long Seek(long offset, SeekOrigin origin)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void SetLength(long length)
+            {
+                throw new NotSupportedException();
+            }
+
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                throw new NotSupportedException();
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                Disposed = true;
+                base.Dispose(disposing: disposing);
+            }
         }
     }
 }

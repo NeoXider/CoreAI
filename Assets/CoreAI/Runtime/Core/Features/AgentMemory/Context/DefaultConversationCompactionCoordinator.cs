@@ -16,10 +16,12 @@ namespace CoreAI.Ai
         }
 
         /// <inheritdoc />
-        [System.Obsolete("Use ShouldRetryAfterContextOverflow(failure, passesAlreadyApplied, maxPasses) instead.")]
+        [System.Obsolete(
+            message: "Use ShouldRetryAfterContextOverflow(failure, passesAlreadyApplied, maxPasses) instead.")]
         public bool ShouldRetryOnceAfterContextOverflow(LlmCompletionResult failure, bool compactionAlreadyApplied)
         {
-            return ShouldRetryAfterContextOverflow(failure, compactionAlreadyApplied ? 1 : 0, 1);
+            return ShouldRetryAfterContextOverflow(failure: failure,
+                passesAlreadyApplied: compactionAlreadyApplied ? 1 : 0, maxPasses: 1);
         }
     }
 }

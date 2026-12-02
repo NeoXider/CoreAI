@@ -13,15 +13,13 @@ namespace CoreAI.Diagnostics
         /// <summary>Last-request / session / request-count token lines.</summary>
         public static string FormatTokens(TokenBudgetCalculator calc)
         {
-            if (calc == null)
-            {
-                return string.Empty;
-            }
+            if (calc == null) return string.Empty;
 
             return
-                $"Last request: {FormatTokenCount(calc.LastPromptTokens)} in / {FormatTokenCount(calc.LastCompletionTokens)} out / {FormatTokenCount(calc.LastTotalTokens)} total\n" +
+                $"Last request: {FormatTokenCount(value: calc.LastPromptTokens)} in / {FormatTokenCount(value: calc.LastCompletionTokens)} out / {FormatTokenCount(value: calc.LastTotalTokens)} total\n" +
                 $"Session: {calc.TotalPromptTokens} in / {calc.TotalCompletionTokens} out / {calc.TotalTokens} total\n" +
                 Invariant(
+                    formattable:
                     $"Requests: {calc.TotalRequests} (with usage: {calc.RequestsWithUsage}) | avg {calc.AverageTokensPerRequest:F0} tok/req\n") +
                 $"Tool calls: {calc.ToolCallsSucceeded + calc.ToolCallsFailed} ({calc.ToolCallsSucceeded} ok / {calc.ToolCallsFailed} failed)";
         }
@@ -31,24 +29,20 @@ namespace CoreAI.Diagnostics
         /// </summary>
         public static string FormatCost(TokenBudgetCalculator calc, double inputPricePer1K, double outputPricePer1K)
         {
-            if (calc == null)
-            {
-                return string.Empty;
-            }
+            if (calc == null) return string.Empty;
 
-            if (!TokenBudgetCalculator.HasPricing(inputPricePer1K, outputPricePer1K))
-            {
+            if (!TokenBudgetCalculator.HasPricing(inputPricePer1K: inputPricePer1K, outputPricePer1K: outputPricePer1K))
                 return "Prices not set (CoreAISettings > Debug > Token budget overlay)";
-            }
 
-            double sessionCost = calc.EstimateSessionCostUsd(inputPricePer1K, outputPricePer1K);
+            double sessionCost =
+                calc.EstimateSessionCostUsd(inputPricePer1K: inputPricePer1K, outputPricePer1K: outputPricePer1K);
             double lastCost = TokenBudgetCalculator.ComputeCostUsd(
-                Math.Max(calc.LastPromptTokens, 0),
-                Math.Max(calc.LastCompletionTokens, 0),
-                inputPricePer1K, outputPricePer1K);
+                promptTokens: Math.Max(val1: calc.LastPromptTokens, val2: 0),
+                completionTokens: Math.Max(val1: calc.LastCompletionTokens, val2: 0),
+                inputPricePer1K: inputPricePer1K, outputPricePer1K: outputPricePer1K);
             // Invariant culture: cost strings must render "." decimals regardless of OS locale.
-            return Invariant($"Session: ${sessionCost:F4} | last request: ${lastCost:F4}\n") +
-                   Invariant($"(in ${inputPricePer1K:F4}/1K, out ${outputPricePer1K:F4}/1K)");
+            return Invariant(formattable: $"Session: ${sessionCost:F4} | last request: ${lastCost:F4}\n") +
+                   Invariant(formattable: $"(in ${inputPricePer1K:F4}/1K, out ${outputPricePer1K:F4}/1K)");
         }
 
         /// <summary>
@@ -62,17 +56,14 @@ namespace CoreAI.Diagnostics
             out bool nearLimit)
         {
             nearLimit = false;
-            if (calc == null)
-            {
-                return string.Empty;
-            }
+            if (calc == null) return string.Empty;
 
             string limiterLine;
             if (rate.MaxRequestsPerWindow > 0)
             {
                 nearLimit = rate.AcceptedInWindow >= rate.MaxRequestsPerWindow;
                 limiterLine =
-                    $"Chat limiter: {rate.AcceptedInWindow}/{rate.MaxRequestsPerWindow} per {rate.WindowSeconds}s {FormatLoadBar(rate.AcceptedInWindow, rate.MaxRequestsPerWindow)}\n" +
+                    $"Chat limiter: {rate.AcceptedInWindow}/{rate.MaxRequestsPerWindow} per {rate.WindowSeconds}s {FormatLoadBar(value: rate.AcceptedInWindow, max: rate.MaxRequestsPerWindow)}\n" +
                     $"Rejected total: {rate.TotalRejected}";
             }
             else
@@ -80,8 +71,8 @@ namespace CoreAI.Diagnostics
                 limiterLine = "Chat limiter: n/a (no IInGameLlmChatService / limit off)";
             }
 
-            int requestsInWindow = calc.GetRequestsInWindow(nowSeconds);
-            long tokensInWindow = calc.GetTokensInWindow(nowSeconds);
+            int requestsInWindow = calc.GetRequestsInWindow(nowSeconds: nowSeconds);
+            long tokensInWindow = calc.GetTokensInWindow(nowSeconds: nowSeconds);
             return limiterLine +
                    $"\nAll LLM usage: {requestsInWindow} req / {tokensInWindow} tok in last {(int)calc.WindowSeconds}s";
         }
@@ -89,15 +80,12 @@ namespace CoreAI.Diagnostics
         /// <summary>Renders a 10-segment text load bar, e.g. <c>[###.......]</c>.</summary>
         public static string FormatLoadBar(int value, int max)
         {
-            if (max <= 0)
-            {
-                return "";
-            }
+            if (max <= 0) return "";
 
             double ratio = value / (double)max;
-            int filled = (int)Math.Round(ratio * 10d, MidpointRounding.AwayFromZero);
+            int filled = (int)Math.Round(value: ratio * 10d, mode: MidpointRounding.AwayFromZero);
             filled = filled < 0 ? 0 : filled > 10 ? 10 : filled;
-            return "[" + new string('#', filled) + new string('.', 10 - filled) + "]";
+            return "[" + new string(c: '#', count: filled) + new string(c: '.', count: 10 - filled) + "]";
         }
 
         /// <summary>Token count for display: negative (unknown) renders as <c>-</c>.</summary>

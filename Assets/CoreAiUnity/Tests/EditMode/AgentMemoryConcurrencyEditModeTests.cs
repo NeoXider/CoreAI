@@ -12,9 +12,9 @@ namespace CoreAI.Tests.EditMode
     {
         private static string CreateTempRoot()
         {
-            string root = Path.Combine(Path.GetTempPath(), "CoreAITestAgentMemoryConcurrency_" +
-                                                           Path.GetRandomFileName());
-            Directory.CreateDirectory(root);
+            string root = Path.Combine(path1: Path.GetTempPath(), path2: "CoreAITestAgentMemoryConcurrency_" +
+                                                                         Path.GetRandomFileName());
+            Directory.CreateDirectory(path: root);
             return root;
         }
 
@@ -22,10 +22,8 @@ namespace CoreAI.Tests.EditMode
         {
             try
             {
-                if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root))
-                {
-                    Directory.Delete(root, true);
-                }
+                if (!string.IsNullOrWhiteSpace(value: root) && Directory.Exists(path: root))
+                    Directory.Delete(path: root, recursive: true);
             }
             catch
             {
@@ -41,44 +39,41 @@ namespace CoreAI.Tests.EditMode
             {
                 const int writers = 32;
                 const string roleId = "concurrent_memory_mutate";
-                FileAgentMemoryStore store = new(null, root);
+                FileAgentMemoryStore store = new(log: null, rootDirectory: root);
                 TaskCompletionSource<bool> start = new();
 
-                Task[] tasks = Enumerable.Range(0, writers)
+                Task[] tasks = Enumerable.Range(start: 0, count: writers)
                     .Select(i => Task.Run(async () =>
                     {
-                        await start.Task.ConfigureAwait(false);
+                        await start.Task.ConfigureAwait(continueOnCapturedContext: false);
                         string line = $"fact_{i:D2}";
-                        await store.MutateAsync(roleId, state =>
+                        await store.MutateAsync(roleId: roleId, state =>
                         {
                             string current = state.Memory ?? "";
-                            state.Memory = string.IsNullOrEmpty(current) ? line : current + "\n" + line;
+                            state.Memory = string.IsNullOrEmpty(value: current) ? line : current + "\n" + line;
                             return true;
-                        }).ConfigureAwait(false);
+                        }).ConfigureAwait(continueOnCapturedContext: false);
                     }))
                     .ToArray();
 
-                start.SetResult(true);
-                await Task.WhenAll(tasks).ConfigureAwait(false);
+                start.SetResult(result: true);
+                await Task.WhenAll(tasks: tasks).ConfigureAwait(continueOnCapturedContext: false);
 
-                FileAgentMemoryStore reloaded = new(null, root);
-                Assert.IsTrue(reloaded.TryLoad(roleId, out AgentMemoryState state));
+                FileAgentMemoryStore reloaded = new(log: null, rootDirectory: root);
+                Assert.IsTrue(condition: reloaded.TryLoad(roleId: roleId, state: out AgentMemoryState state));
 
                 string[] lines = (state.Memory ?? "")
-                    .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Split(separator: new[] { '\n' }, options: StringSplitOptions.RemoveEmptyEntries)
                     .Select(s => s.Trim())
-                    .OrderBy(s => s, StringComparer.Ordinal)
+                    .OrderBy(s => s, comparer: StringComparer.Ordinal)
                     .ToArray();
 
-                Assert.AreEqual(writers, lines.Length);
-                for (int i = 0; i < writers; i++)
-                {
-                    Assert.AreEqual($"fact_{i:D2}", lines[i]);
-                }
+                Assert.AreEqual(expected: writers, actual: lines.Length);
+                for (int i = 0; i < writers; i++) Assert.AreEqual(expected: $"fact_{i:D2}", actual: lines[i]);
             }
             finally
             {
-                DeleteTempRoot(root);
+                DeleteTempRoot(root: root);
             }
         }
 
@@ -90,40 +85,37 @@ namespace CoreAI.Tests.EditMode
             {
                 const int writers = 32;
                 const string roleId = "concurrent_memory_tool_append";
-                FileAgentMemoryStore store = new(null, root);
-                MemoryTool tool = new(store, roleId);
+                FileAgentMemoryStore store = new(log: null, rootDirectory: root);
+                MemoryTool tool = new(store: store, roleId: roleId);
                 TaskCompletionSource<bool> start = new();
 
-                Task[] tasks = Enumerable.Range(0, writers)
+                Task[] tasks = Enumerable.Range(start: 0, count: writers)
                     .Select(i => Task.Run(async () =>
                     {
-                        await start.Task.ConfigureAwait(false);
-                        await tool.ExecuteAsync("append", $"tool_fact_{i:D2}")
-                            .ConfigureAwait(false);
+                        await start.Task.ConfigureAwait(continueOnCapturedContext: false);
+                        await tool.ExecuteAsync(action: "append", content: $"tool_fact_{i:D2}")
+                            .ConfigureAwait(continueOnCapturedContext: false);
                     }))
                     .ToArray();
 
-                start.SetResult(true);
-                await Task.WhenAll(tasks).ConfigureAwait(false);
+                start.SetResult(result: true);
+                await Task.WhenAll(tasks: tasks).ConfigureAwait(continueOnCapturedContext: false);
 
-                FileAgentMemoryStore reloaded = new(null, root);
-                Assert.IsTrue(reloaded.TryLoad(roleId, out AgentMemoryState state));
+                FileAgentMemoryStore reloaded = new(log: null, rootDirectory: root);
+                Assert.IsTrue(condition: reloaded.TryLoad(roleId: roleId, state: out AgentMemoryState state));
 
                 string[] lines = (state.Memory ?? "")
-                    .Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                    .Split(separator: new[] { '\n' }, options: StringSplitOptions.RemoveEmptyEntries)
                     .Select(s => s.Trim())
-                    .OrderBy(s => s, StringComparer.Ordinal)
+                    .OrderBy(s => s, comparer: StringComparer.Ordinal)
                     .ToArray();
 
-                Assert.AreEqual(writers, lines.Length);
-                for (int i = 0; i < writers; i++)
-                {
-                    Assert.AreEqual($"tool_fact_{i:D2}", lines[i]);
-                }
+                Assert.AreEqual(expected: writers, actual: lines.Length);
+                for (int i = 0; i < writers; i++) Assert.AreEqual(expected: $"tool_fact_{i:D2}", actual: lines[i]);
             }
             finally
             {
-                DeleteTempRoot(root);
+                DeleteTempRoot(root: root);
             }
         }
     }

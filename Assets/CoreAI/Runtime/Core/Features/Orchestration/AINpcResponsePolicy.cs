@@ -14,7 +14,7 @@
         /// <inheritdoc />
         public bool TryValidate(string roleId, string rawContent, out string failureReason)
         {
-            if (string.IsNullOrWhiteSpace(rawContent))
+            if (string.IsNullOrWhiteSpace(value: rawContent))
             {
                 failureReason = "Response is empty or whitespace.";
                 return false;

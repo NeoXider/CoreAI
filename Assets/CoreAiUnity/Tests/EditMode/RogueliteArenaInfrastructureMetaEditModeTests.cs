@@ -16,16 +16,18 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void InfrastructureFolderMeta_GuidLine_Is32HexChars()
         {
-            string fullPath = Path.Combine(Application.dataPath, RelativeMeta);
-            Assert.That(File.Exists(fullPath), Is.True, $"Missing {fullPath}");
+            string fullPath = Path.Combine(path1: Application.dataPath, path2: RelativeMeta);
+            Assert.That(actual: File.Exists(path: fullPath), expression: Is.True, message: $"Missing {fullPath}");
 
-            string text = File.ReadAllText(fullPath);
-            Match match = Regex.Match(text, @"^guid:\s*([0-9a-fA-F]+)\s*$", RegexOptions.Multiline);
-            Assert.That(match.Success, Is.True, "Expected a guid: line in Infrastructure.meta");
+            string text = File.ReadAllText(path: fullPath);
+            Match match = Regex.Match(input: text, pattern: @"^guid:\s*([0-9a-fA-F]+)\s*$",
+                options: RegexOptions.Multiline);
+            Assert.That(actual: match.Success, expression: Is.True,
+                message: "Expected a guid: line in Infrastructure.meta");
 
-            string guid = match.Groups[1].Value;
-            Assert.That(guid.Length, Is.EqualTo(32),
-                $"Unity requires a 32-char hex guid; got length {guid.Length} ({guid}).");
+            string guid = match.Groups[groupnum: 1].Value;
+            Assert.That(actual: guid.Length, expression: Is.EqualTo(expected: 32),
+                message: $"Unity requires a 32-char hex guid; got length {guid.Length} ({guid}).");
         }
     }
 }

@@ -30,25 +30,16 @@ namespace CoreAI.Infrastructure.Llm
             IGameLogger logger,
             IAgentMemoryStore memoryStore = null)
         {
-            if (settings == null)
-            {
-                throw new ArgumentNullException(nameof(settings));
-            }
+            if (settings == null) throw new ArgumentNullException(paramName: nameof(settings));
 
-            if (coreSettings == null)
-            {
-                throw new ArgumentNullException(nameof(coreSettings));
-            }
+            if (coreSettings == null) throw new ArgumentNullException(paramName: nameof(coreSettings));
 
-            if (logger == null)
-            {
-                throw new ArgumentNullException(nameof(logger));
-            }
+            if (logger == null) throw new ArgumentNullException(paramName: nameof(logger));
 
-            _authorizationSettings = new ServerManagedAuthorizationSettings(settings);
-            _client = MeaiLlmClient.CreateHttp(_authorizationSettings,
-                coreSettings,
-                logger,
+            _authorizationSettings = new ServerManagedAuthorizationSettings(inner: settings);
+            _client = MeaiLlmClient.CreateHttp(openAiSettings: _authorizationSettings,
+                settings: coreSettings,
+                logger: logger,
                 supportsNativeToolCalling: true,
                 memoryStore: memoryStore);
         }
@@ -58,9 +49,10 @@ namespace CoreAI.Infrastructure.Llm
             IGameLogger logger, IAgentMemoryStore memoryStore, IUnityGatewayClientBinding gatewayBinding,
             string routingProfileId = "")
         {
-            if (gatewayBinding == null) throw new ArgumentNullException(nameof(gatewayBinding));
-            _client = gatewayBinding.CreateClient(settings, coreSettings, logger, memoryStore, routingProfileId)
-                ?? throw new InvalidOperationException("Gateway binding returned no client.");
+            if (gatewayBinding == null) throw new ArgumentNullException(paramName: nameof(gatewayBinding));
+            _client = gatewayBinding.CreateClient(settings: settings, coreSettings: coreSettings, logger: logger,
+                          memoryStore: memoryStore, routingProfileId: routingProfileId)
+                      ?? throw new InvalidOperationException(message: "Gateway binding returned no client.");
             _ownsGatewayResources = true;
         }
 
@@ -69,24 +61,27 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>Retires only a scoped owned gateway leaf; legacy construction remains borrowed.</summary>
         public void Dispose()
         {
-            if (!_ownsGatewayResources || Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (!_ownsGatewayResources || Interlocked.Exchange(location1: ref _disposed, value: 1) != 0) return;
             (_client as IDisposable)?.Dispose();
         }
 
         /// <inheritdoc />
         public void SetTools(IReadOnlyList<ILlmTool> tools)
         {
-            _client.SetTools(tools);
+            _client.SetTools(tools: tools);
         }
 
         /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
-            _client.ResolveRequestSettings(request);
+            _client.ResolveRequestSettings(request: request);
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCalling => _client.SupportsNativeToolCalling;
+
+        /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => _client.SupportsSubAgentTokenBudget;
 
         /// <inheritdoc />
         public async Task<LlmCompletionResult> CompleteAsync(
@@ -94,9 +89,9 @@ namespace CoreAI.Infrastructure.Llm
             CancellationToken cancellationToken = default)
         {
             if (_ownsGatewayResources) cancellationToken.ThrowIfCancellationRequested();
-            using (BeginHeaders(request))
+            using (BeginHeaders(request: request))
             {
-                return await _client.CompleteAsync(request, cancellationToken);
+                return await _client.CompleteAsync(request: request, cancellationToken: cancellationToken);
             }
         }
 
@@ -107,28 +102,30 @@ namespace CoreAI.Infrastructure.Llm
             CancellationToken cancellationToken = default)
         {
             if (_ownsGatewayResources) cancellationToken.ThrowIfCancellationRequested();
-            using (BeginHeaders(request))
+            using (BeginHeaders(request: request))
             {
-                await foreach (LlmStreamChunk chunk in _client.CompleteStreamingAsync(request, cancellationToken))
-                {
+                await foreach (LlmStreamChunk chunk in _client.CompleteStreamingAsync(request: request,
+                                   cancellationToken: cancellationToken))
                     yield return chunk;
-                }
             }
         }
 
         IDisposable ILlmRequestHeaderScope.BeginRequestHeaders(LlmCompletionRequest request)
         {
-            return BeginHeaders(request);
+            return BeginHeaders(request: request);
         }
 
         private IDisposable BeginHeaders(LlmCompletionRequest request)
         {
-            if (_ownsGatewayResources && Volatile.Read(ref _disposed) != 0)
-                throw new LlmClientException("The owned gateway client has retired.", LlmErrorCode.BackendUnavailable);
-            if (request == null) throw new ArgumentNullException(nameof(request));
+            if (_ownsGatewayResources && Volatile.Read(location: ref _disposed) != 0)
+                throw new LlmClientException(message: "The owned gateway client has retired.",
+                    errorCode: LlmErrorCode.BackendUnavailable);
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
             return _authorizationSettings != null
-                ? _authorizationSettings.BeginRequestHeaders(request)
-                : LlmRequestContext.Begin(request.AgentRoleId, request.TraceId, request.IdempotencyKey, request.ActorId);
+                ? _authorizationSettings.BeginRequestHeaders(request: request)
+                : LlmRequestContext.Begin(agentRoleId: request.AgentRoleId, traceId: request.TraceId,
+                    idempotencyKey: request.IdempotencyKey,
+                    actorId: request.ActorId);
         }
 
         private sealed class ServerManagedAuthorizationSettings : IOpenAiHttpSettings
@@ -137,8 +134,8 @@ namespace CoreAI.Infrastructure.Llm
 
             public ServerManagedAuthorizationSettings(IOpenAiHttpSettings inner)
             {
-                _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-                HeaderProvider = new CompositeRequestHeaderProvider(_inner.HeaderProvider);
+                _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
+                HeaderProvider = new CompositeRequestHeaderProvider(inner: _inner.HeaderProvider);
             }
 
             public string ApiBaseUrl => _inner.ApiBaseUrl;
@@ -150,10 +147,7 @@ namespace CoreAI.Infrastructure.Llm
                 get
                 {
                     string explicitHeader = _inner.AuthorizationHeader;
-                    if (!string.IsNullOrWhiteSpace(explicitHeader))
-                    {
-                        return explicitHeader.Trim();
-                    }
+                    if (!string.IsNullOrWhiteSpace(value: explicitHeader)) return explicitHeader.Trim();
 
                     return ServerManagedAuthorization.GetAuthorizationHeader();
                 }
@@ -177,6 +171,8 @@ namespace CoreAI.Infrastructure.Llm
 
             public LlmReasoningDialect ReasoningDialect => _inner.ReasoningDialect;
 
+            public LlmApiSurface ApiSurface => _inner.ApiSurface;
+
             public string ExtraBodyJson => _inner.ExtraBodyJson;
 
             public LlmReasoningMode ReasoningMode => _inner.ReasoningMode;
@@ -199,18 +195,19 @@ namespace CoreAI.Infrastructure.Llm
 
             public IDisposable BeginRequestHeaders(LlmCompletionRequest request)
             {
-                return ((CompositeRequestHeaderProvider)HeaderProvider).BeginLogicalRequest(request);
+                return ((CompositeRequestHeaderProvider)HeaderProvider).BeginLogicalRequest(request: request);
             }
 
             private sealed class CompositeRequestHeaderProvider : IRequestHeaderProvider
             {
-                private static readonly HashSet<string> ReservedHeaderNames = new(StringComparer.OrdinalIgnoreCase)
-                {
-                    "Authorization",
-                    "Content-Type",
-                    "Idempotency-Key",
-                    "X-Request-Id"
-                };
+                private static readonly HashSet<string> ReservedHeaderNames =
+                    new(comparer: StringComparer.OrdinalIgnoreCase)
+                    {
+                        "Authorization",
+                        "Content-Type",
+                        "Idempotency-Key",
+                        "X-Request-Id"
+                    };
 
                 private readonly IRequestHeaderProvider _inner;
                 private readonly ConditionalWeakTable<LlmRequestContextFrame, HeaderSnapshot> _snapshots = new();
@@ -232,76 +229,60 @@ namespace CoreAI.Infrastructure.Llm
 
                 public IDisposable BeginLogicalRequest(LlmCompletionRequest request)
                 {
-                    if (request == null)
-                    {
-                        throw new ArgumentNullException(nameof(request));
-                    }
+                    if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
                     HeaderSnapshot previous = _activeSnapshot.Value;
                     _activeSnapshot.Value = previous ?? BuildSnapshot();
-                    return new SnapshotScope(this, previous);
+                    return new SnapshotScope(owner: this, previous: previous);
                 }
 
                 private HeaderSnapshot ResolveSnapshot()
                 {
                     HeaderSnapshot active = _activeSnapshot.Value;
-                    if (active != null)
-                    {
-                        return active;
-                    }
+                    if (active != null) return active;
 
                     LlmRequestContextFrame frame = LlmRequestContext.Current;
                     return frame == null
                         ? BuildSnapshot()
-                        : _snapshots.GetValue(frame, _ => BuildSnapshot());
+                        : _snapshots.GetValue(key: frame, _ => BuildSnapshot());
                 }
 
                 private HeaderSnapshot BuildSnapshot()
                 {
                     IRequestHeaderProvider dynamicProvider = ServerManagedAuthorization.RequestHeaderProvider;
                     List<KeyValuePair<string, string>> headers = new();
-                    AppendHeaders(headers, _inner?.GetHeaders());
-                    if (!ReferenceEquals(dynamicProvider, _inner))
-                    {
-                        AppendHeaders(headers, dynamicProvider?.GetHeaders());
-                    }
+                    AppendHeaders(destination: headers, source: _inner?.GetHeaders());
+                    if (!ReferenceEquals(objA: dynamicProvider, objB: _inner))
+                        AppendHeaders(destination: headers, source: dynamicProvider?.GetHeaders());
 
                     return new HeaderSnapshot(
-                        headers.ToArray(),
-                        _inner?.IdempotencyKey ?? "",
-                        _inner?.RequestId ?? "");
+                        headers: headers.ToArray(),
+                        idempotencyKey: _inner?.IdempotencyKey ?? "",
+                        requestId: _inner?.RequestId ?? "");
                 }
 
                 private static void AppendHeaders(
                     List<KeyValuePair<string, string>> destination,
                     IReadOnlyList<KeyValuePair<string, string>> source)
                 {
-                    if (source == null)
-                    {
-                        return;
-                    }
+                    if (source == null) return;
 
                     foreach (KeyValuePair<string, string> header in source)
                     {
                         string name = header.Key?.Trim() ?? "";
-                        if (name.Length == 0 || ReservedHeaderNames.Contains(name) || Contains(destination, name))
-                        {
+                        if (name.Length == 0 || ReservedHeaderNames.Contains(item: name) ||
+                            Contains(headers: destination, name: name))
                             continue;
-                        }
 
-                        destination.Add(new KeyValuePair<string, string>(name, header.Value ?? ""));
+                        destination.Add(item: new KeyValuePair<string, string>(key: name, value: header.Value ?? ""));
                     }
                 }
 
                 private static bool Contains(List<KeyValuePair<string, string>> headers, string name)
                 {
                     foreach (KeyValuePair<string, string> header in headers)
-                    {
-                        if (string.Equals(header.Key, name, StringComparison.OrdinalIgnoreCase))
-                        {
+                        if (string.Equals(a: header.Key, b: name, comparisonType: StringComparison.OrdinalIgnoreCase))
                             return true;
-                        }
-                    }
 
                     return false;
                 }
@@ -338,10 +319,7 @@ namespace CoreAI.Infrastructure.Llm
 
                     public void Dispose()
                     {
-                        if (_owner != null)
-                        {
-                            _owner._activeSnapshot.Value = _previous;
-                        }
+                        if (_owner != null) _owner._activeSnapshot.Value = _previous;
                     }
                 }
             }

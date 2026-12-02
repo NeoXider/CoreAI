@@ -103,7 +103,8 @@ namespace CoreAI.Tests.PlayMode
             InFlightMeter inFlight = new();
             ILlmClient firstClient = new InFlightCountingLlmClient(MeaiLlmClient.CreateHttp(_httpSettings, logger,
                 supportsNativeToolCalling: config.NativeTools, memoryStore: firstStore), inFlight);
-            ILlmClient secondClient = new InFlightCountingLlmClient(MeaiLlmClient.CreateHttp(_secondHttpSettings, logger,
+            ILlmClient secondClient =
+ new InFlightCountingLlmClient(MeaiLlmClient.CreateHttp(_secondHttpSettings, logger,
                 supportsNativeToolCalling: config.NativeTools, memoryStore: secondStore), inFlight);
             AiOrchestrator firstAgent = BuildOrchestrator(firstClient, firstStore, _httpSettings);
             AiOrchestrator secondAgent = BuildOrchestrator(secondClient, secondStore, _secondHttpSettings);

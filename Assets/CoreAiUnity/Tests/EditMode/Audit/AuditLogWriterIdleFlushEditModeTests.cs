@@ -14,7 +14,7 @@ namespace CoreAI.Tests.EditMode.Audit
     /// the queue is empty almost every time. That idle tick must be free: it used to allocate a batch
     /// list before discovering there was nothing to write.
     /// </summary>
-    [Category("Audit")]
+    [Category(name: "Audit")]
     public sealed class AuditLogWriterIdleFlushEditModeTests
     {
         private string _testFolder;
@@ -23,10 +23,10 @@ namespace CoreAI.Tests.EditMode.Audit
         [SetUp]
         public void SetUp()
         {
-            _testFolder = Path.Combine(Application.temporaryCachePath,
-                "AuditIdleFlush_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_testFolder);
-            _writer = new AuditLogWriter(_testFolder);
+            _testFolder = Path.Combine(path1: Application.temporaryCachePath,
+                path2: "AuditIdleFlush_" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: _testFolder);
+            _writer = new AuditLogWriter(folder: _testFolder);
         }
 
         [TearDown]
@@ -36,7 +36,7 @@ namespace CoreAI.Tests.EditMode.Audit
             _writer = null;
             try
             {
-                Directory.Delete(_testFolder, true);
+                Directory.Delete(path: _testFolder, recursive: true);
             }
             catch
             {
@@ -48,20 +48,23 @@ namespace CoreAI.Tests.EditMode.Audit
         {
             _writer.FlushForTesting(); // warm-up
 
-            Assert.That(() => _writer.FlushForTesting(), Is.Not.AllocatingGCMemory(),
-                "An idle flush tick must not allocate.");
+            Assert.That(() => _writer.FlushForTesting(), constraint: Is.Not.AllocatingGCMemory(),
+                message: "An idle flush tick must not allocate.");
         }
 
         [Test]
         public void Flush_AfterEntriesWereWritten_IdleTickIsStillFree()
         {
-            _writer.Record(AuditEntry.ForToolCall(0, "t", "a", "m", "ph", "test", "{}", "allowed", "ok", "", 0));
+            _writer.Record(entry: AuditEntry.ForToolCall(seq: 0, traceId: "t", actor: "a", model: "m", promptHash: "ph",
+                toolName: "test", args: "{}", policyDecision: "allowed", result: "ok", resultDetail: "",
+                durationMs: 0));
             _writer.FlushForTesting();
-            Assert.IsTrue(File.Exists(_writer.FilePath), "The non-empty flush must still reach the file.");
+            Assert.IsTrue(condition: File.Exists(path: _writer.FilePath),
+                message: "The non-empty flush must still reach the file.");
 
             _writer.FlushForTesting(); // warm-up of the idle path after a write
 
-            Assert.That(() => _writer.FlushForTesting(), Is.Not.AllocatingGCMemory());
+            Assert.That(() => _writer.FlushForTesting(), constraint: Is.Not.AllocatingGCMemory());
         }
     }
 }

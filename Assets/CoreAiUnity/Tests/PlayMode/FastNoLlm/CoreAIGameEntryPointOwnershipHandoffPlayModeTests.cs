@@ -33,12 +33,8 @@ namespace CoreAI.Tests.PlayModeTest
         public void TearDown()
         {
             foreach (GameObject go in _spawned)
-            {
                 if (go != null)
-                {
-                    Object.Destroy(go);
-                }
-            }
+                    Object.Destroy(obj: go);
 
             _spawned.Clear();
 
@@ -52,47 +48,49 @@ namespace CoreAI.Tests.PlayModeTest
         {
             yield return null;
 
-            GameObject firstOwnerObject = CreateOwnerGameObject("FirstAdditiveSceneEntryPoint");
-            GameObject secondOwnerObject = CreateOwnerGameObject("SecondAdditiveSceneEntryPoint");
+            GameObject firstOwnerObject = CreateOwnerGameObject(name: "FirstAdditiveSceneEntryPoint");
+            GameObject secondOwnerObject = CreateOwnerGameObject(name: "SecondAdditiveSceneEntryPoint");
 
             StubOrchestrator orchestrator1 = new();
             AgentMemoryPolicy policy1 = new();
             StubMemoryStore memoryStore1 = new();
-            CoreAIGameEntryPoint first = new(new TestLogger(), orchestrator1, policy1, memoryStore1);
+            CoreAIGameEntryPoint first = new(logger: new TestLogger(), orchestrator: orchestrator1, policy: policy1,
+                memoryStore: memoryStore1);
 
             StubOrchestrator orchestrator2 = new();
             AgentMemoryPolicy policy2 = new();
             StubMemoryStore memoryStore2 = new();
-            CoreAIGameEntryPoint second = new(new TestLogger(), orchestrator2, policy2, memoryStore2);
+            CoreAIGameEntryPoint second = new(logger: new TestLogger(), orchestrator: orchestrator2, policy: policy2,
+                memoryStore: memoryStore2);
 
             // Simulate two additive scenes each spinning up their own composition root.
             first.Start();
             second.Start();
 
-            Assert.AreSame(orchestrator1, CoreAIAgent.Orchestrator,
-                "The first entry point should own the facade after both are started.");
+            Assert.AreSame(expected: orchestrator1, actual: CoreAIAgent.Orchestrator,
+                message: "The first entry point should own the facade after both are started.");
 
             yield return null;
 
             // Simulate the first additive scene being unloaded: its GameObject and entry point are destroyed.
-            Object.Destroy(firstOwnerObject);
+            Object.Destroy(obj: firstOwnerObject);
             first.Dispose();
 
             yield return null;
 
-            Assert.AreSame(orchestrator2, CoreAIAgent.Orchestrator,
-                "The facade must hand off to the standby second entry point instead of going stale.");
-            Assert.AreSame(policy2, CoreAIAgent.Policy);
-            Assert.AreSame(memoryStore2, CoreAIAgent.MemoryStore);
+            Assert.AreSame(expected: orchestrator2, actual: CoreAIAgent.Orchestrator,
+                message: "The facade must hand off to the standby second entry point instead of going stale.");
+            Assert.AreSame(expected: policy2, actual: CoreAIAgent.Policy);
+            Assert.AreSame(expected: memoryStore2, actual: CoreAIAgent.MemoryStore);
 
             second.Dispose();
-            Object.Destroy(secondOwnerObject);
+            Object.Destroy(obj: secondOwnerObject);
         }
 
         private GameObject CreateOwnerGameObject(string name)
         {
-            GameObject go = new(name);
-            _spawned.Add(go);
+            GameObject go = new(name: name);
+            _spawned.Add(item: go);
             return go;
         }
 
@@ -119,7 +117,7 @@ namespace CoreAI.Tests.PlayModeTest
         {
             public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(

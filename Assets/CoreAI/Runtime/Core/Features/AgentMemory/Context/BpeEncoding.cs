@@ -29,30 +29,23 @@ namespace CoreAI.Ai
         /// </summary>
         public static BpeEncoding Resolve(string modelName)
         {
-            if (string.IsNullOrWhiteSpace(modelName))
-            {
-                return BpeEncoding.Unknown;
-            }
+            if (string.IsNullOrWhiteSpace(value: modelName)) return BpeEncoding.Unknown;
 
             string m = modelName.Trim().ToLowerInvariant();
 
             // o200k_base family (newer). Check before cl100k so "gpt-4o*" does not match "gpt-4".
-            if (StartsWithAny(m,
+            if (StartsWithAny(value: m,
                     "gpt-4o", "gpt-4.1", "gpt-4.5", "gpt-5",
                     "o1", "o3", "o4",
                     "chatgpt-4o", "o200k"))
-            {
                 return BpeEncoding.O200kBase;
-            }
 
             // cl100k_base family.
-            if (StartsWithAny(m,
+            if (StartsWithAny(value: m,
                     "gpt-4", "gpt-3.5", "gpt-35",
                     "text-embedding-3", "text-embedding-ada-002",
                     "cl100k"))
-            {
                 return BpeEncoding.Cl100kBase;
-            }
 
             return BpeEncoding.Unknown;
         }
@@ -60,12 +53,8 @@ namespace CoreAI.Ai
         private static bool StartsWithAny(string value, params string[] prefixes)
         {
             for (int i = 0; i < prefixes.Length; i++)
-            {
-                if (value.StartsWith(prefixes[i], System.StringComparison.Ordinal))
-                {
+                if (value.StartsWith(value: prefixes[i], comparisonType: System.StringComparison.Ordinal))
                     return true;
-                }
-            }
 
             return false;
         }

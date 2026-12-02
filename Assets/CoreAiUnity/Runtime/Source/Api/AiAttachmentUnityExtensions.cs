@@ -1,7 +1,10 @@
 using System;
 using CoreAI.Ai;
 using CoreAI.Vision;
+using Unity.Collections;
 using UnityEngine;
+using UnityEngine.Experimental.Rendering;
+using UnityEngine.Rendering;
 
 namespace CoreAI
 {
@@ -55,19 +58,18 @@ namespace CoreAI
             int jpegQuality = DefaultJpegQuality,
             string fileName = "")
         {
-            if (texture == null)
-            {
-                throw new ArgumentNullException(nameof(texture));
-            }
+            if (texture == null) throw new ArgumentNullException(paramName: nameof(texture));
 
-            Fit(texture.width, texture.height, maxSide, out int width, out int height);
+            Fit(sourceWidth: texture.width, sourceHeight: texture.height, maxSide: maxSide, width: out int width,
+                height: out int height);
             if (width == texture.width && height == texture.height && texture.isReadable &&
-                IsDirectlyEncodable(texture.format))
-            {
-                return Wrap(Encode(texture, format, jpegQuality), format, fileName);
-            }
+                IsDirectlyEncodable(format: texture.format))
+                return Wrap(bytes: Encode(texture: texture, format: format, jpegQuality: jpegQuality), format: format,
+                    fileName: fileName);
 
-            return Wrap(BlitAndEncode(texture, null, width, height, format, jpegQuality), format, fileName);
+            return Wrap(
+                bytes: BlitAndEncode(source: texture, region: null, width: width, height: height, format: format,
+                    jpegQuality: jpegQuality), format: format, fileName: fileName);
         }
 
         /// <summary>
@@ -81,10 +83,7 @@ namespace CoreAI
             int jpegQuality = DefaultJpegQuality,
             string fileName = "")
         {
-            if (sprite == null)
-            {
-                throw new ArgumentNullException(nameof(sprite));
-            }
+            if (sprite == null) throw new ArgumentNullException(paramName: nameof(sprite));
 
             Texture2D texture = sprite.texture;
             Rect region;
@@ -95,13 +94,16 @@ namespace CoreAI
             catch (UnityException)
             {
                 // WHY: a tightly packed atlas sprite has no rectangular region; send the whole texture.
-                region = new Rect(0, 0, texture.width, texture.height);
+                region = new Rect(x: 0, y: 0, width: texture.width, height: texture.height);
             }
 
-            Fit(Mathf.RoundToInt(region.width), Mathf.RoundToInt(region.height), maxSide,
-                out int width, out int height);
-            return Wrap(BlitAndEncode(texture, region, width, height, format, jpegQuality), format,
-                string.IsNullOrEmpty(fileName) ? sprite.name : fileName);
+            Fit(sourceWidth: Mathf.RoundToInt(f: region.width), sourceHeight: Mathf.RoundToInt(f: region.height),
+                maxSide: maxSide,
+                width: out int width, height: out int height);
+            return Wrap(
+                bytes: BlitAndEncode(source: texture, region: region, width: width, height: height, format: format,
+                    jpegQuality: jpegQuality), format: format,
+                fileName: string.IsNullOrEmpty(value: fileName) ? sprite.name : fileName);
         }
 
         /// <summary>
@@ -116,16 +118,16 @@ namespace CoreAI
             int jpegQuality = DefaultJpegQuality,
             string fileName = "")
         {
-            if (renderTexture == null)
-            {
-                throw new ArgumentNullException(nameof(renderTexture));
-            }
+            if (renderTexture == null) throw new ArgumentNullException(paramName: nameof(renderTexture));
 
-            Fit(renderTexture.width, renderTexture.height, maxSide, out int width, out int height);
+            Fit(sourceWidth: renderTexture.width, sourceHeight: renderTexture.height, maxSide: maxSide,
+                width: out int width, height: out int height);
             byte[] bytes = width == renderTexture.width && height == renderTexture.height
-                ? ReadBackAndEncode(renderTexture, width, height, format, jpegQuality, format == CaptureImageFormat.Png)
-                : BlitAndEncode(renderTexture, null, width, height, format, jpegQuality);
-            return Wrap(bytes, format, fileName);
+                ? ReadBackAndEncode(source: renderTexture, width: width, height: height, format: format,
+                    jpegQuality: jpegQuality, keepAlpha: format == CaptureImageFormat.Png)
+                : BlitAndEncode(source: renderTexture, region: null, width: width, height: height, format: format,
+                    jpegQuality: jpegQuality);
+            return Wrap(bytes: bytes, format: format, fileName: fileName);
         }
 
         /// <summary>
@@ -141,16 +143,16 @@ namespace CoreAI
             int jpegQuality = DefaultJpegQuality,
             string fileName = "")
         {
-            if (camera == null)
-            {
-                throw new ArgumentNullException(nameof(camera));
-            }
+            if (camera == null) throw new ArgumentNullException(paramName: nameof(camera));
 
             int pixelWidth = camera.pixelWidth > 0 ? camera.pixelWidth : 1600;
             int pixelHeight = camera.pixelHeight > 0 ? camera.pixelHeight : 900;
-            Fit(pixelWidth, pixelHeight, maxSide, out int width, out int height);
-            return Wrap(CaptureCamera(camera, width, height, format, jpegQuality), format,
-                string.IsNullOrEmpty(fileName) ? camera.name : fileName);
+            Fit(sourceWidth: pixelWidth, sourceHeight: pixelHeight, maxSide: maxSide, width: out int width,
+                height: out int height);
+            return Wrap(
+                bytes: CaptureCamera(camera: camera, width: width, height: height, format: format,
+                    jpegQuality: jpegQuality), format: format,
+                fileName: string.IsNullOrEmpty(value: fileName) ? camera.name : fileName);
         }
 
         /// <summary>
@@ -160,13 +162,11 @@ namespace CoreAI
         /// </summary>
         public static AiAttachment ToAiAttachment(this TextAsset textAsset, string fileName = "", string mediaType = "")
         {
-            if (textAsset == null)
-            {
-                throw new ArgumentNullException(nameof(textAsset));
-            }
+            if (textAsset == null) throw new ArgumentNullException(paramName: nameof(textAsset));
 
-            return AiAttachment.FromText(string.IsNullOrEmpty(fileName) ? textAsset.name : fileName, textAsset.text,
-                mediaType);
+            return AiAttachment.FromText(fileName: string.IsNullOrEmpty(value: fileName) ? textAsset.name : fileName,
+                text: textAsset.text,
+                mediaType: mediaType);
         }
 
         /// <summary>
@@ -177,89 +177,209 @@ namespace CoreAI
         internal static byte[] CaptureCamera(Camera camera, int width, int height, CaptureImageFormat format,
             int jpegQuality)
         {
-            RenderTexture target = RenderTexture.GetTemporary(width, height, 24);
+            // WHY: an HDR render target - URP renders a camera that draws into a texture in that texture's own
+            // format, so an 8-bit target clipped every HDR value before post-processing and the AI never saw
+            // bloom; the HDR frame is converted into the 8-bit sRGB texture the encoder reads.
+            bool hdr = camera.allowHDR &&
+                       SystemInfo.SupportsRenderTextureFormat(format: RenderTextureFormat.DefaultHDR);
+            RenderTexture target = RentCaptureTarget(width: width, height: height, depthBuffer: 24,
+                format: hdr ? RenderTextureFormat.DefaultHDR : RenderTextureFormat.ARGB32);
+            RenderTexture encoded = target;
             RenderTexture previousTarget = camera.targetTexture;
             RenderTexture previousActive = RenderTexture.active;
             try
             {
+                if (hdr)
+                    encoded = RentCaptureTarget(width: width, height: height, depthBuffer: 0,
+                        format: RenderTextureFormat.ARGB32, readWrite: RenderTextureReadWrite.sRGB);
+
+
                 if (camera.clearFlags != CameraClearFlags.Skybox && camera.clearFlags != CameraClearFlags.SolidColor)
                 {
                     // WHY: a pooled target keeps whatever the last user drew into it, and a camera that clears only depth or nothing would composite its frame over that stale image.
                     RenderTexture.active = target;
-                    GL.Clear(true, true, Color.clear);
+                    GL.Clear(clearDepth: true, clearColor: true, backgroundColor: Color.clear);
                 }
 
-                camera.targetTexture = target;
-                camera.Render();
-                return ReadBackAndEncode(target, width, height, format, jpegQuality, false);
+                RenderCamera(camera: camera, target: target);
+                if (hdr) Graphics.Blit(source: target, dest: encoded);
+
+                return ReadBackAndEncode(source: encoded, width: width, height: height, format: format,
+                    jpegQuality: jpegQuality, keepAlpha: false);
             }
             finally
             {
                 camera.targetTexture = previousTarget;
                 RenderTexture.active = previousActive;
-                RenderTexture.ReleaseTemporary(target);
+                if (encoded != target) RenderTexture.ReleaseTemporary(temp: encoded);
+
+                RenderTexture.ReleaseTemporary(temp: target);
+            }
+        }
+
+        private static Func<Camera, RenderTexture, bool> _singleCameraRenderer;
+
+        /// <summary>Registers a render-pipeline adapter that renders exactly one camera into the supplied target.</summary>
+        public static void RegisterSingleCameraRenderer(Func<Camera, RenderTexture, bool> renderer) =>
+            _singleCameraRenderer = renderer;
+
+        internal static RenderTexture RentCaptureTarget(int width, int height, int depthBuffer,
+            RenderTextureFormat format, RenderTextureReadWrite readWrite = RenderTextureReadWrite.Default)
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+                throw new NotSupportedException(message: "Camera capture requires a graphics device.");
+
+            RenderTexture target = RenderTexture.GetTemporary(width: width, height: height, depthBuffer: depthBuffer,
+                format: format, readWrite: readWrite);
+            try
+            {
+                EnsureCaptureTargetCreated(target: target);
+                return target;
+            }
+            catch
+            {
+                RenderTexture.ReleaseTemporary(temp: target);
+                throw;
+            }
+        }
+
+        private static void EnsureCaptureTargetCreated(RenderTexture target)
+        {
+            if (target.IsCreated()) return;
+
+            // WHY: temporary targets can be lazy or lose their GPU backing after a context reset.
+            RenderTexture previous = RenderTexture.active;
+            try
+            {
+                if (!target.Create())
+                    throw new InvalidOperationException(message: $"Could not create a {target.width}x{target.height} capture target.");
+            }
+            finally
+            {
+                RenderTexture.active = previous;
+            }
+        }
+
+        internal static void RenderCamera(Camera camera, RenderTexture target)
+        {
+            EnsureCaptureTargetCreated(target: target);
+
+            camera.targetTexture = target;
+            if (!camera.TryGetCullingParameters(cullingParameters: out _))
+                throw new InvalidOperationException(message: "This camera has an invalid view. Check its projection or select another camera.");
+
+            if (GraphicsSettings.currentRenderPipeline == null)
+            {
+                camera.Render();
+                return;
+            }
+
+            if (_singleCameraRenderer?.Invoke(arg1: camera, arg2: target) != true)
+                throw new NotSupportedException(message: "The active render pipeline has no single-camera capture adapter.");
+        }
+
+        internal static byte[] CaptureScreen(int width, int height, CaptureImageFormat format, int jpegQuality)
+        {
+            if (SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null || Screen.width <= 0 || Screen.height <= 0)
+                throw new NotSupportedException(message: "Display capture requires a visible game surface.");
+
+            RenderTexture previousActive = RenderTexture.active;
+            RenderTexture screen = RentCaptureTarget(width: Screen.width, height: Screen.height,
+                depthBuffer: 0, format: RenderTextureFormat.ARGB32, readWrite: RenderTextureReadWrite.sRGB);
+            try
+            {
+                // WHY: keep the full display on the GPU and read only the requested image size.
+                ScreenCapture.CaptureScreenshotIntoRenderTexture(renderTexture: screen);
+                // WHY: on graphics APIs whose texture origin is at the top (Direct3D, Vulkan, Metal) the display lands
+                // in the render texture upside down; the Editor's agent capture came out mirrored top to bottom.
+                bool flip = SystemInfo.graphicsUVStartsAtTop;
+#if !UNITY_WEBGL || UNITY_EDITOR
+                if (!flip && screen.width == width && screen.height == height)
+                    return ReadBackAndEncode(source: screen, width: width, height: height, format: format,
+                        jpegQuality: jpegQuality, keepAlpha: false);
+#endif
+
+                return BlitAndEncode(source: screen, region: null, width: width, height: height, format: format,
+                    jpegQuality: jpegQuality, keepAlpha: false, flipVertically: flip);
+            }
+            finally
+            {
+                RenderTexture.active = previousActive;
+                RenderTexture.ReleaseTemporary(temp: screen);
             }
         }
 
         private static byte[] BlitAndEncode(Texture source, Rect? region, int width, int height,
-            CaptureImageFormat format, int jpegQuality)
+            CaptureImageFormat format, int jpegQuality, bool? keepAlpha = null, bool flipVertically = false)
         {
-            RenderTexture target = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32,
-                RenderTextureReadWrite.sRGB);
+            RenderTexture target = RentCaptureTarget(width: width, height: height, depthBuffer: 0,
+                format: RenderTextureFormat.ARGB32,
+                readWrite: RenderTextureReadWrite.sRGB);
             RenderTexture previousActive = RenderTexture.active;
             try
             {
                 if (region.HasValue)
                 {
                     Rect r = region.Value;
-                    Graphics.Blit(source, target,
-                        new Vector2(r.width / source.width, r.height / source.height),
-                        new Vector2(r.x / source.width, r.y / source.height));
+                    Graphics.Blit(source: source, dest: target,
+                        scale: new Vector2(x: r.width / source.width, y: r.height / source.height),
+                        offset: new Vector2(x: r.x / source.width, y: r.y / source.height));
+                }
+                else if (flipVertically)
+                {
+                    Graphics.Blit(source: source, dest: target, scale: new Vector2(x: 1f, y: -1f),
+                        offset: new Vector2(x: 0f, y: 1f));
                 }
                 else
                 {
-                    Graphics.Blit(source, target);
+                    Graphics.Blit(source: source, dest: target);
                 }
 
-                return ReadBackAndEncode(target, width, height, format, jpegQuality, format == CaptureImageFormat.Png);
+                return ReadBackAndEncode(source: target, width: width, height: height, format: format,
+                    jpegQuality: jpegQuality, keepAlpha: keepAlpha ?? format == CaptureImageFormat.Png);
             }
             finally
             {
                 RenderTexture.active = previousActive;
-                RenderTexture.ReleaseTemporary(target);
+                RenderTexture.ReleaseTemporary(temp: target);
             }
         }
 
         private static byte[] ReadBackAndEncode(RenderTexture source, int width, int height,
             CaptureImageFormat format, int jpegQuality, bool keepAlpha)
         {
-            Texture2D readback = GetReadback(width, height, keepAlpha ? TextureFormat.RGBA32 : TextureFormat.RGB24);
+            Texture2D readback = GetReadback(width: width, height: height, graphicsFormat: source.graphicsFormat);
             RenderTexture previousActive = RenderTexture.active;
             try
             {
                 RenderTexture.active = source;
-                readback.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
-                readback.Apply(false, false);
-                return Encode(readback, format, jpegQuality);
+                readback.ReadPixels(source: new Rect(x: 0, y: 0, width: width, height: height), destX: 0, destY: 0,
+                    recalculateMipMaps: false);
+                // WHY: matching the render target format lets WebGL read it. Camera PNGs need opaque CPU pixels.
+                if (!keepAlpha && format == CaptureImageFormat.Png)
+                {
+                    NativeArray<byte> pixels = readback.GetRawTextureData<byte>();
+                    for (int i = 3; i < pixels.Length; i += 4) pixels[index: i] = 255;
+                }
+
+                // WHY: the encoder reads CPU pixels directly, so no GPU upload is needed.
+                return Encode(texture: readback, format: format, jpegQuality: jpegQuality);
             }
             finally
             {
                 RenderTexture.active = previousActive;
-                if ((long)width * height > MaxCachedReadbackPixels)
-                {
-                    ReleaseReadback();
-                }
+                if ((long)width * height > MaxCachedReadbackPixels) ReleaseReadback();
             }
         }
 
         /// <summary>Whether a readback texture is currently cached (test hook for the release-above-4-megapixels rule).</summary>
         internal static bool HasCachedReadback => _readback != null;
 
-        private static Texture2D GetReadback(int width, int height, TextureFormat textureFormat)
+        private static Texture2D GetReadback(int width, int height, GraphicsFormat graphicsFormat)
         {
             if (_readback == null)
             {
-                _readback = new Texture2D(width, height, textureFormat, false)
+                _readback = new Texture2D(width: width, height: height, format: graphicsFormat, flags: TextureCreationFlags.None)
                 {
                     name = "CoreAI attachment readback",
                     hideFlags = HideFlags.HideAndDontSave
@@ -269,9 +389,9 @@ namespace CoreAI
                 UnityEditor.AssemblyReloadEvents.beforeAssemblyReload += ReleaseReadback;
 #endif
             }
-            else if (_readback.width != width || _readback.height != height || _readback.format != textureFormat)
+            else if (_readback.width != width || _readback.height != height || _readback.graphicsFormat != graphicsFormat)
             {
-                _readback.Reinitialize(width, height, textureFormat, false);
+                _readback.Reinitialize(width: width, height: height, format: graphicsFormat, hasMipMap: false);
             }
 
             return _readback;
@@ -283,19 +403,12 @@ namespace CoreAI
 #if UNITY_EDITOR
             UnityEditor.AssemblyReloadEvents.beforeAssemblyReload -= ReleaseReadback;
 #endif
-            if (_readback == null)
-            {
-                return;
-            }
+            if (_readback == null) return;
 
             if (Application.isPlaying)
-            {
-                UnityEngine.Object.Destroy(_readback);
-            }
+                UnityEngine.Object.Destroy(obj: _readback);
             else
-            {
-                UnityEngine.Object.DestroyImmediate(_readback);
-            }
+                UnityEngine.Object.DestroyImmediate(obj: _readback);
 
             _readback = null;
         }
@@ -304,13 +417,14 @@ namespace CoreAI
         {
             return format == CaptureImageFormat.Png
                 ? texture.EncodeToPNG()
-                : texture.EncodeToJPG(Mathf.Clamp(jpegQuality, 1, 100));
+                : texture.EncodeToJPG(quality: Mathf.Clamp(value: jpegQuality, min: 1, max: 100));
         }
 
         private static AiAttachment Wrap(byte[] bytes, CaptureImageFormat format, string fileName)
         {
-            return AiAttachment.Image(bytes, format == CaptureImageFormat.Png ? "image/png" : "image/jpeg",
-                fileName ?? "");
+            return AiAttachment.Image(data: bytes,
+                mediaType: format == CaptureImageFormat.Png ? "image/png" : "image/jpeg",
+                fileName: fileName ?? "");
         }
 
         private static bool IsDirectlyEncodable(TextureFormat format)
@@ -321,17 +435,14 @@ namespace CoreAI
 
         private static void Fit(int sourceWidth, int sourceHeight, int maxSide, out int width, out int height)
         {
-            width = Mathf.Max(1, sourceWidth);
-            height = Mathf.Max(1, sourceHeight);
-            int longEdge = Mathf.Max(width, height);
-            if (maxSide <= 0 || longEdge <= maxSide)
-            {
-                return;
-            }
+            width = Mathf.Max(a: 1, b: sourceWidth);
+            height = Mathf.Max(a: 1, b: sourceHeight);
+            int longEdge = Mathf.Max(a: width, b: height);
+            if (maxSide <= 0 || longEdge <= maxSide) return;
 
             float scale = maxSide / (float)longEdge;
-            width = Mathf.Max(1, Mathf.RoundToInt(width * scale));
-            height = Mathf.Max(1, Mathf.RoundToInt(height * scale));
+            width = Mathf.Max(a: 1, b: Mathf.RoundToInt(f: width * scale));
+            height = Mathf.Max(a: 1, b: Mathf.RoundToInt(f: height * scale));
         }
     }
 }

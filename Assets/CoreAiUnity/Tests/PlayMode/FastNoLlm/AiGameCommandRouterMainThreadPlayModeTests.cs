@@ -53,7 +53,7 @@ namespace CoreAI.Tests.PlayMode
 
             public void Publish(ApplyAiGameCommand message)
             {
-                _handler?.Handle(message);
+                _handler?.Handle(message: message);
             }
 
             public IDisposable Subscribe(IMessageHandler<ApplyAiGameCommand> handler,
@@ -74,7 +74,7 @@ namespace CoreAI.Tests.PlayMode
 
                 public void Dispose()
                 {
-                    Interlocked.Exchange(ref _onDispose, null)?.Invoke();
+                    Interlocked.Exchange(location1: ref _onDispose, value: null)?.Invoke();
                 }
             }
         }
@@ -95,8 +95,8 @@ namespace CoreAI.Tests.PlayMode
             {
                 IMessageHandler<ApplyAiGameCommand> h = _handler ??
                                                         throw new InvalidOperationException(
-                                                            "Subscribe before DeliverFromThreadPool.");
-                _ = Task.Run(() => h.Handle(cmd));
+                                                            message: "Subscribe before DeliverFromThreadPool.");
+                _ = Task.Run(() => h.Handle(message: cmd));
             }
 
             private sealed class Unsubscribe : IDisposable
@@ -110,7 +110,7 @@ namespace CoreAI.Tests.PlayMode
 
                 public void Dispose()
                 {
-                    Interlocked.Exchange(ref _onDispose, null)?.Invoke();
+                    Interlocked.Exchange(location1: ref _onDispose, value: null)?.Invoke();
                 }
             }
         }
@@ -121,7 +121,7 @@ namespace CoreAI.Tests.PlayMode
             {
                 CommandTypeId = Envelope,
                 JsonPayload = "{}",
-                SourceRoleId = BuiltInAgentRoleIds.Creator,
+                SourceRoleId = ExampleAgentRoleIds.Creator,
                 SourceTaskHint = "main_thread_test",
                 TraceId = "main-thread-test"
             };
@@ -144,21 +144,22 @@ namespace CoreAI.Tests.PlayMode
         public void ResetStatics_ClearsSubscribersAndActiveRouterCount()
         {
             CurrentThreadPublishBus bus = new();
-            _ = new AiGameCommandRouter(bus, new NoOpGameLogger(), new NullWorldExecutor());
+            _ = new AiGameCommandRouter(subscriber: bus, logger: new NoOpGameLogger(),
+                worldExecutor: new NullWorldExecutor());
             AiGameCommandRouter.CommandReceived += _ => { };
 
             AiGameCommandRouter.ResetStatics();
 
             System.Reflection.FieldInfo countField = typeof(AiGameCommandRouter).GetField(
-                "_activeRouterCount",
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                name: "_activeRouterCount",
+                bindingAttr: System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
             System.Reflection.FieldInfo eventField = typeof(AiGameCommandRouter).GetField(
-                "CommandReceived",
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-            Assert.NotNull(countField);
-            Assert.NotNull(eventField);
-            Assert.AreEqual(0, countField.GetValue(null));
-            Assert.IsNull(eventField.GetValue(null));
+                name: "CommandReceived",
+                bindingAttr: System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(anObject: countField);
+            Assert.NotNull(anObject: eventField);
+            Assert.AreEqual(expected: 0, actual: countField.GetValue(obj: null));
+            Assert.IsNull(anObject: eventField.GetValue(obj: null));
         }
 
         [Test]
@@ -166,30 +167,32 @@ namespace CoreAI.Tests.PlayMode
         {
             AiGameCommandRouter.ResetStatics();
             AiGameCommandRouter oldRouter = new(
-                new CurrentThreadPublishBus(), new NoOpGameLogger(), new NullWorldExecutor());
+                subscriber: new CurrentThreadPublishBus(), logger: new NoOpGameLogger(),
+                worldExecutor: new NullWorldExecutor());
             AiGameCommandRouter.ResetStatics();
 
             oldRouter.Dispose();
 
             System.Reflection.FieldInfo countField = typeof(AiGameCommandRouter).GetField(
-                "_activeRouterCount",
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                name: "_activeRouterCount",
+                bindingAttr: System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
             System.Reflection.FieldInfo eventField = typeof(AiGameCommandRouter).GetField(
-                "CommandReceived",
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-            Assert.NotNull(countField);
-            Assert.NotNull(eventField);
-            Assert.AreEqual(0, countField.GetValue(null),
-                "Disposing a router from before the static reset must not underflow the count.");
+                name: "CommandReceived",
+                bindingAttr: System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Assert.NotNull(anObject: countField);
+            Assert.NotNull(anObject: eventField);
+            Assert.AreEqual(expected: 0, actual: countField.GetValue(obj: null),
+                message: "Disposing a router from before the static reset must not underflow the count.");
 
             AiGameCommandRouter nextRouter = new(
-                new CurrentThreadPublishBus(), new NoOpGameLogger(), new NullWorldExecutor());
+                subscriber: new CurrentThreadPublishBus(), logger: new NoOpGameLogger(),
+                worldExecutor: new NullWorldExecutor());
             AiGameCommandRouter.CommandReceived += _ => { };
             nextRouter.Dispose();
 
-            Assert.AreEqual(0, countField.GetValue(null));
-            Assert.IsNull(eventField.GetValue(null),
-                "The next real last router must still clear static subscribers.");
+            Assert.AreEqual(expected: 0, actual: countField.GetValue(obj: null));
+            Assert.IsNull(anObject: eventField.GetValue(obj: null),
+                message: "The next real last router must still clear static subscribers.");
         }
 
         [UnityTest]
@@ -200,7 +203,8 @@ namespace CoreAI.Tests.PlayMode
             int mainThreadId = Thread.CurrentThread.ManagedThreadId;
 
             ThreadPoolDeliverySubscriber subscriber = new();
-            AiGameCommandRouter router = new(subscriber, new NoOpGameLogger(), new NullWorldExecutor());
+            AiGameCommandRouter router = new(subscriber: subscriber, logger: new NoOpGameLogger(),
+                worldExecutor: new NullWorldExecutor());
 
             bool received = false;
             int receivedThreadId = -1;
@@ -215,19 +219,16 @@ namespace CoreAI.Tests.PlayMode
             try
             {
                 router.Start();
-                subscriber.DeliverFromThreadPool(SampleEnvelope());
+                subscriber.DeliverFromThreadPool(cmd: SampleEnvelope());
 
                 float deadline = Time.realtimeSinceStartup + 8f;
-                while (!received && Time.realtimeSinceStartup < deadline)
-                {
-                    yield return null;
-                }
+                while (!received && Time.realtimeSinceStartup < deadline) yield return null;
 
-                Assert.IsTrue(received, "CommandReceived     .");
+                Assert.IsTrue(condition: received, message: "CommandReceived     .");
                 Assert.AreEqual(
-                    mainThreadId,
-                    receivedThreadId,
-                    "CommandReceived      Unity  SwitchToMainThread.");
+                    expected: mainThreadId,
+                    actual: receivedThreadId,
+                    message: "CommandReceived      Unity  SwitchToMainThread.");
             }
             finally
             {
@@ -248,7 +249,8 @@ namespace CoreAI.Tests.PlayMode
             yield return null;
 
             CurrentThreadPublishBus oldBus = new();
-            AiGameCommandRouter oldRouter = new(oldBus, new NoOpGameLogger(), new NullWorldExecutor());
+            AiGameCommandRouter oldRouter = new(subscriber: oldBus, logger: new NoOpGameLogger(),
+                worldExecutor: new NullWorldExecutor());
             CurrentThreadPublishBus newBus = new();
             AiGameCommandRouter newRouter = null;
 
@@ -273,21 +275,20 @@ namespace CoreAI.Tests.PlayMode
                 // Scene reload: the old scope tears down while its subscriber never unsubscribed.
                 oldRouter.Dispose();
 
-                newRouter = new AiGameCommandRouter(newBus, new NoOpGameLogger(), new NullWorldExecutor());
+                newRouter = new AiGameCommandRouter(subscriber: newBus, logger: new NoOpGameLogger(),
+                    worldExecutor: new NullWorldExecutor());
                 newRouter.Start();
                 AiGameCommandRouter.CommandReceived += OnFreshCommand;
 
-                newBus.Publish(SampleEnvelope());
+                newBus.Publish(message: SampleEnvelope());
 
                 float deadline = Time.realtimeSinceStartup + 8f;
-                while (!freshReceived && Time.realtimeSinceStartup < deadline)
-                {
-                    yield return null;
-                }
+                while (!freshReceived && Time.realtimeSinceStartup < deadline) yield return null;
 
-                Assert.IsTrue(freshReceived,
-                    "A subscriber attached after the new router started must receive the command.");
-                Assert.AreEqual(0, staleCalls,
+                Assert.IsTrue(condition: freshReceived,
+                    message: "A subscriber attached after the new router started must receive the command.");
+                Assert.AreEqual(expected: 0, actual: staleCalls,
+                    message:
                     "A subscriber left over from a disposed router's scope must not receive commands routed by the next scope.");
             }
             finally
@@ -308,9 +309,11 @@ namespace CoreAI.Tests.PlayMode
             yield return null;
 
             CurrentThreadPublishBus oldBus = new();
-            AiGameCommandRouter oldRouter = new(oldBus, new NoOpGameLogger(), new NullWorldExecutor());
+            AiGameCommandRouter oldRouter = new(subscriber: oldBus, logger: new NoOpGameLogger(),
+                worldExecutor: new NullWorldExecutor());
             CurrentThreadPublishBus newBus = new();
-            AiGameCommandRouter newRouter = new(newBus, new NoOpGameLogger(), new NullWorldExecutor());
+            AiGameCommandRouter newRouter = new(subscriber: newBus, logger: new NoOpGameLogger(),
+                worldExecutor: new NullWorldExecutor());
             bool newScopeReceived = false;
 
             void OnNewScopeCommand(ApplyAiGameCommand _)
@@ -325,16 +328,13 @@ namespace CoreAI.Tests.PlayMode
                 AiGameCommandRouter.CommandReceived += OnNewScopeCommand;
 
                 oldRouter.Dispose();
-                newBus.Publish(SampleEnvelope());
+                newBus.Publish(message: SampleEnvelope());
 
                 float deadline = Time.realtimeSinceStartup + 8f;
-                while (!newScopeReceived && Time.realtimeSinceStartup < deadline)
-                {
-                    yield return null;
-                }
+                while (!newScopeReceived && Time.realtimeSinceStartup < deadline) yield return null;
 
-                Assert.IsTrue(newScopeReceived,
-                    "Disposing the old router must not remove a subscriber owned by a coexisting live scope.");
+                Assert.IsTrue(condition: newScopeReceived,
+                    message: "Disposing the old router must not remove a subscriber owned by a coexisting live scope.");
             }
             finally
             {
@@ -352,35 +352,37 @@ namespace CoreAI.Tests.PlayMode
             int mainThreadId = Thread.CurrentThread.ManagedThreadId;
 
             CurrentThreadPublishBus bus = new();
-            MessagePipeAiCommandSink mpSink = new(bus);
+            MessagePipeAiCommandSink mpSink = new(publisher: bus);
             SoloAuthorityHost host = new();
             SessionTelemetryCollector telemetry = new();
             AiPromptComposer composer = new(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
             AgentMemoryPolicy memPolicy = new();
-            string creator = BuiltInAgentRoleIds.Creator;
-            AgentConfig toolMemCfg = new AgentBuilder(creator)
-                .WithMode(AgentMode.ToolsAndChat)
-                .WithMemory(MemoryToolAction.Append)
+            string creator = ExampleAgentRoleIds.Creator;
+            AgentConfig toolMemCfg = new AgentBuilder(roleId: creator)
+                .WithMode(mode: AgentMode.ToolsAndChat)
+                .WithMemory(defaultAction: MemoryToolAction.Append)
                 .Build();
-            toolMemCfg.ApplyToPolicy(memPolicy);
+            toolMemCfg.ApplyToPolicy(policy: memPolicy);
             AiOrchestrator inner = new(
-                host,
-                new StubLlmClient(),
-                mpSink,
-                telemetry,
-                composer,
-                new NullAgentMemoryStore(),
-                memPolicy,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                ScriptableObject.CreateInstance<Infrastructure.Llm.CoreAISettingsAsset>(),
-                new LocalActorIdentityProvider("command-router-test"));
-            QueuedAiOrchestrator queued = new(inner, new AiOrchestrationQueueOptions { MaxConcurrent = 2 });
+                authority: host,
+                llm: new StubLlmClient(),
+                commandSink: mpSink,
+                telemetry: telemetry,
+                promptComposer: composer,
+                memoryStore: new NullAgentMemoryStore(),
+                memoryPolicy: memPolicy,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: ScriptableObject.CreateInstance<Infrastructure.Llm.CoreAISettingsAsset>(),
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "command-router-test"));
+            QueuedAiOrchestrator queued = new(inner: inner,
+                options: new AiOrchestrationQueueOptions { MaxConcurrent = 2 });
 
-            AiGameCommandRouter router = new(bus, new NoOpGameLogger(), new NullWorldExecutor());
+            AiGameCommandRouter router = new(subscriber: bus, logger: new NoOpGameLogger(),
+                worldExecutor: new NullWorldExecutor());
 
             bool received = false;
             int receivedThreadId = -1;
@@ -396,32 +398,26 @@ namespace CoreAI.Tests.PlayMode
             {
                 router.Start();
 
-                Task run = queued.RunTaskAsync(new AiTaskRequest
+                Task run = queued.RunTaskAsync(task: new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.Creator,
+                    RoleId = ExampleAgentRoleIds.Creator,
                     Hint = "pipeline_main_thread_test"
                 });
 
                 float deadline = Time.realtimeSinceStartup + 15f;
-                while (!run.IsCompleted && Time.realtimeSinceStartup < deadline)
-                {
-                    yield return null;
-                }
+                while (!run.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
 
-                Assert.IsTrue(run.IsCompleted, "      .");
-                Assert.IsFalse(run.IsFaulted, run.Exception?.ToString());
+                Assert.IsTrue(condition: run.IsCompleted, message: "      .");
+                Assert.IsFalse(condition: run.IsFaulted, message: run.Exception?.ToString());
 
                 deadline = Time.realtimeSinceStartup + 8f;
-                while (!received && Time.realtimeSinceStartup < deadline)
-                {
-                    yield return null;
-                }
+                while (!received && Time.realtimeSinceStartup < deadline) yield return null;
 
-                Assert.IsTrue(received, "CommandReceived       .");
+                Assert.IsTrue(condition: received, message: "CommandReceived       .");
                 Assert.AreEqual(
-                    mainThreadId,
-                    receivedThreadId,
-                    " QueuedAiOrchestrator  CommandReceived     .");
+                    expected: mainThreadId,
+                    actual: receivedThreadId,
+                    message: " QueuedAiOrchestrator  CommandReceived     .");
             }
             finally
             {

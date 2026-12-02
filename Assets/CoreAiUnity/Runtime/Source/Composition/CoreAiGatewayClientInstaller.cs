@@ -17,12 +17,14 @@ namespace CoreAI.Composition
             ILlmEntitlementPolicy policy = null, ILlmUsageSink sink = null,
             IGatewayHttpTransport serviceTransport = null, ILog log = null)
         {
-            if (builder == null) throw new ArgumentNullException(nameof(builder));
-            if (options == null) throw new ArgumentNullException(nameof(options));
+            if (builder == null) throw new ArgumentNullException(paramName: nameof(builder));
+            if (options == null) throw new ArgumentNullException(paramName: nameof(options));
             GatewayClientOptions snapshot = options.Snapshot();
-            if (builder.Exists(typeof(IUnityGatewayClientBinding), true)) return;
-            builder.Register(_ => new UnityGatewayClientBinding(snapshot, auth, headers, refresher,
-                    policy, sink, serviceTransport, log), Lifetime.Singleton)
+            if (builder.Exists(type: typeof(IUnityGatewayClientBinding), includeInterfaceTypes: true)) return;
+            builder.Register(_ => new UnityGatewayClientBinding(options: snapshot, auth: auth, headers: headers,
+                        refresher: refresher,
+                        policy: policy, sink: sink, serviceTransport: serviceTransport, log: log),
+                    lifetime: Lifetime.Singleton)
                 .As<IUnityGatewayClientBinding>()
                 .AsSelf();
         }

@@ -52,13 +52,10 @@ namespace CoreAI.Infrastructure.Llm
 
         internal static void LogUnavailableOnce(RuntimePlatform platform)
         {
-            if (IsSupported(platform) || warningLogged)
-            {
-                return;
-            }
+            if (IsSupported(platform: platform) || warningLogged) return;
 
             warningLogged = true;
-            Debug.LogWarning("[CoreAI.LocalModel] " + GetUnavailableMessage(platform));
+            Debug.LogWarning(message: "[CoreAI.LocalModel] " + GetUnavailableMessage(platform: platform));
         }
     }
 
@@ -71,12 +68,12 @@ namespace CoreAI.Infrastructure.Llm
         internal UnsupportedLocalModelLlmClient(RuntimePlatform platform)
         {
             this.platform = platform;
-            message = LocalModelPlatformSupport.GetUnavailableMessage(platform);
+            message = LocalModelPlatformSupport.GetUnavailableMessage(platform: platform);
         }
 
         internal UnsupportedLocalModelLlmClient(string message)
         {
-            this.message = string.IsNullOrWhiteSpace(message)
+            this.message = string.IsNullOrWhiteSpace(value: message)
                 ? LocalModelPlatformSupport.IntegrationUnavailableMessage
                 : message;
         }
@@ -85,12 +82,9 @@ namespace CoreAI.Infrastructure.Llm
             LlmCompletionRequest request,
             CancellationToken cancellationToken = default)
         {
-            if (platform.HasValue)
-            {
-                LocalModelPlatformSupport.LogUnavailableOnce(platform.Value);
-            }
+            if (platform.HasValue) LocalModelPlatformSupport.LogUnavailableOnce(platform: platform.Value);
 
-            return Task.FromResult(new LlmCompletionResult
+            return Task.FromResult(result: new LlmCompletionResult
             {
                 Ok = false,
                 Error = message,
@@ -105,32 +99,27 @@ namespace CoreAI.WebGl
 {
     using System.Collections.Generic;
     using System.Reflection;
-    using CoreAI.Infrastructure.Llm;
+    using Infrastructure.Llm;
 
     /// <summary>Installs the runtime containment pass for local-model components on unsupported players.</summary>
     internal static class CoreAiLocalModelPlayerInit
     {
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void InstallUnsupportedLocalModelGuard()
         {
-            if (LocalModelPlatformSupport.IsSupported(Application.platform))
-            {
-                return;
-            }
+            if (LocalModelPlatformSupport.IsSupported(platform: Application.platform)) return;
 
-            LocalModelPlatformSupport.LogUnavailableOnce(Application.platform);
+            LocalModelPlatformSupport.LogUnavailableOnce(platform: Application.platform);
             CoreAiWebGlLlmUnitySceneGuard existing =
-                Object.FindAnyObjectByType<CoreAiWebGlLlmUnitySceneGuard>(FindObjectsInactive.Include);
-            if (existing != null)
-            {
-                return;
-            }
+                Object.FindAnyObjectByType<CoreAiWebGlLlmUnitySceneGuard>(
+                    findObjectsInactive: FindObjectsInactive.Include);
+            if (existing != null) return;
 
-            GameObject host = new("CoreAI Unsupported Local Model Guard")
+            GameObject host = new(name: "CoreAI Unsupported Local Model Guard")
             {
                 hideFlags = HideFlags.HideAndDontSave
             };
-            Object.DontDestroyOnLoad(host);
+            Object.DontDestroyOnLoad(target: host);
             host.AddComponent<CoreAiWebGlLlmUnitySceneGuard>();
         }
     }
@@ -138,7 +127,7 @@ namespace CoreAI.WebGl
     /// <summary>
     /// Provides post-Awake containment for loaded LLMUnity behaviours and rescans later frames.
     /// </summary>
-    [DefaultExecutionOrder(-5000)]
+    [DefaultExecutionOrder(order: -5000)]
     public sealed class CoreAiWebGlLlmUnitySceneGuard : MonoBehaviour
     {
         /// <summary>Frames after a scene change during which every frame still rescans.</summary>
@@ -165,16 +154,16 @@ namespace CoreAI.WebGl
 
         private void Awake()
         {
-            if (LocalModelPlatformSupport.IsSupported(Application.platform))
+            if (LocalModelPlatformSupport.IsSupported(platform: Application.platform))
             {
                 enabled = false;
                 return;
             }
 
-            Object.DontDestroyOnLoad(gameObject);
+            DontDestroyOnLoad(target: gameObject);
             SceneManager.sceneLoaded -= HandleSceneLoaded;
             SceneManager.sceneLoaded += HandleSceneLoaded;
-            LocalModelPlatformSupport.LogUnavailableOnce(Application.platform);
+            LocalModelPlatformSupport.LogUnavailableOnce(platform: Application.platform);
             _framesSinceSceneChange = 0;
             _lastScanTime = Time.realtimeSinceStartup;
             DisableLoadedLlmUnityBehaviours();
@@ -182,16 +171,11 @@ namespace CoreAI.WebGl
 
         private void Update()
         {
-            if (_framesSinceSceneChange < int.MaxValue)
-            {
-                _framesSinceSceneChange++;
-            }
+            if (_framesSinceSceneChange < int.MaxValue) _framesSinceSceneChange++;
 
             float now = Time.realtimeSinceStartup;
-            if (!ShouldRescan(_framesSinceSceneChange, now - _lastScanTime))
-            {
-                return;
-            }
+            if (!ShouldRescan(framesSinceSceneChange: _framesSinceSceneChange,
+                    secondsSinceLastScan: now - _lastScanTime)) return;
 
             _lastScanTime = now;
             DisableLoadedLlmUnityBehaviours();
@@ -211,29 +195,21 @@ namespace CoreAI.WebGl
         internal static int DisableLoadedLlmUnityBehaviours()
         {
             MonoBehaviour[] behaviours =
-                Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None);
-            return DisableLlmUnityBehaviours(behaviours);
+                FindObjectsByType<MonoBehaviour>(findObjectsInactive: FindObjectsInactive.Include,
+                    sortMode: FindObjectsSortMode.None);
+            return DisableLlmUnityBehaviours(behaviours: behaviours);
         }
 
         internal static int DisableLlmUnityBehaviours(MonoBehaviour[] behaviours)
         {
-            if (behaviours == null || behaviours.Length == 0)
-            {
-                return 0;
-            }
+            if (behaviours == null || behaviours.Length == 0) return 0;
 
             int disabled = 0;
             foreach (MonoBehaviour behaviour in behaviours)
             {
-                if (behaviour == null || behaviour is CoreAiWebGlLlmUnitySceneGuard || !behaviour.enabled)
-                {
-                    continue;
-                }
+                if (behaviour == null || behaviour is CoreAiWebGlLlmUnitySceneGuard || !behaviour.enabled) continue;
 
-                if (!IsLlmUnityAssembly(behaviour.GetType().Assembly))
-                {
-                    continue;
-                }
+                if (!IsLlmUnityAssembly(assembly: behaviour.GetType().Assembly)) continue;
 
                 behaviour.enabled = false;
                 disabled++;
@@ -258,14 +234,12 @@ namespace CoreAI.WebGl
 
         private static bool IsLlmUnityAssembly(Assembly assembly)
         {
-            if (LlmUnityAssemblyVerdicts.TryGetValue(assembly, out bool isLlmUnity))
-            {
-                return isLlmUnity;
-            }
+            if (LlmUnityAssemblyVerdicts.TryGetValue(key: assembly, value: out bool isLlmUnity)) return isLlmUnity;
 
             isLlmUnity = string.Equals(
-                assembly.GetName().Name, LlmUnityRuntimeAssemblyName, System.StringComparison.Ordinal);
-            LlmUnityAssemblyVerdicts[assembly] = isLlmUnity;
+                a: assembly.GetName().Name, b: LlmUnityRuntimeAssemblyName,
+                comparisonType: System.StringComparison.Ordinal);
+            LlmUnityAssemblyVerdicts[key: assembly] = isLlmUnity;
             return isLlmUnity;
         }
     }

@@ -11,7 +11,7 @@ namespace CoreAI.Tests.EditMode
     /// (<see cref="ChatScrollAnchor.KeepPosition"/>), the jump-to-latest button and unread badge announce what
     /// arrived below the edge, and a reader's own scroll is never undone by a snap still in flight.
     /// </summary>
-    [Category("Chat")]
+    [Category(name: "Chat")]
     public sealed class CoreAiChatScrollToLatestEditModeTests
     {
         [Test]
@@ -19,27 +19,24 @@ namespace CoreAI.Tests.EditMode
         {
             CoreAiChatUnreadCounter counter = new();
 
-            counter.Observe(true);
-            Assert.AreEqual(0, counter.Count, "A message read as it arrives is not unread.");
+            counter.Observe(readerAtBottom: true);
+            Assert.AreEqual(expected: 0, actual: counter.Count, message: "A message read as it arrives is not unread.");
 
-            counter.Observe(false);
-            counter.Observe(false);
-            Assert.AreEqual(2, counter.Count);
+            counter.Observe(readerAtBottom: false);
+            counter.Observe(readerAtBottom: false);
+            Assert.AreEqual(expected: 2, actual: counter.Count);
 
             counter.MarkRead();
-            Assert.AreEqual(0, counter.Count);
+            Assert.AreEqual(expected: 0, actual: counter.Count);
         }
 
         [Test]
         public void UnreadCounter_StopsAtTheBadgeLimit()
         {
             CoreAiChatUnreadCounter counter = new();
-            for (int i = 0; i < CoreAiChatUnreadCounter.MaxCount + 20; i++)
-            {
-                counter.Observe(false);
-            }
+            for (int i = 0; i < CoreAiChatUnreadCounter.MaxCount + 20; i++) counter.Observe(readerAtBottom: false);
 
-            Assert.AreEqual(CoreAiChatUnreadCounter.MaxCount, counter.Count);
+            Assert.AreEqual(expected: CoreAiChatUnreadCounter.MaxCount, actual: counter.Count);
         }
 
         [TestCase(true, 0, false, false)]
@@ -52,8 +49,10 @@ namespace CoreAI.Tests.EditMode
             bool expectButton,
             bool expectBadge)
         {
-            Assert.AreEqual(expectButton, CoreAiChatScrollToLatest.ShouldShowButton(readerAtBottom));
-            Assert.AreEqual(expectBadge, CoreAiChatScrollToLatest.ShouldShowBadge(readerAtBottom, unread));
+            Assert.AreEqual(expected: expectButton,
+                actual: CoreAiChatScrollToLatest.ShouldShowButton(readerAtBottom: readerAtBottom));
+            Assert.AreEqual(expected: expectBadge,
+                actual: CoreAiChatScrollToLatest.ShouldShowBadge(readerAtBottom: readerAtBottom, unreadCount: unread));
         }
 
         [Test]
@@ -61,8 +60,9 @@ namespace CoreAI.Tests.EditMode
         {
             float[] recent = { float.NaN, 420f, 900f, float.NaN };
 
-            Assert.AreEqual(CoreAiChatPanel.FeedScrollChange.Programmatic,
-                CoreAiChatPanel.ClassifyFeedScroll(420.3f, 900f, recent));
+            Assert.AreEqual(expected: CoreAiChatPanel.FeedScrollChange.Programmatic,
+                actual: CoreAiChatPanel.ClassifyFeedScroll(value: 420.3f, highValue: 900f,
+                    recentProgrammaticValues: recent));
         }
 
         [Test]
@@ -70,9 +70,10 @@ namespace CoreAI.Tests.EditMode
         {
             float[] recent = { float.NaN, 420f, 900f, float.NaN };
 
-            Assert.AreEqual(CoreAiChatPanel.FeedScrollChange.AtBottom,
-                CoreAiChatPanel.ClassifyFeedScroll(900f, 900f, recent),
-                "A reader who returns exactly onto the bottom the panel once set must release the hold.");
+            Assert.AreEqual(expected: CoreAiChatPanel.FeedScrollChange.AtBottom,
+                actual: CoreAiChatPanel.ClassifyFeedScroll(value: 900f, highValue: 900f,
+                    recentProgrammaticValues: recent),
+                message: "A reader who returns exactly onto the bottom the panel once set must release the hold.");
         }
 
         [Test]
@@ -80,79 +81,84 @@ namespace CoreAI.Tests.EditMode
         {
             float[] recent = { 900f, float.NaN, float.NaN, float.NaN };
 
-            Assert.AreEqual(CoreAiChatPanel.FeedScrollChange.ReaderAway,
-                CoreAiChatPanel.ClassifyFeedScroll(300f, 900f, recent));
-            Assert.AreEqual(CoreAiChatPanel.FeedScrollChange.ReaderAway,
-                CoreAiChatPanel.ClassifyFeedScroll(895f, 1000f, recent),
-                "895 of 1000 is further than the at-bottom epsilon - the reader is away.");
-            Assert.AreEqual(CoreAiChatPanel.FeedScrollChange.AtBottom,
-                CoreAiChatPanel.ClassifyFeedScroll(996f, 1000f, recent));
-            Assert.AreEqual(CoreAiChatPanel.FeedScrollChange.AtBottom,
-                CoreAiChatPanel.ClassifyFeedScroll(0f, 0f, null),
-                "A feed without overflow is always at the bottom.");
+            Assert.AreEqual(expected: CoreAiChatPanel.FeedScrollChange.ReaderAway,
+                actual: CoreAiChatPanel.ClassifyFeedScroll(value: 300f, highValue: 900f,
+                    recentProgrammaticValues: recent));
+            Assert.AreEqual(expected: CoreAiChatPanel.FeedScrollChange.ReaderAway,
+                actual: CoreAiChatPanel.ClassifyFeedScroll(value: 895f, highValue: 1000f,
+                    recentProgrammaticValues: recent),
+                message: "895 of 1000 is further than the at-bottom epsilon - the reader is away.");
+            Assert.AreEqual(expected: CoreAiChatPanel.FeedScrollChange.AtBottom,
+                actual: CoreAiChatPanel.ClassifyFeedScroll(value: 996f, highValue: 1000f,
+                    recentProgrammaticValues: recent));
+            Assert.AreEqual(expected: CoreAiChatPanel.FeedScrollChange.AtBottom,
+                actual: CoreAiChatPanel.ClassifyFeedScroll(value: 0f, highValue: 0f, recentProgrammaticValues: null),
+                message: "A feed without overflow is always at the bottom.");
         }
 
         [Test]
         public void DefaultScrollAnchor_KeepsPosition()
         {
-            GameObject go = new("CoreAiChatPanel_DefaultAnchor_Test");
+            GameObject go = new(name: "CoreAiChatPanel_DefaultAnchor_Test");
             try
             {
                 AnchorProbePanel panel = go.AddComponent<AnchorProbePanel>();
-                Assert.AreEqual(ChatScrollAnchor.KeepPosition, panel.Anchor);
-                Assert.IsFalse(CoreAiChatPanel.MovesViewForAssistantContent(panel.Anchor, true),
-                    "Messenger default: an answer does not move the feed even for a reader at the bottom.");
+                Assert.AreEqual(expected: ChatScrollAnchor.KeepPosition, actual: panel.Anchor);
+                Assert.IsFalse(
+                    condition: CoreAiChatPanel.MovesViewForAssistantContent(anchor: panel.Anchor, readerAtBottom: true),
+                    message: "Messenger default: an answer does not move the feed even for a reader at the bottom.");
             }
             finally
             {
-                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(obj: go);
             }
         }
 
         [Test]
         public void ReaderScrollingAway_CancelsPendingSnapsAndStopsFollowing()
         {
-            GameObject go = new("CoreAiChatPanel_ReaderScrollAway_Test");
+            GameObject go = new(name: "CoreAiChatPanel_ReaderScrollAway_Test");
             try
             {
                 CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-                Scroller scroller = new(0f, 900f, _ => { }, SliderDirection.Vertical);
-                SetPrivateField(panel, "_feedScroller", scroller);
-                SetPrivateField(panel, "_readerFollowsBottom", true);
+                Scroller scroller = new(lowValue: 0f, highValue: 900f, _ => { }, direction: SliderDirection.Vertical);
+                SetPrivateField(panel: panel, fieldName: "_feedScroller", value: scroller);
+                SetPrivateField(panel: panel, fieldName: "_readerFollowsBottom", value: true);
 
-                InvokePrivate(panel, "OnFeedScrollValueChanged", 250f);
+                InvokePrivate(panel: panel, methodName: "OnFeedScrollValueChanged", 250f);
 
-                Assert.IsFalse(GetPrivateField<bool>(panel, "_readerFollowsBottom"));
-                Assert.IsTrue(GetPrivateField<bool>(panel, "_pendingBottomSnapsCancelled"),
-                    "The settle tail of an earlier ScrollToBottom must not drag the reader back down.");
+                Assert.IsFalse(condition: GetPrivateField<bool>(panel: panel, fieldName: "_readerFollowsBottom"));
+                Assert.IsTrue(condition: GetPrivateField<bool>(panel: panel, fieldName: "_pendingBottomSnapsCancelled"),
+                    message: "The settle tail of an earlier ScrollToBottom must not drag the reader back down.");
             }
             finally
             {
-                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(obj: go);
             }
         }
 
         [Test]
         public void PanelOwnSnap_IsNotMistakenForTheReader()
         {
-            GameObject go = new("CoreAiChatPanel_ProgrammaticSnap_Test");
+            GameObject go = new(name: "CoreAiChatPanel_ProgrammaticSnap_Test");
             try
             {
                 CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-                Scroller scroller = new(0f, 900f, _ => { }, SliderDirection.Vertical);
-                SetPrivateField(panel, "_feedScroller", scroller);
-                SetPrivateField(panel, "_readerFollowsBottom", false);
+                Scroller scroller = new(lowValue: 0f, highValue: 900f, _ => { }, direction: SliderDirection.Vertical);
+                SetPrivateField(panel: panel, fieldName: "_feedScroller", value: scroller);
+                SetPrivateField(panel: panel, fieldName: "_readerFollowsBottom", value: false);
 
-                InvokePrivate(panel, "SetFeedScrollValue", scroller, 400f);
-                InvokePrivate(panel, "OnFeedScrollValueChanged", 400f);
+                InvokePrivate(panel: panel, methodName: "SetFeedScrollValue", scroller, 400f);
+                InvokePrivate(panel: panel, methodName: "OnFeedScrollValueChanged", 400f);
 
-                Assert.IsFalse(GetPrivateField<bool>(panel, "_pendingBottomSnapsCancelled"));
-                Assert.IsFalse(GetPrivateField<bool>(panel, "_readerFollowsBottom"),
-                    "A snap the panel made itself says nothing about the reader.");
+                Assert.IsFalse(
+                    condition: GetPrivateField<bool>(panel: panel, fieldName: "_pendingBottomSnapsCancelled"));
+                Assert.IsFalse(condition: GetPrivateField<bool>(panel: panel, fieldName: "_readerFollowsBottom"),
+                    message: "A snap the panel made itself says nothing about the reader.");
             }
             finally
             {
-                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(obj: go);
             }
         }
 
@@ -160,48 +166,50 @@ namespace CoreAI.Tests.EditMode
         public void Affordance_ShowsButtonAndCountsUnread_WhileReaderIsAway()
         {
             PanelSettings panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
-            GameObject host = new("CoreAiChatScrollToLatest_Host_Test");
+            GameObject host = new(name: "CoreAiChatScrollToLatest_Host_Test");
             try
             {
-                host.SetActive(false);
+                host.SetActive(value: false);
                 UIDocument document = host.AddComponent<UIDocument>();
                 document.panelSettings = panelSettings;
-                host.SetActive(true);
+                host.SetActive(value: true);
 
                 VisualElement root = document.rootVisualElement;
                 ScrollView feed = new();
                 Button button = new() { name = CoreAiChatScrollToLatest.ButtonName };
                 Label badge = new() { name = CoreAiChatScrollToLatest.BadgeName };
-                root.Add(feed);
-                root.Add(button);
-                root.Add(badge);
+                root.Add(child: feed);
+                root.Add(child: button);
+                root.Add(child: badge);
 
                 bool atBottom = false;
                 CoreAiChatScrollToLatest affordance = new(() => atBottom, () => { });
-                affordance.Bind(root, feed);
-                Assert.IsTrue(affordance.IsBound);
-                Assert.IsTrue(button.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName));
-                Assert.IsFalse(badge.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName),
-                    "Nothing unread yet - no badge.");
+                affordance.Bind(root: root, view: feed);
+                Assert.IsTrue(condition: affordance.IsBound);
+                Assert.IsTrue(condition: button.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName));
+                Assert.IsFalse(condition: badge.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName),
+                    message: "Nothing unread yet - no badge.");
 
-                affordance.ObserveAssistantMessage(false);
-                Assert.AreEqual(1, affordance.UnreadCount);
-                Assert.AreEqual("1", badge.text);
-                Assert.IsTrue(badge.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName));
+                affordance.ObserveAssistantMessage(readerSeesIt: false);
+                Assert.AreEqual(expected: 1, actual: affordance.UnreadCount);
+                Assert.AreEqual(expected: "1", actual: badge.text);
+                Assert.IsTrue(condition: badge.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName));
 
                 atBottom = true;
                 affordance.Refresh();
-                Assert.AreEqual(0, affordance.UnreadCount, "Reaching the bottom reads everything.");
-                Assert.IsFalse(button.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName));
-                Assert.AreEqual(PickingMode.Ignore, button.pickingMode, "A hidden button must not eat clicks.");
+                Assert.AreEqual(expected: 0, actual: affordance.UnreadCount,
+                    message: "Reaching the bottom reads everything.");
+                Assert.IsFalse(condition: button.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName));
+                Assert.AreEqual(expected: PickingMode.Ignore, actual: button.pickingMode,
+                    message: "A hidden button must not eat clicks.");
 
-                affordance.Unbind(false);
-                Assert.IsFalse(affordance.IsBound);
+                affordance.Unbind(ignoreReleasedElements: false);
+                Assert.IsFalse(condition: affordance.IsBound);
             }
             finally
             {
-                Object.DestroyImmediate(host);
-                Object.DestroyImmediate(panelSettings);
+                Object.DestroyImmediate(obj: host);
+                Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
@@ -209,42 +217,42 @@ namespace CoreAI.Tests.EditMode
         public void Affordance_MessageBelowTheEdge_StaysUnreadUntilLayoutConfirmsItIsOnScreen()
         {
             PanelSettings panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
-            GameObject host = new("CoreAiChatScrollToLatest_KeepPosition_Test");
+            GameObject host = new(name: "CoreAiChatScrollToLatest_KeepPosition_Test");
             try
             {
-                host.SetActive(false);
+                host.SetActive(value: false);
                 UIDocument document = host.AddComponent<UIDocument>();
                 document.panelSettings = panelSettings;
-                host.SetActive(true);
+                host.SetActive(value: true);
 
                 VisualElement root = document.rootVisualElement;
                 ScrollView feed = new();
                 Button button = new() { name = CoreAiChatScrollToLatest.ButtonName };
                 Label badge = new() { name = CoreAiChatScrollToLatest.BadgeName };
-                root.Add(feed);
-                root.Add(button);
-                root.Add(badge);
+                root.Add(child: feed);
+                root.Add(child: button);
+                root.Add(child: badge);
 
                 // WHY: the reader stands at the bottom, but KeepPosition will not move the feed - the new row is
                 // not seen, and the pre-layout "at the bottom" must not mark it read.
                 bool atBottom = true;
                 CoreAiChatScrollToLatest affordance = new(() => atBottom, () => { });
-                affordance.Bind(root, feed);
+                affordance.Bind(root: root, view: feed);
 
-                affordance.ObserveAssistantMessage(false);
-                Assert.AreEqual(1, affordance.UnreadCount);
+                affordance.ObserveAssistantMessage(readerSeesIt: false);
+                Assert.AreEqual(expected: 1, actual: affordance.UnreadCount);
 
                 // WHY: after layout the row is below the edge.
                 atBottom = false;
                 affordance.Refresh();
-                Assert.AreEqual("1", badge.text);
-                Assert.IsTrue(badge.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName));
-                Assert.IsTrue(button.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName));
+                Assert.AreEqual(expected: "1", actual: badge.text);
+                Assert.IsTrue(condition: badge.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName));
+                Assert.IsTrue(condition: button.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName));
             }
             finally
             {
-                Object.DestroyImmediate(host);
-                Object.DestroyImmediate(panelSettings);
+                Object.DestroyImmediate(obj: host);
+                Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
@@ -252,60 +260,63 @@ namespace CoreAI.Tests.EditMode
         public void Affordance_TreeReinsertedWithoutRebind_KeepsWorking()
         {
             PanelSettings panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
-            GameObject host = new("CoreAiChatScrollToLatest_Reinsert_Test");
+            GameObject host = new(name: "CoreAiChatScrollToLatest_Reinsert_Test");
             try
             {
-                host.SetActive(false);
+                host.SetActive(value: false);
                 UIDocument document = host.AddComponent<UIDocument>();
                 document.panelSettings = panelSettings;
-                host.SetActive(true);
+                host.SetActive(value: true);
 
                 VisualElement root = document.rootVisualElement;
                 VisualElement chat = new();
                 ScrollView feed = new();
                 Button button = new() { name = CoreAiChatScrollToLatest.ButtonName };
                 Label badge = new() { name = CoreAiChatScrollToLatest.BadgeName };
-                chat.Add(feed);
-                chat.Add(button);
-                chat.Add(badge);
-                root.Add(chat);
+                chat.Add(child: feed);
+                chat.Add(child: button);
+                chat.Add(child: badge);
+                root.Add(child: chat);
 
                 int jumps = 0;
                 bool atBottom = false;
                 CoreAiChatScrollToLatest affordance = new(() => atBottom, () => jumps++);
-                affordance.Bind(chat, feed);
+                affordance.Bind(root: chat, view: feed);
 
                 // WHY: a host tab switch takes the chat tree out and puts the same tree back without BindUI.
                 chat.RemoveFromHierarchy();
-                Assert.IsTrue(affordance.IsDetached);
-                affordance.ObserveAssistantMessage(false);
-                Assert.AreEqual(1, affordance.UnreadCount, "A message that lands while the tab is hidden still counts.");
+                Assert.IsTrue(condition: affordance.IsDetached);
+                affordance.ObserveAssistantMessage(readerSeesIt: false);
+                Assert.AreEqual(expected: 1, actual: affordance.UnreadCount,
+                    message: "A message that lands while the tab is hidden still counts.");
 
                 // WHY: attach runs before layout - the stale range says "at the bottom" for the row that landed
                 // while the tab was hidden. It must stay unread until a geometry pass confirms it is on screen.
                 atBottom = true;
-                root.Add(chat);
-                Assert.IsFalse(affordance.IsDetached);
-                Assert.AreEqual(1, affordance.UnreadCount, "Re-attach before layout must not mark the answer read.");
+                root.Add(child: chat);
+                Assert.IsFalse(condition: affordance.IsDetached);
+                Assert.AreEqual(expected: 1, actual: affordance.UnreadCount,
+                    message: "Re-attach before layout must not mark the answer read.");
                 atBottom = false;
-                affordance.ObserveAssistantMessage(false);
-                Assert.AreEqual(2, affordance.UnreadCount);
-                Assert.IsTrue(affordance.IsBound, "The same tree came back - the button must still work.");
-                Assert.AreEqual("2", badge.text);
-                Assert.IsTrue(badge.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName));
+                affordance.ObserveAssistantMessage(readerSeesIt: false);
+                Assert.AreEqual(expected: 2, actual: affordance.UnreadCount);
+                Assert.IsTrue(condition: affordance.IsBound,
+                    message: "The same tree came back - the button must still work.");
+                Assert.AreEqual(expected: "2", actual: badge.text);
+                Assert.IsTrue(condition: badge.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName));
 
                 using (ClickEvent click = ClickEvent.GetPooled())
                 {
                     click.target = button;
-                    button.SendEvent(click);
+                    button.SendEvent(e: click);
                 }
 
-                Assert.AreEqual(1, jumps, "A click after re-insertion reaches the panel.");
+                Assert.AreEqual(expected: 1, actual: jumps, message: "A click after re-insertion reaches the panel.");
             }
             finally
             {
-                Object.DestroyImmediate(host);
-                Object.DestroyImmediate(panelSettings);
+                Object.DestroyImmediate(obj: host);
+                Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
@@ -314,14 +325,15 @@ namespace CoreAI.Tests.EditMode
         {
             VisualElement root = new();
             ScrollView feed = new();
-            root.Add(feed);
+            root.Add(child: feed);
 
             CoreAiChatScrollToLatest affordance = new(() => false, () => { });
-            affordance.Bind(root, feed);
-            affordance.ObserveAssistantMessage(false);
+            affordance.Bind(root: root, view: feed);
+            affordance.ObserveAssistantMessage(readerSeesIt: false);
 
-            Assert.IsFalse(affordance.IsBound);
-            Assert.AreEqual(0, affordance.UnreadCount, "Without a button nothing could ever mark it read.");
+            Assert.IsFalse(condition: affordance.IsBound);
+            Assert.AreEqual(expected: 0, actual: affordance.UnreadCount,
+                message: "Without a button nothing could ever mark it read.");
         }
 
         private sealed class AnchorProbePanel : CoreAiChatPanel
@@ -331,23 +343,29 @@ namespace CoreAI.Tests.EditMode
 
         private static void SetPrivateField<T>(CoreAiChatPanel panel, string fieldName, T value)
         {
-            FieldInfo field = typeof(CoreAiChatPanel).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, $"Field {fieldName} not found.");
-            field.SetValue(panel, value);
+            FieldInfo field =
+                typeof(CoreAiChatPanel).GetField(name: fieldName,
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: $"Field {fieldName} not found.");
+            field.SetValue(obj: panel, value: value);
         }
 
         private static T GetPrivateField<T>(CoreAiChatPanel panel, string fieldName)
         {
-            FieldInfo field = typeof(CoreAiChatPanel).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, $"Field {fieldName} not found.");
-            return (T)field.GetValue(panel);
+            FieldInfo field =
+                typeof(CoreAiChatPanel).GetField(name: fieldName,
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: $"Field {fieldName} not found.");
+            return (T)field.GetValue(obj: panel);
         }
 
         private static void InvokePrivate(CoreAiChatPanel panel, string methodName, params object[] args)
         {
-            MethodInfo method = typeof(CoreAiChatPanel).GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(method, $"Method {methodName} not found.");
-            method.Invoke(panel, args);
+            MethodInfo method =
+                typeof(CoreAiChatPanel).GetMethod(name: methodName,
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: method, message: $"Method {methodName} not found.");
+            method.Invoke(obj: panel, parameters: args);
         }
     }
 }

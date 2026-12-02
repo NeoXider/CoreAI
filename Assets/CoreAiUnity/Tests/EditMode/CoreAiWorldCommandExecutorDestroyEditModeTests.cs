@@ -16,19 +16,19 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void TryExecute_Destroy_MissingTarget_ReturnsFalse()
         {
-            CoreAiWorldCommandExecutor executor = new(GameLoggerUnscopedFallback.Instance);
+            CoreAiWorldCommandExecutor executor = new(logger: GameLoggerUnscopedFallback.Instance);
 
-            string json = JsonUtility.ToJson(CoreAiWorldCommandEnvelope.Destroy(
-                "NoSuchObject_CoreAiAudit2026DestroyTest"));
-            bool executed = executor.TryExecute(new ApplyAiGameCommand
+            string json = JsonUtility.ToJson(obj: CoreAiWorldCommandEnvelope.Destroy(
+                targetName: "NoSuchObject_CoreAiAudit2026DestroyTest"));
+            bool executed = executor.TryExecute(cmd: new ApplyAiGameCommand
             {
                 CommandTypeId = AiGameCommandTypeIds.WorldCommand,
                 JsonPayload = json,
                 SourceTaskHint = "editmode_destroy_missing"
             });
 
-            Assert.IsFalse(executed,
-                "destroy must fail when the target object cannot be resolved in the scene.");
+            Assert.IsFalse(condition: executed,
+                message: "destroy must fail when the target object cannot be resolved in the scene.");
         }
     }
 }

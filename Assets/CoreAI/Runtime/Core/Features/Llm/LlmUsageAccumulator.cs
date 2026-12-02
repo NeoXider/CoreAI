@@ -29,13 +29,10 @@ namespace CoreAI.Infrastructure.Llm
         /// </remarks>
         public static MEAI.UsageDetails Accumulate(MEAI.UsageDetails total, MEAI.UsageDetails add)
         {
-            if (add == null)
-            {
-                return total;
-            }
+            if (add == null) return total;
 
             total ??= new MEAI.UsageDetails();
-            total.Add(add);
+            total.Add(usage: add);
             return total;
         }
     }

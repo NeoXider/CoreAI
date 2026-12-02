@@ -1,4 +1,5 @@
 using System.Reflection;
+using CoreAI.Ai;
 using NUnit.Framework;
 using UnityEngine;
 using CoreAI.Composition;
@@ -33,7 +34,7 @@ namespace CoreAI.Tests.EditMode
         {
             // Arrange test settings.
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            settings.ApplyOptions(new CoreAISettingsOptions
+            settings.ApplyOptions(options: new CoreAISettingsOptions
             {
                 MaxLuaRepairRetries = 99,
                 MaxToolCallRetries = 77,
@@ -45,7 +46,9 @@ namespace CoreAI.Tests.EditMode
                 OverrideTemperature = true,
                 EnableTokenCalibration = false,
                 EnableContextPruning = false,
-                MaxRetainedToolResultMessages = 7,
+                EnableConversationHistorySummarization = false,
+                ConversationCompactionFallback = ConversationCompactionFallback.None,
+                ConversationCompactionRoutingProfileId = "summaries",
                 LogToolCalls = false,
                 LogToolCallArguments = false,
                 LogToolCallResults = false,
@@ -56,24 +59,27 @@ namespace CoreAI.Tests.EditMode
             CoreAISettings.Instance = settings;
 
             // Assert: static properties delegate to Instance.
-            Assert.AreEqual(99, CoreAISettings.MaxLuaRepairRetries);
-            Assert.AreEqual(77, CoreAISettings.MaxToolCallRetries);
-            Assert.AreEqual(2, CoreAISettings.MaxContextOverflowRetries);
-            Assert.AreEqual(true, CoreAISettings.EnableMeaiDebugLogging);
-            Assert.AreEqual(12345, CoreAISettings.ContextWindowTokens);
-            Assert.AreEqual("TEST PREFIX", CoreAISettings.UniversalSystemPromptPrefix);
-            Assert.AreEqual(0.99f, CoreAISettings.Temperature);
-            Assert.IsTrue(CoreAISettings.OverrideTemperature);
-            Assert.IsFalse(CoreAISettings.EnableTokenCalibration);
-            Assert.IsFalse(CoreAISettings.EnableContextPruning);
-            Assert.AreEqual(7, CoreAISettings.MaxRetainedToolResultMessages);
-            Assert.AreEqual(false, CoreAISettings.LogToolCalls);
-            Assert.AreEqual(false, CoreAISettings.LogToolCallArguments);
-            Assert.AreEqual(false, CoreAISettings.LogToolCallResults);
-            Assert.AreEqual(false, CoreAISettings.LogMeaiToolCallingSteps);
+            Assert.AreEqual(expected: 99, actual: CoreAISettings.MaxLuaRepairRetries);
+            Assert.AreEqual(expected: 77, actual: CoreAISettings.MaxToolCallRetries);
+            Assert.AreEqual(expected: 2, actual: CoreAISettings.MaxContextOverflowRetries);
+            Assert.AreEqual(expected: true, actual: CoreAISettings.EnableMeaiDebugLogging);
+            Assert.AreEqual(expected: 12345, actual: CoreAISettings.ContextWindowTokens);
+            Assert.AreEqual(expected: "TEST PREFIX", actual: CoreAISettings.UniversalSystemPromptPrefix);
+            Assert.AreEqual(expected: 0.99f, actual: CoreAISettings.Temperature);
+            Assert.IsTrue(condition: CoreAISettings.OverrideTemperature);
+            Assert.IsFalse(condition: CoreAISettings.EnableTokenCalibration);
+            Assert.IsFalse(condition: CoreAISettings.EnableContextPruning);
+            Assert.IsFalse(condition: CoreAISettings.EnableConversationHistorySummarization);
+            Assert.AreEqual(expected: ConversationCompactionFallback.None,
+                actual: CoreAISettings.ConversationCompactionFallback);
+            Assert.AreEqual(expected: "summaries", actual: CoreAISettings.ConversationCompactionRoutingProfileId);
+            Assert.AreEqual(expected: false, actual: CoreAISettings.LogToolCalls);
+            Assert.AreEqual(expected: false, actual: CoreAISettings.LogToolCallArguments);
+            Assert.AreEqual(expected: false, actual: CoreAISettings.LogToolCallResults);
+            Assert.AreEqual(expected: false, actual: CoreAISettings.LogMeaiToolCallingSteps);
 
             // Cleanup
-            Object.DestroyImmediate(settings);
+            Object.DestroyImmediate(obj: settings);
         }
 
         [Test]
@@ -81,7 +87,7 @@ namespace CoreAI.Tests.EditMode
         {
             // Arrange settings with MaxLuaRepairRetries = 99.
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            settings.ApplyOptions(new CoreAISettingsOptions
+            settings.ApplyOptions(options: new CoreAISettingsOptions
             {
                 MaxLuaRepairRetries = 99
             });
@@ -91,17 +97,17 @@ namespace CoreAI.Tests.EditMode
             CoreAISettings.MaxLuaRepairRetries = 5;
 
             // Assert: override wins.
-            Assert.AreEqual(5, CoreAISettings.MaxLuaRepairRetries);
+            Assert.AreEqual(expected: 5, actual: CoreAISettings.MaxLuaRepairRetries);
 
             // Cleanup
-            Object.DestroyImmediate(settings);
+            Object.DestroyImmediate(obj: settings);
         }
 
         [Test]
         public void ResetOverrides_RestoresInstanceDelegation()
         {
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            settings.ApplyOptions(new CoreAISettingsOptions
+            settings.ApplyOptions(options: new CoreAISettingsOptions
             {
                 MaxLuaRepairRetries = 42
             });
@@ -109,28 +115,31 @@ namespace CoreAI.Tests.EditMode
 
             // Set override
             CoreAISettings.MaxLuaRepairRetries = 999;
-            Assert.AreEqual(999, CoreAISettings.MaxLuaRepairRetries);
+            Assert.AreEqual(expected: 999, actual: CoreAISettings.MaxLuaRepairRetries);
 
             // Reset
             CoreAISettings.ResetOverrides();
-            Assert.AreEqual(42, CoreAISettings.MaxLuaRepairRetries);
+            Assert.AreEqual(expected: 42, actual: CoreAISettings.MaxLuaRepairRetries);
 
-            Object.DestroyImmediate(settings);
+            Object.DestroyImmediate(obj: settings);
         }
 
         [Test]
         public void NoInstance_UsesDefaults()
         {
             // Without Instance, defaults are used.
-            Assert.AreEqual(3, CoreAISettings.MaxLuaRepairRetries);
-            Assert.AreEqual(3, CoreAISettings.MaxContextOverflowRetries);
-            Assert.AreEqual(0.1f, CoreAISettings.Temperature);
-            Assert.IsFalse(CoreAISettings.OverrideTemperature);
-            Assert.IsTrue(CoreAISettings.EnableTokenCalibration);
-            Assert.IsTrue(CoreAISettings.EnableContextPruning);
-            Assert.AreEqual(3, CoreAISettings.MaxRetainedToolResultMessages);
-            Assert.AreEqual(false, CoreAISettings.EnableMeaiDebugLogging);
-            Assert.AreEqual(CoreAISettings.DefaultContextWindowTokens, CoreAISettings.ContextWindowTokens);
+            Assert.AreEqual(expected: 3, actual: CoreAISettings.MaxLuaRepairRetries);
+            Assert.AreEqual(expected: 3, actual: CoreAISettings.MaxContextOverflowRetries);
+            Assert.AreEqual(expected: 0.1f, actual: CoreAISettings.Temperature);
+            Assert.IsFalse(condition: CoreAISettings.OverrideTemperature);
+            Assert.IsTrue(condition: CoreAISettings.EnableTokenCalibration);
+            Assert.IsTrue(condition: CoreAISettings.EnableContextPruning);
+            Assert.IsTrue(condition: CoreAISettings.EnableConversationHistorySummarization);
+            Assert.AreEqual(expected: ConversationCompactionFallback.DropOldest,
+                actual: CoreAISettings.ConversationCompactionFallback);
+            Assert.AreEqual(expected: false, actual: CoreAISettings.EnableMeaiDebugLogging);
+            Assert.AreEqual(expected: CoreAISettings.DefaultContextWindowTokens,
+                actual: CoreAISettings.ContextWindowTokens);
         }
 
         [Test]
@@ -138,34 +147,34 @@ namespace CoreAI.Tests.EditMode
         {
             // Arrange
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            settings.ApplyOptions(new CoreAISettingsOptions
+            settings.ApplyOptions(options: new CoreAISettingsOptions
             {
                 MaxLuaRepairRetries = 99,
                 Temperature = 0.99f
             });
 
-            GameObject go = new("TestScope");
+            GameObject go = new(name: "TestScope");
             CoreAILifetimeScope scope = go.AddComponent<CoreAILifetimeScope>();
             typeof(CoreAILifetimeScope)
-                .GetField("coreAiSettings",
-                    BindingFlags.NonPublic | BindingFlags.Instance)
-                .SetValue(scope, settings);
+                .GetField(name: "coreAiSettings",
+                    bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(obj: scope, value: settings);
 
             ContainerBuilder builder = new();
-            MethodInfo configureMethod = typeof(CoreAILifetimeScope).GetMethod("Configure",
-                BindingFlags.NonPublic | BindingFlags.Instance);
+            MethodInfo configureMethod = typeof(CoreAILifetimeScope).GetMethod(name: "Configure",
+                bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
 
             // Act
-            configureMethod.Invoke(scope, new object[] { builder });
+            configureMethod.Invoke(obj: scope, parameters: new object[] { builder });
 
             // Instance should be assigned.
-            Assert.AreSame(settings, CoreAISettings.Instance);
-            Assert.AreEqual(99, CoreAISettings.MaxLuaRepairRetries);
-            Assert.AreEqual(0.99f, CoreAISettings.Temperature);
+            Assert.AreSame(expected: settings, actual: CoreAISettings.Instance);
+            Assert.AreEqual(expected: 99, actual: CoreAISettings.MaxLuaRepairRetries);
+            Assert.AreEqual(expected: 0.99f, actual: CoreAISettings.Temperature);
 
             // Cleanup
-            Object.DestroyImmediate(go);
-            Object.DestroyImmediate(settings);
+            Object.DestroyImmediate(obj: go);
+            Object.DestroyImmediate(obj: settings);
         }
     }
 }

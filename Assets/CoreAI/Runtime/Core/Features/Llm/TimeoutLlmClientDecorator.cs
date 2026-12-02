@@ -42,7 +42,7 @@ namespace CoreAI.Infrastructure.Llm
     /// fault is handed to <c>onDeadlineTimerFault</c>; the deadline for that request stays unenforced.
     /// </para>
     /// </summary>
-    public sealed class TimeoutLlmClientDecorator : ILlmClient
+    public sealed class TimeoutLlmClientDecorator : ILlmClient, ILlmRequestRouteSource
     {
         private const string TimedOutErrorText = "LLM request timed out.";
 
@@ -70,11 +70,15 @@ namespace CoreAI.Infrastructure.Llm
 
             public CancellationSignal(CancellationToken token)
             {
-                _registration = token.Register(() => _source.TrySetResult(true));
+                _registration = token.Register(() => _source.TrySetResult(result: true));
             }
 
             public Task Task => _source.Task;
-            public void Dispose() => _registration.Dispose();
+
+            public void Dispose()
+            {
+                _registration.Dispose();
+            }
         }
 
         // Bounded real-time grace window given to a cooperative operation to finish its own unwind
@@ -90,7 +94,6 @@ namespace CoreAI.Infrastructure.Llm
             {
                 await Task.WhenAny(operation, signal.Task);
                 if (!operation.IsCompleted)
-                {
                     // WHY a single bounded wait, not a per-iteration Task.Yield spin loop: a cooperative
                     // inner operation observes the SAME cancellation that just woke `signal` and may
                     // still be mid-unwind. Which of the two token callbacks the runtime invokes first is
@@ -104,13 +107,10 @@ namespace CoreAI.Infrastructure.Llm
                     // could cost a whole frame (or more, at low FPS) per iteration.
                     await Task.WhenAny(
                         operation,
-                        asyncMarshaler.DelayAsync(GraceWindowMilliseconds, CancellationToken.None));
-                }
+                        asyncMarshaler.DelayAsync(milliseconds: GraceWindowMilliseconds,
+                            cancellationToken: CancellationToken.None));
 
-                if (!operation.IsCompleted)
-                {
-                    throw new OperationCanceledException(token);
-                }
+                if (!operation.IsCompleted) throw new OperationCanceledException(token: token);
             }
 
             return await operation;
@@ -129,9 +129,10 @@ namespace CoreAI.Infrastructure.Llm
             }
         }
 
-        private static async Task DisposeAfterOperationAsync(Task operation, IAsyncEnumerator<LlmStreamChunk> enumerator)
+        private static async Task DisposeAfterOperationAsync(Task operation,
+            IAsyncEnumerator<LlmStreamChunk> enumerator)
         {
-            await ObserveOperationAsync(operation);
+            await ObserveOperationAsync(operation: operation);
             try
             {
                 await enumerator.DisposeAsync();
@@ -196,14 +197,14 @@ namespace CoreAI.Infrastructure.Llm
             {
                 _token = token;
                 _onMoveCompleted = OnMoveCompleted;
-                _registration = token.Register(OnSignal);
+                _registration = token.Register(callback: OnSignal);
             }
 
             /// <summary>
             /// Whether a move was left running after the signal won and nobody claimed its outcome yet.
             /// Only <see cref="TryClaimLateResult"/> leaves that state.
             /// </summary>
-            public bool HasAbandonedMove => Volatile.Read(ref _state) == SignalWon;
+            public bool HasAbandonedMove => Volatile.Read(location: ref _state) == SignalWon;
 
             /// <summary>
             /// Completes once an abandoned move has finished (its outcome is observed here, never thrown).
@@ -215,10 +216,8 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     lock (_lateGate)
                     {
-                        if (Volatile.Read(ref _state) != SignalWon || _lateAvailable)
-                        {
+                        if (Volatile.Read(location: ref _state) != SignalWon || _lateAvailable)
                             return Task.CompletedTask;
-                        }
 
                         _abandoned ??= new TaskCompletionSource<bool>();
                         return _abandoned.Task;
@@ -229,10 +228,8 @@ namespace CoreAI.Infrastructure.Llm
             /// <summary>Waits for an incomplete move or the signal, whichever comes first.</summary>
             public ValueTask<bool> WaitAsync(ValueTask<bool> move)
             {
-                if (Volatile.Read(ref _state) != Idle)
-                {
-                    throw new InvalidOperationException("A MoveNext race is already in flight.");
-                }
+                if (Volatile.Read(location: ref _state) != Idle)
+                    throw new InvalidOperationException(message: "A MoveNext race is already in flight.");
 
                 // WHY this order: the core is reset and the awaiter stored BEFORE the round opens, so a
                 // signal that lands right after the state flip completes a fresh core (a reset after
@@ -246,14 +243,11 @@ namespace CoreAI.Infrastructure.Llm
                 // and the stream would hang. With the context the inner posts the callback to the host
                 // loop: one small post per chunk, and still no Task, WhenAny or state machine.
                 _pending = move.GetAwaiter();
-                Volatile.Write(ref _state, Racing);
-                _pending.UnsafeOnCompleted(_onMoveCompleted);
-                if (_signaled)
-                {
-                    TrySignal();
-                }
+                Volatile.Write(location: ref _state, value: Racing);
+                _pending.UnsafeOnCompleted(continuation: _onMoveCompleted);
+                if (_signaled) TrySignal();
 
-                return new ValueTask<bool>(this, _core.Version);
+                return new ValueTask<bool>(source: this, token: _core.Version);
             }
 
             /// <summary>
@@ -264,7 +258,7 @@ namespace CoreAI.Infrastructure.Llm
             {
                 lock (_lateGate)
                 {
-                    if (Volatile.Read(ref _state) != SignalWon || !_lateAvailable)
+                    if (Volatile.Read(location: ref _state) != SignalWon || !_lateAvailable)
                     {
                         hasNext = false;
                         error = null;
@@ -276,7 +270,7 @@ namespace CoreAI.Infrastructure.Llm
                     _lateAvailable = false;
                     _lateHasNext = false;
                     _lateError = null;
-                    Volatile.Write(ref _state, Idle);
+                    Volatile.Write(location: ref _state, value: Idle);
                     return true;
                 }
             }
@@ -290,21 +284,24 @@ namespace CoreAI.Infrastructure.Llm
             {
                 try
                 {
-                    return _core.GetResult(token);
+                    return _core.GetResult(token: token);
                 }
                 finally
                 {
                     // The signal's round stays SignalWon so the late side can still be claimed or awaited.
-                    Interlocked.CompareExchange(ref _state, Idle, MoveWon);
+                    Interlocked.CompareExchange(location1: ref _state, value: Idle, comparand: MoveWon);
                 }
             }
 
-            ValueTaskSourceStatus IValueTaskSource<bool>.GetStatus(short token) => _core.GetStatus(token);
+            ValueTaskSourceStatus IValueTaskSource<bool>.GetStatus(short token)
+            {
+                return _core.GetStatus(token: token);
+            }
 
             void IValueTaskSource<bool>.OnCompleted(
                 Action<object> continuation, object state, short token, ValueTaskSourceOnCompletedFlags flags)
             {
-                _core.OnCompleted(continuation, state, token, flags);
+                _core.OnCompleted(continuation: continuation, state: state, token: token, flags: flags);
             }
 
             private void OnSignal()
@@ -315,23 +312,21 @@ namespace CoreAI.Infrastructure.Llm
 
             private void TrySignal()
             {
-                if (Interlocked.CompareExchange(ref _state, SignalWon, Racing) == Racing)
-                {
-                    _core.SetException(new OperationCanceledException(_token));
-                }
+                if (Interlocked.CompareExchange(location1: ref _state, value: SignalWon, comparand: Racing) == Racing)
+                    _core.SetException(error: new OperationCanceledException(token: _token));
             }
 
             private void OnMoveCompleted()
             {
-                if (Interlocked.CompareExchange(ref _state, MoveWon, Racing) == Racing)
+                if (Interlocked.CompareExchange(location1: ref _state, value: MoveWon, comparand: Racing) == Racing)
                 {
                     try
                     {
-                        _core.SetResult(_pending.GetResult());
+                        _core.SetResult(result: _pending.GetResult());
                     }
                     catch (Exception ex)
                     {
-                        _core.SetException(ex);
+                        _core.SetException(error: ex);
                     }
 
                     return;
@@ -359,7 +354,7 @@ namespace CoreAI.Infrastructure.Llm
                     abandoned = _abandoned;
                 }
 
-                abandoned?.TrySetResult(true);
+                abandoned?.TrySetResult(result: true);
             }
         }
 
@@ -380,6 +375,7 @@ namespace CoreAI.Infrastructure.Llm
             private readonly ILlmAsyncMarshaler _asyncMarshaler;
             private readonly CancellationTokenSource _target;
             private readonly Action<Exception> _onTimerFault;
+            private readonly LlmRequestProgress _progress;
             private readonly CancellationTokenSource _stop = new();
             private readonly CancellationToken _stopToken;
             private readonly long _windowTicks;
@@ -393,16 +389,18 @@ namespace CoreAI.Infrastructure.Llm
                 ILlmAsyncMarshaler asyncMarshaler,
                 CancellationTokenSource target,
                 float timeoutSeconds,
-                Action<Exception> onTimerFault)
+                Action<Exception> onTimerFault,
+                LlmRequestProgress progress)
             {
                 _asyncMarshaler = asyncMarshaler;
                 _target = target;
                 _onTimerFault = onTimerFault;
+                _progress = progress;
                 // WHY the token is captured up front: after Dispose, touching _stop.Token throws
                 // ObjectDisposedException, and the watchdog may wake up after the disposal.
                 _stopToken = _stop.Token;
                 double ticks = timeoutSeconds * (double)Stopwatch.Frequency;
-                _windowTicks = ticks >= long.MaxValue ? long.MaxValue : Math.Max(1L, (long)ticks);
+                _windowTicks = ticks >= long.MaxValue ? long.MaxValue : Math.Max(val1: 1L, val2: (long)ticks);
                 _lastProgressTimestamp = Stopwatch.GetTimestamp();
                 _ = WatchAsync();
             }
@@ -410,45 +408,51 @@ namespace CoreAI.Infrastructure.Llm
             /// <summary>Whether the idle window ran out, as opposed to the request finishing or the
             /// caller cancelling. Asked instead of the token source's own state, which a disposed
             /// source can refuse to answer.</summary>
-            public bool Elapsed => Volatile.Read(ref _elapsed) == 1;
+            public bool Elapsed => Volatile.Read(location: ref _elapsed) == 1;
 
             /// <summary>Mark progress. Allocation-free and exception-free - it runs on every chunk.</summary>
             public void Touch()
             {
-                Volatile.Write(ref _lastProgressTimestamp, Stopwatch.GetTimestamp());
-                Interlocked.Increment(ref _progressCount);
+                Volatile.Write(location: ref _lastProgressTimestamp, value: Stopwatch.GetTimestamp());
+                Interlocked.Increment(location: ref _progressCount);
             }
 
             private async Task WatchAsync()
             {
-                bool elapsed;
                 try
                 {
-                    long remainingTicks = _windowTicks;
-                    while (true)
+                    using CancellationSignal stopped = _progress == null ? null : new CancellationSignal(token: _stopToken);
+                    while (!_stopToken.IsCancellationRequested)
                     {
-                        long seen = Volatile.Read(ref _progressCount);
-                        await _asyncMarshaler.DelayAsync(ToMilliseconds(remainingTicks), _stopToken);
-                        if (_stopToken.IsCancellationRequested)
+                        LlmRequestProgress.IdleState idle = _progress?.Idle;
+                        if (idle?.Suspended == true)
                         {
-                            elapsed = false;
-                            break;
+                            await Task.WhenAny(tasks: new[] { idle.Changed, stopped.Task });
+                            continue;
                         }
 
-                        if (Volatile.Read(ref _progressCount) == seen)
-                        {
-                            // A full window without a single chunk is exactly what a stall is.
-                            elapsed = true;
-                            break;
-                        }
+                        long seen = Volatile.Read(location: ref _progressCount);
+                        long revision = idle?.Revision ?? 0;
+                        long started = Math.Max(val1: idle?.Timestamp ?? 0,
+                            val2: Volatile.Read(location: ref _lastProgressTimestamp));
+                        long remainingTicks = _windowTicks - (Stopwatch.GetTimestamp() - started);
+                        if (remainingTicks > 0 &&
+                            !await WaitForIdleWindowAsync(milliseconds: ToMilliseconds(ticks: remainingTicks),
+                                idle: idle, stopped: stopped)) continue;
 
-                        // There was progress: sleep out the rest of the window measured from the last mark.
-                        long sinceProgress = Stopwatch.GetTimestamp() - Volatile.Read(ref _lastProgressTimestamp);
-                        remainingTicks = _windowTicks - sinceProgress;
-                        if (remainingTicks <= 0)
+                        if (_stopToken.IsCancellationRequested) return;
+
+                        long latest = Volatile.Read(location: ref _progressCount);
+                        long sinceProgress = Stopwatch.GetTimestamp() -
+                                             Math.Max(val1: idle?.Timestamp ?? 0,
+                                                 val2: Volatile.Read(location: ref _lastProgressTimestamp));
+                        if (latest == seen || sinceProgress >= _windowTicks)
                         {
-                            elapsed = true;
-                            break;
+                            bool expired = _progress == null
+                                ? TryExpire(expectedProgress: latest)
+                                : _progress.TryExpireIdleDeadline(revision: revision,
+                                    expire: () => TryExpire(expectedProgress: latest));
+                            if (expired) return;
                         }
                     }
                 }
@@ -457,17 +461,15 @@ namespace CoreAI.Infrastructure.Llm
                     // We stopped the watchdog ourselves: the request finished before the deadline. A host
                     // may surface a stopped delay either as cancelled or as faulted (the UniTask-to-Task
                     // bridge), so the filter keys on the fact that we stopped it, not on the exception type.
-                    elapsed = false;
                 }
                 catch (Exception ex)
                 {
                     // WHY: a timer fault is not a timer expiry. Cancelling the request here would report a
                     // timeout that never happened. The deadline stays unenforced and the fault is handed
                     // outwards.
-                    elapsed = false;
                     try
                     {
-                        _onTimerFault?.Invoke(ex);
+                        _onTimerFault?.Invoke(obj: ex);
                     }
                     catch (Exception)
                     {
@@ -479,15 +481,41 @@ namespace CoreAI.Infrastructure.Llm
                     ReleaseStopSource();
                 }
 
-                if (!elapsed)
+            }
+
+            private async Task<bool> WaitForIdleWindowAsync(int milliseconds, LlmRequestProgress.IdleState idle,
+                CancellationSignal stopped)
+            {
+                if (idle == null)
                 {
-                    return;
+                    await _asyncMarshaler.DelayAsync(milliseconds: milliseconds, cancellationToken: _stopToken);
+                    return true;
                 }
+
+                using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(
+                    token1: _stopToken, token2: CancellationToken.None);
+                Task delay = _asyncMarshaler.DelayAsync(milliseconds: milliseconds, cancellationToken: wait.Token);
+                Task completed = await Task.WhenAny(tasks: new[] { delay, idle.Changed, stopped.Task });
+                if (ReferenceEquals(objA: completed, objB: delay))
+                {
+                    await delay;
+                    return true;
+                }
+
+                wait.Cancel();
+                _ = ObserveOperationAsync(operation: delay);
+                return false;
+            }
+
+            private bool TryExpire(long expectedProgress)
+            {
+                if (_stopToken.IsCancellationRequested ||
+                    Volatile.Read(location: ref _progressCount) != expectedProgress) return false;
 
                 // WHY the flag is set BEFORE Cancel(): without RunContinuationsAsynchronously the
                 // waiter resumes inline inside that call, and it asks this flag which cancellation
                 // it is unwinding for.
-                Volatile.Write(ref _elapsed, 1);
+                Volatile.Write(location: ref _elapsed, value: 1);
 
                 try
                 {
@@ -499,12 +527,16 @@ namespace CoreAI.Infrastructure.Llm
                 catch (AggregateException)
                 {
                 }
+
+                return true;
             }
 
             private static int ToMilliseconds(long ticks)
             {
                 double milliseconds = ticks * 1000d / Stopwatch.Frequency;
-                return milliseconds >= int.MaxValue ? int.MaxValue : Math.Max(1, (int)Math.Ceiling(milliseconds));
+                return milliseconds >= int.MaxValue
+                    ? int.MaxValue
+                    : Math.Max(val1: 1, val2: (int)Math.Ceiling(a: milliseconds));
             }
 
             /// <summary>
@@ -513,18 +545,12 @@ namespace CoreAI.Infrastructure.Llm
             /// </summary>
             private void ReleaseStopSource()
             {
-                if (Interlocked.Increment(ref _finishedParties) == 2)
-                {
-                    _stop.Dispose();
-                }
+                if (Interlocked.Increment(location: ref _finishedParties) == 2) _stop.Dispose();
             }
 
             public void Dispose()
             {
-                if (Interlocked.Exchange(ref _disposed, 1) == 1)
-                {
-                    return;
-                }
+                if (Interlocked.Exchange(location1: ref _disposed, value: 1) == 1) return;
 
                 _stop.Cancel();
                 ReleaseStopSource();
@@ -548,9 +574,9 @@ namespace CoreAI.Infrastructure.Llm
             ILlmAsyncMarshaler asyncMarshaler = null,
             Action<Exception> onDeadlineTimerFault = null)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
             _timeoutSecondsProvider =
-                timeoutSecondsProvider ?? throw new ArgumentNullException(nameof(timeoutSecondsProvider));
+                timeoutSecondsProvider ?? throw new ArgumentNullException(paramName: nameof(timeoutSecondsProvider));
             _asyncMarshaler = asyncMarshaler ?? PassThroughLlmAsyncMarshaler.Instance;
             _onDeadlineTimerFault = onDeadlineTimerFault;
         }
@@ -558,34 +584,42 @@ namespace CoreAI.Infrastructure.Llm
         /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
-            _inner.ResolveRequestSettings(request);
+            _inner.ResolveRequestSettings(request: request);
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCalling => _inner.SupportsNativeToolCalling;
 
         /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => _inner.SupportsSubAgentTokenBudget;
+
+        /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId, routingProfileId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
+
+        LlmRoleRouteSnapshot ILlmRequestRouteSource.CaptureRequestRoute(string roleId, string routingProfileId) =>
+            (_inner as ILlmRequestRouteSource)?.CaptureRequestRoute(roleId: roleId, routingProfileId: routingProfileId);
 
         /// <inheritdoc />
         public int? ResolveContextWindowTokensForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner.ResolveContextWindowTokensForRole(agentRoleId, routingProfileId);
+            return _inner.ResolveContextWindowTokensForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
 
         /// <inheritdoc />
         public void SetTools(IReadOnlyList<ILlmTool> tools)
         {
-            _inner.SetTools(tools);
+            _inner.SetTools(tools: tools);
         }
 
         /// <inheritdoc />
@@ -603,9 +637,7 @@ namespace CoreAI.Infrastructure.Llm
         {
             float timeoutSeconds = _timeoutSecondsProvider();
             if (timeoutSeconds <= 0f)
-            {
-                return _inner.CompleteAsync(request, cancellationToken);
-            }
+                return _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
 
             // WHY the outcome is held in locals and published AFTER the finally instead of using a
             // TaskCompletionSource created with RunContinuationsAsynchronously: that flag needs a thread
@@ -614,7 +646,8 @@ namespace CoreAI.Infrastructure.Llm
             // not, cannot start before deadline/signal/timeoutCts are disposed, so a next request can
             // never overlap the previous request's live IdleDeadline timer.
             TaskCompletionSource<LlmCompletionResult> tcs = new();
-            _ = RunCompleteWithDeadlineAsync(request, timeoutSeconds, cancellationToken, tcs);
+            _ = RunCompleteWithDeadlineAsync(request: request, timeoutSeconds: timeoutSeconds,
+                cancellationToken: cancellationToken, tcs: tcs);
             return tcs.Task;
         }
 
@@ -651,6 +684,7 @@ namespace CoreAI.Infrastructure.Llm
             CancellationTokenSource timeoutCts = null;
             CancellationSignal signal = null;
             IdleDeadline deadline = null;
+            IDisposable progressSubscription = null;
             Task<LlmCompletionResult> operation = null;
             LlmCompletionResult completed = null;
             Exception failure = null;
@@ -659,12 +693,18 @@ namespace CoreAI.Infrastructure.Llm
             try
             {
                 timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                signal = new CancellationSignal(timeoutCts.Token);
-                deadline = new IdleDeadline(_asyncMarshaler, timeoutCts, timeoutSeconds, _onDeadlineTimerFault);
+                signal = new CancellationSignal(token: timeoutCts.Token);
+                deadline = new IdleDeadline(asyncMarshaler: _asyncMarshaler, target: timeoutCts,
+                    timeoutSeconds: timeoutSeconds, onTimerFault: _onDeadlineTimerFault, progress: request?.Progress);
+                // WHY: a non-streaming call shows no chunks, so without a progress signal its window is a
+                // wall-clock one. A request whose owner reports progress (its tools, a sub-agent it waits for)
+                // re-arms the window on each report; a request nobody reports for keeps the plain deadline.
+                progressSubscription = request?.Progress?.Subscribe(listener: deadline.Touch);
 
-                operation = _inner.CompleteAsync(request, timeoutCts.Token);
+                operation = _inner.CompleteAsync(request: request, cancellationToken: timeoutCts.Token);
                 LlmCompletionResult result =
-                    await AwaitOperationAsync(operation, signal, timeoutCts.Token, _asyncMarshaler);
+                    await AwaitOperationAsync(operation: operation, signal: signal, token: timeoutCts.Token,
+                        asyncMarshaler: _asyncMarshaler);
                 // WHY: some inner clients translate a cancelled linked token into a Cancelled result. This
                 // decorator is the OUTERMOST layer (the retry/fallback decorators inside have already seen
                 // the Cancelled result, and retrying on a token that already fired is useless anyway);
@@ -674,9 +714,7 @@ namespace CoreAI.Infrastructure.Llm
                 // WHY a copy: the inner client may reuse or cache the instance it returned.
                 if (result != null && !result.Ok && result.ErrorCode == LlmErrorCode.Cancelled &&
                     deadline.Elapsed && !cancellationToken.IsCancellationRequested)
-                {
-                    result = result.WithError(TimedOutErrorText, LlmErrorCode.Timeout);
-                }
+                    result = result.WithError(error: TimedOutErrorText, errorCode: LlmErrorCode.Timeout);
 
                 completed = result;
             }
@@ -695,7 +733,7 @@ namespace CoreAI.Infrastructure.Llm
                     cancelled = true;
                     cancelledWith = cancellationToken;
                 }
-                else if (deadline is { Elapsed: true } || WasCancelled(timeoutCts))
+                else if (deadline is { Elapsed: true } || WasCancelled(source: timeoutCts))
                 {
                     // The timer fired while the caller's token was still alive: this is a library timeout -
                     // Faulted, so that the exception type survives re-observation on any runtime.
@@ -728,10 +766,7 @@ namespace CoreAI.Infrastructure.Llm
             }
             finally
             {
-                if (operation != null)
-                {
-                    _ = ObserveOperationAsync(operation);
-                }
+                if (operation != null) _ = ObserveOperationAsync(operation: operation);
 
                 // WHY each dispose is wrapped in its own try/catch instead of left to throw through:
                 // this method runs detached (`_ = RunCompleteWithDeadlineAsync(...)`), so an exception
@@ -741,6 +776,8 @@ namespace CoreAI.Infrastructure.Llm
                 // is exactly this shape.) Each dispose is attempted independently so one throwing does
                 // not skip the other two; the first exception seen wins, matching how this file already
                 // swallows secondary failures elsewhere (e.g. inside IdleDeadline itself).
+                progressSubscription?.Dispose();
+
                 try
                 {
                     deadline?.Dispose();
@@ -777,17 +814,11 @@ namespace CoreAI.Infrastructure.Llm
             // left to skip straight past the other two disposals and this completion) before any of the
             // three TrySet* calls below run.
             if (failure != null)
-            {
-                tcs.TrySetException(failure);
-            }
+                tcs.TrySetException(exception: failure);
             else if (cancelled)
-            {
-                tcs.TrySetCanceled(cancelledWith);
-            }
+                tcs.TrySetCanceled(cancellationToken: cancelledWith);
             else
-            {
-                tcs.TrySetResult(completed);
-            }
+                tcs.TrySetResult(result: completed);
         }
 
         /// <inheritdoc />
@@ -800,23 +831,26 @@ namespace CoreAI.Infrastructure.Llm
             if (timeoutSeconds <= 0f)
             {
                 await foreach (LlmStreamChunk chunk in _inner
-                                   .CompleteStreamingAsync(request, cancellationToken)
-                                   .WithCancellation(cancellationToken))
-                {
+                                   .CompleteStreamingAsync(request: request, cancellationToken: cancellationToken)
+                                   .WithCancellation(cancellationToken: cancellationToken))
                     yield return chunk;
-                }
 
                 yield break;
             }
 
             using CancellationTokenSource timeoutCts =
                 CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            using CancellationSignal signal = new(timeoutCts.Token);
-            using IdleDeadline deadline = new(_asyncMarshaler, timeoutCts, timeoutSeconds, _onDeadlineTimerFault);
-            using MoveNextRace race = new(timeoutCts.Token);
+            using CancellationSignal signal = new(token: timeoutCts.Token);
+            using IdleDeadline deadline = new(asyncMarshaler: _asyncMarshaler, target: timeoutCts,
+                timeoutSeconds: timeoutSeconds, onTimerFault: _onDeadlineTimerFault, progress: request?.Progress);
+            // WHY: the window is re-armed per chunk; a turn that streams nothing while its tools or sub-agents
+            // work (a lead waiting for a delegation) is re-armed by its owner's progress reports instead.
+            using IDisposable progressSubscription = request?.Progress?.Subscribe(listener: deadline.Touch);
+            using MoveNextRace race = new(token: timeoutCts.Token);
 
             IAsyncEnumerator<LlmStreamChunk> enumerator =
-                _inner.CompleteStreamingAsync(request, timeoutCts.Token).GetAsyncEnumerator(timeoutCts.Token);
+                _inner.CompleteStreamingAsync(request: request, cancellationToken: timeoutCts.Token)
+                    .GetAsyncEnumerator(cancellationToken: timeoutCts.Token);
             try
             {
                 while (true)
@@ -834,7 +868,7 @@ namespace CoreAI.Infrastructure.Llm
                         // MoveNextRace, which is one object per request - the former AsTask + async helper
                         // + Task.WhenAny cost five or six heap objects per asynchronously delivered chunk.
                         ValueTask<bool> move = enumerator.MoveNextAsync();
-                        hasNext = move.IsCompleted ? await move : await race.WaitAsync(move);
+                        hasNext = move.IsCompleted ? await move : await race.WaitAsync(move: move);
                         current = hasNext ? enumerator.Current : null;
                     }
                     catch (OperationCanceledException ex) when (timeoutCts.IsCancellationRequested)
@@ -858,7 +892,7 @@ namespace CoreAI.Infrastructure.Llm
                         if (race.HasAbandonedMove)
                         {
                             await Task.Yield();
-                            if (race.TryClaimLateResult(out bool lateHasNext, out Exception lateError))
+                            if (race.TryClaimLateResult(hasNext: out bool lateHasNext, error: out Exception lateError))
                             {
                                 if (lateError == null)
                                 {
@@ -873,7 +907,7 @@ namespace CoreAI.Infrastructure.Llm
                                 }
                                 else
                                 {
-                                    ExceptionDispatchInfo.Capture(lateError).Throw();
+                                    ExceptionDispatchInfo.Capture(source: lateError).Throw();
                                 }
                             }
                         }
@@ -883,9 +917,7 @@ namespace CoreAI.Infrastructure.Llm
                             // A genuine stop by the caller propagates unchanged; a deadline at a live
                             // caller token is the library timeout.
                             if (cancellationToken.IsCancellationRequested)
-                            {
-                                ExceptionDispatchInfo.Capture(lost).Throw();
-                            }
+                                ExceptionDispatchInfo.Capture(source: lost).Throw();
 
                             timedOut = true;
                         }
@@ -902,10 +934,7 @@ namespace CoreAI.Infrastructure.Llm
                         yield break;
                     }
 
-                    if (!hasNext)
-                    {
-                        yield break;
-                    }
+                    if (!hasNext) yield break;
 
                     // An idle budget, not a whole-turn one: every chunk is progress. The mark allocates nothing.
                     deadline.Touch();
@@ -916,9 +945,7 @@ namespace CoreAI.Infrastructure.Llm
                     // correction builds a new chunk instead of mutating the one we received.
                     if (current != null && current.IsDone && current.ErrorCode == LlmErrorCode.Cancelled &&
                         timeoutCts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                    {
-                        current = current.WithError(TimedOutErrorText, LlmErrorCode.Timeout);
-                    }
+                        current = current.WithError(error: TimedOutErrorText, errorCode: LlmErrorCode.Timeout);
 
                     yield return current;
                 }
@@ -930,22 +957,19 @@ namespace CoreAI.Infrastructure.Llm
                     // WHY: a move the signal beat may still be running inside the inner client; disposing
                     // the enumerator now would overlap its active MoveNext. The disposal waits for that move
                     // (whose outcome the race has already observed) without holding the caller.
-                    _ = DisposeAfterOperationAsync(race.AbandonedMoveCompletion, enumerator);
+                    _ = DisposeAfterOperationAsync(operation: race.AbandonedMoveCompletion, enumerator: enumerator);
                 }
                 else
                 {
                     Task disposal = enumerator.DisposeAsync().AsTask();
-                    if (!disposal.IsCompleted)
-                    {
-                        await Task.WhenAny(disposal, signal.Task);
-                    }
+                    if (!disposal.IsCompleted) await Task.WhenAny(disposal, signal.Task);
                     if (disposal.IsCompleted)
                     {
                         await disposal;
                     }
                     else
                     {
-                        _ = ObserveOperationAsync(disposal);
+                        _ = ObserveOperationAsync(operation: disposal);
                         cancellationToken.ThrowIfCancellationRequested();
                         // A timeout chunk has already been delivered when cancellation won MoveNext;
                         // its cleanup must not replace that outcome with another error.

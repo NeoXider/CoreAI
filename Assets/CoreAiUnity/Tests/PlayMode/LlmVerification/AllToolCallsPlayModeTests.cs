@@ -136,7 +136,7 @@ namespace CoreAI.Tests.PlayMode
             InMemoryStore store = new();
             CoreAi.ClearToolCallHistory();
             AgentMemoryPolicy policy = new();
-            TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(policy, BuiltInAgentRoleIds.CoreMechanic);
+            TestAgentPolicyDefaults.ApplyCraftingRole(policy);
 
             //     MemoryStore (   store')
             ILlmClient sharedClient = handle.WrapWithMemoryStore(store);
@@ -195,7 +195,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     ForcedToolMode = LlmToolChoiceMode.RequireSpecific,
                     RequiredToolName = "memory",
@@ -220,7 +220,7 @@ namespace CoreAI.Tests.PlayMode
                 Debug.Log($"[AllToolCalls] ");
 
                 //  :      tool call'
-                bool memorySaved = store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState state1) &&
+                bool memorySaved = store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState state1) &&
                                    !string.IsNullOrWhiteSpace(state1.Memory);
 
                 if (!memorySaved)
@@ -259,7 +259,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     ForcedToolMode = LlmToolChoiceMode.RequireSpecific,
                     RequiredToolName = "memory",
@@ -276,13 +276,13 @@ namespace CoreAI.Tests.PlayMode
 
                 //  :     
                 bool memoryAppended =
-                    store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState state2) &&
+                    store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState state2) &&
                     state2.Memory.Contains("Iron Sword") &&
                     state2.Memory.Contains("Steel Shield");
 
                 if (!memoryAppended)
                 {
-                    string currentMemory = store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState s)
+                    string currentMemory = store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState s)
                         ? s.Memory
                         : "(none)";
                     Debug.LogWarning($"[AllToolCalls]  APPEND FAILED: Memory not appended by tool call. " +
@@ -319,7 +319,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     ForcedToolMode = LlmToolChoiceMode.RequireSpecific,
                     RequiredToolName = "memory",
@@ -348,7 +348,7 @@ namespace CoreAI.Tests.PlayMode
                 // failed the run even though HasCompletedMemoryAction("clear") above already proved the model
                 // emitted and completed the real tool call).
                 bool memoryCleared =
-                    !store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState clearedState)
+                    !store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState clearedState)
                     || string.IsNullOrEmpty(clearedState?.Memory);
 
                 if (!memoryCleared)
@@ -506,7 +506,7 @@ namespace CoreAI.Tests.PlayMode
             string operationName)
         {
             float started = Time.realtimeSinceStartup;
-            string CurrentMemory() => store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState state)
+            string CurrentMemory() => store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState state)
                 ? state?.Memory ?? ""
                 : "";
 

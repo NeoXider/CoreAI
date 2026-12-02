@@ -26,7 +26,7 @@ namespace CoreAI.Diagnostics
 
         public TokenBudgetRuntimeSource(double windowSeconds)
         {
-            Calculator = new TokenBudgetCalculator(windowSeconds);
+            Calculator = new TokenBudgetCalculator(windowSeconds: windowSeconds);
         }
 
         /// <summary>Thread-safe token aggregator fed by <see cref="LlmUsageReported"/> events.</summary>
@@ -50,10 +50,7 @@ namespace CoreAI.Diagnostics
         /// </summary>
         public void TickResolve()
         {
-            if (IsResolved || Time.realtimeSinceStartup < _nextResolveAttempt)
-            {
-                return;
-            }
+            if (IsResolved || Time.realtimeSinceStartup < _nextResolveAttempt) return;
 
             _nextResolveAttempt = Time.realtimeSinceStartup + 1f;
             TryResolveServices();
@@ -72,40 +69,30 @@ namespace CoreAI.Diagnostics
         private void TryResolveServices()
         {
             if (_scope == null)
-            {
-                _scope = UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(FindObjectsInactive.Include);
-            }
+                _scope = UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(
+                    findObjectsInactive: FindObjectsInactive.Include);
 
-            if (_scope == null || _scope.Container == null)
-            {
-                return;
-            }
+            if (_scope == null || _scope.Container == null) return;
 
             // WHY TryResolve: a scene whose scope registers none of these used to pay a thrown-and-caught
             // VContainerException per service per second for the whole session (four throws a second
             // under IL2CPP/WebGL, where a throw is a stack unwind through native frames), and a missing
             // registration is the expected outcome here, not an error.
             IObjectResolver container = _scope.Container;
-            ChatService = container.TryResolve(out IInGameLlmChatService chatService) ? chatService : null;
-            Settings = container.TryResolve(out ICoreAISettings settings) ? settings : null;
+            ChatService = container.TryResolve(resolved: out IInGameLlmChatService chatService) ? chatService : null;
+            Settings = container.TryResolve(resolved: out ICoreAISettings settings) ? settings : null;
 
             if (_usageSubscription == null &&
-                container.TryResolve(out ISubscriber<LlmUsageReported> usage))
-            {
-                _usageSubscription = usage.Subscribe(OnUsageReported);
-            }
+                container.TryResolve(resolved: out ISubscriber<LlmUsageReported> usage))
+                _usageSubscription = usage.Subscribe(handler: OnUsageReported);
 
             if (_toolCompletedSubscription == null &&
-                container.TryResolve(out ISubscriber<LlmToolCallCompleted> completed))
-            {
-                _toolCompletedSubscription = completed.Subscribe(_ => Calculator.RecordToolCall(true));
-            }
+                container.TryResolve(resolved: out ISubscriber<LlmToolCallCompleted> completed))
+                _toolCompletedSubscription = completed.Subscribe(_ => Calculator.RecordToolCall(succeeded: true));
 
             if (_toolFailedSubscription == null &&
-                container.TryResolve(out ISubscriber<LlmToolCallFailed> failed))
-            {
-                _toolFailedSubscription = failed.Subscribe(_ => Calculator.RecordToolCall(false));
-            }
+                container.TryResolve(resolved: out ISubscriber<LlmToolCallFailed> failed))
+                _toolFailedSubscription = failed.Subscribe(_ => Calculator.RecordToolCall(succeeded: false));
 
             IsResolved = ChatService != null || Settings != null || _usageSubscription != null;
         }
@@ -117,10 +104,10 @@ namespace CoreAI.Diagnostics
         private void OnUsageReported(LlmUsageReported usage)
         {
             Calculator.RecordUsage(
-                usage.PromptTokens,
-                usage.CompletionTokens,
-                usage.TotalTokens,
-                _clock.Elapsed.TotalSeconds);
+                promptTokens: usage.PromptTokens,
+                completionTokens: usage.CompletionTokens,
+                totalTokens: usage.TotalTokens,
+                timestampSeconds: _clock.Elapsed.TotalSeconds);
         }
     }
 }

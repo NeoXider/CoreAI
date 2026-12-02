@@ -9,8 +9,10 @@ namespace CoreAI.Features.Audit
     internal static class AuditPathStateRegistry
     {
         private static readonly object Gate = new();
+
         private static readonly Dictionary<string, State> States = new(
-            Path.DirectorySeparatorChar == '\\' ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+            comparer: Path.DirectorySeparatorChar == '\\' ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
         private static int _capacity = 1024;
 
         internal sealed class State
@@ -34,26 +36,36 @@ namespace CoreAI.Features.Audit
 
         internal static int Count
         {
-            get { lock (Gate) return States.Count; }
+            get
+            {
+                lock (Gate)
+                {
+                    return States.Count;
+                }
+            }
         }
 
         internal static int Capacity
         {
-            get { lock (Gate) return _capacity; }
+            get
+            {
+                lock (Gate)
+                {
+                    return _capacity;
+                }
+            }
             set
             {
                 if (value <= 0)
-                {
-                    throw new ArgumentOutOfRangeException(nameof(value), "Shared audit path capacity must be positive.");
-                }
+                    throw new ArgumentOutOfRangeException(paramName: nameof(value),
+                        message: "Shared audit path capacity must be positive.");
 
                 lock (Gate)
                 {
                     if (value < States.Count)
-                    {
                         throw new InvalidOperationException(
+                            message:
                             "Shared audit path capacity cannot be smaller than the current retained path count.");
-                    }
 
                     _capacity = value;
                 }
@@ -62,48 +74,45 @@ namespace CoreAI.Features.Audit
 
         internal static Lease TryAcquireExisting(string path)
         {
-            string key = Path.GetFullPath(path);
+            string key = Path.GetFullPath(path: path);
             lock (Gate)
             {
-                if (!States.TryGetValue(key, out State state))
-                {
-                    return null;
-                }
+                if (!States.TryGetValue(key: key, value: out State state)) return null;
 
                 state.Users++;
-                return new Lease(key, state);
+                return new Lease(key: key, state: state);
             }
         }
 
         internal static Lease Acquire(string path, long maxFileSizeBytes, int maxRetainedRotatedFiles)
         {
-            string key = Path.GetFullPath(path);
+            string key = Path.GetFullPath(path: path);
             lock (Gate)
             {
-                if (!States.TryGetValue(key, out State state))
+                if (!States.TryGetValue(key: key, value: out State state))
                 {
                     if (States.Count >= _capacity)
-                    {
                         throw new InvalidOperationException(
+                            message:
                             "Shared audit path capacity is exhausted by active operations or quarantined paths.");
-                    }
 
                     state = new State
                     {
                         MaxFileSizeBytes = maxFileSizeBytes,
                         MaxRetainedRotatedFiles = maxRetainedRotatedFiles
                     };
-                    States.Add(key, state);
+                    States.Add(key: key, value: state);
                 }
                 else if (state.MaxFileSizeBytes != maxFileSizeBytes ||
                          state.MaxRetainedRotatedFiles != maxRetainedRotatedFiles)
                 {
                     throw new InvalidOperationException(
+                        message:
                         "Audit writers sharing a canonical path must use identical file-size and retention limits.");
                 }
 
                 state.Users++;
-                return new Lease(key, state);
+                return new Lease(key: key, state: state);
             }
         }
 
@@ -124,14 +133,11 @@ namespace CoreAI.Features.Audit
             {
                 lock (Gate)
                 {
-                    if (_released)
-                    {
-                        return null;
-                    }
+                    if (_released) return null;
 
                     // WHY: Waiters retain before taking the path lock, so retiring an owner cannot split it.
                     SharedState.Users++;
-                    return new Lease(_key, SharedState);
+                    return new Lease(key: _key, state: SharedState);
                 }
             }
 
@@ -139,19 +145,14 @@ namespace CoreAI.Features.Audit
             {
                 lock (Gate)
                 {
-                    if (_released)
-                    {
-                        return;
-                    }
+                    if (_released) return;
 
                     _released = true;
                     SharedState.Users--;
-                    if (SharedState.Users == 0 && !Volatile.Read(ref SharedState.Quarantined) &&
-                        States.TryGetValue(_key, out State state) &&
-                        ReferenceEquals(state, SharedState))
-                    {
-                        States.Remove(_key);
-                    }
+                    if (SharedState.Users == 0 && !Volatile.Read(location: ref SharedState.Quarantined) &&
+                        States.TryGetValue(key: _key, value: out State state) &&
+                        ReferenceEquals(objA: state, objB: SharedState))
+                        States.Remove(key: _key);
                 }
             }
         }

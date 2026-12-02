@@ -11,7 +11,8 @@ namespace CoreAI.Ai
     /// async-capable inner store and never falls back to blocking sync I/O unless the host explicitly
     /// opts in with <paramref name="allowBlockingSyncFallback"/>.
     /// </summary>
-    public sealed class ScopedConversationSummaryStoreDecorator : IConversationSummaryStore, IAsyncConversationSummaryStore
+    public sealed class ScopedConversationSummaryStoreDecorator : IConversationSummaryStore,
+        IAsyncConversationSummaryStore
     {
         private readonly IConversationSummaryStore _inner;
         private readonly IAgentMemoryScopeProvider _scopeProvider;
@@ -37,83 +38,74 @@ namespace CoreAI.Ai
         /// <inheritdoc />
         public string LoadSummary(string roleId)
         {
-            return _inner.LoadSummary(AgentMemoryScopeKey.Resolve(_scopeProvider, roleId));
+            return _inner.LoadSummary(
+                roleId: AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId));
         }
 
         /// <inheritdoc />
         public void SaveSummary(string roleId, string summary)
         {
-            _inner.SaveSummary(AgentMemoryScopeKey.Resolve(_scopeProvider, roleId), summary);
+            _inner.SaveSummary(roleId: AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId),
+                summary: summary);
         }
 
         /// <inheritdoc />
         public void ClearSummary(string roleId)
         {
-            _inner.ClearSummary(AgentMemoryScopeKey.Resolve(_scopeProvider, roleId));
+            _inner.ClearSummary(roleId: AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId));
         }
 
         /// <inheritdoc />
         public Task<string> LoadSummaryAsync(string roleId, CancellationToken cancellationToken = default)
         {
-            string scoped = AgentMemoryScopeKey.Resolve(_scopeProvider, roleId);
+            string scoped = AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId);
             if (_inner is IAsyncConversationSummaryStore asyncInner)
-            {
-                return asyncInner.LoadSummaryAsync(scoped, cancellationToken);
-            }
+                return asyncInner.LoadSummaryAsync(roleId: scoped, cancellationToken: cancellationToken);
 
             if (!_allowBlockingSyncFallback)
-            {
                 throw new NotSupportedException(
-                    "[ScopedConversationSummaryStore] Inner store does not implement " +
-                    "IAsyncConversationSummaryStore; wrap it in BlockingSyncSummaryStoreAsyncAdapter or " +
-                    "construct this decorator with allowBlockingSyncFallback: true.");
-            }
+                    message: "[ScopedConversationSummaryStore] Inner store does not implement " +
+                             "IAsyncConversationSummaryStore; wrap it in BlockingSyncSummaryStoreAsyncAdapter or " +
+                             "construct this decorator with allowBlockingSyncFallback: true.");
 
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(_inner.LoadSummary(scoped));
+            return Task.FromResult(result: _inner.LoadSummary(roleId: scoped));
         }
 
         /// <inheritdoc />
         public Task SaveSummaryAsync(string roleId, string summary, CancellationToken cancellationToken = default)
         {
-            string scoped = AgentMemoryScopeKey.Resolve(_scopeProvider, roleId);
+            string scoped = AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId);
             if (_inner is IAsyncConversationSummaryStore asyncInner)
-            {
-                return asyncInner.SaveSummaryAsync(scoped, summary, cancellationToken);
-            }
+                return asyncInner.SaveSummaryAsync(roleId: scoped, summary: summary,
+                    cancellationToken: cancellationToken);
 
             if (!_allowBlockingSyncFallback)
-            {
                 throw new NotSupportedException(
-                    "[ScopedConversationSummaryStore] Inner store does not implement " +
-                    "IAsyncConversationSummaryStore; wrap it in BlockingSyncSummaryStoreAsyncAdapter or " +
-                    "construct this decorator with allowBlockingSyncFallback: true.");
-            }
+                    message: "[ScopedConversationSummaryStore] Inner store does not implement " +
+                             "IAsyncConversationSummaryStore; wrap it in BlockingSyncSummaryStoreAsyncAdapter or " +
+                             "construct this decorator with allowBlockingSyncFallback: true.");
 
             cancellationToken.ThrowIfCancellationRequested();
-            _inner.SaveSummary(scoped, summary);
+            _inner.SaveSummary(roleId: scoped, summary: summary);
             return Task.CompletedTask;
         }
 
         /// <inheritdoc />
         public Task ClearSummaryAsync(string roleId, CancellationToken cancellationToken = default)
         {
-            string scoped = AgentMemoryScopeKey.Resolve(_scopeProvider, roleId);
+            string scoped = AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId);
             if (_inner is IAsyncConversationSummaryStore asyncInner)
-            {
-                return asyncInner.ClearSummaryAsync(scoped, cancellationToken);
-            }
+                return asyncInner.ClearSummaryAsync(roleId: scoped, cancellationToken: cancellationToken);
 
             if (!_allowBlockingSyncFallback)
-            {
                 throw new NotSupportedException(
-                    "[ScopedConversationSummaryStore] Inner store does not implement " +
-                    "IAsyncConversationSummaryStore; wrap it in BlockingSyncSummaryStoreAsyncAdapter or " +
-                    "construct this decorator with allowBlockingSyncFallback: true.");
-            }
+                    message: "[ScopedConversationSummaryStore] Inner store does not implement " +
+                             "IAsyncConversationSummaryStore; wrap it in BlockingSyncSummaryStoreAsyncAdapter or " +
+                             "construct this decorator with allowBlockingSyncFallback: true.");
 
             cancellationToken.ThrowIfCancellationRequested();
-            _inner.ClearSummary(scoped);
+            _inner.ClearSummary(roleId: scoped);
             return Task.CompletedTask;
         }
 
@@ -124,21 +116,22 @@ namespace CoreAI.Ai
         /// </summary>
         internal IAsyncConversationSummaryStore BindAsync(string roleId, out string boundRoleId)
         {
-            boundRoleId = AgentMemoryScopeKey.Resolve(_scopeProvider, roleId);
+            boundRoleId = AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId);
             if (_inner is ScopedConversationSummaryStoreDecorator nested)
-                return nested.BindAsync(boundRoleId, out boundRoleId);
+                return nested.BindAsync(roleId: boundRoleId, boundRoleId: out boundRoleId);
             if (_inner is IAsyncConversationSummaryStore asyncInner) return asyncInner;
-            if (_allowBlockingSyncFallback) return new BlockingSyncSummaryStoreAsyncAdapter(_inner);
+            if (_allowBlockingSyncFallback) return new BlockingSyncSummaryStoreAsyncAdapter(inner: _inner);
             throw new NotSupportedException(
+                message:
                 "[ScopedConversationSummaryStore] Inner store does not implement IAsyncConversationSummaryStore; " +
                 "wrap it in BlockingSyncSummaryStoreAsyncAdapter or explicitly enable blocking fallback.");
         }
 
         internal IConversationSummaryStore Bind(string roleId, out string boundRoleId)
         {
-            boundRoleId = AgentMemoryScopeKey.Resolve(_scopeProvider, roleId);
+            boundRoleId = AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId);
             return _inner is ScopedConversationSummaryStoreDecorator nested
-                ? nested.Bind(boundRoleId, out boundRoleId)
+                ? nested.Bind(roleId: boundRoleId, boundRoleId: out boundRoleId)
                 : _inner;
         }
     }

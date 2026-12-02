@@ -52,21 +52,23 @@ namespace CoreAI.Tests.EditMode
 
         private static LlmToolCallTrace RejectedUnknownToolTrace()
         {
-            return new LlmToolCallTrace("no_such_tool", false, 0d, "unknown-tool",
-                "Error: Unknown tool 'no_such_tool'.");
+            return new LlmToolCallTrace(name: "no_such_tool", success: false, durationMs: 0d, source: "unknown-tool",
+                detail: "Error: Unknown tool 'no_such_tool'.");
         }
 
         private static LlmToolCallTrace RejectedDuplicateTrace()
         {
             // An echo is a successful no-op (ok:true, duplicate:true), but the body did NOT run: for a retry
             // that still counts as "nothing was invoked", and the trace source decides that, not its Success.
-            return new LlmToolCallTrace("spawn", true, 0d, "duplicate",
+            return new LlmToolCallTrace(name: "spawn", success: true, durationMs: 0d, source: "duplicate",
+                detail:
                 "{\"ok\":true,\"duplicate\":true,\"message\":\"Duplicate tool call 'spawn' with identical arguments: not executed again.\"}");
         }
 
         private static LlmToolCallTrace InvokedNativeTrace()
         {
-            return new LlmToolCallTrace("world_tool", false, 3d, "native", "threw: boom");
+            return new LlmToolCallTrace(name: "world_tool", success: false, durationMs: 3d, source: "native",
+                detail: "threw: boom");
         }
 
         private sealed class RetryableFailureThenOkMock : ILlmClient
@@ -85,8 +87,7 @@ namespace CoreAI.Tests.EditMode
             {
                 CompleteCallCount++;
                 if (CompleteCallCount == 1)
-                {
-                    return Task.FromResult(new LlmCompletionResult
+                    return Task.FromResult(result: new LlmCompletionResult
                     {
                         Ok = false,
                         Error = "HTTP 429",
@@ -95,9 +96,8 @@ namespace CoreAI.Tests.EditMode
                         RetryAfterSeconds = 1,
                         ExecutedToolCalls = _firstFailureTraces
                     });
-                }
 
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "recovered" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "recovered" });
             }
         }
 
@@ -116,7 +116,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 CompleteCallCount++;
-                return Task.FromResult(_result);
+                return Task.FromResult(result: _result);
             }
         }
 
@@ -128,29 +128,30 @@ namespace CoreAI.Tests.EditMode
             Func<string> body = () =>
             {
                 sideEffects++;
-                throw new JsonReaderException("cannot convert mutated payload");
+                throw new JsonReaderException(message: "cannot convert mutated payload");
             };
-            DelegateLlmTool tool = new("grant_item", "Grant an item.", body);
+            DelegateLlmTool tool = new(name: "grant_item", description: "Grant an item.", action: body);
             ToolExecutionPolicy policy = new(
-                NullLog.Instance,
-                new StubSettings(),
-                new ILlmTool[] { tool },
-                false,
-                "Tester");
+                logger: NullLog.Instance,
+                settings: new StubSettings(),
+                originalTools: new ILlmTool[] { tool },
+                allowDuplicateToolCalls: false,
+                roleId: "Tester");
             MEAI.ChatOptions options = new() { Tools = new List<MEAI.AITool> { tool.CreateAIFunction() } };
             MEAI.FunctionCallContent call = new(
-                "call_grant_item",
-                tool.Name,
-                new Dictionary<string, object>());
+                callId: "call_grant_item",
+                name: tool.Name,
+                arguments: new Dictionary<string, object>());
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(call, options, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: call, chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(1, sideEffects);
-            Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual("Error: cannot convert mutated payload", result.Result.Result.ToString());
-            Assert.AreEqual(1, policy.ExecutedTraces.Count);
-            Assert.AreEqual("native", policy.ExecutedTraces[0].Source);
+            Assert.AreEqual(expected: 1, actual: sideEffects);
+            Assert.IsFalse(condition: result.Succeeded);
+            Assert.AreEqual(expected: "Error: cannot convert mutated payload", actual: result.Result.Result.ToString());
+            Assert.AreEqual(expected: 1, actual: policy.ExecutedTraces.Count);
+            Assert.AreEqual(expected: "native", actual: policy.ExecutedTraces[index: 0].Source);
         }
 
         /// <summary>
@@ -175,29 +176,31 @@ namespace CoreAI.Tests.EditMode
                 sideEffects += count;
                 return "ok";
             };
-            DelegateLlmTool tool = new("grant_items", "Grant items.", body);
+            DelegateLlmTool tool = new(name: "grant_items", description: "Grant items.", action: body);
             ToolExecutionPolicy policy = new(
-                NullLog.Instance,
-                new StubSettings(),
-                new ILlmTool[] { tool },
-                false,
-                "Tester");
+                logger: NullLog.Instance,
+                settings: new StubSettings(),
+                originalTools: new ILlmTool[] { tool },
+                allowDuplicateToolCalls: false,
+                roleId: "Tester");
             MEAI.ChatOptions options = new() { Tools = new List<MEAI.AITool> { tool.CreateAIFunction() } };
             MEAI.FunctionCallContent call = new(
-                "call_grant_items",
-                tool.Name,
-                new Dictionary<string, object> { ["count"] = "not-an-integer" });
+                callId: "call_grant_items",
+                name: tool.Name,
+                arguments: new Dictionary<string, object> { [key: "count"] = "not-an-integer" });
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(call, options, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: call, chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(0, sideEffects, "The argument must still be rejected before the body runs");
-            Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual(1, policy.ExecutedTraces.Count);
-            Assert.AreEqual("arg-conversion", policy.ExecutedTraces[0].Source);
+            Assert.AreEqual(expected: 0, actual: sideEffects,
+                message: "The argument must still be rejected before the body runs");
+            Assert.IsFalse(condition: result.Succeeded);
+            Assert.AreEqual(expected: 1, actual: policy.ExecutedTraces.Count);
+            Assert.AreEqual(expected: "arg-conversion", actual: policy.ExecutedTraces[index: 0].Source);
             Assert.IsFalse(
-                LoggingLlmClientDecorator.TraceIndicatesInvocation(policy.ExecutedTraces[0]),
-                "Only a call that crossed the invocation boundary may suppress retry/fallback replay");
+                condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(trace: policy.ExecutedTraces[index: 0]),
+                message: "Only a call that crossed the invocation boundary may suppress retry/fallback replay");
         }
 
         private enum StubColor
@@ -223,177 +226,181 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         private static IEnumerable<TestCaseData> ArgConversionParityCases()
         {
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 string received = null;
                 Action<string> body = s => received = s;
-                DelegateLlmTool tool = new("echo_string", "Echo a string.", body);
-                await AssertAcceptedAsync(tool, "s", "hello");
-                Assert.AreEqual("hello", received);
-            })).SetName("ArgConversionParity_ValueAlreadyOfParameterType");
+                DelegateLlmTool tool = new(name: "echo_string", description: "Echo a string.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "s", rawValue: "hello");
+                Assert.AreEqual(expected: "hello", actual: received);
+            })).SetName(name: "ArgConversionParity_ValueAlreadyOfParameterType");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 int received = -1;
                 Action<int> body = i => received = i;
-                DelegateLlmTool tool = new("echo_int", "Echo an int.", body);
-                await AssertAcceptedAsync(tool, "i", 42L);
-                Assert.AreEqual(42, received);
-            })).SetName("ArgConversionParity_LongToInt");
+                DelegateLlmTool tool = new(name: "echo_int", description: "Echo an int.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "i", rawValue: 42L);
+                Assert.AreEqual(expected: 42, actual: received);
+            })).SetName(name: "ArgConversionParity_LongToInt");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 float received = -1f;
                 Action<float> body = f => received = f;
-                DelegateLlmTool tool = new("echo_float", "Echo a float.", body);
-                await AssertAcceptedAsync(tool, "f", 3.5d);
-                Assert.AreEqual(3.5f, received);
-            })).SetName("ArgConversionParity_DoubleToFloat");
+                DelegateLlmTool tool = new(name: "echo_float", description: "Echo a float.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "f", rawValue: 3.5d);
+                Assert.AreEqual(expected: 3.5f, actual: received);
+            })).SetName(name: "ArgConversionParity_DoubleToFloat");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 string received = null;
                 Action<string> body = s => received = s;
-                DelegateLlmTool tool = new("echo_json_string", "Echo a string.", body);
+                DelegateLlmTool tool = new(name: "echo_json_string", description: "Echo a string.", action: body);
                 System.Text.Json.JsonElement element =
-                    System.Text.Json.JsonDocument.Parse("\"hi\"").RootElement;
-                await AssertAcceptedAsync(tool, "s", element);
-                Assert.AreEqual("hi", received);
-            })).SetName("ArgConversionParity_JsonStringElementToString");
+                    System.Text.Json.JsonDocument.Parse(json: "\"hi\"").RootElement;
+                await AssertAcceptedAsync(tool: tool, argName: "s", rawValue: element);
+                Assert.AreEqual(expected: "hi", actual: received);
+            })).SetName(name: "ArgConversionParity_JsonStringElementToString");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 StubColor received = StubColor.Red;
                 Action<StubColor> body = c => received = c;
-                DelegateLlmTool tool = new("echo_enum", "Echo an enum.", body);
-                await AssertAcceptedAsync(tool, "c", "Green");
-                Assert.AreEqual(StubColor.Green, received);
-            })).SetName("ArgConversionParity_EnumFromName");
+                DelegateLlmTool tool = new(name: "echo_enum", description: "Echo an enum.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "c", rawValue: "Green");
+                Assert.AreEqual(expected: StubColor.Green, actual: received);
+            })).SetName(name: "ArgConversionParity_EnumFromName");
 
             // WHY these four sit next to the bare name: they are the other shapes the binder's string-value
             // route (JsonStringEnumConverter) and its content route accept for an enum - a name in the
             // wrong case, a flags list, an integer and an integer written as a string. The preflight must
             // take every one of them, or a model that spells "green" is refused for a call MEAI runs.
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 StubColor received = StubColor.Red;
                 Action<StubColor> body = c => received = c;
-                DelegateLlmTool tool = new("echo_enum_lower", "Echo an enum.", body);
-                await AssertAcceptedAsync(tool, "c", "green");
-                Assert.AreEqual(StubColor.Green, received);
-            })).SetName("ArgConversionParity_EnumFromWrongCaseName");
+                DelegateLlmTool tool = new(name: "echo_enum_lower", description: "Echo an enum.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "c", rawValue: "green");
+                Assert.AreEqual(expected: StubColor.Green, actual: received);
+            })).SetName(name: "ArgConversionParity_EnumFromWrongCaseName");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 StubFlags received = StubFlags.None;
                 Action<StubFlags> body = f => received = f;
-                DelegateLlmTool tool = new("echo_flags", "Echo flags.", body);
-                await AssertAcceptedAsync(tool, "f", "A, C");
-                Assert.AreEqual(StubFlags.A | StubFlags.C, received);
-            })).SetName("ArgConversionParity_FlagsEnumFromNameCombination");
+                DelegateLlmTool tool = new(name: "echo_flags", description: "Echo flags.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "f", rawValue: "A, C");
+                Assert.AreEqual(expected: StubFlags.A | StubFlags.C, actual: received);
+            })).SetName(name: "ArgConversionParity_FlagsEnumFromNameCombination");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 StubColor received = StubColor.Red;
                 Action<StubColor> body = c => received = c;
-                DelegateLlmTool tool = new("echo_enum_number", "Echo an enum.", body);
-                await AssertAcceptedAsync(tool, "c", 2L);
-                Assert.AreEqual(StubColor.Blue, received);
-            })).SetName("ArgConversionParity_EnumFromNumericValue");
+                DelegateLlmTool tool = new(name: "echo_enum_number", description: "Echo an enum.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "c", rawValue: 2L);
+                Assert.AreEqual(expected: StubColor.Blue, actual: received);
+            })).SetName(name: "ArgConversionParity_EnumFromNumericValue");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 StubColor received = StubColor.Red;
                 Action<StubColor> body = c => received = c;
-                DelegateLlmTool tool = new("echo_enum_numeric_string", "Echo an enum.", body);
-                await AssertAcceptedAsync(tool, "c", "2");
-                Assert.AreEqual(StubColor.Blue, received);
-            })).SetName("ArgConversionParity_EnumFromNumericString");
+                DelegateLlmTool tool = new(name: "echo_enum_numeric_string", description: "Echo an enum.",
+                    action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "c", rawValue: "2");
+                Assert.AreEqual(expected: StubColor.Blue, actual: received);
+            })).SetName(name: "ArgConversionParity_EnumFromNumericString");
 
             // WHY the six below sit with the enum shapes: the content-only reading 7.41.2 shipped refused
             // every string that is not JSON, and the enum was merely the member of that class a model hit
             // first. Guid, DateTime, TimeSpan, Uri, char and a nullable enum are the others the binder's
             // string-value route accepts; without a case each, the fix could regress for five of the six
             // types it was shipped for while every enum test stayed green.
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 Guid received = Guid.Empty;
                 Action<Guid> body = g => received = g;
-                DelegateLlmTool tool = new("echo_guid", "Echo a guid.", body);
-                await AssertAcceptedAsync(tool, "g", "3f2504e0-4f89-11d3-9a0c-0305e82c3301");
-                Assert.AreEqual(Guid.Parse("3f2504e0-4f89-11d3-9a0c-0305e82c3301"), received);
-            })).SetName("ArgConversionParity_GuidFromString");
+                DelegateLlmTool tool = new(name: "echo_guid", description: "Echo a guid.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "g", rawValue: "3f2504e0-4f89-11d3-9a0c-0305e82c3301");
+                Assert.AreEqual(expected: Guid.Parse(input: "3f2504e0-4f89-11d3-9a0c-0305e82c3301"), actual: received);
+            })).SetName(name: "ArgConversionParity_GuidFromString");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 DateTime received = DateTime.MinValue;
                 Action<DateTime> body = d => received = d;
-                DelegateLlmTool tool = new("echo_datetime", "Echo a date.", body);
-                await AssertAcceptedAsync(tool, "d", "2026-09-16T10:30:00Z");
-                Assert.AreEqual(new DateTime(2026, 9, 16, 10, 30, 0, DateTimeKind.Utc), received.ToUniversalTime());
-            })).SetName("ArgConversionParity_DateTimeFromIsoString");
+                DelegateLlmTool tool = new(name: "echo_datetime", description: "Echo a date.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "d", rawValue: "2026-09-16T10:30:00Z");
+                Assert.AreEqual(
+                    expected: new DateTime(year: 2026, month: 9, day: 16, hour: 10, minute: 30, second: 0,
+                        kind: DateTimeKind.Utc), actual: received.ToUniversalTime());
+            })).SetName(name: "ArgConversionParity_DateTimeFromIsoString");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 TimeSpan received = TimeSpan.Zero;
                 Action<TimeSpan> body = t => received = t;
-                DelegateLlmTool tool = new("echo_timespan", "Echo a duration.", body);
-                await AssertAcceptedAsync(tool, "t", "01:30:00");
-                Assert.AreEqual(TimeSpan.FromMinutes(90), received);
-            })).SetName("ArgConversionParity_TimeSpanFromString");
+                DelegateLlmTool tool = new(name: "echo_timespan", description: "Echo a duration.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "t", rawValue: "01:30:00");
+                Assert.AreEqual(expected: TimeSpan.FromMinutes(value: 90), actual: received);
+            })).SetName(name: "ArgConversionParity_TimeSpanFromString");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 Uri received = null;
                 Action<Uri> body = u => received = u;
-                DelegateLlmTool tool = new("echo_uri", "Echo a uri.", body);
-                await AssertAcceptedAsync(tool, "u", "https://example.com/docs?q=1");
-                Assert.AreEqual(new Uri("https://example.com/docs?q=1"), received);
-            })).SetName("ArgConversionParity_UriFromString");
+                DelegateLlmTool tool = new(name: "echo_uri", description: "Echo a uri.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "u", rawValue: "https://example.com/docs?q=1");
+                Assert.AreEqual(expected: new Uri(uriString: "https://example.com/docs?q=1"), actual: received);
+            })).SetName(name: "ArgConversionParity_UriFromString");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 char received = '\0';
                 Action<char> body = c => received = c;
-                DelegateLlmTool tool = new("echo_char", "Echo a char.", body);
-                await AssertAcceptedAsync(tool, "c", "x");
-                Assert.AreEqual('x', received);
-            })).SetName("ArgConversionParity_CharFromSingleCharacterString");
+                DelegateLlmTool tool = new(name: "echo_char", description: "Echo a char.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "c", rawValue: "x");
+                Assert.AreEqual(expected: 'x', actual: received);
+            })).SetName(name: "ArgConversionParity_CharFromSingleCharacterString");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 StubColor? received = null;
                 Action<StubColor?> body = c => received = c;
-                DelegateLlmTool tool = new("echo_nullable_enum", "Echo an optional enum.", body);
-                await AssertAcceptedAsync(tool, "c", "Green");
-                Assert.AreEqual(StubColor.Green, received);
-            })).SetName("ArgConversionParity_NullableEnumFromName");
+                DelegateLlmTool tool = new(name: "echo_nullable_enum", description: "Echo an optional enum.",
+                    action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "c", rawValue: "Green");
+                Assert.AreEqual(expected: StubColor.Green, actual: received);
+            })).SetName(name: "ArgConversionParity_NullableEnumFromName");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 object received = null;
                 Action<object> body = o => received = o;
-                DelegateLlmTool tool = new("echo_object", "Echo an object.", body);
+                DelegateLlmTool tool = new(name: "echo_object", description: "Echo an object.", action: body);
                 System.Text.Json.JsonElement element =
-                    System.Text.Json.JsonDocument.Parse("{\"x\":1}").RootElement;
-                await AssertAcceptedAsync(tool, "o", element);
-                Assert.IsNotNull(received);
-            })).SetName("ArgConversionParity_JsonElementToObject");
+                    System.Text.Json.JsonDocument.Parse(json: "{\"x\":1}").RootElement;
+                await AssertAcceptedAsync(tool: tool, argName: "o", rawValue: element);
+                Assert.IsNotNull(anObject: received);
+            })).SetName(name: "ArgConversionParity_JsonElementToObject");
 
             // The production shape of spawn_quiz: the normalizer hands an object argument as a compact
             // JSON string, and MEAI binds that string's CONTENT into a typed parameter. The preflight
             // must accept exactly what the binder accepts - otherwise the call failed before the tool
             // body ran.
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 StubPayload received = null;
                 Action<StubPayload> body = p => received = p;
-                DelegateLlmTool tool = new("echo_payload", "Echo a payload.", body);
-                await AssertAcceptedAsync(tool, "p", "{\"name\":\"kit\",\"count\":2}");
-                Assert.IsNotNull(received);
-                Assert.AreEqual("kit", received.Name);
-                Assert.AreEqual(2, received.Count);
-            })).SetName("ArgConversionParity_JsonStringToComplexParameter");
+                DelegateLlmTool tool = new(name: "echo_payload", description: "Echo a payload.", action: body);
+                await AssertAcceptedAsync(tool: tool, argName: "p", rawValue: "{\"name\":\"kit\",\"count\":2}");
+                Assert.IsNotNull(anObject: received);
+                Assert.AreEqual(expected: "kit", actual: received.Name);
+                Assert.AreEqual(expected: 2, actual: received.Count);
+            })).SetName(name: "ArgConversionParity_JsonStringToComplexParameter");
         }
 
         private sealed class StubPayload
@@ -410,28 +417,29 @@ namespace CoreAI.Tests.EditMode
         private static async Task AssertAcceptedAsync(DelegateLlmTool tool, string argName, object rawValue)
         {
             ToolExecutionPolicy policy = new(
-                NullLog.Instance,
-                new StubSettings(),
-                new ILlmTool[] { tool },
-                false,
-                "Tester");
+                logger: NullLog.Instance,
+                settings: new StubSettings(),
+                originalTools: new ILlmTool[] { tool },
+                allowDuplicateToolCalls: false,
+                roleId: "Tester");
             MEAI.ChatOptions options = new() { Tools = new List<MEAI.AITool> { tool.CreateAIFunction() } };
             MEAI.FunctionCallContent call = new(
-                "call_" + tool.Name,
-                tool.Name,
-                new Dictionary<string, object> { [argName] = rawValue });
+                callId: "call_" + tool.Name,
+                name: tool.Name,
+                arguments: new Dictionary<string, object> { [key: argName] = rawValue });
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(call, options, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: call, chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded,
-                $"MEAI would accept this value for tool '{tool.Name}'; the structural preflight must not " +
-                $"reject it. Got: {result.Result.Result}");
-            Assert.AreEqual(1, policy.ExecutedTraces.Count);
-            Assert.AreEqual("native", policy.ExecutedTraces[0].Source);
+            Assert.IsTrue(condition: result.Succeeded,
+                message: $"MEAI would accept this value for tool '{tool.Name}'; the structural preflight must not " +
+                         $"reject it. Got: {result.Result.Result}");
+            Assert.AreEqual(expected: 1, actual: policy.ExecutedTraces.Count);
+            Assert.AreEqual(expected: "native", actual: policy.ExecutedTraces[index: 0].Source);
         }
 
-        [TestCaseSource(nameof(ArgConversionParityCases))]
+        [TestCaseSource(sourceName: nameof(ArgConversionParityCases))]
         public async Task ArgConversionParity(Func<Task> scenario)
         {
             await scenario();
@@ -452,23 +460,23 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         private static IEnumerable<TestCaseData> ArgConversionRejectionCases()
         {
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 int bodyRuns = 0;
                 Action<StubColor> body = c => bodyRuns++;
-                DelegateLlmTool tool = new("echo_enum", "Echo an enum.", body);
-                await AssertRejectedAsync(tool, "c", "Purple");
-                Assert.AreEqual(0, bodyRuns);
-            })).SetName("ArgConversionRejection_EnumFromUnknownName");
+                DelegateLlmTool tool = new(name: "echo_enum", description: "Echo an enum.", action: body);
+                await AssertRejectedAsync(tool: tool, argName: "c", rawValue: "Purple");
+                Assert.AreEqual(expected: 0, actual: bodyRuns);
+            })).SetName(name: "ArgConversionRejection_EnumFromUnknownName");
 
-            yield return new TestCaseData(new Func<Task>(async () =>
+            yield return new TestCaseData(arg: new Func<Task>(async () =>
             {
                 int bodyRuns = 0;
                 Action<StubFlags> body = f => bodyRuns++;
-                DelegateLlmTool tool = new("echo_flags", "Echo flags.", body);
-                await AssertRejectedAsync(tool, "f", "A, Q");
-                Assert.AreEqual(0, bodyRuns);
-            })).SetName("ArgConversionRejection_FlagsEnumWithUnknownMember");
+                DelegateLlmTool tool = new(name: "echo_flags", description: "Echo flags.", action: body);
+                await AssertRejectedAsync(tool: tool, argName: "f", rawValue: "A, Q");
+                Assert.AreEqual(expected: 0, actual: bodyRuns);
+            })).SetName(name: "ArgConversionRejection_FlagsEnumWithUnknownMember");
         }
 
         /// <summary>
@@ -478,31 +486,32 @@ namespace CoreAI.Tests.EditMode
         private static async Task AssertRejectedAsync(DelegateLlmTool tool, string argName, object rawValue)
         {
             ToolExecutionPolicy policy = new(
-                NullLog.Instance,
-                new StubSettings(),
-                new ILlmTool[] { tool },
-                false,
-                "Tester");
+                logger: NullLog.Instance,
+                settings: new StubSettings(),
+                originalTools: new ILlmTool[] { tool },
+                allowDuplicateToolCalls: false,
+                roleId: "Tester");
             MEAI.ChatOptions options = new() { Tools = new List<MEAI.AITool> { tool.CreateAIFunction() } };
             MEAI.FunctionCallContent call = new(
-                "call_" + tool.Name,
-                tool.Name,
-                new Dictionary<string, object> { [argName] = rawValue });
+                callId: "call_" + tool.Name,
+                name: tool.Name,
+                arguments: new Dictionary<string, object> { [key: argName] = rawValue });
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(call, options, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: call, chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(result.Succeeded,
-                $"MEAI would reject this value for tool '{tool.Name}'; the structural preflight must reject " +
-                $"it too. Got: {result.Result.Result}");
-            Assert.AreEqual(1, policy.ExecutedTraces.Count);
-            Assert.AreEqual("arg-conversion", policy.ExecutedTraces[0].Source);
+            Assert.IsFalse(condition: result.Succeeded,
+                message: $"MEAI would reject this value for tool '{tool.Name}'; the structural preflight must reject " +
+                         $"it too. Got: {result.Result.Result}");
+            Assert.AreEqual(expected: 1, actual: policy.ExecutedTraces.Count);
+            Assert.AreEqual(expected: "arg-conversion", actual: policy.ExecutedTraces[index: 0].Source);
             Assert.IsFalse(
-                LoggingLlmClientDecorator.TraceIndicatesInvocation(policy.ExecutedTraces[0]),
-                "A structurally rejected call never crossed the invocation boundary");
+                condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(trace: policy.ExecutedTraces[index: 0]),
+                message: "A structurally rejected call never crossed the invocation boundary");
         }
 
-        [TestCaseSource(nameof(ArgConversionRejectionCases))]
+        [TestCaseSource(sourceName: nameof(ArgConversionRejectionCases))]
         public async Task ArgConversionRejection(Func<Task> scenario)
         {
             await scenario();
@@ -510,95 +519,98 @@ namespace CoreAI.Tests.EditMode
 #endif
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task LoggingDecorator_RetryableFailure_OnlyRejectedTraces_RetryProceeds()
         {
-            RetryableFailureThenOkMock inner = new(new[]
+            RetryableFailureThenOkMock inner = new(firstFailureTraces: new[]
             {
                 RejectedUnknownToolTrace(),
                 RejectedDuplicateTrace()
             });
-            LoggingLlmClientDecorator dec = new(inner, NullLog.Instance, 0f, 1);
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: NullLog.Instance, requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 1);
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Tester",
                 TraceId = "rejected-traces-retry",
                 UserPayload = "x"
             });
 
-            Assert.IsTrue(result.Ok, "A 429 after only rejected tool calls must be retried");
-            Assert.AreEqual("recovered", result.Content);
-            Assert.AreEqual(2, inner.CompleteCallCount);
+            Assert.IsTrue(condition: result.Ok, message: "A 429 after only rejected tool calls must be retried");
+            Assert.AreEqual(expected: "recovered", actual: result.Content);
+            Assert.AreEqual(expected: 2, actual: inner.CompleteCallCount);
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task LoggingDecorator_RetryableFailure_ExecutedTrace_RetrySuppressed()
         {
-            RetryableFailureThenOkMock inner = new(new[] { InvokedNativeTrace() });
-            LoggingLlmClientDecorator dec = new(inner, NullLog.Instance, 0f, 1);
+            RetryableFailureThenOkMock inner = new(firstFailureTraces: new[] { InvokedNativeTrace() });
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: NullLog.Instance, requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 1);
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Tester",
                 TraceId = "executed-trace-no-retry",
                 UserPayload = "x"
             });
 
-            Assert.IsFalse(result.Ok, "A turn whose tool body ran must never be blindly retried");
-            Assert.AreEqual(1, inner.CompleteCallCount);
-            Assert.AreEqual(1, result.ExecutedToolCalls.Count);
+            Assert.IsFalse(condition: result.Ok, message: "A turn whose tool body ran must never be blindly retried");
+            Assert.AreEqual(expected: 1, actual: inner.CompleteCallCount);
+            Assert.AreEqual(expected: 1, actual: result.ExecutedToolCalls.Count);
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task FallbackDecorator_RetryableFailure_OnlyRejectedTraces_FallsBack()
         {
-            FixedResultLlm primary = new(new LlmCompletionResult
+            FixedResultLlm primary = new(result: new LlmCompletionResult
             {
                 Ok = false,
                 Error = "HTTP 429",
                 ErrorCode = LlmErrorCode.RateLimited,
                 ExecutedToolCalls = new[] { RejectedUnknownToolTrace() }
             });
-            FixedResultLlm secondary = new(new LlmCompletionResult { Ok = true, Content = "secondary" });
-            FallbackLlmClientDecorator dec = new(primary, secondary, NullLog.Instance);
+            FixedResultLlm secondary = new(result: new LlmCompletionResult { Ok = true, Content = "secondary" });
+            FallbackLlmClientDecorator dec = new(primary: primary, secondary: secondary, logger: NullLog.Instance);
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Tester",
                 UserPayload = "x"
             });
 
-            Assert.IsTrue(result.Ok, "Nothing executed, so the secondary provider must be tried");
-            Assert.AreEqual("secondary", result.Content);
-            Assert.AreEqual(1, primary.CompleteCallCount);
-            Assert.AreEqual(1, secondary.CompleteCallCount);
+            Assert.IsTrue(condition: result.Ok, message: "Nothing executed, so the secondary provider must be tried");
+            Assert.AreEqual(expected: "secondary", actual: result.Content);
+            Assert.AreEqual(expected: 1, actual: primary.CompleteCallCount);
+            Assert.AreEqual(expected: 1, actual: secondary.CompleteCallCount);
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task FallbackDecorator_RetryableFailure_ExecutedTrace_DoesNotFallBack()
         {
-            FixedResultLlm primary = new(new LlmCompletionResult
+            FixedResultLlm primary = new(result: new LlmCompletionResult
             {
                 Ok = false,
                 Error = "HTTP 503 after mutation",
                 ErrorCode = LlmErrorCode.BackendUnavailable,
                 ExecutedToolCalls = new[] { InvokedNativeTrace() }
             });
-            FixedResultLlm secondary = new(new LlmCompletionResult { Ok = true, Content = "secondary" });
-            FallbackLlmClientDecorator dec = new(primary, secondary, NullLog.Instance);
+            FixedResultLlm secondary = new(result: new LlmCompletionResult { Ok = true, Content = "secondary" });
+            FallbackLlmClientDecorator dec = new(primary: primary, secondary: secondary, logger: NullLog.Instance);
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Tester",
                 UserPayload = "x"
             });
 
-            Assert.IsFalse(result.Ok, "A turn that invoked a tool must not be replayed on the secondary");
-            Assert.AreEqual(0, secondary.CompleteCallCount);
+            Assert.IsFalse(condition: result.Ok,
+                message: "A turn that invoked a tool must not be replayed on the secondary");
+            Assert.AreEqual(expected: 0, actual: secondary.CompleteCallCount);
         }
 
         /// <summary>
@@ -607,7 +619,7 @@ namespace CoreAI.Tests.EditMode
         /// secondary, and the tool was executed a second time.
         /// </summary>
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task FallbackDecorator_Streaming_RetryableErrorChunkAfterToolExecution_DoesNotFallBack()
         {
             LlmStreamChunk failedAfterTool = new()
@@ -621,46 +633,45 @@ namespace CoreAI.Tests.EditMode
             ScriptedStreamingLlm secondary = new(
                 new LlmStreamChunk { Text = "secondary" },
                 new LlmStreamChunk { IsDone = true });
-            FallbackLlmClientDecorator dec = new(primary, secondary, NullLog.Instance);
+            FallbackLlmClientDecorator dec = new(primary: primary, secondary: secondary, logger: NullLog.Instance);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in dec.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk chunk in dec.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Tester",
                                UserPayload = "x"
                            }))
-            {
-                chunks.Add(chunk);
-            }
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(0, secondary.StreamCallCount,
-                "A turn whose tool body ran must not be replayed on the secondary backend");
-            Assert.AreEqual(0, dec.FallbackCount);
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreSame(failedAfterTool, chunks[0], "The post-tool failure must reach the caller unchanged");
+            Assert.AreEqual(expected: 0, actual: secondary.StreamCallCount,
+                message: "A turn whose tool body ran must not be replayed on the secondary backend");
+            Assert.AreEqual(expected: 0, actual: dec.FallbackCount);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreSame(expected: failedAfterTool, actual: chunks[index: 0],
+                message: "The post-tool failure must reach the caller unchanged");
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task FallbackDecorator_TimeoutFailureResult_IsFallbackEligible()
         {
-            FixedResultLlm primary = new(new LlmCompletionResult
+            FixedResultLlm primary = new(result: new LlmCompletionResult
             {
                 Ok = false,
                 Error = "LLM request timed out after 30s without a response.",
                 ErrorCode = LlmErrorCode.Timeout
             });
-            FixedResultLlm secondary = new(new LlmCompletionResult { Ok = true, Content = "secondary" });
-            FallbackLlmClientDecorator dec = new(primary, secondary, NullLog.Instance);
+            FixedResultLlm secondary = new(result: new LlmCompletionResult { Ok = true, Content = "secondary" });
+            FallbackLlmClientDecorator dec = new(primary: primary, secondary: secondary, logger: NullLog.Instance);
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Tester",
                 UserPayload = "x"
             });
 
-            Assert.IsTrue(result.Ok, "A transport timeout on the primary must reach the secondary");
-            Assert.AreEqual(1, secondary.CompleteCallCount);
+            Assert.IsTrue(condition: result.Ok, message: "A transport timeout on the primary must reach the secondary");
+            Assert.AreEqual(expected: 1, actual: secondary.CompleteCallCount);
         }
 
 
@@ -682,20 +693,23 @@ namespace CoreAI.Tests.EditMode
         public void EveryEmittedTraceSource_IsClassifiedOnPurpose()
         {
             string policy = Path.Combine(
-                Application.dataPath,
-                "CoreAI/Runtime/Core/Features/Llm/ToolExecutionPolicy.cs");
-            Assert.IsTrue(File.Exists(policy), "ToolExecutionPolicy.cs moved: this guard needs its new path.");
+                path1: Application.dataPath,
+                path2: "CoreAI/Runtime/Core/Features/Llm/ToolExecutionPolicy.cs");
+            Assert.IsTrue(condition: File.Exists(path: policy),
+                message: "ToolExecutionPolicy.cs moved: this guard needs its new path.");
 
             // Sources are recorded as a string argument to RecordSyntheticTrace(name, ok, ms, "<source>", ...).
             HashSet<string> emitted = Regex
-                .Matches(File.ReadAllText(policy), @"RecordSyntheticTrace\([^;]*?""(?<source>[a-z][a-z-]*)""")
-                .Select(match => match.Groups["source"].Value)
-                .ToHashSet(StringComparer.Ordinal);
-            Assert.IsNotEmpty(emitted, "No trace sources found - the recording call was renamed and this guard went blind.");
+                .Matches(input: File.ReadAllText(path: policy),
+                    pattern: @"RecordSyntheticTrace\([^;]*?""(?<source>[a-z][a-z-]*)""")
+                .Select(match => match.Groups[groupname: "source"].Value)
+                .ToHashSet(comparer: StringComparer.Ordinal);
+            Assert.IsNotEmpty(collection: emitted,
+                message: "No trace sources found - the recording call was renamed and this guard went blind.");
 
-            string classifierTest = File.ReadAllText(Path.Combine(
-                Application.dataPath,
-                "CoreAiUnity/Tests/EditMode/RetryFallbackToolTraceSuppressionEditModeTests.cs"));
+            string classifierTest = File.ReadAllText(path: Path.Combine(
+                path1: Application.dataPath,
+                path2: "CoreAiUnity/Tests/EditMode/RetryFallbackToolTraceSuppressionEditModeTests.cs"));
             // WHY the newline and the indent are part of the needle: the method name also appears in
             // this guard's summary, in its failure message, AND in this very constant - all of which
             // sit ABOVE the real declaration in the file. The first version searched for the bare
@@ -704,82 +718,86 @@ namespace CoreAI.Tests.EditMode
             // worse than none: it fails loudly for the wrong reason. Only a real declaration starts
             // a line at method indentation.
             const string declaration = "\n        public void TraceIndicatesInvocation_ClassifiesSourcesCorrectly()";
-            int pinned = classifierTest.IndexOf(declaration, StringComparison.Ordinal);
-            Assert.Greater(pinned, -1, "The classifier test was renamed: this guard cannot find what it checks.");
-            int nextTest = classifierTest.IndexOf("[Test]", pinned, StringComparison.Ordinal);
+            int pinned = classifierTest.IndexOf(value: declaration, comparisonType: StringComparison.Ordinal);
+            Assert.Greater(arg1: pinned, arg2: -1,
+                message: "The classifier test was renamed: this guard cannot find what it checks.");
+            int nextTest = classifierTest.IndexOf(value: "[Test]", startIndex: pinned,
+                comparisonType: StringComparison.Ordinal);
             string pinnedBody = nextTest < 0
-                ? classifierTest.Substring(pinned)
-                : classifierTest.Substring(pinned, nextTest - pinned);
+                ? classifierTest.Substring(startIndex: pinned)
+                : classifierTest.Substring(startIndex: pinned, length: nextTest - pinned);
 
             List<string> unclassified = emitted
-                .Where(source => !pinnedBody.Contains("\"" + source + "\"", StringComparison.Ordinal))
-                .OrderBy(source => source, StringComparer.Ordinal)
+                .Where(source =>
+                    !pinnedBody.Contains(value: "\"" + source + "\"", comparisonType: StringComparison.Ordinal))
+                .OrderBy(source => source, comparer: StringComparer.Ordinal)
                 .ToList();
 
             Assert.IsEmpty(
-                unclassified,
-                "These trace sources are emitted by ToolExecutionPolicy but never pinned in " +
-                "TraceIndicatesInvocation_ClassifiesSourcesCorrectly, so they silently fall to the " +
-                "fail-safe default of \"a tool ran\" - which suppresses retry and failover for a turn " +
-                "that may have executed nothing. Decide for each, and pin it with the reason: " +
-                string.Join(", ", unclassified));
+                collection: unclassified,
+                message: "These trace sources are emitted by ToolExecutionPolicy but never pinned in " +
+                         "TraceIndicatesInvocation_ClassifiesSourcesCorrectly, so they silently fall to the " +
+                         "fail-safe default of \"a tool ran\" - which suppresses retry and failover for a turn " +
+                         "that may have executed nothing. Decide for each, and pin it with the reason: " +
+                         string.Join(separator: ", ", values: unclassified));
         }
 
         [Test]
         public void TraceIndicatesInvocation_ClassifiesSourcesCorrectly()
         {
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "duplicate")));
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "parse-error")));
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "unknown-tool")));
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "missing")));
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "unbound-native")));
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "schema-validation")));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "duplicate")));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "parse-error")));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "unknown-tool")));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "missing")));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "unbound-native")));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "schema-validation")));
             // WHY this one is pinned explicitly: it was once removed from the classifier as a dead branch,
             // because the source had stopped being emitted. The structural argument preflight emits it
             // again, and without this assertion the branch reads as dead a second time - while deleting it
             // now silently costs a retry/failover for a turn that provably executed nothing.
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "arg-conversion")));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "arg-conversion")));
             // WHY: ToolMode = None means the policy refused the call before reaching the function,
             // so nothing ran and the surrounding request stays retry/failover eligible.
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "tools-disabled")));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "tools-disabled")));
 
-            Assert.IsTrue(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", true, 5d, "native")));
+            Assert.IsTrue(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: true, durationMs: 5d, source: "native")));
             // WHY "blocked" is TRUE while every other refusal is false: it is recorded when an
             // EARLIER invocation in the same turn did not observe its deadline, so that body may
             // still be running. Replaying the turn could execute it twice. A lost turn is cheaper
             // than a mutation applied twice - this is a decision, not a gap in the list.
-            Assert.IsTrue(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 0d, "blocked")));
-            Assert.IsTrue(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 5d, "native")));
-            Assert.IsTrue(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 5d, "timeout")));
+            Assert.IsTrue(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 0d, source: "blocked")));
+            Assert.IsTrue(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 5d, source: "native")));
+            Assert.IsTrue(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 5d, source: "timeout")));
             // WHY: unknown/new sources must fail safe as "invoked" so double-execution
             // protection holds even if a new trace source is added later.
-            Assert.IsTrue(LoggingLlmClientDecorator.TraceIndicatesInvocation(
-                new LlmToolCallTrace("t", false, 5d, "some-future-source")));
+            Assert.IsTrue(condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(
+                trace: new LlmToolCallTrace(name: "t", success: false, durationMs: 5d, source: "some-future-source")));
         }
 
         [Test]
         public void HasInvokedToolCalls_EmptyOrRejectedOnly_ReturnsFalse()
         {
-            Assert.IsFalse(LoggingLlmClientDecorator.HasInvokedToolCalls(null));
-            Assert.IsFalse(LoggingLlmClientDecorator.HasInvokedToolCalls(Array.Empty<LlmToolCallTrace>()));
-            Assert.IsFalse(LoggingLlmClientDecorator.HasInvokedToolCalls(new[]
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.HasInvokedToolCalls(traces: null));
+            Assert.IsFalse(
+                condition: LoggingLlmClientDecorator.HasInvokedToolCalls(traces: Array.Empty<LlmToolCallTrace>()));
+            Assert.IsFalse(condition: LoggingLlmClientDecorator.HasInvokedToolCalls(traces: new[]
             {
                 RejectedUnknownToolTrace(),
                 RejectedDuplicateTrace()
             }));
-            Assert.IsTrue(LoggingLlmClientDecorator.HasInvokedToolCalls(new[]
+            Assert.IsTrue(condition: LoggingLlmClientDecorator.HasInvokedToolCalls(traces: new[]
             {
                 RejectedDuplicateTrace(),
                 InvokedNativeTrace()
@@ -799,7 +817,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = false, Error = "streaming only" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = false, Error = "streaming only" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -823,7 +841,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(Result);
+                return Task.FromResult(result: Result);
             }
         }
 
@@ -844,19 +862,16 @@ namespace CoreAI.Tests.EditMode
             };
 
             LlmStreamChunk terminal = null;
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest()))
-            {
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest()))
                 if (chunk.IsDone)
-                {
                     terminal = chunk;
-                }
-            }
 
-            Assert.IsNotNull(terminal);
-            Assert.AreEqual(100, terminal.PromptTokens, "PromptTokens must stay the cumulative turn sum");
-            Assert.AreEqual(25, terminal.LastRoundtripPromptTokens,
-                "calibration field must carry the last roundtrip's prompt size");
-            Assert.AreEqual(terminal.PromptTokens + terminal.CompletionTokens, terminal.TotalTokens);
+            Assert.IsNotNull(anObject: terminal);
+            Assert.AreEqual(expected: 100, actual: terminal.PromptTokens,
+                message: "PromptTokens must stay the cumulative turn sum");
+            Assert.AreEqual(expected: 25, actual: terminal.LastRoundtripPromptTokens,
+                message: "calibration field must carry the last roundtrip's prompt size");
+            Assert.AreEqual(expected: terminal.PromptTokens + terminal.CompletionTokens, actual: terminal.TotalTokens);
         }
     }
 }

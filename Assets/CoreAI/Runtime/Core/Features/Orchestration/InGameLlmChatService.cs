@@ -45,7 +45,7 @@ namespace CoreAI.Ai
         // WHY: overlapping requests raced: the second snapshot of the history could miss the first turn,
         // and the appends interleaved. The gate serializes "snapshot -> LLM -> append", so every request
         // sees all previously completed turns in order.
-        private readonly SemaphoreSlim _requestGate = new(1, 1);
+        private readonly SemaphoreSlim _requestGate = new(initialCount: 1, maxCount: 1);
 
         private readonly int _maxRequestsPerWindow;
         private readonly TimeSpan _rateLimitWindow;
@@ -75,12 +75,13 @@ namespace CoreAI.Ai
             ILlmAsyncMarshaler asyncMarshaler = null)
         {
             _llm = llm != null && requestTimeoutSecondsProvider != null
-                ? new TimeoutLlmClientDecorator(llm, requestTimeoutSecondsProvider, asyncMarshaler)
+                ? new TimeoutLlmClientDecorator(inner: llm, timeoutSecondsProvider: requestTimeoutSecondsProvider,
+                    asyncMarshaler: asyncMarshaler)
                 : llm;
             _systemPrompts = systemPrompts;
             _maxMessages = maxMessages;
             _maxRequestsPerWindow = maxRequestsPerWindow;
-            _rateLimitWindow = TimeSpan.FromSeconds(rateLimitWindowSeconds);
+            _rateLimitWindow = TimeSpan.FromSeconds(value: rateLimitWindowSeconds);
         }
 
         /// <inheritdoc />
@@ -109,29 +110,27 @@ namespace CoreAI.Ai
             string message,
             CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(message))
-            {
+            if (string.IsNullOrWhiteSpace(value: message))
                 return new LlmCompletionResult
                 {
                     Ok = false,
                     Error = "empty message",
                     ErrorCode = LlmErrorCode.InvalidRequest
                 };
-            }
 
             // Fast refusal: do not queue behind somebody else's model answer when the window is already full.
-            if (IsRateWindowFull(out int retryAfterSeconds))
-            {
-                return RateLimited(retryAfterSeconds);
-            }
+            if (IsRateWindowFull(retryAfterSeconds: out int retryAfterSeconds))
+                return RateLimited(retryAfterSeconds: retryAfterSeconds);
 
-            string baseSystem = _systemPrompts.TryGetSystemPrompt(BuiltInAgentRoleIds.SmartChat, out string sys) &&
-                                !string.IsNullOrWhiteSpace(sys)
-                ? sys.Trim()
-                : "You are a helpful in-game assistant.";
+            string baseSystem =
+                _systemPrompts.TryGetSystemPrompt(roleId: BuiltInAgentRoleIds.SmartChat,
+                    systemPrompt: out string sys) &&
+                !string.IsNullOrWhiteSpace(value: sys)
+                    ? sys.Trim()
+                    : "You are a helpful in-game assistant.";
 
             string prefix = CoreAISettings.UniversalSystemPromptPrefix;
-            string system = string.IsNullOrWhiteSpace(prefix)
+            string system = string.IsNullOrWhiteSpace(value: prefix)
                 ? baseSystem
                 : prefix.TrimEnd() + "\n" + baseSystem;
 
@@ -139,13 +138,11 @@ namespace CoreAI.Ai
             // the "snapshot -> LLM -> append" sequence. _requestGate serializes that sequence as a whole so
             // that a concurrent request cannot take a snapshot missing the previous turn or wedge its own
             // append in between.
-            await _requestGate.WaitAsync(cancellationToken);
+            await _requestGate.WaitAsync(cancellationToken: cancellationToken);
             try
             {
-                if (!TryAcquireRateSlot(out DateTime stamp, out retryAfterSeconds))
-                {
-                    return RateLimited(retryAfterSeconds);
-                }
+                if (!TryAcquireRateSlot(stamp: out DateTime stamp, retryAfterSeconds: out retryAfterSeconds))
+                    return RateLimited(retryAfterSeconds: retryAfterSeconds);
 
                 bool consumed = false;
                 try
@@ -153,63 +150,70 @@ namespace CoreAI.Ai
                     List<Microsoft.Extensions.AI.ChatMessage> history;
                     lock (_historyLock)
                     {
-                        history = new List<Microsoft.Extensions.AI.ChatMessage>(_turns.Count + 1);
+                        history = new List<Microsoft.Extensions.AI.ChatMessage>(capacity: _turns.Count + 1);
                         foreach ((string role, string text) in _turns)
                         {
                             ChatRole chatRole = role == "User"
                                 ? ChatRole.User
                                 : ChatRole.Assistant;
-                            history.Add(new Microsoft.Extensions.AI.ChatMessage(chatRole, text));
+                            history.Add(item: new Microsoft.Extensions.AI.ChatMessage(role: chatRole, content: text));
                         }
 
-                        history.Add(new Microsoft.Extensions.AI.ChatMessage(ChatRole.User, message));
+                        history.Add(
+                            item: new Microsoft.Extensions.AI.ChatMessage(role: ChatRole.User, content: message));
                     }
 
                     LlmCompletionResult result;
                     try
                     {
                         result = await _llm.CompleteAsync(
-                            new LlmCompletionRequest
+                            request: new LlmCompletionRequest
                             {
                                 AgentRoleId = BuiltInAgentRoleIds.SmartChat,
                                 SystemPrompt = system,
                                 ChatHistory = history,
-                                TraceId = Guid.NewGuid().ToString("N")
+                                TraceId = Guid.NewGuid().ToString(format: "N")
                             },
-                            cancellationToken);
+                            cancellationToken: cancellationToken);
                     }
                     catch (LlmOperationTimeoutException)
                     {
                         // A library timeout while the caller's token is still alive: the service's contract
                         // is a result, not an exception. A genuine caller cancellation passes out as it is.
-                        result = Failed(LlmErrorCode.Timeout);
+                        result = Failed(code: LlmErrorCode.Timeout);
+                    }
+
+                    if (result != null && result.Ok)
+                    {
+                        // WHY split before the history append: the stored answer is sent with every later
+                        // request, and reasoning never goes back to the model; it stays in ReasoningContent.
+                        string answer = LlmReasoningText.Split(content: result.Content, reasoning: out string reasoning);
+                        if (reasoning.Length > 0)
+                        {
+                            result.ReasoningContent = LlmReasoningText.Append(existing: result.ReasoningContent,
+                                addition: reasoning);
+                            result.Content = answer;
+                        }
                     }
 
                     if (result == null)
-                    {
-                        result = Failed(LlmErrorCode.EmptyResponse);
-                    }
-                    else if (result.Ok && string.IsNullOrEmpty(result.Content))
-                    {
+                        result = Failed(code: LlmErrorCode.EmptyResponse);
+                    else if (result.Ok && string.IsNullOrEmpty(value: result.Content))
                         // WHY: a "success" with no text for the player is not an answer. Such a result used
                         // to reach the consumer as Ok, and the panel printed an empty reply.
-                        result = Failed(LlmErrorCode.EmptyResponse);
-                    }
+                        result = Failed(code: LlmErrorCode.EmptyResponse);
 
                     if (result.Ok)
                     {
                         consumed = true;
                         lock (_historyLock)
                         {
-                            _turns.Add(("User", message.Trim()));
-                            _turns.Add(("Assistant", result.Content.Trim()));
+                            _turns.Add(item: ("User", message.Trim()));
+                            _turns.Add(item: ("Assistant", result.Content.Trim()));
                             while (_turns.Count > _maxMessages)
                             {
-                                _turns.RemoveAt(0);
-                                if (_turns.Count > 0)
-                                {
-                                    _turns.RemoveAt(0);
-                                }
+                                _turns.RemoveAt(index: 0);
+                                if (_turns.Count > 0) _turns.RemoveAt(index: 0);
                             }
                         }
                     }
@@ -218,10 +222,7 @@ namespace CoreAI.Ai
                 }
                 finally
                 {
-                    if (!consumed)
-                    {
-                        ReleaseRateSlot(stamp);
-                    }
+                    if (!consumed) ReleaseRateSlot(stamp: stamp);
                 }
             }
             finally
@@ -237,12 +238,12 @@ namespace CoreAI.Ai
         {
             lock (_rateLock)
             {
-                PruneExpired(DateTime.UtcNow);
+                PruneExpired(now: DateTime.UtcNow);
                 return new RateLimiterMetrics(
-                    _maxRequestsPerWindow,
-                    (int)_rateLimitWindow.TotalSeconds,
-                    _acceptedStamps.Count,
-                    _totalRejected);
+                    maxRequestsPerWindow: _maxRequestsPerWindow,
+                    windowSeconds: (int)_rateLimitWindow.TotalSeconds,
+                    acceptedInWindow: _acceptedStamps.Count,
+                    totalRejected: _totalRejected);
             }
         }
 
@@ -262,7 +263,7 @@ namespace CoreAI.Ai
             return new LlmCompletionResult
             {
                 Ok = false,
-                Error = LlmErrorPresentation.ForErrorCode(code),
+                Error = LlmErrorPresentation.ForErrorCode(errorCode: code),
                 ErrorCode = code
             };
         }
@@ -271,22 +272,16 @@ namespace CoreAI.Ai
         private bool IsRateWindowFull(out int retryAfterSeconds)
         {
             retryAfterSeconds = 0;
-            if (_maxRequestsPerWindow <= 0)
-            {
-                return false;
-            }
+            if (_maxRequestsPerWindow <= 0) return false;
 
             lock (_rateLock)
             {
                 DateTime now = DateTime.UtcNow;
-                PruneExpired(now);
-                if (_acceptedStamps.Count < _maxRequestsPerWindow)
-                {
-                    return false;
-                }
+                PruneExpired(now: now);
+                if (_acceptedStamps.Count < _maxRequestsPerWindow) return false;
 
                 _totalRejected++;
-                retryAfterSeconds = RetryAfterSeconds(now);
+                retryAfterSeconds = RetryAfterSeconds(now: now);
                 return true;
             }
         }
@@ -299,24 +294,21 @@ namespace CoreAI.Ai
         {
             stamp = default;
             retryAfterSeconds = 0;
-            if (_maxRequestsPerWindow <= 0)
-            {
-                return true;
-            }
+            if (_maxRequestsPerWindow <= 0) return true;
 
             lock (_rateLock)
             {
                 DateTime now = DateTime.UtcNow;
-                PruneExpired(now);
+                PruneExpired(now: now);
                 if (_acceptedStamps.Count >= _maxRequestsPerWindow)
                 {
                     _totalRejected++;
-                    retryAfterSeconds = RetryAfterSeconds(now);
+                    retryAfterSeconds = RetryAfterSeconds(now: now);
                     return false;
                 }
 
                 stamp = now;
-                _acceptedStamps.Add(now);
+                _acceptedStamps.Add(item: now);
                 return true;
             }
         }
@@ -324,21 +316,16 @@ namespace CoreAI.Ai
         /// <summary>Gives back the slot of a failed attempt: the last stamp with this time is removed.</summary>
         private void ReleaseRateSlot(DateTime stamp)
         {
-            if (_maxRequestsPerWindow <= 0)
-            {
-                return;
-            }
+            if (_maxRequestsPerWindow <= 0) return;
 
             lock (_rateLock)
             {
                 for (int i = _acceptedStamps.Count - 1; i >= 0; i--)
-                {
-                    if (_acceptedStamps[i] == stamp)
+                    if (_acceptedStamps[index: i] == stamp)
                     {
-                        _acceptedStamps.RemoveAt(i);
+                        _acceptedStamps.RemoveAt(index: i);
                         return;
                     }
-                }
             }
         }
 
@@ -347,27 +334,18 @@ namespace CoreAI.Ai
         {
             DateTime cutoff = now - _rateLimitWindow;
             int expired = 0;
-            while (expired < _acceptedStamps.Count && _acceptedStamps[expired] < cutoff)
-            {
-                expired++;
-            }
+            while (expired < _acceptedStamps.Count && _acceptedStamps[index: expired] < cutoff) expired++;
 
-            if (expired > 0)
-            {
-                _acceptedStamps.RemoveRange(0, expired);
-            }
+            if (expired > 0) _acceptedStamps.RemoveRange(index: 0, count: expired);
         }
 
         /// <summary>In how many seconds the oldest slot of the window frees up. Call under <see cref="_rateLock"/>.</summary>
         private int RetryAfterSeconds(DateTime now)
         {
-            if (_acceptedStamps.Count == 0)
-            {
-                return 0;
-            }
+            if (_acceptedStamps.Count == 0) return 0;
 
-            double seconds = (_acceptedStamps[0] + _rateLimitWindow - now).TotalSeconds;
-            return seconds <= 0 ? 1 : (int)Math.Ceiling(seconds);
+            double seconds = (_acceptedStamps[index: 0] + _rateLimitWindow - now).TotalSeconds;
+            return seconds <= 0 ? 1 : (int)Math.Ceiling(a: seconds);
         }
     }
 }

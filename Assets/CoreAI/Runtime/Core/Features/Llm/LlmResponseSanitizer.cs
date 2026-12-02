@@ -20,10 +20,8 @@ namespace CoreAI.Infrastructure.Llm
             int minPrefixChars = 200,
             int maxIterations = 5)
         {
-            if (string.IsNullOrEmpty(content) || string.IsNullOrEmpty(systemPrompt))
-            {
+            if (string.IsNullOrEmpty(value: content) || string.IsNullOrEmpty(value: systemPrompt))
                 return content ?? string.Empty;
-            }
 
             string c = content;
             string s = systemPrompt;
@@ -32,25 +30,16 @@ namespace CoreAI.Infrastructure.Llm
             {
                 ReadOnlySpan<char> ct = c.AsSpan().TrimStart();
                 ReadOnlySpan<char> st = s.AsSpan().TrimStart();
-                if (ct.Length == 0 || st.Length == 0)
-                {
-                    break;
-                }
+                if (ct.Length == 0 || st.Length == 0) break;
 
-                int prefix = CommonPrefixLength(ct, st);
-                int threshold = Math.Min(minPrefixChars, st.Length);
-                if (prefix < threshold)
-                {
-                    break;
-                }
+                int prefix = CommonPrefixLength(a: ct, b: st);
+                int threshold = Math.Min(val1: minPrefixChars, val2: st.Length);
+                if (prefix < threshold) break;
 
                 // Map prefix from trimmed view back to start index in original `c` (skip leading whitespace once).
                 int leadingWs = c.AsSpan().Length - ct.Length;
-                c = c.Substring(leadingWs + prefix).TrimStart();
-                if (c.Length == 0)
-                {
-                    return string.Empty;
-                }
+                c = c.Substring(startIndex: leadingWs + prefix).TrimStart();
+                if (c.Length == 0) return string.Empty;
             }
 
             return c;
@@ -58,15 +47,11 @@ namespace CoreAI.Infrastructure.Llm
 
         private static int CommonPrefixLength(ReadOnlySpan<char> a, ReadOnlySpan<char> b)
         {
-            int n = Math.Min(a.Length, b.Length);
+            int n = Math.Min(val1: a.Length, val2: b.Length);
             int i = 0;
             for (; i < n; i++)
-            {
-                if (a[i] != b[i])
-                {
+                if (a[index: i] != b[index: i])
                     break;
-                }
-            }
 
             return i;
         }

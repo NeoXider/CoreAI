@@ -35,7 +35,7 @@ namespace CoreAI.Tests.PlayMode
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            _requests = new LiveTestRequestScope(TestTimeoutMs);
+            _requests = new LiveTestRequestScope(frameworkTimeoutMilliseconds: TestTimeoutMs);
             yield break;
         }
 
@@ -62,17 +62,17 @@ namespace CoreAI.Tests.PlayMode
 
             public bool TryLoad(string roleId, out AgentMemoryState state)
             {
-                return States.TryGetValue(roleId, out state);
+                return States.TryGetValue(key: roleId, value: out state);
             }
 
             public void Save(string roleId, AgentMemoryState state)
             {
-                States[roleId] = state;
+                States[key: roleId] = state;
             }
 
             public void Clear(string roleId)
             {
-                States.Remove(roleId);
+                States.Remove(key: roleId);
             }
 
             public void ClearChatHistory(string roleId)
@@ -95,9 +95,9 @@ namespace CoreAI.Tests.PlayMode
 
             public void Publish(ApplyAiGameCommand command)
             {
-                Debug.Log($"[LoggingSink] Received command: {command.CommandTypeId}");
-                Debug.Log($"[LoggingSink] Payload:\n{command.JsonPayload}");
-                Items.Add(command);
+                Debug.Log(message: $"[LoggingSink] Received command: {command.CommandTypeId}");
+                Debug.Log(message: $"[LoggingSink] Payload:\n{command.JsonPayload}");
+                Items.Add(item: command);
             }
         }
 
@@ -106,43 +106,41 @@ namespace CoreAI.Tests.PlayMode
         ///     .    PlayModeOpenAiTestConfig.
         /// </summary>
         [UnityTest]
-        [Timeout(TestTimeoutMs)]
+        [Timeout(timeout: TestTimeoutMs)]
         public IEnumerator CraftingMemoryOpenAi_ThreeCrafts_AllUnique()
         {
-            Debug.Log("[CraftingMemory.OpenAI]  TEST START ");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  TEST START ");
 
             // Resolve the configured production-like LLM backend.
             if (!PlayModeProductionLikeLlmFactory.TryCreate(
-                    null,
-                    0.3f,
-                    LlmTurnTimeoutSeconds,
-                    out PlayModeProductionLikeLlmHandle handle,
-                    out string ignore))
-            {
-                Assert.Ignore(ignore);
-            }
+                    explicitPreference: null,
+                    openAiTemperature: 0.3f,
+                    openAiTimeoutSeconds: LlmTurnTimeoutSeconds,
+                    handle: out PlayModeProductionLikeLlmHandle handle,
+                    ignoreReason: out string ignore))
+                Assert.Ignore(message: ignore);
 
             // WHY: disposed in [UnityTearDown] after the request drain, never under a still-running turn.
             _handle = handle;
 
-            Debug.Log("[CraftingMemory.OpenAI]  HTTP client created");
-            Debug.Log($"[CraftingMemory.OpenAI] Base URL: {PlayModeOpenAiTestConfig.ResolveBaseUrl()}");
-            Debug.Log($"[CraftingMemory.OpenAI] Model: {PlayModeOpenAiTestConfig.ResolveModelId()}");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  HTTP client created");
+            Debug.Log(message: $"[CraftingMemory.OpenAI] Base URL: {PlayModeOpenAiTestConfig.ResolveBaseUrl()}");
+            Debug.Log(message: $"[CraftingMemory.OpenAI] Model: {PlayModeOpenAiTestConfig.ResolveModelId()}");
 
             InMemoryStore store = new();
             AgentMemoryPolicy policy = new();
-            TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(policy, BuiltInAgentRoleIds.CoreMechanic);
+            TestAgentPolicyDefaults.ApplyCraftingRole(policy: policy);
             // Local models often re-emit identical tool payloads across iterations; duplicate guard
             // otherwise hits max consecutive errors. Harness sink is idempotent for these crafts.
-            policy.ConfigureRole(BuiltInAgentRoleIds.CoreMechanic, allowDuplicateToolCalls: true);
+            policy.ConfigureRole(roleId: TestAgentPolicyDefaults.CraftingRole, allowDuplicateToolCalls: true);
             SessionTelemetryCollector telemetry = new();
             AiPromptComposer composer = new(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
 
             //     MemoryStore (   )
-            ILlmClient clientWithMemory = handle.WrapWithMemoryStore(store);
+            ILlmClient clientWithMemory = handle.WrapWithMemoryStore(memoryStore: store);
 
             CoreAi.ClearToolCallHistory();
             // WHY: the global tool-call subscription is released in [UnityTearDown], which also runs on a
@@ -158,138 +156,149 @@ namespace CoreAI.Tests.PlayMode
             {
                 const string ing1 = "Iron";
                 const string ing2 = "Oak";
-                string prompt = BuildCraftPrompt(1,
-                    "Iron (metal, hardness:60, magic:5, rarity:1)",
-                    "Oak Wood (wood, hardness:40, magic:10, rarity:1)",
-                    memoryAccum);
+                string prompt = BuildCraftPrompt(craftNumber: 1,
+                    ingredient1: "Iron (metal, hardness:60, magic:5, rarity:1)",
+                    ingredient2: "Oak Wood (wood, hardness:40, magic:10, rarity:1)",
+                    previousCrafts: memoryAccum);
 
-                LogBeforeModelCall("CRAFT 1: Iron + Oak", prompt, store);
+                LogBeforeModelCall(label: "CRAFT 1: Iron + Oak", prompt: prompt, store: store);
 
                 ListSink sink = new();
                 AiOrchestrator orch =
-                    CreateOrchestrator(clientWithMemory, store, policy, telemetry, composer, sink);
+                    CreateOrchestrator(client: clientWithMemory, store: store, policy: policy, telemetry: telemetry,
+                        composer: composer, sink: sink);
 
                 int toolMark = toolCalls.Count;
                 CancellationTokenSource cts = _requests.CreateCancellation();
-                Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
+                Task t = _requests.Track(task: orch.RunTaskAsync(task: new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     // Live models occasionally reply with the Lua as text instead of invoking the
                     // tool; the craft chain needs the real execute_lua record, so force the call.
                     ForcedToolMode = LlmToolChoiceMode.RequireSpecific,
                     RequiredToolName = "execute_lua"
-                }, cts.Token));
+                }, cancellationToken: cts.Token));
 
-                yield return PlayModeTestAwait.WaitTask(t, _requests.Cap(LlmTurnTimeoutSeconds), "craft 1", cts);
+                yield return PlayModeTestAwait.WaitTask(task: t,
+                    timeoutSeconds: _requests.Cap(desiredSeconds: LlmTurnTimeoutSeconds), operationName: "craft 1",
+                    cancellationOnTimeout: cts);
                 yield return FlushMemoryStorePersistenceFrames();
 
-                LogAfterModelCall("craft 1", sink, store);
+                LogAfterModelCall(label: "craft 1", sink: sink, store: store);
                 LlmToolCallRecord executeLua = toolCalls.RequireExtractableExecuteLuaSince(
-                    toolMark, BuiltInAgentRoleIds.CoreMechanic, "craft 1");
-                string executedLua = ToolCallCapture.BuildExtractionPayload(executeLua);
+                    startIndex: toolMark, roleId: TestAgentPolicyDefaults.CraftingRole, label: "craft 1");
+                string executedLua = ToolCallCapture.BuildExtractionPayload(record: executeLua);
 
-                if (!ExtractCraftInfo(executedLua, store, craftedNames, ref memoryAccum, "craft 1", 1, ing1, ing2))
-                {
+                if (!ExtractCraftInfo(executedLuaPayload: executedLua, store: store, craftedNames: craftedNames,
+                        memoryAccum: ref memoryAccum, label: "craft 1", craftNumber: 1, ingredient1Short: ing1,
+                        ingredient2Short: ing2))
                     yield break;
-                }
             }
 
             // Craft 2 with the same ingredients plus memory.
             {
                 const string ing1 = "Steel";
                 const string ing2 = "Hardwood";
-                string prompt = BuildCraftPrompt(2,
-                    "Steel (metal, hardness:75, magic:8, rarity:2)",
-                    "Hardwood (wood, hardness:50, magic:12, rarity:2)",
-                    memoryAccum);
+                string prompt = BuildCraftPrompt(craftNumber: 2,
+                    ingredient1: "Steel (metal, hardness:75, magic:8, rarity:2)",
+                    ingredient2: "Hardwood (wood, hardness:50, magic:12, rarity:2)",
+                    previousCrafts: memoryAccum);
 
-                LogBeforeModelCall("CRAFT 2: Steel + Hardwood", prompt, store);
+                LogBeforeModelCall(label: "CRAFT 2: Steel + Hardwood", prompt: prompt, store: store);
 
                 ListSink sink = new();
                 AiOrchestrator orch =
-                    CreateOrchestrator(clientWithMemory, store, policy, telemetry, composer, sink);
+                    CreateOrchestrator(client: clientWithMemory, store: store, policy: policy, telemetry: telemetry,
+                        composer: composer, sink: sink);
 
                 int toolMark = toolCalls.Count;
                 CancellationTokenSource cts = _requests.CreateCancellation();
-                Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
+                Task t = _requests.Track(task: orch.RunTaskAsync(task: new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     // Live models occasionally reply with the Lua as text instead of invoking the
                     // tool; the craft chain needs the real execute_lua record, so force the call.
                     ForcedToolMode = LlmToolChoiceMode.RequireSpecific,
                     RequiredToolName = "execute_lua"
-                }, cts.Token));
+                }, cancellationToken: cts.Token));
 
-                yield return PlayModeTestAwait.WaitTask(t, _requests.Cap(LlmTurnTimeoutSeconds), "craft 2", cts);
+                yield return PlayModeTestAwait.WaitTask(task: t,
+                    timeoutSeconds: _requests.Cap(desiredSeconds: LlmTurnTimeoutSeconds), operationName: "craft 2",
+                    cancellationOnTimeout: cts);
                 yield return FlushMemoryStorePersistenceFrames();
 
-                LogAfterModelCall("craft 2", sink, store);
+                LogAfterModelCall(label: "craft 2", sink: sink, store: store);
                 LlmToolCallRecord executeLua = toolCalls.RequireExtractableExecuteLuaSince(
-                    toolMark, BuiltInAgentRoleIds.CoreMechanic, "craft 2");
-                string executedLua = ToolCallCapture.BuildExtractionPayload(executeLua);
+                    startIndex: toolMark, roleId: TestAgentPolicyDefaults.CraftingRole, label: "craft 2");
+                string executedLua = ToolCallCapture.BuildExtractionPayload(record: executeLua);
 
-                if (!ExtractCraftInfo(executedLua, store, craftedNames, ref memoryAccum, "craft 2", 2, ing1, ing2))
-                {
+                if (!ExtractCraftInfo(executedLuaPayload: executedLua, store: store, craftedNames: craftedNames,
+                        memoryAccum: ref memoryAccum, label: "craft 2", craftNumber: 2, ingredient1Short: ing1,
+                        ingredient2Short: ing2))
                     yield break;
-                }
             }
 
             // Craft 3: Mithril + Enchanted Wood.
             {
                 const string ing1 = "Mithril";
                 const string ing2 = "Enchanted";
-                string prompt = BuildCraftPrompt(3,
-                    "Mithril (metal, hardness:70, magic:60, rarity:4)",
-                    "Enchanted Wood (wood, hardness:45, magic:70, rarity:3)",
-                    memoryAccum);
+                string prompt = BuildCraftPrompt(craftNumber: 3,
+                    ingredient1: "Mithril (metal, hardness:70, magic:60, rarity:4)",
+                    ingredient2: "Enchanted Wood (wood, hardness:45, magic:70, rarity:3)",
+                    previousCrafts: memoryAccum);
 
-                LogBeforeModelCall("CRAFT 3: Mithril + Enchanted Wood", prompt, store);
+                LogBeforeModelCall(label: "CRAFT 3: Mithril + Enchanted Wood", prompt: prompt, store: store);
 
                 ListSink sink = new();
                 AiOrchestrator orch =
-                    CreateOrchestrator(clientWithMemory, store, policy, telemetry, composer, sink);
+                    CreateOrchestrator(client: clientWithMemory, store: store, policy: policy, telemetry: telemetry,
+                        composer: composer, sink: sink);
 
                 int toolMark = toolCalls.Count;
                 CancellationTokenSource cts = _requests.CreateCancellation();
-                Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
+                Task t = _requests.Track(task: orch.RunTaskAsync(task: new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     // Live models occasionally reply with the Lua as text instead of invoking the
                     // tool; the craft chain needs the real execute_lua record, so force the call.
                     ForcedToolMode = LlmToolChoiceMode.RequireSpecific,
                     RequiredToolName = "execute_lua"
-                }, cts.Token));
+                }, cancellationToken: cts.Token));
 
-                yield return PlayModeTestAwait.WaitTask(t, _requests.Cap(LlmTurnTimeoutSeconds), "craft 3", cts);
+                yield return PlayModeTestAwait.WaitTask(task: t,
+                    timeoutSeconds: _requests.Cap(desiredSeconds: LlmTurnTimeoutSeconds), operationName: "craft 3",
+                    cancellationOnTimeout: cts);
                 yield return FlushMemoryStorePersistenceFrames();
 
-                LogAfterModelCall("craft 3", sink, store);
+                LogAfterModelCall(label: "craft 3", sink: sink, store: store);
                 LlmToolCallRecord executeLua = toolCalls.RequireExtractableExecuteLuaSince(
-                    toolMark, BuiltInAgentRoleIds.CoreMechanic, "craft 3");
-                string executedLua = ToolCallCapture.BuildExtractionPayload(executeLua);
+                    startIndex: toolMark, roleId: TestAgentPolicyDefaults.CraftingRole, label: "craft 3");
+                string executedLua = ToolCallCapture.BuildExtractionPayload(record: executeLua);
 
-                if (!ExtractCraftInfo(executedLua, store, craftedNames, ref memoryAccum, "craft 3", 3, ing1, ing2))
-                {
+                if (!ExtractCraftInfo(executedLuaPayload: executedLua, store: store, craftedNames: craftedNames,
+                        memoryAccum: ref memoryAccum, label: "craft 3", craftNumber: 3, ingredient1Short: ing1,
+                        ingredient2Short: ing2))
                     yield break;
-                }
             }
 
             // Final validation.
-            Debug.Log("[CraftingMemory.OpenAI]  FINAL VALIDATION ");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  FINAL VALIDATION ");
 
-            Assert.AreEqual(3, craftedNames.Count, "Must have 3 crafted items");
+            Assert.AreEqual(expected: 3, actual: craftedNames.Count, message: "Must have 3 crafted items");
 
-            HashSet<string> uniqueFirst3 = new(craftedNames.Select(n => n.ToLowerInvariant()));
-            Assert.AreEqual(3, uniqueFirst3.Count,
-                $"Crafts 1-3 must be unique! Got: {string.Join(", ", craftedNames)}");
+            HashSet<string> uniqueFirst3 = new(collection: craftedNames.Select(n => n.ToLowerInvariant()));
+            Assert.AreEqual(expected: 3, actual: uniqueFirst3.Count,
+                message: $"Crafts 1-3 must be unique! Got: {string.Join(separator: ", ", values: craftedNames)}");
 
-            Debug.Log("[CraftingMemory.OpenAI]  First 3 crafts are unique");
-            Debug.Log($"[CraftingMemory.OpenAI] Crafted items: {string.Join(" | ", craftedNames)}");
-            Debug.Log($"[CraftingMemory.OpenAI] Canonical memory for prompts:\n{memoryAccum}");
-            Debug.Log("[CraftingMemory.OpenAI]  TEST PASSED ");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  First 3 crafts are unique");
+            Debug.Log(
+                message:
+                $"[CraftingMemory.OpenAI] Crafted items: {string.Join(separator: " | ", values: craftedNames)}");
+            Debug.Log(message: $"[CraftingMemory.OpenAI] Canonical memory for prompts:\n{memoryAccum}");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  TEST PASSED ");
         }
 
         [Test]
@@ -300,7 +309,8 @@ namespace CoreAI.Tests.PlayMode
                 "local ingredients = { { name = \"Iron\" }, { name = \"Oak Wood\" } }\n" +
                 "memory = 'Craft #1: Created \"Ironwood Sword\" (Weapon). Ingredients: Iron, Oak Wood. Quality: 45.'";
 
-            Assert.AreEqual("Ironwood Sword", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Ironwood Sword",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -309,7 +319,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"action\":\"append\",\"content\":\"Craft #2 - Steel-Hardwood Scimitar made from Steel + Hardwood\"}";
 
-            Assert.AreEqual("Steel-Hardwood Scimitar", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Steel-Hardwood Scimitar",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -318,7 +329,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"local item = create_item(\\\"Steel-Hardwood Halberd\\\", \\\"weapon\\\", 72)\\nreturn item.name\"}";
 
-            Assert.AreEqual("Steel-Hardwood Halberd", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Steel-Hardwood Halberd",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -327,7 +339,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"action\":\"append\",\"content\":\"Craft #2 Created Item: Flame-Forged Warhammer (weapon). Quality: 102.\"}";
 
-            Assert.AreEqual("Flame-Forged Warhammer", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Flame-Forged Warhammer",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -336,7 +349,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"local item = CreateItem(\\\"weapon\\\", \\\"Flame-Forged Warhammer\\\")\\nreturn item\"}";
 
-            Assert.AreEqual("Flame-Forged Warhammer", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Flame-Forged Warhammer",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -345,7 +359,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"local item = CreateItem(\\\"Steelwood Blade\\\", \\\"weapon\\\")\\nreturn item\"}";
 
-            Assert.AreEqual("Steelwood Blade", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Steelwood Blade",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -354,7 +369,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"local craft_id = 1\\nlocal ingredients = { \\\"Steel Ingot\\\", \\\"Fire Crystal\\\" }\\nlocal item_name = \\\"Infernal Steel Blade\\\"\"}";
 
-            Assert.AreEqual("Infernal Steel Blade", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Infernal Steel Blade",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -364,7 +380,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"local weapon_name = \\\"Hardwood Steel War Axe\\\"\\nlocal item = { name = weapon_name }\"}";
 
-            Assert.AreEqual("Hardwood Steel War Axe", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Hardwood Steel War Axe",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -373,7 +390,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"local item = {name='Hardsteel Saber', type='weapon', quality=36}\\nreturn item\"}";
 
-            Assert.AreEqual("Hardsteel Saber", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Hardsteel Saber",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -382,7 +400,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"return string.format('{\\\"name\\\":\\\"Ironwood Blade\\\",\\\"type\\\":\\\"weapon\\\"}')\"}";
 
-            Assert.AreEqual("Ironwood Blade", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Ironwood Blade",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -391,7 +410,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"local result = \\\"{\\\\n\\\" ..\\n    \\\"  \\\\\\\"item_name\\\\\\\": \\\\\\\"Ironwood Blade\\\\\\\",\\\\n\\\" ..\\n    \\\"}\\\"\\nreturn result\"}";
 
-            Assert.AreEqual("Ironwood Blade", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Ironwood Blade",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -400,7 +420,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "{\"code\":\"local weapon_name = \\\"Steel-Hardwood Warblade\\\"\\nreturn { name = weapon_name, type = \\\"weapon\\\" }\"}";
 
-            Assert.AreEqual("Steel-Hardwood Warblade", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Steel-Hardwood Warblade",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -409,7 +430,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "Craft Log #1: Weapon \"Ironwood Blade\" crafted from Iron + Oak Wood. Quality: 46.";
 
-            Assert.AreEqual("Ironwood Blade", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Ironwood Blade",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -418,7 +440,8 @@ namespace CoreAI.Tests.PlayMode
             const string payload =
                 "Craft #2: Steelwood Saber (weapon). Quality: 72. Ingredients: Steel, Hardwood.";
 
-            Assert.AreEqual("Steelwood Saber", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Steelwood Saber",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -430,7 +453,8 @@ namespace CoreAI.Tests.PlayMode
                 "local item_name = \"Inferno Blade\"\n" +
                 "return { name = item_name, type = \"weapon\" }";
 
-            Assert.AreEqual("Inferno Blade", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Inferno Blade",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
@@ -438,15 +462,16 @@ namespace CoreAI.Tests.PlayMode
         {
             const string payload = "Crafted: **Ironwood Blade** | Type: weapon | Quality: 57";
 
-            Assert.AreEqual("Ironwood Blade", CraftingMemoryItemNameExtractor.ExtractName(payload));
+            Assert.AreEqual(expected: "Ironwood Blade",
+                actual: CraftingMemoryItemNameExtractor.ExtractName(payload: payload));
         }
 
         [Test]
         public void CraftingMemoryNameExtractor_DeterminismComparison_IgnoresWhitespaceAndCase()
         {
-            Assert.IsTrue(CraftingMemoryItemNameExtractor.NamesMatchForDeterminism(
-                "Steel Hardwood Blade",
-                "steelhardwoodblade"));
+            Assert.IsTrue(condition: CraftingMemoryItemNameExtractor.NamesMatchForDeterminism(
+                a: "Steel Hardwood Blade",
+                b: "steelhardwoodblade"));
         }
 
         /// <summary>
@@ -455,37 +480,36 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         [UnityTest]
         [Explicit(
+            reason:
             "Targeted duplicate of ThreeCrafts_AllUnique for same-ingredient drift; too expensive for mandatory full live-model suite.")]
-        [Timeout(TestTimeoutMs)]
+        [Timeout(timeout: TestTimeoutMs)]
         public IEnumerator CraftingMemoryOpenAi_TwoCrafts_SecondIsDifferent()
         {
-            Debug.Log("[CraftingMemory.OpenAI]  2-CRAFT TEST START ");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  2-CRAFT TEST START ");
 
             // Resolve the configured production-like LLM backend.
             if (!PlayModeProductionLikeLlmFactory.TryCreate(
-                    null,
-                    0.3f,
-                    LlmTurnTimeoutSeconds,
-                    out PlayModeProductionLikeLlmHandle handle,
-                    out string ignore))
-            {
-                Assert.Ignore(ignore);
-            }
+                    explicitPreference: null,
+                    openAiTemperature: 0.3f,
+                    openAiTimeoutSeconds: LlmTurnTimeoutSeconds,
+                    handle: out PlayModeProductionLikeLlmHandle handle,
+                    ignoreReason: out string ignore))
+                Assert.Ignore(message: ignore);
 
             // WHY: disposed in [UnityTearDown] after the request drain, never under a still-running turn.
             _handle = handle;
 
             InMemoryStore store = new();
             AgentMemoryPolicy policy = new();
-            TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(policy, BuiltInAgentRoleIds.CoreMechanic);
-            policy.ConfigureRole(BuiltInAgentRoleIds.CoreMechanic, allowDuplicateToolCalls: true);
+            TestAgentPolicyDefaults.ApplyCraftingRole(policy: policy);
+            policy.ConfigureRole(roleId: TestAgentPolicyDefaults.CraftingRole, allowDuplicateToolCalls: true);
             SessionTelemetryCollector telemetry = new();
             AiPromptComposer composer = new(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
 
-            ILlmClient clientWithMemory = handle.WrapWithMemoryStore(store);
+            ILlmClient clientWithMemory = handle.WrapWithMemoryStore(memoryStore: store);
             CoreAi.ClearToolCallHistory();
             // WHY: the global tool-call subscription is released in [UnityTearDown], which also runs on a
             // framework timeout abort; a body `using` would leak it into later tests.
@@ -493,199 +517,215 @@ namespace CoreAI.Tests.PlayMode
             _toolCalls = toolCalls;
 
             // Craft 1.
-            string prompt1 = BuildCraftPrompt(1,
-                "Steel Ingot (metal, hardness:80, magic:10, rarity:2)",
-                "Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)",
-                "");
+            string prompt1 = BuildCraftPrompt(craftNumber: 1,
+                ingredient1: "Steel Ingot (metal, hardness:80, magic:10, rarity:2)",
+                ingredient2: "Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)",
+                previousCrafts: "");
 
-            LogBeforeModelCall("CRAFT 1: Steel + Fire Crystal", prompt1, store);
+            LogBeforeModelCall(label: "CRAFT 1: Steel + Fire Crystal", prompt: prompt1, store: store);
 
             ListSink sink1 = new();
-            AiOrchestrator orch1 = CreateOrchestrator(clientWithMemory, store, policy, telemetry, composer, sink1);
+            AiOrchestrator orch1 = CreateOrchestrator(client: clientWithMemory, store: store, policy: policy,
+                telemetry: telemetry, composer: composer, sink: sink1);
 
             int toolMark1 = toolCalls.Count;
             CancellationTokenSource cts1 = _requests.CreateCancellation();
-            Task t1 = _requests.Track(orch1.RunTaskAsync(new AiTaskRequest
+            Task t1 = _requests.Track(task: orch1.RunTaskAsync(task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                RoleId = TestAgentPolicyDefaults.CraftingRole,
                 Hint = prompt1
-            }, cts1.Token));
+            }, cancellationToken: cts1.Token));
 
-            yield return PlayModeTestAwait.WaitTask(t1, _requests.Cap(LlmTurnTimeoutSeconds), "craft 1", cts1);
+            yield return PlayModeTestAwait.WaitTask(task: t1,
+                timeoutSeconds: _requests.Cap(desiredSeconds: LlmTurnTimeoutSeconds), operationName: "craft 1",
+                cancellationOnTimeout: cts1);
             yield return FlushMemoryStorePersistenceFrames();
 
-            LogAfterModelCall("craft 1", sink1, store);
+            LogAfterModelCall(label: "craft 1", sink: sink1, store: store);
 
             LlmToolCallRecord firstExecuteLua = toolCalls.RequireExtractableExecuteLuaSince(
-                toolMark1, BuiltInAgentRoleIds.CoreMechanic, "craft 1");
+                startIndex: toolMark1, roleId: TestAgentPolicyDefaults.CraftingRole, label: "craft 1");
 
-            string firstPayload = ToolCallCapture.BuildExtractionPayload(firstExecuteLua);
-            AssertExecuteLuaUsesNumericQualityIfPresent(firstPayload, "craft 1");
-            string firstName = CraftingMemoryItemNameExtractor.ExtractName(firstPayload);
-            Debug.Log($"[CraftingMemory.OpenAI] Extracted Craft 1 name: '{firstName ?? "unknown"}'");
+            string firstPayload = ToolCallCapture.BuildExtractionPayload(record: firstExecuteLua);
+            AssertExecuteLuaUsesNumericQualityIfPresent(payload: firstPayload, label: "craft 1");
+            string firstName = CraftingMemoryItemNameExtractor.ExtractName(payload: firstPayload);
+            Debug.Log(message: $"[CraftingMemory.OpenAI] Extracted Craft 1 name: '{firstName ?? "unknown"}'");
 
             // Craft 2 with the same ingredients plus memory.
             // This harness only registers execute_lua (no memory ILlmTool), so the model's "memory" JSON
             // never hits IAgentMemoryStore. Feed craft #2 the canonical previous-crafts line from craft #1
             // so the prompt can require a different weapon name (same as ThreeCrafts memoryAccum pattern).
             string memoryHint = "";
-            if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState st1) &&
-                !string.IsNullOrWhiteSpace(st1.Memory))
-            {
+            if (store.TryLoad(roleId: TestAgentPolicyDefaults.CraftingRole, state: out AgentMemoryState st1) &&
+                !string.IsNullOrWhiteSpace(value: st1.Memory))
                 memoryHint = st1.Memory.Trim();
-            }
 
-            if (string.IsNullOrWhiteSpace(memoryHint) && !string.IsNullOrWhiteSpace(firstName))
+            if (string.IsNullOrWhiteSpace(value: memoryHint) && !string.IsNullOrWhiteSpace(value: firstName))
             {
                 memoryHint = $"Previous crafts: Craft #1 - {firstName} made from Steel + Fire";
-                store.Save(BuiltInAgentRoleIds.CoreMechanic, new AgentMemoryState { Memory = memoryHint });
-                Debug.Log($"[CraftingMemory.OpenAI] Injected harness memory for craft 2 prompt:\n{memoryHint}");
+                store.Save(roleId: TestAgentPolicyDefaults.CraftingRole,
+                    state: new AgentMemoryState { Memory = memoryHint });
+                Debug.Log(
+                    message: $"[CraftingMemory.OpenAI] Injected harness memory for craft 2 prompt:\n{memoryHint}");
             }
 
-            string prompt2 = BuildCraftPrompt(2,
-                "Steel Ingot (metal, hardness:80, magic:10, rarity:2)",
-                "Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)",
-                memoryHint);
+            string prompt2 = BuildCraftPrompt(craftNumber: 2,
+                ingredient1: "Steel Ingot (metal, hardness:80, magic:10, rarity:2)",
+                ingredient2: "Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)",
+                previousCrafts: memoryHint);
 
-            LogBeforeModelCall("CRAFT 2: Same ingredients, check memory", prompt2, store);
+            LogBeforeModelCall(label: "CRAFT 2: Same ingredients, check memory", prompt: prompt2, store: store);
 
             ListSink sink2 = new();
-            AiOrchestrator orch2 = CreateOrchestrator(clientWithMemory, store, policy, telemetry, composer, sink2);
+            AiOrchestrator orch2 = CreateOrchestrator(client: clientWithMemory, store: store, policy: policy,
+                telemetry: telemetry, composer: composer, sink: sink2);
 
             int toolMark2 = toolCalls.Count;
             CancellationTokenSource cts2 = _requests.CreateCancellation();
-            Task t2 = _requests.Track(orch2.RunTaskAsync(new AiTaskRequest
+            Task t2 = _requests.Track(task: orch2.RunTaskAsync(task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                RoleId = TestAgentPolicyDefaults.CraftingRole,
                 Hint = prompt2
-            }, cts2.Token));
+            }, cancellationToken: cts2.Token));
 
-            yield return PlayModeTestAwait.WaitTask(t2, _requests.Cap(LlmTurnTimeoutSeconds), "craft 2", cts2);
+            yield return PlayModeTestAwait.WaitTask(task: t2,
+                timeoutSeconds: _requests.Cap(desiredSeconds: LlmTurnTimeoutSeconds), operationName: "craft 2",
+                cancellationOnTimeout: cts2);
             yield return FlushMemoryStorePersistenceFrames();
 
-            LogAfterModelCall("craft 2", sink2, store);
+            LogAfterModelCall(label: "craft 2", sink: sink2, store: store);
 
             LlmToolCallRecord secondExecuteLua = toolCalls.RequireExtractableExecuteLuaSince(
-                toolMark2, BuiltInAgentRoleIds.CoreMechanic, "craft 2");
+                startIndex: toolMark2, roleId: TestAgentPolicyDefaults.CraftingRole, label: "craft 2");
 
-            string secondPayload = ToolCallCapture.BuildExtractionPayload(secondExecuteLua);
-            AssertExecuteLuaUsesNumericQualityIfPresent(secondPayload, "craft 2");
-            string secondName = CraftingMemoryItemNameExtractor.ExtractName(secondPayload);
-            Debug.Log($"[CraftingMemory.OpenAI] Extracted Craft 2 name: '{secondName ?? "unknown"}'");
+            string secondPayload = ToolCallCapture.BuildExtractionPayload(record: secondExecuteLua);
+            AssertExecuteLuaUsesNumericQualityIfPresent(payload: secondPayload, label: "craft 2");
+            string secondName = CraftingMemoryItemNameExtractor.ExtractName(payload: secondPayload);
+            Debug.Log(message: $"[CraftingMemory.OpenAI] Extracted Craft 2 name: '{secondName ?? "unknown"}'");
 
             // Final validation.
-            Debug.Log("[CraftingMemory.OpenAI]  VALIDATION ");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  VALIDATION ");
 
-            Assert.AreNotEqual(firstName.ToLowerInvariant(), secondName.ToLowerInvariant(),
-                $"Craft 2 repeated Craft 1 name. Both are '{firstName}'.");
+            Assert.AreNotEqual(expected: firstName.ToLowerInvariant(), actual: secondName.ToLowerInvariant(),
+                message: $"Craft 2 repeated Craft 1 name. Both are '{firstName}'.");
 
-            Debug.Log($"[CraftingMemory.OpenAI]  Craft names are different:");
-            Debug.Log($"[CraftingMemory.OpenAI]   Craft 1: '{firstName}'");
-            Debug.Log($"[CraftingMemory.OpenAI]   Craft 2: '{secondName}'");
+            Debug.Log(message: $"[CraftingMemory.OpenAI]  Craft names are different:");
+            Debug.Log(message: $"[CraftingMemory.OpenAI]   Craft 1: '{firstName}'");
+            Debug.Log(message: $"[CraftingMemory.OpenAI]   Craft 2: '{secondName}'");
 
-            Debug.Log("[CraftingMemory.OpenAI]  TEST PASSED ");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  TEST PASSED ");
         }
 
         [UnityTest]
         [Explicit(
+            reason:
             "Targeted live-model determinism check for repeated ingredients; run separately from mandatory full PlayMode.")]
-        [Timeout(TestTimeoutMs)]
+        [Timeout(timeout: TestTimeoutMs)]
         public IEnumerator CraftingMemoryOpenAi_RepeatIngredients_SecondMatchesFirst()
         {
-            Debug.Log("[CraftingMemory.OpenAI]  REPEAT-INGREDIENT DETERMINISM TEST START ");
+            Debug.Log(message: "[CraftingMemory.OpenAI]  REPEAT-INGREDIENT DETERMINISM TEST START ");
 
             if (!PlayModeProductionLikeLlmFactory.TryCreate(
-                    null,
-                    0.3f,
-                    LlmTurnTimeoutSeconds,
-                    out PlayModeProductionLikeLlmHandle handle,
-                    out string ignore))
-            {
-                Assert.Ignore(ignore);
-            }
+                    explicitPreference: null,
+                    openAiTemperature: 0.3f,
+                    openAiTimeoutSeconds: LlmTurnTimeoutSeconds,
+                    handle: out PlayModeProductionLikeLlmHandle handle,
+                    ignoreReason: out string ignore))
+                Assert.Ignore(message: ignore);
 
             // WHY: disposed in [UnityTearDown] after the request drain, never under a still-running turn.
             _handle = handle;
 
             InMemoryStore store = new();
             AgentMemoryPolicy policy = new();
-            TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(policy, BuiltInAgentRoleIds.CoreMechanic);
-            policy.ConfigureRole(BuiltInAgentRoleIds.CoreMechanic, allowDuplicateToolCalls: true);
+            TestAgentPolicyDefaults.ApplyCraftingRole(policy: policy);
+            policy.ConfigureRole(roleId: TestAgentPolicyDefaults.CraftingRole, allowDuplicateToolCalls: true);
             SessionTelemetryCollector telemetry = new();
             AiPromptComposer composer = new(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
 
-            ILlmClient clientWithMemory = handle.WrapWithMemoryStore(store);
+            ILlmClient clientWithMemory = handle.WrapWithMemoryStore(memoryStore: store);
             CoreAi.ClearToolCallHistory();
             // WHY: the global tool-call subscription is released in [UnityTearDown], which also runs on a
             // framework timeout abort; a body `using` would leak it into later tests.
             ToolCallCapture toolCalls = new();
             _toolCalls = toolCalls;
 
-            string prompt1 = BuildCraftPrompt(1,
-                "Steel Ingot (metal, hardness:80, magic:10, rarity:2)",
-                "Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)",
-                "");
+            string prompt1 = BuildCraftPrompt(craftNumber: 1,
+                ingredient1: "Steel Ingot (metal, hardness:80, magic:10, rarity:2)",
+                ingredient2: "Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)",
+                previousCrafts: "");
 
-            LogBeforeModelCall("DETERMINISM CRAFT 1: Steel + Fire Crystal", prompt1, store);
+            LogBeforeModelCall(label: "DETERMINISM CRAFT 1: Steel + Fire Crystal", prompt: prompt1, store: store);
 
             ListSink sink1 = new();
-            AiOrchestrator orch1 = CreateOrchestrator(clientWithMemory, store, policy, telemetry, composer, sink1);
+            AiOrchestrator orch1 = CreateOrchestrator(client: clientWithMemory, store: store, policy: policy,
+                telemetry: telemetry, composer: composer, sink: sink1);
 
             int toolMark1 = toolCalls.Count;
             CancellationTokenSource cts1 = _requests.CreateCancellation();
-            Task t1 = _requests.Track(orch1.RunTaskAsync(new AiTaskRequest
+            Task t1 = _requests.Track(task: orch1.RunTaskAsync(task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                RoleId = TestAgentPolicyDefaults.CraftingRole,
                 Hint = prompt1
-            }, cts1.Token));
+            }, cancellationToken: cts1.Token));
 
-            yield return PlayModeTestAwait.WaitTask(t1, _requests.Cap(LlmTurnTimeoutSeconds), "determinism craft 1", cts1);
+            yield return PlayModeTestAwait.WaitTask(task: t1,
+                timeoutSeconds: _requests.Cap(desiredSeconds: LlmTurnTimeoutSeconds),
+                operationName: "determinism craft 1",
+                cancellationOnTimeout: cts1);
             yield return FlushMemoryStorePersistenceFrames();
 
-            LogAfterModelCall("determinism craft 1", sink1, store);
+            LogAfterModelCall(label: "determinism craft 1", sink: sink1, store: store);
 
             LlmToolCallRecord firstExecuteLua = toolCalls.RequireExtractableExecuteLuaSince(
-                toolMark1, BuiltInAgentRoleIds.CoreMechanic, "determinism craft 1");
-            string firstPayload = ToolCallCapture.BuildExtractionPayload(firstExecuteLua);
-            AssertExecuteLuaUsesNumericQualityIfPresent(firstPayload, "determinism craft 1");
-            string firstName = CraftingMemoryItemNameExtractor.ExtractName(firstPayload);
+                startIndex: toolMark1, roleId: TestAgentPolicyDefaults.CraftingRole, label: "determinism craft 1");
+            string firstPayload = ToolCallCapture.BuildExtractionPayload(record: firstExecuteLua);
+            AssertExecuteLuaUsesNumericQualityIfPresent(payload: firstPayload, label: "determinism craft 1");
+            string firstName = CraftingMemoryItemNameExtractor.ExtractName(payload: firstPayload);
 
-            string memoryHint = BuildCanonicalMemory("", 1, firstName, "Steel", "Fire");
-            store.Save(BuiltInAgentRoleIds.CoreMechanic, new AgentMemoryState { Memory = memoryHint });
+            string memoryHint = BuildCanonicalMemory(existing: "", craftNumber: 1, itemName: firstName,
+                ingredient1Short: "Steel", ingredient2Short: "Fire");
+            store.Save(roleId: TestAgentPolicyDefaults.CraftingRole, state: new AgentMemoryState { Memory = memoryHint });
 
-            string prompt2 = BuildDeterministicCraftPrompt(2,
-                "Steel Ingot (metal, hardness:80, magic:10, rarity:2)",
-                "Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)",
-                memoryHint);
+            string prompt2 = BuildDeterministicCraftPrompt(craftNumber: 2,
+                ingredient1: "Steel Ingot (metal, hardness:80, magic:10, rarity:2)",
+                ingredient2: "Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)",
+                previousCrafts: memoryHint);
 
-            LogBeforeModelCall("DETERMINISM CRAFT 2: Same ingredients", prompt2, store);
+            LogBeforeModelCall(label: "DETERMINISM CRAFT 2: Same ingredients", prompt: prompt2, store: store);
 
             ListSink sink2 = new();
-            AiOrchestrator orch2 = CreateOrchestrator(clientWithMemory, store, policy, telemetry, composer, sink2);
+            AiOrchestrator orch2 = CreateOrchestrator(client: clientWithMemory, store: store, policy: policy,
+                telemetry: telemetry, composer: composer, sink: sink2);
 
             int toolMark2 = toolCalls.Count;
             CancellationTokenSource cts2 = _requests.CreateCancellation();
-            Task t2 = _requests.Track(orch2.RunTaskAsync(new AiTaskRequest
+            Task t2 = _requests.Track(task: orch2.RunTaskAsync(task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                RoleId = TestAgentPolicyDefaults.CraftingRole,
                 Hint = prompt2
-            }, cts2.Token));
+            }, cancellationToken: cts2.Token));
 
-            yield return PlayModeTestAwait.WaitTask(t2, _requests.Cap(LlmTurnTimeoutSeconds), "determinism craft 2", cts2);
+            yield return PlayModeTestAwait.WaitTask(task: t2,
+                timeoutSeconds: _requests.Cap(desiredSeconds: LlmTurnTimeoutSeconds),
+                operationName: "determinism craft 2",
+                cancellationOnTimeout: cts2);
             yield return FlushMemoryStorePersistenceFrames();
 
-            LogAfterModelCall("determinism craft 2", sink2, store);
+            LogAfterModelCall(label: "determinism craft 2", sink: sink2, store: store);
 
             LlmToolCallRecord secondExecuteLua = toolCalls.RequireExtractableExecuteLuaSince(
-                toolMark2, BuiltInAgentRoleIds.CoreMechanic, "determinism craft 2");
-            string secondPayload = ToolCallCapture.BuildExtractionPayload(secondExecuteLua);
-            AssertExecuteLuaUsesNumericQualityIfPresent(secondPayload, "determinism craft 2");
-            string secondName = CraftingMemoryItemNameExtractor.ExtractName(secondPayload);
+                startIndex: toolMark2, roleId: TestAgentPolicyDefaults.CraftingRole, label: "determinism craft 2");
+            string secondPayload = ToolCallCapture.BuildExtractionPayload(record: secondExecuteLua);
+            AssertExecuteLuaUsesNumericQualityIfPresent(payload: secondPayload, label: "determinism craft 2");
+            string secondName = CraftingMemoryItemNameExtractor.ExtractName(payload: secondPayload);
 
-            Assert.IsTrue(CraftingMemoryItemNameExtractor.NamesMatchForDeterminism(firstName, secondName),
+            Assert.IsTrue(
+                condition: CraftingMemoryItemNameExtractor.NamesMatchForDeterminism(a: firstName, b: secondName),
+                message:
                 $"Repeated ingredients should reproduce the recorded craft. First='{firstName}', second='{secondName}'.");
         }
 
@@ -697,27 +737,28 @@ namespace CoreAI.Tests.PlayMode
             AiPromptComposer composer,
             IAiGameCommandSink sink)
         {
-            policy.SetToolsForRole(BuiltInAgentRoleIds.CoreMechanic, new ILlmTool[]
+            policy.SetToolsForRole(roleId: TestAgentPolicyDefaults.CraftingRole, tools: new ILlmTool[]
             {
-                new DelegateLlmTool("execute_lua", "Execute lua code to create item",
-                    new Action<string>(code =>
+                new DelegateLlmTool(name: "execute_lua", description: "Execute lua code to create item",
+                    action: new Action<string>(code =>
                     {
-                        sink.Publish(new ApplyAiGameCommand
+                        sink.Publish(command: new ApplyAiGameCommand
                             { CommandTypeId = AiGameCommandTypeIds.Envelope, JsonPayload = code });
                     }))
             });
 
             return new AiOrchestrator(
-                new SoloAuthorityHost(),
-                client,
-                sink,
-                telemetry,
-                composer,
-                store,
-                policy,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(), ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                new LocalActorIdentityProvider("crafting-memory-test"));
+                authority: new SoloAuthorityHost(),
+                llm: client,
+                commandSink: sink,
+                telemetry: telemetry,
+                promptComposer: composer,
+                memoryStore: store,
+                memoryPolicy: policy,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "crafting-memory-test"));
         }
 
         private static string BuildCraftPrompt(int craftNumber, string ingredient1, string ingredient2,
@@ -725,7 +766,7 @@ namespace CoreAI.Tests.PlayMode
         {
             string header = $"You are crafting a weapon. This is craft #{craftNumber}.\n\n";
             string ingredients = $"Ingredients:\n- {ingredient1}\n- {ingredient2}\n\n";
-            string memorySection = string.IsNullOrEmpty(previousCrafts)
+            string memorySection = string.IsNullOrEmpty(value: previousCrafts)
                 ? "This is your first craft. No previous crafts to check.\n\n"
                 : $"YOUR MEMORY (previous crafts):\n{previousCrafts}\n\n" +
                   "Create a weapon that is distinct from the previous crafts recorded above.\n\n";
@@ -745,7 +786,7 @@ namespace CoreAI.Tests.PlayMode
         {
             string header = $"You are crafting a weapon. This is craft #{craftNumber}.\n\n";
             string ingredients = $"Ingredients:\n- {ingredient1}\n- {ingredient2}\n\n";
-            string memorySection = string.IsNullOrEmpty(previousCrafts)
+            string memorySection = string.IsNullOrEmpty(value: previousCrafts)
                 ? "This is your first craft.\n\n"
                 : $"YOUR MEMORY (ALL previous crafts):\n{previousCrafts}\n\n";
 
@@ -764,11 +805,9 @@ namespace CoreAI.Tests.PlayMode
 
         private static void AssertExecuteLuaUsesNumericQualityIfPresent(string payload, string label)
         {
-            if (string.IsNullOrEmpty(payload) ||
-                payload.IndexOf("create_item", StringComparison.OrdinalIgnoreCase) < 0)
-            {
+            if (string.IsNullOrEmpty(value: payload) ||
+                payload.IndexOf(value: "create_item", comparisonType: StringComparison.OrdinalIgnoreCase) < 0)
                 return;
-            }
 
             // The quality argument must be numeric. Accept either an integer literal directly in the
             // call, or a Lua variable that the same code defines from numbers (reasoning models often
@@ -776,72 +815,60 @@ namespace CoreAI.Tests.PlayMode
             // bug being guarded against is passing an UNDEFINED identifier such as create_item(...,
             // 'weapon', quality) with no quality definition anywhere in the code.
             bool hasNumericLiteralArg = Regex.IsMatch(
-                payload,
-                @"create_item\s*\([^)]*,\s*['""]weapon['""]\s*,\s*\d+",
-                RegexOptions.IgnoreCase);
+                input: payload,
+                pattern: @"create_item\s*\([^)]*,\s*['""]weapon['""]\s*,\s*\d+",
+                options: RegexOptions.IgnoreCase);
             bool definesNumericQuality = Regex.IsMatch(
-                payload,
-                @"\bqualit\w*\s*=\s*[^\r\n=]*\d",
-                RegexOptions.IgnoreCase);
+                input: payload,
+                pattern: @"\bqualit\w*\s*=\s*[^\r\n=]*\d",
+                options: RegexOptions.IgnoreCase);
 
             if (!hasNumericLiteralArg && !definesNumericQuality)
-            {
                 Assert.Fail(
-                    $"[{label}] create_item must receive a numeric quality (integer literal or a variable " +
-                    $"defined from numbers in the same code). Payload:\n{payload}");
-            }
+                    message: $"[{label}] create_item must receive a numeric quality (integer literal or a variable " +
+                             $"defined from numbers in the same code). Payload:\n{payload}");
         }
 
         private IEnumerator FlushMemoryStorePersistenceFrames()
         {
-            for (int i = 0; i < 8; i++)
-            {
-                yield return null;
-            }
+            for (int i = 0; i < 8; i++) yield return null;
         }
 
         private static void LogBeforeModelCall(string label, string prompt, InMemoryStore store)
         {
-            Debug.Log($"[CraftingMemory.OpenAI]   SENDING TO MODEL: {label}");
+            Debug.Log(message: $"[CraftingMemory.OpenAI]   SENDING TO MODEL: {label}");
 
-            if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem) &&
-                !string.IsNullOrWhiteSpace(mem.Memory))
-            {
-                Debug.Log($"[CraftingMemory.OpenAI]   MEMORY VISIBLE TO MODEL:\n{mem.Memory}");
-            }
+            if (store.TryLoad(roleId: TestAgentPolicyDefaults.CraftingRole, state: out AgentMemoryState mem) &&
+                !string.IsNullOrWhiteSpace(value: mem.Memory))
+                Debug.Log(message: $"[CraftingMemory.OpenAI]   MEMORY VISIBLE TO MODEL:\n{mem.Memory}");
             else
-            {
-                Debug.Log("[CraftingMemory.OpenAI]   MEMORY: (empty - first craft)");
-            }
+                Debug.Log(message: "[CraftingMemory.OpenAI]   MEMORY: (empty - first craft)");
 
-            Debug.Log($"[CraftingMemory.OpenAI]   PROMPT ({prompt.Length} chars):\n{prompt}");
+            Debug.Log(message: $"[CraftingMemory.OpenAI]   PROMPT ({prompt.Length} chars):\n{prompt}");
         }
 
         private static void LogAfterModelCall(string label, ListSink sink, InMemoryStore store)
         {
-            Debug.Log($"[CraftingMemory.OpenAI]   MODEL RESPONSE: {label}");
+            Debug.Log(message: $"[CraftingMemory.OpenAI]   MODEL RESPONSE: {label}");
 
             if (sink.Items.Count > 0)
             {
-                string payload = sink.Items[0].JsonPayload;
-                Debug.Log($"[CraftingMemory.OpenAI]   Command received: {sink.Items[0].CommandTypeId}");
-                Debug.Log($"[CraftingMemory.OpenAI]   RAW PAYLOAD ({payload.Length} chars):\n{payload}");
+                string payload = sink.Items[index: 0].JsonPayload;
+                Debug.Log(message: $"[CraftingMemory.OpenAI]   Command received: {sink.Items[index: 0].CommandTypeId}");
+                Debug.Log(message: $"[CraftingMemory.OpenAI]   RAW PAYLOAD ({payload.Length} chars):\n{payload}");
             }
             else
             {
-                Debug.Log($"[CraftingMemory.OpenAI]   NO COMMAND produced");
+                Debug.Log(message: $"[CraftingMemory.OpenAI]   NO COMMAND produced");
             }
 
-            if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem) &&
-                !string.IsNullOrWhiteSpace(mem.Memory))
-            {
-                Debug.Log($"[CraftingMemory.OpenAI]   MEMORY AFTER:\n{mem.Memory}");
-            }
+            if (store.TryLoad(roleId: TestAgentPolicyDefaults.CraftingRole, state: out AgentMemoryState mem) &&
+                !string.IsNullOrWhiteSpace(value: mem.Memory))
+                Debug.Log(message: $"[CraftingMemory.OpenAI]   MEMORY AFTER:\n{mem.Memory}");
             else
-            {
                 Debug.Log(
+                    message:
                     "[CraftingMemory.OpenAI]   MEMORY: (empty in store after turn - harness may sync after ExtractCraftInfo)");
-            }
         }
 
         private static bool ExtractCraftInfo(
@@ -855,30 +882,33 @@ namespace CoreAI.Tests.PlayMode
             string ingredient2Short)
         {
             string payload = executedLuaPayload ?? "";
-            string itemName = CraftingMemoryItemNameExtractor.ExtractName(payload);
-            if (string.IsNullOrEmpty(itemName))
+            string itemName = CraftingMemoryItemNameExtractor.ExtractName(payload: payload);
+            if (string.IsNullOrEmpty(value: itemName))
             {
                 Assert.Inconclusive(
+                    message:
                     $"[{label}] execute_lua completed but item name could not be extracted. Payload: {payload}");
                 return false;
             }
 
-            AssertExecuteLuaUsesNumericQualityIfPresent(payload, label);
+            AssertExecuteLuaUsesNumericQualityIfPresent(payload: payload, label: label);
 
-            craftedNames.Add(itemName);
-            memoryAccum = BuildCanonicalMemory(memoryAccum, craftNumber, itemName, ingredient1Short, ingredient2Short);
+            craftedNames.Add(item: itemName);
+            memoryAccum = BuildCanonicalMemory(existing: memoryAccum, craftNumber: craftNumber, itemName: itemName,
+                ingredient1Short: ingredient1Short, ingredient2Short: ingredient2Short);
 
             // Keep store aligned with memoryAccum (what the next BuildCraftPrompt uses). Do not append
             // "| New: ..." to model-written memory; that made "MEMORY VISIBLE TO MODEL" logs misleading.
-            store.Save(BuiltInAgentRoleIds.CoreMechanic, new AgentMemoryState { Memory = memoryAccum });
+            store.Save(roleId: TestAgentPolicyDefaults.CraftingRole, state: new AgentMemoryState { Memory = memoryAccum });
 
-            Debug.Log($"[{label}]  Crafted: '{itemName}'");
+            Debug.Log(message: $"[{label}]  Crafted: '{itemName}'");
             return true;
         }
 
         private static bool HasExtractableCraftName(string executedLuaPayload)
         {
-            return !string.IsNullOrEmpty(CraftingMemoryItemNameExtractor.ExtractName(executedLuaPayload));
+            return !string.IsNullOrEmpty(
+                value: CraftingMemoryItemNameExtractor.ExtractName(payload: executedLuaPayload));
         }
 
         private static string BuildCanonicalMemory(
@@ -889,16 +919,11 @@ namespace CoreAI.Tests.PlayMode
             string ingredient2Short)
         {
             string entry = $"Craft #{craftNumber} - {itemName} made from {ingredient1Short} + {ingredient2Short}";
-            if (string.IsNullOrWhiteSpace(existing))
-            {
-                return $"Previous crafts: {entry}";
-            }
+            if (string.IsNullOrWhiteSpace(value: existing)) return $"Previous crafts: {entry}";
 
             // Avoid double-appending the same craft number if model spammed multiple tool calls.
-            if (existing.Contains($"Craft #{craftNumber} -", StringComparison.OrdinalIgnoreCase))
-            {
+            if (existing.Contains(value: $"Craft #{craftNumber} -", comparisonType: StringComparison.OrdinalIgnoreCase))
                 return existing;
-            }
 
             return $"{existing}, {entry}";
         }
@@ -912,7 +937,7 @@ namespace CoreAI.Tests.PlayMode
 
             public ToolCallCapture()
             {
-                _subscription = CoreAi.SubscribeToolCalls(_records.Add);
+                _subscription = CoreAi.SubscribeToolCalls(handler: _records.Add);
             }
 
             public int Count => _records.Count;
@@ -920,11 +945,11 @@ namespace CoreAI.Tests.PlayMode
             public LlmToolCallRecord TryGetCompletedToolSince(int startIndex, string roleId, string toolName)
             {
                 return _records
-                    .Skip(startIndex)
+                    .Skip(count: startIndex)
                     .LastOrDefault(r =>
                         r.Status == "completed" &&
-                        string.Equals(r.Info.RoleId, roleId, StringComparison.Ordinal) &&
-                        string.Equals(r.Info.ToolName, toolName, StringComparison.Ordinal));
+                        string.Equals(a: r.Info.RoleId, b: roleId, comparisonType: StringComparison.Ordinal) &&
+                        string.Equals(a: r.Info.ToolName, b: toolName, comparisonType: StringComparison.Ordinal));
             }
 
             public void Dispose()
@@ -936,18 +961,18 @@ namespace CoreAI.Tests.PlayMode
                 string label)
             {
                 LlmToolCallRecord record = _records
-                    .Skip(startIndex)
+                    .Skip(count: startIndex)
                     .LastOrDefault(r =>
                         r.Status == "completed" &&
-                        string.Equals(r.Info.RoleId, roleId, StringComparison.Ordinal) &&
-                        string.Equals(r.Info.ToolName, toolName, StringComparison.Ordinal));
+                        string.Equals(a: r.Info.RoleId, b: roleId, comparisonType: StringComparison.Ordinal) &&
+                        string.Equals(a: r.Info.ToolName, b: toolName, comparisonType: StringComparison.Ordinal));
 
                 if (record == null)
                 {
-                    string seen = string.Join(", ", _records.Skip(startIndex)
+                    string seen = string.Join(separator: ", ", values: _records.Skip(count: startIndex)
                         .Select(r => $"{r.Info.RoleId}:{r.Info.ToolName}:{r.Status}"));
                     Assert.Fail(
-                        $"[{label}] Expected completed tool '{toolName}' for role '{roleId}'. Seen: [{seen}]");
+                        message: $"[{label}] Expected completed tool '{toolName}' for role '{roleId}'. Seen: [{seen}]");
                 }
 
                 return record;
@@ -955,15 +980,17 @@ namespace CoreAI.Tests.PlayMode
 
             public LlmToolCallRecord RequireExtractableExecuteLuaSince(int startIndex, string roleId, string label)
             {
-                LlmToolCallRecord record = RequireCompletedToolSince(startIndex, roleId, "execute_lua", label);
-                string payload = BuildExtractionPayload(record);
-                if (!HasExtractableCraftName(payload))
+                LlmToolCallRecord record = RequireCompletedToolSince(startIndex: startIndex, roleId: roleId,
+                    toolName: "execute_lua", label: label);
+                string payload = BuildExtractionPayload(record: record);
+                if (!HasExtractableCraftName(executedLuaPayload: payload))
                 {
-                    string seen = string.Join("\n---\n", _records.Skip(startIndex)
-                        .Select(r => $"{r.Info.RoleId}:{r.Info.ToolName}:{r.Status}\n{BuildExtractionPayload(r)}"));
+                    string seen = string.Join(separator: "\n---\n", values: _records.Skip(count: startIndex)
+                        .Select(r =>
+                            $"{r.Info.RoleId}:{r.Info.ToolName}:{r.Status}\n{BuildExtractionPayload(record: r)}"));
                     Assert.Fail(
-                        $"[{label}] execute_lua completed, but no craft item name could be extracted. " +
-                        $"This is a model/tool-output quality failure, not a retryable harness prompt. Seen:\n{seen}");
+                        message: $"[{label}] execute_lua completed, but no craft item name could be extracted. " +
+                                 $"This is a model/tool-output quality failure, not a retryable harness prompt. Seen:\n{seen}");
                 }
 
                 return record;
@@ -971,19 +998,13 @@ namespace CoreAI.Tests.PlayMode
 
             public static string BuildExtractionPayload(LlmToolCallRecord record)
             {
-                if (record == null)
-                {
-                    return "";
-                }
+                if (record == null) return "";
 
                 string args = record.Info.ArgumentsJson ?? "";
                 string result = record.ResultJson ?? "";
-                if (string.IsNullOrWhiteSpace(result))
-                {
-                    return args;
-                }
+                if (string.IsNullOrWhiteSpace(value: result)) return args;
 
-                return string.IsNullOrWhiteSpace(args) ? result : args + "\n" + result;
+                return string.IsNullOrWhiteSpace(value: args) ? result : args + "\n" + result;
             }
         }
     }
@@ -993,7 +1014,7 @@ namespace CoreAI.Tests.PlayMode
     /// </summary>
     internal static class CraftingMemoryItemNameExtractor
     {
-        private static readonly HashSet<string> JunkSingleWordNames = new(StringComparer.OrdinalIgnoreCase)
+        private static readonly HashSet<string> JunkSingleWordNames = new(comparer: StringComparer.OrdinalIgnoreCase)
         {
             "with", "the", "a", "an", "and", "or", "for", "from", "to", "of", "in", "on", "at", "is", "it", "as", "be",
             "quality", "weapon", "memory", "item", // line "- Weapon created" () vs
@@ -1005,77 +1026,85 @@ namespace CoreAI.Tests.PlayMode
         private static readonly Regex[] Patterns =
         {
             // Lua: create_item('Name', ...)
-            new("create_item\\s*\\(\\s*'([^']+)'"),
-            new("create_item\\s*\\(\\s*\"([^\"]+)\""),
-            new(@"create_item\s*\(\s*\\""\s*([^""\\]+)\s*\\""", RegexOptions.IgnoreCase),
+            new(pattern: "create_item\\s*\\(\\s*'([^']+)'"),
+            new(pattern: "create_item\\s*\\(\\s*\"([^\"]+)\""),
+            new(pattern: @"create_item\s*\(\s*\\""\s*([^""\\]+)\s*\\""", options: RegexOptions.IgnoreCase),
             // Lua: CreateItem("weapon", "Name")
-            new("CreateItem\\s*\\(\\s*\"weapon\"\\s*,\\s*\"([^\"]+)\"", RegexOptions.IgnoreCase),
-            new(@"CreateItem\s*\(\s*\\""\s*weapon\s*\\""\s*,\s*\\""\s*([^""\\]+)\s*\\""", RegexOptions.IgnoreCase),
-            new("CreateItem\\s*\\(\\s*\"([^\"]+)\"\\s*,\\s*\"weapon\"", RegexOptions.IgnoreCase),
-            new(@"CreateItem\s*\(\s*\\""\s*([^""\\]+)\s*\\""\s*,\s*\\""\s*weapon\s*\\""", RegexOptions.IgnoreCase),
+            new(pattern: "CreateItem\\s*\\(\\s*\"weapon\"\\s*,\\s*\"([^\"]+)\"", options: RegexOptions.IgnoreCase),
+            new(pattern: @"CreateItem\s*\(\s*\\""\s*weapon\s*\\""\s*,\s*\\""\s*([^""\\]+)\s*\\""",
+                options: RegexOptions.IgnoreCase),
+            new(pattern: "CreateItem\\s*\\(\\s*\"([^\"]+)\"\\s*,\\s*\"weapon\"", options: RegexOptions.IgnoreCase),
+            new(pattern: @"CreateItem\s*\(\s*\\""\s*([^""\\]+)\s*\\""\s*,\s*\\""\s*weapon\s*\\""",
+                options: RegexOptions.IgnoreCase),
             // Markdown craft line used by some local models (before generic **Bold** single-token matches).
-            new(@"\*\*Weapon\s+crafted\*\*\s*:\s*([^\r\n*]+?)(?=\s+created\b)", RegexOptions.IgnoreCase),
+            new(pattern: @"\*\*Weapon\s+crafted\*\*\s*:\s*([^\r\n*]+?)(?=\s+created\b)",
+                options: RegexOptions.IgnoreCase),
             // Response line: Crafted: **Ironwood Blade** | Type: weapon
-            new(@"Crafted\s*:\s*\*{0,2}([^\r\n\|\*]+?)\*{0,2}\s*\|", RegexOptions.IgnoreCase),
+            new(pattern: @"Crafted\s*:\s*\*{0,2}([^\r\n\|\*]+?)\*{0,2}\s*\|", options: RegexOptions.IgnoreCase),
             // Prose: Created "IronOak Blade" weapon ...
-            new("Created\\s+\"([^\"]+)\"\\s+weapon", RegexOptions.IgnoreCase),
+            new(pattern: "Created\\s+\"([^\"]+)\"\\s+weapon", options: RegexOptions.IgnoreCase),
             // Memory: Craft #1: Created "Ironwood Sword" (Weapon).
-            new("Craft #\\d+\\s*:\\s*Created\\s+\"([^\"]+)\"\\s*\\(", RegexOptions.IgnoreCase),
+            new(pattern: "Craft #\\d+\\s*:\\s*Created\\s+\"([^\"]+)\"\\s*\\(", options: RegexOptions.IgnoreCase),
             // Memory: Craft #1: Ironwood Blade (weapon).
-            new("Craft #\\d+\\s*:\\s*([^\\r\\n\\(\\.]+?)\\s*\\(", RegexOptions.IgnoreCase),
+            new(pattern: "Craft #\\d+\\s*:\\s*([^\\r\\n\\(\\.]+?)\\s*\\(", options: RegexOptions.IgnoreCase),
             // Memory: Craft #2 Created Item: Flame-Forged Warhammer (weapon).
-            new("Craft #\\d+\\s+Created\\s+Item\\s*:\\s*([^\\r\\n\\(\\.]+)", RegexOptions.IgnoreCase),
+            new(pattern: "Craft #\\d+\\s+Created\\s+Item\\s*:\\s*([^\\r\\n\\(\\.]+)", options: RegexOptions.IgnoreCase),
             // Prose: memory line in these tests
-            new("details for \"([^\"]+)\""),
+            new(pattern: "details for \"([^\"]+)\""),
             // e.g. **Memory updated** with Craft #3 entry for "MithrilEnchant Blade "
-            new("entry for \"([^\"]+)\""),
+            new(pattern: "entry for \"([^\"]+)\""),
             // "The weapon "SteelHardwood Blade" has been crafted"
-            new("(?:[Tt]he )?weapon\\s+\"([^\"]+)\""),
+            new(pattern: "(?:[Tt]he )?weapon\\s+\"([^\"]+)\""),
             // Memory: Craft Log #1: Weapon "Ironwood Blade" crafted from ...
-            new("Weapon\\s+\"([^\"]+)\"\\s+crafted\\b", RegexOptions.IgnoreCase),
+            new(pattern: "Weapon\\s+\"([^\"]+)\"\\s+crafted\\b", options: RegexOptions.IgnoreCase),
             // Canonical memory line: Craft #2 - Steel-Hardwood Scimitar made from Steel + Hardwood
-            new("Craft #\\d+\\s*-\\s*([A-Za-z0-9][A-Za-z0-9_ -]*?)\\s+made\\s+from\\b",
-                RegexOptions.IgnoreCase),
+            new(pattern: "Craft #\\d+\\s*-\\s*([A-Za-z0-9][A-Za-z0-9_ -]*?)\\s+made\\s+from\\b",
+                options: RegexOptions.IgnoreCase),
             // " with Craft #4 - SteelHardwood Blade (identical to "
-            new("Craft #\\d+\\s*-\\s*([A-Za-z0-9][A-Za-z0-9_ ]*?)\\s*\\("),
+            new(pattern: "Craft #\\d+\\s*-\\s*([A-Za-z0-9][A-Za-z0-9_ ]*?)\\s*\\("),
             // Lua comments may summarize the concrete item before the variable assignment:
             // -- Craft #2: Inferno Blade
-            new(@"^\s*--\s*Craft #\d+\s*:\s*([A-Za-z0-9][A-Za-z0-9_ -]*[A-Za-z0-9])\s*$",
-                RegexOptions.IgnoreCase | RegexOptions.Multiline),
+            new(pattern: @"^\s*--\s*Craft #\d+\s*:\s*([A-Za-z0-9][A-Za-z0-9_ -]*[A-Za-z0-9])\s*$",
+                options: RegexOptions.IgnoreCase | RegexOptions.Multiline),
             // Thinking traces may mention a PascalCase craft name next to the craft number.
-            new("Craft #\\d+\\s*[-:]+\\s*\"?([A-Z][A-Za-z0-9]+(?:[A-Z][a-z]+)+)\"?", RegexOptions.IgnoreCase),
+            new(pattern: "Craft #\\d+\\s*[-:]+\\s*\"?([A-Z][A-Za-z0-9]+(?:[A-Z][a-z]+)+)\"?",
+                options: RegexOptions.IgnoreCase),
             // Thinking traces may quote the selected craft name in natural language.
-            new("(?:should be|exact name|use|same as)\\s+\"([A-Z][A-Za-z0-9_ ]+)\"", RegexOptions.IgnoreCase),
+            new(pattern: "(?:should be|exact name|use|same as)\\s+\"([A-Z][A-Za-z0-9_ ]+)\"",
+                options: RegexOptions.IgnoreCase),
             // Lua table field inside generated code (before generic JSON "name": tool keys)
-            new(@"\bitem_name\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase),
-            new(@"\bitem_name\s*=\s*\\""([^""]+)\\""", RegexOptions.IgnoreCase),
-            new(@"\b(?:weapon|craft)_?name\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase),
-            new("\\b(?:weapon|craft)_?name\\s*=\\s*\\\\\"([^\"\\\\]+)\\\\\"", RegexOptions.IgnoreCase),
+            new(pattern: @"\bitem_name\s*=\s*""([^""]+)""", options: RegexOptions.IgnoreCase),
+            new(pattern: @"\bitem_name\s*=\s*\\""([^""]+)\\""", options: RegexOptions.IgnoreCase),
+            new(pattern: @"\b(?:weapon|craft)_?name\s*=\s*""([^""]+)""", options: RegexOptions.IgnoreCase),
+            new(pattern: "\\b(?:weapon|craft)_?name\\s*=\\s*\\\\\"([^\"\\\\]+)\\\\\"",
+                options: RegexOptions.IgnoreCase),
             // Lua: return "Flameforged Steel Sword" (bare quoted name as the chunk result).
             // Case-sensitive first letter: only capitalized item names, not lowercase status strings.
-            new(@"\breturn\s+\\?""([A-Z][A-Za-z0-9_' -]{2,}?)\\?"""),
+            new(pattern: @"\breturn\s+\\?""([A-Z][A-Za-z0-9_' -]{2,}?)\\?"""),
             // Degenerate tool call where the WHOLE code argument is just the quoted item name:
             // {"code":"\"Flamesteel Blade\""}
-            new(@"""code""\s*:\s*""\\""([A-Z][A-Za-z0-9_' -]{2,}?)\\"""""),
-            new("\"item_name\"\\s*:\\s*\"([^\"]+)\"", RegexOptions.IgnoreCase),
-            new(@"\\\""item_name\\\""\s*:\s*\\\""([^""\\]+)\\\""", RegexOptions.IgnoreCase),
-            new(@"\bname\s*=\s*'([^']+)'", RegexOptions.IgnoreCase),
-            new(@"\bname\s*=\s*""([^""]+)""", RegexOptions.IgnoreCase),
-            new(@"\bname\s*=\s*\\""([^""]+)\\""", RegexOptions.IgnoreCase),
+            new(pattern: @"""code""\s*:\s*""\\""([A-Z][A-Za-z0-9_' -]{2,}?)\\"""""),
+            new(pattern: "\"item_name\"\\s*:\\s*\"([^\"]+)\"", options: RegexOptions.IgnoreCase),
+            new(pattern: @"\\\""item_name\\\""\s*:\s*\\\""([^""\\]+)\\\""", options: RegexOptions.IgnoreCase),
+            new(pattern: @"\bname\s*=\s*'([^']+)'", options: RegexOptions.IgnoreCase),
+            new(pattern: @"\bname\s*=\s*""([^""]+)""", options: RegexOptions.IgnoreCase),
+            new(pattern: @"\bname\s*=\s*\\""([^""]+)\\""", options: RegexOptions.IgnoreCase),
             // JSON: "name": "..." (may match tool envelope; junk-filter execute_lua / memory above)
-            new("\"name\"\\s*:\\s*\"([^\"]+)\""),
-            new(@"\\\""name\\\""\s*:\s*\\\""([^""\\]+)\\\""", RegexOptions.IgnoreCase),
-            new("Name\\s*=\\s*\"([^\"]+)\""),
+            new(pattern: "\"name\"\\s*:\\s*\"([^\"]+)\""),
+            new(pattern: @"\\\""name\\\""\s*:\s*\\\""([^""\\]+)\\\""", options: RegexOptions.IgnoreCase),
+            new(pattern: "Name\\s*=\\s*\"([^\"]+)\""),
             // Quoted PascalCase compound craft names.
-            new("\"([A-Z][a-z]+(?:[A-Z][a-z]+){1,})\""),
+            new(pattern: "\"([A-Z][a-z]+(?:[A-Z][a-z]+){1,})\""),
             // " crafted with quality" must NOT match "with" as the name  (?!with\b)
-            new("\\bcrafted\\s+(?!with\\b)\\s*\\*{0,2}([A-Za-z][A-Za-z0-9_']*(?:\\s+[A-Za-z][A-Za-z0-9_']*)*)\\*{0,2}",
-                RegexOptions.IgnoreCase),
+            new(
+                pattern:
+                "\\bcrafted\\s+(?!with\\b)\\s*\\*{0,2}([A-Za-z][A-Za-z0-9_']*(?:\\s+[A-Za-z][A-Za-z0-9_']*)*)\\*{0,2}",
+                options: RegexOptions.IgnoreCase),
             // Freeform: "X created" (PascalCase multi-part)
-            new("\\*{0,2}([A-Z][A-Za-z]{2,}(?:[A-Z][a-z]+)+)\\*{0,2}\\s+(?:created|crafted|forged)",
-                RegexOptions.IgnoreCase),
+            new(pattern: "\\*{0,2}([A-Z][A-Za-z]{2,}(?:[A-Z][a-z]+)+)\\*{0,2}\\s+(?:created|crafted|forged)",
+                options: RegexOptions.IgnoreCase),
             // Markdown bold: **WeaponName** (one word, after higher-priority patterns)
-            new("\\*\\*([A-Z][A-Za-z0-9_]{3,})\\*\\*")
+            new(pattern: "\\*\\*([A-Z][A-Za-z0-9_]{3,})\\*\\*")
         };
 
         /// <summary>
@@ -1084,40 +1113,29 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         public static string NormalizeForDeterminismComparison(string name)
         {
-            if (string.IsNullOrEmpty(name))
-            {
-                return string.Empty;
-            }
+            if (string.IsNullOrEmpty(value: name)) return string.Empty;
 
-            return Regex.Replace(name, @"\s+", "");
+            return Regex.Replace(input: name, pattern: @"\s+", replacement: "");
         }
 
         public static bool NamesMatchForDeterminism(string a, string b)
         {
             return string.Equals(
-                NormalizeForDeterminismComparison(a),
-                NormalizeForDeterminismComparison(b),
-                StringComparison.OrdinalIgnoreCase);
+                a: NormalizeForDeterminismComparison(name: a),
+                b: NormalizeForDeterminismComparison(name: b),
+                comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         public static string ExtractName(string payload)
         {
-            if (string.IsNullOrEmpty(payload))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: payload)) return null;
 
-            string name = ExtractNameFromPatterns(payload);
-            if (!string.IsNullOrEmpty(name))
-            {
-                return name;
-            }
+            string name = ExtractNameFromPatterns(payload: payload);
+            if (!string.IsNullOrEmpty(value: name)) return name;
 
-            string normalizedEscapedJson = payload.Replace(@"\\\""", @"\""");
-            if (!string.Equals(normalizedEscapedJson, payload, StringComparison.Ordinal))
-            {
-                return ExtractNameFromPatterns(normalizedEscapedJson);
-            }
+            string normalizedEscapedJson = payload.Replace(oldValue: @"\\\""", newValue: @"\""");
+            if (!string.Equals(a: normalizedEscapedJson, b: payload, comparisonType: StringComparison.Ordinal))
+                return ExtractNameFromPatterns(payload: normalizedEscapedJson);
 
             return null;
         }
@@ -1125,22 +1143,14 @@ namespace CoreAI.Tests.PlayMode
         private static string ExtractNameFromPatterns(string payload)
         {
             foreach (Regex regex in Patterns)
+            foreach (Match match in regex.Matches(input: payload))
             {
-                foreach (Match match in regex.Matches(payload))
-                {
-                    if (!match.Success)
-                    {
-                        continue;
-                    }
+                if (!match.Success) continue;
 
-                    string name = match.Groups[1].Value.Trim();
-                    if (string.IsNullOrEmpty(name) || IsJunkName(name))
-                    {
-                        continue;
-                    }
+                string name = match.Groups[groupnum: 1].Value.Trim();
+                if (string.IsNullOrEmpty(value: name) || IsJunkName(name: name)) continue;
 
-                    return name;
-                }
+                return name;
             }
 
             return null;
@@ -1148,24 +1158,16 @@ namespace CoreAI.Tests.PlayMode
 
         private static bool IsJunkName(string name)
         {
-            if (JunkSingleWordNames.Contains(name))
-            {
-                return true;
-            }
+            if (JunkSingleWordNames.Contains(item: name)) return true;
 
-            if (name.Contains("\\n", StringComparison.OrdinalIgnoreCase) ||
-                name.Contains("\\r", StringComparison.OrdinalIgnoreCase) ||
-                (name.StartsWith("n", StringComparison.OrdinalIgnoreCase) && name.Length > 1 &&
-                 JunkSingleWordNames.Contains(name.Substring(1))))
-            {
+            if (name.Contains(value: "\\n", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                name.Contains(value: "\\r", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                (name.StartsWith(value: "n", comparisonType: StringComparison.OrdinalIgnoreCase) && name.Length > 1 &&
+                 JunkSingleWordNames.Contains(item: name.Substring(startIndex: 1))))
                 return true;
-            }
 
             // Reject empty or one-character names.
-            if (name.Length <= 1)
-            {
-                return true;
-            }
+            if (name.Length <= 1) return true;
 
             return false;
         }

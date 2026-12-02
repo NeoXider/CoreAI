@@ -23,12 +23,12 @@ namespace CoreAI.Tests.EditMode
                 ContextRetryLevel = 1
             };
 
-            ContextBudget levelZero = policy.Compute(levelZeroRequest, estimator);
-            ContextBudget levelOne = policy.Compute(levelOneRequest, estimator);
+            ContextBudget levelZero = policy.Compute(request: levelZeroRequest, estimator: estimator);
+            ContextBudget levelOne = policy.Compute(request: levelOneRequest, estimator: estimator);
 
             Assert.That(
-                (double)levelOne.HistoryTokenBudget / levelZero.HistoryTokenBudget,
-                Is.EqualTo(0.75d).Within(0.01d));
+                actual: (double)levelOne.HistoryTokenBudget / levelZero.HistoryTokenBudget,
+                expression: Is.EqualTo(expected: 0.75d).Within(amount: 0.01d));
         }
 
         [Test]
@@ -36,25 +36,35 @@ namespace CoreAI.Tests.EditMode
         {
             // WHY: the summary used to travel outside every budget; an explicit cap of 0 ("no cap") made
             // it unbounded. The reserve is a third of the allowance, an explicit cap only lowers it.
-            Assert.AreEqual(3000, DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(9000, 0),
-                "Zero cap: the summary reserve is bounded by the allowance share, not unlimited.");
-            Assert.AreEqual(2048, DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(9000, 2048),
-                "A smaller explicit cap wins.");
-            Assert.AreEqual(3000, DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(9000, 100_000),
-                "A larger explicit cap cannot push the summary past its share of the allowance.");
-            Assert.AreEqual(0, DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(0, 0));
+            Assert.AreEqual(expected: 3000,
+                actual: DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(conversationTokenBudget: 9000,
+                    explicitSummaryCap: 0),
+                message: "Zero cap: the summary reserve is bounded by the allowance share, not unlimited.");
+            Assert.AreEqual(expected: 2048,
+                actual: DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(conversationTokenBudget: 9000,
+                    explicitSummaryCap: 2048),
+                message: "A smaller explicit cap wins.");
+            Assert.AreEqual(expected: 3000,
+                actual: DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(conversationTokenBudget: 9000,
+                    explicitSummaryCap: 100_000),
+                message: "A larger explicit cap cannot push the summary past its share of the allowance.");
+            Assert.AreEqual(expected: 0,
+                actual: DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(conversationTokenBudget: 0,
+                    explicitSummaryCap: 0));
 
             DefaultContextBudgetPolicy policy = new();
             ContextBudget budget = policy.Compute(
-                new ContextBudgetRequest { MaxContextTokens = 40192, MaxOutputTokens = 512 },
-                new HeuristicTokenEstimator());
-            int summary = DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(budget.HistoryTokenBudget, 0);
-            Assert.Greater(summary, 0);
+                request: new ContextBudgetRequest { MaxContextTokens = 40192, MaxOutputTokens = 512 },
+                estimator: new HeuristicTokenEstimator());
+            int summary =
+                DefaultContextBudgetPolicy.ResolveSummaryTokenBudget(conversationTokenBudget: budget.HistoryTokenBudget,
+                    explicitSummaryCap: 0);
+            Assert.Greater(arg1: summary, arg2: 0);
             Assert.LessOrEqual(
-                summary + (budget.HistoryTokenBudget - summary) + budget.EstimatedFixedPromptTokens +
-                budget.ReservedForCompletion + budget.ReservedSlackTokens,
-                budget.MaxContextTokens,
-                "Summary reserve + recent tail + fixed prompt + completion reserve must fit the window.");
+                arg1: summary + (budget.HistoryTokenBudget - summary) + budget.EstimatedFixedPromptTokens +
+                      budget.ReservedForCompletion + budget.ReservedSlackTokens,
+                arg2: budget.MaxContextTokens,
+                message: "Summary reserve + recent tail + fixed prompt + completion reserve must fit the window.");
         }
     }
 }

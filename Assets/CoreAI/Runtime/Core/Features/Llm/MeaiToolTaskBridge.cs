@@ -30,50 +30,39 @@ namespace CoreAI.Ai
         /// </summary>
         public static Task<T> Publish<T>(Task<T> body)
         {
-            if (body == null)
-            {
-                throw new ArgumentNullException(nameof(body));
-            }
+            if (body == null) throw new ArgumentNullException(paramName: nameof(body));
 
-            if (body.IsCompleted)
-            {
-                return body;
-            }
+            if (body.IsCompleted) return body;
 
             // WHY: TaskCreationOptions.None on purpose — RunContinuationsAsynchronously would force
             // MEAI's continuation back onto the pool this bridge exists to avoid.
-            TaskCompletionSource<T> surfaced = new(TaskCreationOptions.None);
+            TaskCompletionSource<T> surfaced = new(creationOptions: TaskCreationOptions.None);
             body.ContinueWith(
-                (completed, state) => CompleteWithoutCapturedContext((TaskCompletionSource<T>)state, completed),
-                surfaced,
-                CancellationToken.None,
-                TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+                (completed, state) =>
+                    CompleteWithoutCapturedContext(surfaced: (TaskCompletionSource<T>)state, completed: completed),
+                state: surfaced,
+                cancellationToken: CancellationToken.None,
+                continuationOptions: TaskContinuationOptions.ExecuteSynchronously,
+                scheduler: TaskScheduler.Default);
             return surfaced.Task;
         }
 
         private static void CompleteWithoutCapturedContext<T>(TaskCompletionSource<T> surfaced, Task<T> completed)
         {
             SynchronizationContext captured = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
             try
             {
                 if (completed.IsCanceled)
-                {
                     surfaced.TrySetCanceled();
-                }
                 else if (completed.IsFaulted)
-                {
-                    surfaced.TrySetException(completed.Exception.InnerExceptions);
-                }
+                    surfaced.TrySetException(exceptions: completed.Exception.InnerExceptions);
                 else
-                {
-                    surfaced.TrySetResult(completed.Result);
-                }
+                    surfaced.TrySetResult(result: completed.Result);
             }
             finally
             {
-                SynchronizationContext.SetSynchronizationContext(captured);
+                SynchronizationContext.SetSynchronizationContext(syncContext: captured);
             }
         }
     }

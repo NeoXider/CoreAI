@@ -1,8 +1,8 @@
 {
   "name": "com.neoxider.coreaiunity",
-  "version": "7.56.0",
+  "version": "7.63.1",
   "displayName": "CoreAI Unity",
-  "unity": "6000.0",
+  "unity": "6000.6",
   "description": "Unity host for CoreAI with always-available chat UI, orchestration wiring, persistence, and scripted/stub clients. COREAI_LLM opts into provider-backed HTTP/MEAI/LLMUnity execution, streaming, and routing; COREAI_LUA independently adds Lua. Unity layer for com.neoxider.coreai.",
   "author": {
     "name": "Neoxider",
@@ -11,6 +11,8 @@
   "license": "PolyForm-Noncommercial-1.0.0",
   "licensesUrl": "https://github.com/NeoXider/CoreAI/blob/main/LICENSE",
   "dependencies": {
-    "com.neoxider.coreai": "7.56.0"
+    "com.neoxider.coreai": "7.63.1",
+    "com.unity.burst": "1.8.26",
+    "com.unity.collections": "2.5.1"
   }
 }

@@ -16,7 +16,7 @@ namespace CoreAI.Composition
     /// </para>
     /// </summary>
     [DisallowMultipleComponent]
-    [AddComponentMenu("CoreAI/Lua and World Commands Module")]
+    [AddComponentMenu(menuName: "CoreAI/Lua and World Commands Module")]
     public sealed class CoreAiLuaWorldModule : MonoBehaviour
     {
         private const string FullAccessObsoleteMessage =
@@ -27,24 +27,24 @@ namespace CoreAI.Composition
             "Never granted Full-tier private access. Use CoreAiModsLifetimeScope.FullLuaPrivateAccessEnabled " +
             "(com.neoxider.coreaimods), the only flag execute_lua and manage_mods honour.";
 
-        [Tooltip("Prefab whitelist that world commands (native world_command and Lua) are allowed to spawn.")]
+        [Tooltip(tooltip: "Prefab whitelist that world commands (native world_command and Lua) are allowed to spawn.")]
         [SerializeField]
         private CoreAiPrefabRegistryAsset worldPrefabRegistry;
 
-        [Tooltip("Scene names the world-command executor may load, for native world_command load_scene and " +
-                 "for Lua coreai_world_load_scene. Empty allows any Build Settings scene.")]
+        [Tooltip(tooltip: "Scene names the world-command executor may load, for native world_command load_scene and " +
+                          "for Lua coreai_world_load_scene. Empty allows any Build Settings scene.")]
         [SerializeField]
         private string[] allowedScenes = Array.Empty<string>();
 
         // WHY: still serialized so existing scenes deserialize without data loss; hidden because nothing
         // grants the Full tier from it. The live switch is CoreAiModsLifetimeScope.enableFullLuaAccess.
-        [Tooltip("Deprecated, no effect. The Full Lua tier is granted by CoreAiModsLifetimeScope.")]
+        [Tooltip(tooltip: "Deprecated, no effect. The Full Lua tier is granted by CoreAiModsLifetimeScope.")]
         [HideInInspector]
         [SerializeField]
         private bool enableFullAccess;
 
         // WHY: same as enableFullAccess. The live switch is CoreAiModsLifetimeScope.enableFullLuaPrivateAccess.
-        [Tooltip("Deprecated, no effect. Full-tier private access is granted by CoreAiModsLifetimeScope.")]
+        [Tooltip(tooltip: "Deprecated, no effect. Full-tier private access is granted by CoreAiModsLifetimeScope.")]
         [HideInInspector]
         [SerializeField]
         private bool enableFullPrivateAccess;
@@ -62,25 +62,22 @@ namespace CoreAI.Composition
         /// Legacy serialized value that never granted anything. The Full Lua tier is granted only by
         /// <c>CoreAiModsLifetimeScope.FullLuaAccessEnabled</c>.
         /// </summary>
-        [Obsolete(FullAccessObsoleteMessage)]
+        [Obsolete(message: FullAccessObsoleteMessage)]
         public bool FullAccessEnabled => enableFullAccess;
 
         /// <summary>
         /// Legacy serialized value that never granted anything. Full-tier private access is granted only by
         /// <c>CoreAiModsLifetimeScope.FullLuaPrivateAccessEnabled</c>.
         /// </summary>
-        [Obsolete(FullPrivateAccessObsoleteMessage)]
+        [Obsolete(message: FullPrivateAccessObsoleteMessage)]
         public bool FullPrivateAccessEnabled => enableFullPrivateAccess;
 
         /// <summary>Registers this module's runtime services into its owning CoreAI scope.</summary>
         public void Register(IContainerBuilder builder)
         {
-            if (builder == null)
-            {
-                throw new ArgumentNullException(nameof(builder));
-            }
+            if (builder == null) throw new ArgumentNullException(paramName: nameof(builder));
 
-            builder.RegisterWorldCommands(worldPrefabRegistry, AllowedScenes);
+            builder.RegisterWorldCommands(worldPrefabRegistry: worldPrefabRegistry, allowedLuaScenes: AllowedScenes);
         }
 
         internal void ConfigureForMigration(

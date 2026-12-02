@@ -14,37 +14,35 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator RequestScopedGuard_AllowsExactlyOneParallelSideEffectAndResetsNextTurn()
         {
             Type guardType = Type.GetType(
-                "CoreAI.Demos.QwenDemo.QwenToolTurnGuard, CoreAI.Demos", false);
+                typeName: "CoreAI.Demos.QwenDemo.QwenToolTurnGuard, CoreAI.Demos", throwOnError: false);
             if (guardType == null)
             {
-                Assert.Ignore("CoreAI.Demos is not present in this project; skipping the Qwen demo guard test.");
+                Assert.Ignore(
+                    message: "CoreAI.Demos is not present in this project; skipping the Qwen demo guard test.");
                 yield break;
             }
 
-            object guard = Activator.CreateInstance(guardType);
-            MethodInfo begin = guardType.GetMethod("BeginTurn");
-            MethodInfo claim = guardType.GetMethod("TryClaim");
-            MethodInfo end = guardType.GetMethod("EndTurn");
+            object guard = Activator.CreateInstance(type: guardType);
+            MethodInfo begin = guardType.GetMethod(name: "BeginTurn");
+            MethodInfo claim = guardType.GetMethod(name: "TryClaim");
+            MethodInfo end = guardType.GetMethod(name: "EndTurn");
 
-            int firstTurn = (int)begin.Invoke(guard, null);
-            Task<bool>[] claims = Enumerable.Range(0, 8)
-                .Select(_ => Task.Run(() => (bool)claim.Invoke(guard, null)))
+            int firstTurn = (int)begin.Invoke(obj: guard, parameters: null);
+            Task<bool>[] claims = Enumerable.Range(start: 0, count: 8)
+                .Select(_ => Task.Run(() => (bool)claim.Invoke(obj: guard, parameters: null)))
                 .ToArray();
-            Task all = Task.WhenAll(claims);
-            while (!all.IsCompleted)
-            {
-                yield return null;
-            }
+            Task all = Task.WhenAll(tasks: claims);
+            while (!all.IsCompleted) yield return null;
 
-            Assert.IsFalse(all.IsFaulted, all.Exception?.ToString());
-            Assert.AreEqual(1, claims.Count(task => task.Result));
-            end.Invoke(guard, new object[] { firstTurn });
-            Assert.IsFalse((bool)claim.Invoke(guard, null));
+            Assert.IsFalse(condition: all.IsFaulted, message: all.Exception?.ToString());
+            Assert.AreEqual(expected: 1, actual: claims.Count(task => task.Result));
+            end.Invoke(obj: guard, parameters: new object[] { firstTurn });
+            Assert.IsFalse(condition: (bool)claim.Invoke(obj: guard, parameters: null));
 
-            int secondTurn = (int)begin.Invoke(guard, null);
-            Assert.IsTrue((bool)claim.Invoke(guard, null));
-            Assert.IsFalse((bool)claim.Invoke(guard, null));
-            end.Invoke(guard, new object[] { secondTurn });
+            int secondTurn = (int)begin.Invoke(obj: guard, parameters: null);
+            Assert.IsTrue(condition: (bool)claim.Invoke(obj: guard, parameters: null));
+            Assert.IsFalse(condition: (bool)claim.Invoke(obj: guard, parameters: null));
+            end.Invoke(obj: guard, parameters: new object[] { secondTurn });
         }
     }
 }

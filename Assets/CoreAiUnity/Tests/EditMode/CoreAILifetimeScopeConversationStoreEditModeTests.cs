@@ -30,7 +30,7 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task PersistentMode_ConversationSummary_IsFileBacked_AndSurvivesANewContainer()
         {
-            string roleId = "persistent-summary-" + Guid.NewGuid().ToString("N");
+            string roleId = "persistent-summary-" + Guid.NewGuid().ToString(format: "N");
             const string summaryText = "lesson so far: variables, print, first loop";
             CoreAISettingsAsset firstSettings = null;
             CoreAISettingsAsset secondSettings = null;
@@ -38,37 +38,32 @@ namespace CoreAI.Tests.EditMode
             IObjectResolver second = null;
             try
             {
-                first = BuildPersistentContainer(out firstSettings);
-                Assert.IsInstanceOf<FileConversationSummaryStore>(first.Resolve<FileConversationSummaryStore>(),
-                    "Persistent mode must back the summary with a file on every player, WebGL included.");
-                Assert.IsInstanceOf<ScopedConversationSummaryStoreDecorator>(first.Resolve<IConversationSummaryStore>());
+                first = BuildPersistentContainer(settings: out firstSettings);
+                Assert.IsInstanceOf<FileConversationSummaryStore>(actual: first.Resolve<FileConversationSummaryStore>(),
+                    message: "Persistent mode must back the summary with a file on every player, WebGL included.");
+                Assert.IsInstanceOf<ScopedConversationSummaryStoreDecorator>(
+                    actual: first.Resolve<IConversationSummaryStore>());
                 IAsyncConversationSummaryStore firstStore =
                     (IAsyncConversationSummaryStore)first.Resolve<IConversationSummaryStore>();
-                await firstStore.SaveSummaryAsync(roleId, summaryText);
-                DisposeContainer(first);
+                await firstStore.SaveSummaryAsync(roleId: roleId, summary: summaryText);
+                DisposeContainer(container: first);
                 first = null;
 
-                second = BuildPersistentContainer(out secondSettings);
+                second = BuildPersistentContainer(settings: out secondSettings);
                 IAsyncConversationSummaryStore secondStore =
                     (IAsyncConversationSummaryStore)second.Resolve<IConversationSummaryStore>();
-                Assert.AreEqual(summaryText, await secondStore.LoadSummaryAsync(roleId),
-                    "A summary written by one process must be readable by the next one: it IS the memory of " +
-                    "everything older than the history window.");
-                await secondStore.ClearSummaryAsync(roleId);
+                Assert.AreEqual(expected: summaryText, actual: await secondStore.LoadSummaryAsync(roleId: roleId),
+                    message: "A summary written by one process must be readable by the next one: it IS the memory of " +
+                             "everything older than the history window.");
+                await secondStore.ClearSummaryAsync(roleId: roleId);
             }
             finally
             {
-                DisposeContainer(first);
-                DisposeContainer(second);
-                if (firstSettings != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(firstSettings);
-                }
+                DisposeContainer(container: first);
+                DisposeContainer(container: second);
+                if (firstSettings != null) UnityEngine.Object.DestroyImmediate(obj: firstSettings);
 
-                if (secondSettings != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(secondSettings);
-                }
+                if (secondSettings != null) UnityEngine.Object.DestroyImmediate(obj: secondSettings);
             }
         }
 
@@ -76,82 +71,86 @@ namespace CoreAI.Tests.EditMode
         public void RegisterAgentMemoryStore_PassesConfiguredCapsToTheBacking()
         {
             ContainerBuilder builder = new();
-            builder.RegisterInstance<ILog>(NullLog.Instance);
-            builder.Register<DefaultAgentMemoryScopeProvider>(Lifetime.Singleton)
+            builder.RegisterInstance<ILog>(instance: NullLog.Instance);
+            builder.Register<DefaultAgentMemoryScopeProvider>(lifetime: Lifetime.Singleton)
                 .As<IAgentMemoryScopeProvider>();
-            CoreAILifetimeScope.RegisterAgentMemoryStore(builder, AgentMemoryPersistenceMode.Persistent, 7, 11);
+            CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder, mode: AgentMemoryPersistenceMode.Persistent,
+                maxChatHistoryMessages: 7, maxTranscriptEntries: 11);
             using IObjectResolver container = builder.Build();
 
             FileAgentMemoryStore backing = container.Resolve<FileAgentMemoryStore>();
 
-            Assert.AreEqual(7, backing.MaxChatHistoryMessages,
+            Assert.AreEqual(expected: 7, actual: backing.MaxChatHistoryMessages,
+                message:
                 "The host's configured caps must reach the backing store instead of fixed registration defaults.");
-            Assert.AreEqual(11, backing.MaxTranscriptEntries);
+            Assert.AreEqual(expected: 11, actual: backing.MaxTranscriptEntries);
         }
 
         [Test]
         public void SetConversationHistoryCaps_BeforeBuild_RejectsInvalidValues_AndChangesAfterBuild()
         {
-            GameObject root = new("CoreAILifetimeScope-history-caps-test");
-            root.SetActive(false);
+            GameObject root = new(name: "CoreAILifetimeScope-history-caps-test");
+            root.SetActive(value: false);
             IObjectResolver container = null;
             try
             {
                 CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
-                Assert.AreEqual(FileAgentMemoryStore.DefaultMaxChatHistoryMessages, scope.ConfiguredChatHistoryMessageCap);
-                Assert.AreEqual(FileAgentMemoryStore.DefaultMaxTranscriptEntries, scope.ConfiguredTranscriptEntryCap);
+                Assert.AreEqual(expected: FileAgentMemoryStore.DefaultMaxChatHistoryMessages,
+                    actual: scope.ConfiguredChatHistoryMessageCap);
+                Assert.AreEqual(expected: FileAgentMemoryStore.DefaultMaxTranscriptEntries,
+                    actual: scope.ConfiguredTranscriptEntryCap);
 
-                scope.SetConversationHistoryCaps(1200, 4800);
-                Assert.AreEqual(1200, scope.ConfiguredChatHistoryMessageCap);
-                Assert.AreEqual(4800, scope.ConfiguredTranscriptEntryCap);
-                Assert.Throws<ArgumentOutOfRangeException>(() => scope.SetConversationHistoryCaps(0, 10));
-                Assert.Throws<ArgumentOutOfRangeException>(() => scope.SetConversationHistoryCaps(10, 0));
+                scope.SetConversationHistoryCaps(maxChatHistoryMessages: 1200, maxTranscriptEntries: 4800);
+                Assert.AreEqual(expected: 1200, actual: scope.ConfiguredChatHistoryMessageCap);
+                Assert.AreEqual(expected: 4800, actual: scope.ConfiguredTranscriptEntryCap);
+                Assert.Throws<ArgumentOutOfRangeException>(() =>
+                    scope.SetConversationHistoryCaps(maxChatHistoryMessages: 0, maxTranscriptEntries: 10));
+                Assert.Throws<ArgumentOutOfRangeException>(() =>
+                    scope.SetConversationHistoryCaps(maxChatHistoryMessages: 10, maxTranscriptEntries: 0));
 
                 container = new ContainerBuilder().Build();
                 System.Reflection.PropertyInfo containerProperty = typeof(LifetimeScope).GetProperty(
-                    nameof(LifetimeScope.Container));
-                Assert.IsNotNull(containerProperty);
-                containerProperty.SetValue(scope, container);
+                    name: nameof(LifetimeScope.Container));
+                Assert.IsNotNull(anObject: containerProperty);
+                containerProperty.SetValue(obj: scope, value: container);
 
                 InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
-                    scope.SetConversationHistoryCaps(10, 10));
-                StringAssert.Contains("before CoreAILifetimeScope builds", error.Message);
+                    scope.SetConversationHistoryCaps(maxChatHistoryMessages: 10, maxTranscriptEntries: 10));
+                StringAssert.Contains(expected: "before CoreAILifetimeScope builds", actual: error.Message);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(root);
-                DisposeContainer(container);
+                UnityEngine.Object.DestroyImmediate(obj: root);
+                DisposeContainer(container: container);
             }
         }
 
         private static IObjectResolver BuildPersistentContainer(out CoreAISettingsAsset settings)
         {
             ContainerBuilder builder = new();
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
 
             settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             settings.ConfigureOffline();
 
-            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(settings);
-            builder.RegisterAgentPrompts(null);
-            builder.RegisterLlmPipeline(settings, null);
-            builder.Register<DefaultSoloNetworkPeer>(Lifetime.Singleton).As<IAiNetworkPeer>();
+            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(instance: settings);
+            builder.RegisterAgentPrompts(manifest: null);
+            builder.RegisterLlmPipeline(settings: settings, routingManifest: null);
+            builder.Register<DefaultSoloNetworkPeer>(lifetime: Lifetime.Singleton).As<IAiNetworkPeer>();
             builder.Register<IAuthorityHost>(c =>
-                    new NetworkedAuthorityHost(c.Resolve<IAiNetworkPeer>(), AiNetworkExecutionPolicy.AllPeers),
-                Lifetime.Singleton);
+                    new NetworkedAuthorityHost(peer: c.Resolve<IAiNetworkPeer>(),
+                        policy: AiNetworkExecutionPolicy.AllPeers),
+                lifetime: Lifetime.Singleton);
 
-            CoreAILifetimeScope.RegisterConversationSummaryForCoreAiLifetimeScope(builder);
-            CoreAILifetimeScope.RegisterAgentMemoryStore(builder);
+            CoreAILifetimeScope.RegisterConversationSummaryForCoreAiLifetimeScope(builder: builder);
+            CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder);
             return builder.Build();
         }
 
         private static void DisposeContainer(IObjectResolver container)
         {
-            if (container is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
+            if (container is IDisposable disposable) disposable.Dispose();
         }
 
         [Test]
@@ -160,46 +159,44 @@ namespace CoreAI.Tests.EditMode
             InMemoryAgentMemoryStore memory = new();
             InMemoryConversationSummaryStore summary = new();
             const string roleId = "Teacher";
-            memory.AppendChatMessage(roleId, "user", "portable chat", true);
-            summary.SaveSummary(roleId, "portable summary");
+            memory.AppendChatMessage(roleId: roleId, role: "user", content: "portable chat", persistToDisk: true);
+            summary.SaveSummary(roleId: roleId, summary: "portable summary");
 
-            CoreAi.ClearContextStores(memory, summary, roleId, true, false);
+            CoreAi.ClearContextStores(memoryStore: memory, summaryStore: summary, roleId: roleId,
+                clearChatHistory: true, clearLongTermMemory: false);
 
-            Assert.IsEmpty(memory.GetChatHistory(roleId));
-            Assert.AreEqual("", summary.LoadSummary(roleId));
+            Assert.IsEmpty(collection: memory.GetChatHistory(roleId: roleId));
+            Assert.AreEqual(expected: "", actual: summary.LoadSummary(roleId: roleId));
         }
 
         [Test]
         public void RegisterAgentMemoryStore_ResolvesScopedMemory_AndKeepsFileTranscriptStore()
         {
             ContainerBuilder builder = new();
-            builder.RegisterInstance<ILog>(NullLog.Instance);
-            builder.Register<DefaultAgentMemoryScopeProvider>(Lifetime.Singleton)
+            builder.RegisterInstance<ILog>(instance: NullLog.Instance);
+            builder.Register<DefaultAgentMemoryScopeProvider>(lifetime: Lifetime.Singleton)
                 .As<IAgentMemoryScopeProvider>();
-            CoreAILifetimeScope.RegisterAgentMemoryStore(builder);
+            CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder);
             using IObjectResolver container = builder.Build();
             try
             {
                 IAgentMemoryStore mem = container.Resolve<IAgentMemoryStore>();
                 IConversationTranscriptStore transcript = container.Resolve<IConversationTranscriptStore>();
                 FileAgentMemoryStore backing = container.Resolve<FileAgentMemoryStore>();
-                Assert.IsInstanceOf<ScopedAgentMemoryStoreDecorator>(mem);
-                Assert.IsInstanceOf<ScopedConversationTranscriptStoreDecorator>(transcript);
-                Assert.IsFalse(mem is IConversationTranscriptStore,
-                    "A memory-only decorator must not falsely advertise the optional transcript capability.");
-                Assert.AreNotSame(backing, transcript);
-                Assert.IsInstanceOf<IAtomicAgentMemoryStore>(mem);
-                Assert.AreEqual(1,
-                    container.Resolve<IReadOnlyList<IAgentMemoryStore>>().Count);
-                Assert.AreEqual(1,
-                    container.Resolve<IReadOnlyList<IConversationTranscriptStore>>().Count);
+                Assert.IsInstanceOf<ScopedAgentMemoryStoreDecorator>(actual: mem);
+                Assert.IsInstanceOf<ScopedConversationTranscriptStoreDecorator>(actual: transcript);
+                Assert.IsFalse(condition: mem is IConversationTranscriptStore,
+                    message: "A memory-only decorator must not falsely advertise the optional transcript capability.");
+                Assert.AreNotSame(expected: backing, actual: transcript);
+                Assert.IsInstanceOf<IAtomicAgentMemoryStore>(actual: mem);
+                Assert.AreEqual(expected: 1,
+                    actual: container.Resolve<IReadOnlyList<IAgentMemoryStore>>().Count);
+                Assert.AreEqual(expected: 1,
+                    actual: container.Resolve<IReadOnlyList<IConversationTranscriptStore>>().Count);
             }
             finally
             {
-                if (container is IDisposable disposable)
-                {
-                    disposable.Dispose();
-                }
+                if (container is IDisposable disposable) disposable.Dispose();
             }
         }
 
@@ -207,39 +204,41 @@ namespace CoreAI.Tests.EditMode
         public void RegisterAgentMemoryStore_SessionOnly_UsesInMemoryBacking_AndWritesNoFiles()
         {
             ContainerBuilder builder = new();
-            builder.RegisterInstance<ILog>(NullLog.Instance);
-            builder.Register<DefaultAgentMemoryScopeProvider>(Lifetime.Singleton)
+            builder.RegisterInstance<ILog>(instance: NullLog.Instance);
+            builder.Register<DefaultAgentMemoryScopeProvider>(lifetime: Lifetime.Singleton)
                 .As<IAgentMemoryScopeProvider>();
-            CoreAILifetimeScope.RegisterAgentMemoryStore(builder, AgentMemoryPersistenceMode.SessionOnly);
+            CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder,
+                mode: AgentMemoryPersistenceMode.SessionOnly);
             using IObjectResolver container = builder.Build();
 
-            string roleId = "session-only-" + Guid.NewGuid().ToString("N");
+            string roleId = "session-only-" + Guid.NewGuid().ToString(format: "N");
             IAgentMemoryStore memory = container.Resolve<IAgentMemoryStore>();
             IConversationTranscriptStore transcript = container.Resolve<IConversationTranscriptStore>();
             InMemoryAgentMemoryStore backing = container.Resolve<InMemoryAgentMemoryStore>();
 
-            Assert.IsInstanceOf<ScopedAgentMemoryStoreDecorator>(memory);
-            Assert.IsInstanceOf<ScopedConversationTranscriptStoreDecorator>(transcript);
-            Assert.IsInstanceOf<IAtomicAgentMemoryStore>(memory);
-            Assert.AreEqual(0,
-                container.Resolve<IReadOnlyList<FileAgentMemoryStore>>().Count,
-                "SessionOnly must not register the file memory backing at all.");
+            Assert.IsInstanceOf<ScopedAgentMemoryStoreDecorator>(actual: memory);
+            Assert.IsInstanceOf<ScopedConversationTranscriptStoreDecorator>(actual: transcript);
+            Assert.IsInstanceOf<IAtomicAgentMemoryStore>(actual: memory);
+            Assert.AreEqual(expected: 0,
+                actual: container.Resolve<IReadOnlyList<FileAgentMemoryStore>>().Count,
+                message: "SessionOnly must not register the file memory backing at all.");
 
-            memory.Save(roleId, new AgentMemoryState { Memory = "session memory" });
-            memory.AppendChatMessage(roleId, "user", "session chat", true);
-            transcript.AppendTranscriptEntry(roleId, new ConversationEntry
+            memory.Save(roleId: roleId, state: new AgentMemoryState { Memory = "session memory" });
+            memory.AppendChatMessage(roleId: roleId, role: "user", content: "session chat", persistToDisk: true);
+            transcript.AppendTranscriptEntry(roleId: roleId, entry: new ConversationEntry
             {
                 Kind = ConversationEntryKind.User,
                 Key = "user",
                 Content = "session transcript"
-            }, true);
+            }, persistToDisk: true);
 
-            Assert.IsTrue(memory.TryLoad(roleId, out AgentMemoryState state));
-            Assert.AreEqual("session memory", state.Memory);
-            Assert.AreEqual("session chat", memory.GetChatHistory(roleId)[0].Content);
-            Assert.AreEqual("session transcript", transcript.GetTranscriptEntries(roleId, 0)[0].Content);
-            Assert.AreEqual("session chat", backing.GetChatHistory(roleId)[0].Content,
-                "The scoped facade must still use the one private session backing store.");
+            Assert.IsTrue(condition: memory.TryLoad(roleId: roleId, state: out AgentMemoryState state));
+            Assert.AreEqual(expected: "session memory", actual: state.Memory);
+            Assert.AreEqual(expected: "session chat", actual: memory.GetChatHistory(roleId: roleId)[0].Content);
+            Assert.AreEqual(expected: "session transcript",
+                actual: transcript.GetTranscriptEntries(roleId: roleId, maxEntries: 0)[index: 0].Content);
+            Assert.AreEqual(expected: "session chat", actual: backing.GetChatHistory(roleId: roleId)[0].Content,
+                message: "The scoped facade must still use the one private session backing store.");
         }
 
         [Test]
@@ -247,62 +246,65 @@ namespace CoreAI.Tests.EditMode
         {
             MutableScopeProvider provider = new();
             ContainerBuilder builder = new();
-            builder.RegisterInstance<ILog>(NullLog.Instance);
-            builder.RegisterInstance<IAgentMemoryScopeProvider>(provider);
-            CoreAILifetimeScope.RegisterAgentMemoryStore(builder);
+            builder.RegisterInstance<ILog>(instance: NullLog.Instance);
+            builder.RegisterInstance<IAgentMemoryScopeProvider>(instance: provider);
+            CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder);
             using IObjectResolver container = builder.Build();
 
             IAgentMemoryStore memory = container.Resolve<IAgentMemoryStore>();
             IConversationTranscriptStore transcript = container.Resolve<IConversationTranscriptStore>();
-            string roleId = "scope-isolation-" + Guid.NewGuid().ToString("N");
+            string roleId = "scope-isolation-" + Guid.NewGuid().ToString(format: "N");
             try
             {
                 provider.UserId = "student-a";
-                memory.AppendChatMessage(roleId, "user", "student-a-message", false);
-                transcript.AppendTranscriptEntry(roleId, new ConversationEntry
+                memory.AppendChatMessage(roleId: roleId, role: "user", content: "student-a-message",
+                    persistToDisk: false);
+                transcript.AppendTranscriptEntry(roleId: roleId, entry: new ConversationEntry
                 {
                     Kind = ConversationEntryKind.User,
                     Key = "user",
                     Content = "student-a-transcript"
-                }, false);
+                }, persistToDisk: false);
 
                 provider.UserId = "student-b";
-                Assert.AreEqual(0, memory.GetChatHistory(roleId).Length,
-                    "A new user scope must not inherit the prior user's role history.");
-                Assert.AreEqual(0, transcript.GetTranscriptEntries(roleId, 0).Count,
-                    "Structured transcript must cross the same user-scope boundary as flat chat.");
-                memory.AppendChatMessage(roleId, "user", "student-b-message", false);
-                transcript.AppendTranscriptEntry(roleId, new ConversationEntry
+                Assert.AreEqual(expected: 0, actual: memory.GetChatHistory(roleId: roleId).Length,
+                    message: "A new user scope must not inherit the prior user's role history.");
+                Assert.AreEqual(expected: 0,
+                    actual: transcript.GetTranscriptEntries(roleId: roleId, maxEntries: 0).Count,
+                    message: "Structured transcript must cross the same user-scope boundary as flat chat.");
+                memory.AppendChatMessage(roleId: roleId, role: "user", content: "student-b-message",
+                    persistToDisk: false);
+                transcript.AppendTranscriptEntry(roleId: roleId, entry: new ConversationEntry
                 {
                     Kind = ConversationEntryKind.User,
                     Key = "user",
                     Content = "student-b-transcript"
-                }, false);
+                }, persistToDisk: false);
 
                 provider.UserId = "student-a";
-                ChatMessage[] studentA = memory.GetChatHistory(roleId);
+                ChatMessage[] studentA = memory.GetChatHistory(roleId: roleId);
                 IReadOnlyList<ConversationEntry> studentATranscript =
-                    transcript.GetTranscriptEntries(roleId, 0);
+                    transcript.GetTranscriptEntries(roleId: roleId, maxEntries: 0);
                 provider.UserId = "student-b";
-                ChatMessage[] studentB = memory.GetChatHistory(roleId);
+                ChatMessage[] studentB = memory.GetChatHistory(roleId: roleId);
                 IReadOnlyList<ConversationEntry> studentBTranscript =
-                    transcript.GetTranscriptEntries(roleId, 0);
+                    transcript.GetTranscriptEntries(roleId: roleId, maxEntries: 0);
 
-                Assert.AreEqual(1, studentA.Length);
-                Assert.AreEqual("student-a-message", studentA[0].Content);
-                Assert.AreEqual(1, studentB.Length);
-                Assert.AreEqual("student-b-message", studentB[0].Content);
-                Assert.IsTrue(System.Linq.Enumerable.Any(studentATranscript,
+                Assert.AreEqual(expected: 1, actual: studentA.Length);
+                Assert.AreEqual(expected: "student-a-message", actual: studentA[0].Content);
+                Assert.AreEqual(expected: 1, actual: studentB.Length);
+                Assert.AreEqual(expected: "student-b-message", actual: studentB[0].Content);
+                Assert.IsTrue(condition: System.Linq.Enumerable.Any(source: studentATranscript,
                     entry => entry.Content == "student-a-transcript"));
-                Assert.IsTrue(System.Linq.Enumerable.Any(studentBTranscript,
+                Assert.IsTrue(condition: System.Linq.Enumerable.Any(source: studentBTranscript,
                     entry => entry.Content == "student-b-transcript"));
             }
             finally
             {
                 provider.UserId = "student-a";
-                memory.Clear(roleId);
+                memory.Clear(roleId: roleId);
                 provider.UserId = "student-b";
-                memory.Clear(roleId);
+                memory.Clear(roleId: roleId);
             }
         }
 
@@ -310,26 +312,26 @@ namespace CoreAI.Tests.EditMode
         public void RegisterAgentMemoryStore_DefaultEmptyScope_PreservesLegacyRoleKey()
         {
             ContainerBuilder builder = new();
-            builder.RegisterInstance<ILog>(NullLog.Instance);
-            builder.Register<DefaultAgentMemoryScopeProvider>(Lifetime.Singleton)
+            builder.RegisterInstance<ILog>(instance: NullLog.Instance);
+            builder.Register<DefaultAgentMemoryScopeProvider>(lifetime: Lifetime.Singleton)
                 .As<IAgentMemoryScopeProvider>();
-            CoreAILifetimeScope.RegisterAgentMemoryStore(builder);
+            CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder);
             using IObjectResolver container = builder.Build();
 
             IAgentMemoryStore memory = container.Resolve<IAgentMemoryStore>();
             FileAgentMemoryStore backing = container.Resolve<FileAgentMemoryStore>();
-            string roleId = "legacy-role-" + Guid.NewGuid().ToString("N");
+            string roleId = "legacy-role-" + Guid.NewGuid().ToString(format: "N");
             try
             {
-                memory.AppendChatMessage(roleId, "user", "legacy-message", false);
-                ChatMessage[] rawRoleHistory = backing.GetChatHistory(roleId);
-                Assert.AreEqual(1, rawRoleHistory.Length,
-                    "AgentMemoryScope.Empty must keep the historical unscoped role key.");
-                Assert.AreEqual("legacy-message", rawRoleHistory[0].Content);
+                memory.AppendChatMessage(roleId: roleId, role: "user", content: "legacy-message", persistToDisk: false);
+                ChatMessage[] rawRoleHistory = backing.GetChatHistory(roleId: roleId);
+                Assert.AreEqual(expected: 1, actual: rawRoleHistory.Length,
+                    message: "AgentMemoryScope.Empty must keep the historical unscoped role key.");
+                Assert.AreEqual(expected: "legacy-message", actual: rawRoleHistory[0].Content);
             }
             finally
             {
-                memory.Clear(roleId);
+                memory.Clear(roleId: roleId);
             }
         }
 
@@ -337,23 +339,23 @@ namespace CoreAI.Tests.EditMode
         public void AgentMemoryScopeProvider_CanBeConfiguredByInspectorOrCodeBeforeBuild()
         {
             System.Reflection.FieldInfo serializedField = typeof(CoreAILifetimeScope).GetField(
-                "agentMemoryScopeProvider",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            Assert.IsNotNull(serializedField);
-            Assert.AreEqual(typeof(AgentMemoryScopeProviderBehaviour), serializedField.FieldType);
+                name: "agentMemoryScopeProvider",
+                bindingAttr: System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: serializedField);
+            Assert.AreEqual(expected: typeof(AgentMemoryScopeProviderBehaviour), actual: serializedField.FieldType);
 
-            GameObject root = new("CoreAILifetimeScope-memory-provider-test");
-            root.SetActive(false);
+            GameObject root = new(name: "CoreAILifetimeScope-memory-provider-test");
+            root.SetActive(value: false);
             try
             {
                 CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
                 MutableScopeProvider provider = new() { UserId = "student-from-code" };
-                scope.SetAgentMemoryScopeProvider(provider);
-                Assert.AreSame(provider, scope.ConfiguredAgentMemoryScopeProvider);
+                scope.SetAgentMemoryScopeProvider(provider: provider);
+                Assert.AreSame(expected: provider, actual: scope.ConfiguredAgentMemoryScopeProvider);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(obj: root);
             }
         }
 
@@ -361,40 +363,40 @@ namespace CoreAI.Tests.EditMode
         public void AgentMemoryPersistenceMode_CanBeConfiguredBeforeBuild_AndRejectsChangesAfterBuild()
         {
             System.Reflection.FieldInfo serializedField = typeof(CoreAILifetimeScope).GetField(
-                "agentMemoryPersistenceMode",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-            Assert.IsNotNull(serializedField);
-            Assert.AreEqual(typeof(AgentMemoryPersistenceMode), serializedField.FieldType);
+                name: "agentMemoryPersistenceMode",
+                bindingAttr: System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: serializedField);
+            Assert.AreEqual(expected: typeof(AgentMemoryPersistenceMode), actual: serializedField.FieldType);
 
-            GameObject root = new("CoreAILifetimeScope-memory-persistence-test");
-            root.SetActive(false);
+            GameObject root = new(name: "CoreAILifetimeScope-memory-persistence-test");
+            root.SetActive(value: false);
             IObjectResolver container = null;
             try
             {
                 CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
-                Assert.AreEqual(AgentMemoryPersistenceMode.Persistent,
-                    scope.ConfiguredAgentMemoryPersistenceMode,
-                    "Persistent must remain the backward-compatible default.");
+                Assert.AreEqual(expected: AgentMemoryPersistenceMode.Persistent,
+                    actual: scope.ConfiguredAgentMemoryPersistenceMode,
+                    message: "Persistent must remain the backward-compatible default.");
 
-                scope.SetAgentMemoryPersistenceMode(AgentMemoryPersistenceMode.SessionOnly);
-                Assert.AreEqual(AgentMemoryPersistenceMode.SessionOnly,
-                    scope.ConfiguredAgentMemoryPersistenceMode);
+                scope.SetAgentMemoryPersistenceMode(mode: AgentMemoryPersistenceMode.SessionOnly);
+                Assert.AreEqual(expected: AgentMemoryPersistenceMode.SessionOnly,
+                    actual: scope.ConfiguredAgentMemoryPersistenceMode);
                 Assert.Throws<ArgumentOutOfRangeException>(() =>
-                    scope.SetAgentMemoryPersistenceMode((AgentMemoryPersistenceMode)999));
+                    scope.SetAgentMemoryPersistenceMode(mode: (AgentMemoryPersistenceMode)999));
 
                 container = new ContainerBuilder().Build();
                 System.Reflection.PropertyInfo containerProperty = typeof(LifetimeScope).GetProperty(
-                    nameof(LifetimeScope.Container));
-                Assert.IsNotNull(containerProperty);
-                containerProperty.SetValue(scope, container);
+                    name: nameof(LifetimeScope.Container));
+                Assert.IsNotNull(anObject: containerProperty);
+                containerProperty.SetValue(obj: scope, value: container);
 
                 InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
-                    scope.SetAgentMemoryPersistenceMode(AgentMemoryPersistenceMode.Persistent));
-                StringAssert.Contains("before CoreAILifetimeScope builds", error.Message);
+                    scope.SetAgentMemoryPersistenceMode(mode: AgentMemoryPersistenceMode.Persistent));
+                StringAssert.Contains(expected: "before CoreAILifetimeScope builds", actual: error.Message);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(root);
+                UnityEngine.Object.DestroyImmediate(obj: root);
             }
         }
 
@@ -404,7 +406,7 @@ namespace CoreAI.Tests.EditMode
 
             public AgentMemoryScope GetScope(string roleId)
             {
-                return new AgentMemoryScope("redoschool", UserId, "", "");
+                return new AgentMemoryScope(tenantId: "host-app", userId: UserId, sessionId: "", topicId: "");
             }
         }
 
@@ -412,50 +414,50 @@ namespace CoreAI.Tests.EditMode
         public void RegisterConversationSummaryForLifetimeScope_Resolves_FileConversationSummaryStore()
         {
             ContainerBuilder builder = new();
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
 
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             settings.ConfigureOffline();
 
-            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(settings);
-            builder.RegisterAgentPrompts(null);
-            builder.RegisterLlmPipeline(settings, null);
-            builder.Register<DefaultSoloNetworkPeer>(Lifetime.Singleton).As<IAiNetworkPeer>();
+            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(instance: settings);
+            builder.RegisterAgentPrompts(manifest: null);
+            builder.RegisterLlmPipeline(settings: settings, routingManifest: null);
+            builder.Register<DefaultSoloNetworkPeer>(lifetime: Lifetime.Singleton).As<IAiNetworkPeer>();
             builder.Register<IAuthorityHost>(c =>
-                    new NetworkedAuthorityHost(c.Resolve<IAiNetworkPeer>(), AiNetworkExecutionPolicy.AllPeers),
-                Lifetime.Singleton);
+                    new NetworkedAuthorityHost(peer: c.Resolve<IAiNetworkPeer>(),
+                        policy: AiNetworkExecutionPolicy.AllPeers),
+                lifetime: Lifetime.Singleton);
 
-            CoreAILifetimeScope.RegisterConversationSummaryForCoreAiLifetimeScope(builder);
+            CoreAILifetimeScope.RegisterConversationSummaryForCoreAiLifetimeScope(builder: builder);
 
-            CoreAILifetimeScope.RegisterAgentMemoryStore(builder);
+            CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder);
 
             using IObjectResolver container = builder.Build();
             HashSet<string> filesBefore = SnapshotConversationFiles();
             try
             {
                 IConversationSummaryStore store = container.Resolve<IConversationSummaryStore>();
-                Assert.IsInstanceOf<ScopedConversationSummaryStoreDecorator>(store);
-                Assert.IsInstanceOf<FileConversationSummaryStore>(container.Resolve<FileConversationSummaryStore>());
+                Assert.IsInstanceOf<ScopedConversationSummaryStoreDecorator>(actual: store);
+                Assert.IsInstanceOf<FileConversationSummaryStore>(
+                    actual: container.Resolve<FileConversationSummaryStore>());
                 IAgentMemoryStore memory = container.Resolve<IAgentMemoryStore>();
-                Assert.IsInstanceOf<ScopedAgentMemoryStoreDecorator>(memory);
-                string roleId = "persistent-clear-" + Guid.NewGuid().ToString("N");
-                memory.AppendChatMessage(roleId, "user", "persistent chat", true);
-                store.SaveSummary(roleId, "persistent summary");
+                Assert.IsInstanceOf<ScopedAgentMemoryStoreDecorator>(actual: memory);
+                string roleId = "persistent-clear-" + Guid.NewGuid().ToString(format: "N");
+                memory.AppendChatMessage(roleId: roleId, role: "user", content: "persistent chat", persistToDisk: true);
+                store.SaveSummary(roleId: roleId, summary: "persistent summary");
 
-                CoreAi.ClearContextStores(memory, store, roleId, true, false);
+                CoreAi.ClearContextStores(memoryStore: memory, summaryStore: store, roleId: roleId,
+                    clearChatHistory: true, clearLongTermMemory: false);
 
-                Assert.IsEmpty(memory.GetChatHistory(roleId));
-                Assert.AreEqual("", store.LoadSummary(roleId));
-                memory.Clear(roleId);
+                Assert.IsEmpty(collection: memory.GetChatHistory(roleId: roleId));
+                Assert.AreEqual(expected: "", actual: store.LoadSummary(roleId: roleId));
+                memory.Clear(roleId: roleId);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(settings);
-                if (container is IDisposable disposable)
-                {
-                    disposable.Dispose();
-                }
+                UnityEngine.Object.DestroyImmediate(obj: settings);
+                if (container is IDisposable disposable) disposable.Dispose();
             }
         }
 
@@ -463,24 +465,26 @@ namespace CoreAI.Tests.EditMode
         public void RegisterConversationStores_SessionOnly_UsesInMemorySummaryAndMemoryBackings()
         {
             ContainerBuilder builder = new();
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
 
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             settings.ConfigureOffline();
 
-            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(settings);
-            builder.RegisterAgentPrompts(null);
-            builder.RegisterLlmPipeline(settings, null);
-            builder.Register<DefaultSoloNetworkPeer>(Lifetime.Singleton).As<IAiNetworkPeer>();
+            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(instance: settings);
+            builder.RegisterAgentPrompts(manifest: null);
+            builder.RegisterLlmPipeline(settings: settings, routingManifest: null);
+            builder.Register<DefaultSoloNetworkPeer>(lifetime: Lifetime.Singleton).As<IAiNetworkPeer>();
             builder.Register<IAuthorityHost>(c =>
-                    new NetworkedAuthorityHost(c.Resolve<IAiNetworkPeer>(), AiNetworkExecutionPolicy.AllPeers),
-                Lifetime.Singleton);
+                    new NetworkedAuthorityHost(peer: c.Resolve<IAiNetworkPeer>(),
+                        policy: AiNetworkExecutionPolicy.AllPeers),
+                lifetime: Lifetime.Singleton);
 
             CoreAILifetimeScope.RegisterConversationSummaryForCoreAiLifetimeScope(
-                builder,
-                AgentMemoryPersistenceMode.SessionOnly);
-            CoreAILifetimeScope.RegisterAgentMemoryStore(builder, AgentMemoryPersistenceMode.SessionOnly);
+                builder: builder,
+                mode: AgentMemoryPersistenceMode.SessionOnly);
+            CoreAILifetimeScope.RegisterAgentMemoryStore(builder: builder,
+                mode: AgentMemoryPersistenceMode.SessionOnly);
 
             using IObjectResolver container = builder.Build();
             HashSet<string> filesBefore = SnapshotConversationFiles();
@@ -488,50 +492,48 @@ namespace CoreAI.Tests.EditMode
             {
                 IConversationSummaryStore summary = container.Resolve<IConversationSummaryStore>();
                 IAgentMemoryStore memory = container.Resolve<IAgentMemoryStore>();
-                Assert.IsInstanceOf<ScopedConversationSummaryStoreDecorator>(summary);
-                Assert.IsInstanceOf<ScopedAgentMemoryStoreDecorator>(memory);
+                Assert.IsInstanceOf<ScopedConversationSummaryStoreDecorator>(actual: summary);
+                Assert.IsInstanceOf<ScopedAgentMemoryStoreDecorator>(actual: memory);
                 Assert.IsInstanceOf<InMemoryConversationSummaryStore>(
-                    container.Resolve<InMemoryConversationSummaryStore>());
-                Assert.IsInstanceOf<InMemoryAgentMemoryStore>(container.Resolve<InMemoryAgentMemoryStore>());
-                Assert.AreEqual(0,
-                    container.Resolve<IReadOnlyList<FileConversationSummaryStore>>().Count);
-                Assert.AreEqual(0,
-                    container.Resolve<IReadOnlyList<FileAgentMemoryStore>>().Count);
+                    actual: container.Resolve<InMemoryConversationSummaryStore>());
+                Assert.IsInstanceOf<InMemoryAgentMemoryStore>(actual: container.Resolve<InMemoryAgentMemoryStore>());
+                Assert.AreEqual(expected: 0,
+                    actual: container.Resolve<IReadOnlyList<FileConversationSummaryStore>>().Count);
+                Assert.AreEqual(expected: 0,
+                    actual: container.Resolve<IReadOnlyList<FileAgentMemoryStore>>().Count);
 
-                string roleId = "session-summary-" + Guid.NewGuid().ToString("N");
-                memory.Save(roleId, new AgentMemoryState { Memory = "session memory" });
-                memory.AppendChatMessage(roleId, "user", "session chat", true);
-                container.Resolve<IConversationTranscriptStore>().AppendTranscriptEntry(roleId,
-                    new ConversationEntry
+                string roleId = "session-summary-" + Guid.NewGuid().ToString(format: "N");
+                memory.Save(roleId: roleId, state: new AgentMemoryState { Memory = "session memory" });
+                memory.AppendChatMessage(roleId: roleId, role: "user", content: "session chat", persistToDisk: true);
+                container.Resolve<IConversationTranscriptStore>().AppendTranscriptEntry(roleId: roleId,
+                    entry: new ConversationEntry
                     {
                         Kind = ConversationEntryKind.User,
                         Key = "user",
                         Content = "session transcript"
                     },
-                    true);
-                summary.SaveSummary(roleId, "session summary");
-                Assert.AreEqual("session summary", summary.LoadSummary(roleId));
+                    persistToDisk: true);
+                summary.SaveSummary(roleId: roleId, summary: "session summary");
+                Assert.AreEqual(expected: "session summary", actual: summary.LoadSummary(roleId: roleId));
 
-                CoreAi.ClearContextStores(memory, summary, roleId, true, false);
+                CoreAi.ClearContextStores(memoryStore: memory, summaryStore: summary, roleId: roleId,
+                    clearChatHistory: true, clearLongTermMemory: false);
 
-                Assert.IsEmpty(memory.GetChatHistory(roleId));
-                Assert.AreEqual("", summary.LoadSummary(roleId));
-                CollectionAssert.AreEquivalent(filesBefore, SnapshotConversationFiles(),
-                    "SessionOnly memory, flat chat, transcript, and summary writes must create no files.");
+                Assert.IsEmpty(collection: memory.GetChatHistory(roleId: roleId));
+                Assert.AreEqual(expected: "", actual: summary.LoadSummary(roleId: roleId));
+                CollectionAssert.AreEquivalent(expected: filesBefore, actual: SnapshotConversationFiles(),
+                    message: "SessionOnly memory, flat chat, transcript, and summary writes must create no files.");
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(settings);
-                if (container is IDisposable disposable)
-                {
-                    disposable.Dispose();
-                }
+                UnityEngine.Object.DestroyImmediate(obj: settings);
+                if (container is IDisposable disposable) disposable.Dispose();
             }
         }
 
         private static HashSet<string> SnapshotConversationFiles()
         {
-            HashSet<string> files = new(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> files = new(comparer: StringComparer.OrdinalIgnoreCase);
             string root = CoreAiStorageRoot.CoreAiDirectory;
             foreach (string folder in new[]
                      {
@@ -539,16 +541,12 @@ namespace CoreAI.Tests.EditMode
                          CoreAiPersistentPaths.ConversationSummaries
                      })
             {
-                string path = Path.Combine(root, folder);
-                if (!Directory.Exists(path))
-                {
-                    continue;
-                }
+                string path = Path.Combine(path1: root, path2: folder);
+                if (!Directory.Exists(path: path)) continue;
 
-                foreach (string file in Directory.GetFiles(path, "*", SearchOption.AllDirectories))
-                {
-                    files.Add(Path.GetFullPath(file));
-                }
+                foreach (string file in Directory.GetFiles(path: path, searchPattern: "*",
+                             searchOption: SearchOption.AllDirectories))
+                    files.Add(item: Path.GetFullPath(path: file));
             }
 
             return files;

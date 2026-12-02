@@ -19,6 +19,16 @@
         <type fullname="UnityEngine.Resources" preserve="all"/>
         <type fullname="UnityEngine.TextAsset" preserve="all"/>
     </assembly>
+    <assembly fullname="UnityEngine.UIElementsModule" ignoreIfMissing="1">
+        <type fullname="UnityEngine.UIElements.UIElementsRuntimeUtility">
+            <method name="GetSortedScreenOverlayPlayerPanels"/>
+        </type>
+    </assembly>
+    <assembly fullname="UnityEngine.UI" ignoreIfMissing="1">
+        <type fullname="UnityEngine.EventSystems.EventSystem">
+            <method name="RaycastComparer"/>
+        </type>
+    </assembly>
 
     <!-- Microsoft.Extensions.AI core -->
     <assembly fullname="Microsoft.Extensions.AI" preserve="all"/>

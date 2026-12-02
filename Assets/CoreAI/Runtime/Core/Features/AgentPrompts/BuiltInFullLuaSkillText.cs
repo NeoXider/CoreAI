@@ -3,7 +3,7 @@ namespace CoreAI.Ai
     /// <summary>
     /// Built-in "Full Lua" skill: the model-facing reference for the Full-tier reflection surface
     /// (<c>unity_*</c> scene APIs), loaded on demand via <c>read_skill</c>. Mirrors
-    /// <see cref="BuiltInLuaModdingSkillText"/>: the Programmer prompt only names the skill as a
+    /// <see cref="BuiltInLuaModdingSkillText"/>: the Agent prompt only names the skill as a
     /// rarely-needed backup; this text carries the whole reference. An optional
     /// <c>Resources/AgentSkills/FullLua</c> TextAsset overrides <see cref="Instructions"/>.
     /// </summary>

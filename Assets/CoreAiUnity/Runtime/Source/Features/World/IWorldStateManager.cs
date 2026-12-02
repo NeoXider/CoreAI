@@ -5,6 +5,9 @@ namespace CoreAI.Infrastructure.World
     public interface IWorldStateManager
     {
         bool HasSavedState { get; }
+
+        /// <summary>Whether there are live objects managed by the native world-command snapshot.</summary>
+        bool HasLiveObjects => false;
         void Save();
         bool TryLoad(string sceneName = null);
         void Reset();

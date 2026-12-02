@@ -30,10 +30,10 @@ namespace CoreAI.Infrastructure.World
         [Serializable]
         public sealed class Entry
         {
-            [Tooltip("Stable key. A GUID string is recommended.")]
+            [Tooltip(tooltip: "Stable key. A GUID string is recommended.")]
             public string Key = "";
 
-            [Tooltip("Optional human-readable key.")]
+            [Tooltip(tooltip: "Optional human-readable key.")]
             public string Name = "";
 
             public GameObject Prefab;
@@ -42,29 +42,20 @@ namespace CoreAI.Infrastructure.World
         [SerializeField]
         private List<Entry> entries = new();
 
-        private readonly Dictionary<string, GameObject> _byKey = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, GameObject> _byName = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, GameObject> _byKey = new(comparer: StringComparer.Ordinal);
+        private readonly Dictionary<string, GameObject> _byName = new(comparer: StringComparer.Ordinal);
         private bool _built;
 
         public bool TryResolve(string keyOrName, out GameObject prefab)
         {
             prefab = null;
-            if (string.IsNullOrWhiteSpace(keyOrName))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: keyOrName)) return false;
 
             EnsureBuilt();
             string k = keyOrName.Trim();
-            if (_byKey.TryGetValue(k, out prefab))
-            {
-                return prefab != null;
-            }
+            if (_byKey.TryGetValue(key: k, value: out prefab)) return prefab != null;
 
-            if (_byName.TryGetValue(k, out prefab))
-            {
-                return prefab != null;
-            }
+            if (_byName.TryGetValue(key: k, value: out prefab)) return prefab != null;
 
             return false;
         }
@@ -73,24 +64,18 @@ namespace CoreAI.Infrastructure.World
         public IReadOnlyList<string> ListPrefabKeys()
         {
             EnsureBuilt();
-            HashSet<string> keys = new(StringComparer.Ordinal);
+            HashSet<string> keys = new(comparer: StringComparer.Ordinal);
             List<string> result = new();
 
             for (int i = 0; i < entries.Count; i++)
             {
-                Entry entry = entries[i];
-                if (entry == null || entry.Prefab == null)
-                {
-                    continue;
-                }
+                Entry entry = entries[index: i];
+                if (entry == null || entry.Prefab == null) continue;
 
-                string key = !string.IsNullOrWhiteSpace(entry.Name) ? entry.Name.Trim() : entry.Key?.Trim();
-                if (string.IsNullOrEmpty(key) || !keys.Add(key))
-                {
-                    continue;
-                }
+                string key = !string.IsNullOrWhiteSpace(value: entry.Name) ? entry.Name.Trim() : entry.Key?.Trim();
+                if (string.IsNullOrEmpty(value: key) || !keys.Add(item: key)) continue;
 
-                result.Add(key);
+                result.Add(item: key);
             }
 
             return result;
@@ -98,31 +83,19 @@ namespace CoreAI.Infrastructure.World
 
         private void EnsureBuilt()
         {
-            if (_built)
-            {
-                return;
-            }
+            if (_built) return;
 
             _built = true;
             _byKey.Clear();
             _byName.Clear();
             for (int i = 0; i < entries.Count; i++)
             {
-                Entry e = entries[i];
-                if (e == null || e.Prefab == null)
-                {
-                    continue;
-                }
+                Entry e = entries[index: i];
+                if (e == null || e.Prefab == null) continue;
 
-                if (!string.IsNullOrWhiteSpace(e.Key))
-                {
-                    _byKey[e.Key.Trim()] = e.Prefab;
-                }
+                if (!string.IsNullOrWhiteSpace(value: e.Key)) _byKey[key: e.Key.Trim()] = e.Prefab;
 
-                if (!string.IsNullOrWhiteSpace(e.Name))
-                {
-                    _byName[e.Name.Trim()] = e.Prefab;
-                }
+                if (!string.IsNullOrWhiteSpace(value: e.Name)) _byName[key: e.Name.Trim()] = e.Prefab;
             }
         }
 
@@ -133,38 +106,30 @@ namespace CoreAI.Infrastructure.World
             // cache may already be built on this instance and must be rebuilt on next resolve.
             _built = false;
 
-            if (entries == null)
-            {
-                return;
-            }
+            if (entries == null) return;
 
             bool changed = false;
             foreach (Entry entry in entries)
-            {
                 if (entry.Prefab != null)
                 {
-                    if (string.IsNullOrWhiteSpace(entry.Name))
+                    if (string.IsNullOrWhiteSpace(value: entry.Name))
                     {
                         entry.Name = entry.Prefab.name;
                         changed = true;
                     }
 
-                    if (string.IsNullOrWhiteSpace(entry.Key))
+                    if (string.IsNullOrWhiteSpace(value: entry.Key))
                     {
-                        string path = UnityEditor.AssetDatabase.GetAssetPath(entry.Prefab);
-                        if (!string.IsNullOrEmpty(path))
+                        string path = UnityEditor.AssetDatabase.GetAssetPath(assetObject: entry.Prefab);
+                        if (!string.IsNullOrEmpty(value: path))
                         {
-                            entry.Key = UnityEditor.AssetDatabase.AssetPathToGUID(path);
+                            entry.Key = UnityEditor.AssetDatabase.AssetPathToGUID(path: path);
                             changed = true;
                         }
                     }
                 }
-            }
 
-            if (changed)
-            {
-                UnityEditor.EditorUtility.SetDirty(this);
-            }
+            if (changed) UnityEditor.EditorUtility.SetDirty(target: this);
         }
 #endif
     }

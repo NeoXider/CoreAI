@@ -54,7 +54,8 @@ namespace CoreAI.Composition
             // WHY: the two Full-tier flags stay in the signature only because existing callers compile
             // against it (named arguments included). This package cannot reference the Lua mods package
             // that owns the tier, so nothing here can honour them; CoreAiModsInstaller reads its own copies.
-            RegisterWorldCommandsCore(builder, worldPrefabRegistry, allowedLuaScenes, null);
+            RegisterWorldCommandsCore(builder: builder, worldPrefabRegistry: worldPrefabRegistry,
+                allowedLuaScenes: allowedLuaScenes, worldStateSnapshotPath: null);
         }
 
         /// <summary>
@@ -82,8 +83,9 @@ namespace CoreAI.Composition
         {
             string snapshotPath = worldStateSnapshotPath == null
                 ? null
-                : WorldStateManager.NormalizeSaveFilePath(worldStateSnapshotPath);
-            RegisterWorldCommandsCore(builder, worldPrefabRegistry, allowedLuaScenes, snapshotPath);
+                : WorldStateManager.NormalizeSaveFilePath(saveFilePath: worldStateSnapshotPath);
+            RegisterWorldCommandsCore(builder: builder, worldPrefabRegistry: worldPrefabRegistry,
+                allowedLuaScenes: allowedLuaScenes, worldStateSnapshotPath: snapshotPath);
         }
 
         private static void RegisterWorldCommandsCore(
@@ -105,7 +107,8 @@ namespace CoreAI.Composition
                 registry = ScriptableObject.CreateInstance<CoreAiPrefabRegistryAsset>();
                 registry.hideFlags = HideFlags.DontSave;
                 CoreAiPrefabRegistryAsset autoCreated = registry;
-                builder.Register(_ => new AutoCreatedPrefabRegistryOwner(autoCreated), Lifetime.Singleton)
+                builder.Register(_ => new AutoCreatedPrefabRegistryOwner(asset: autoCreated),
+                        lifetime: Lifetime.Singleton)
                     .AsSelf();
                 builder.RegisterBuildCallback(container =>
                 {
@@ -114,7 +117,7 @@ namespace CoreAI.Composition
                 });
             }
 
-            builder.RegisterInstance<ICoreAiPrefabRegistry, CoreAiPrefabRegistryAsset>(registry);
+            builder.RegisterInstance<ICoreAiPrefabRegistry, CoreAiPrefabRegistryAsset>(instance: registry);
 
             // WHY: Factory registration so the load_scene whitelist (allowedLuaScenes) reaches the executor.
             // Enforcing it here makes the native world_command tool honour the same restriction as the
@@ -122,23 +125,25 @@ namespace CoreAI.Composition
             builder.Register(c =>
                     {
                         CoreAiWorldCommandExecutor inner = new(
-                            c.Resolve<IGameLogger>(),
-                            c.Resolve<ICoreAiPrefabRegistry>(),
-                            allowedLuaScenes,
-                            c.ResolveOrDefault<ICoreAISettings>()?.AllowWorldPrimitives ?? true);
+                            logger: c.Resolve<IGameLogger>(),
+                            prefabRegistry: c.Resolve<ICoreAiPrefabRegistry>(),
+                            allowedScenes: allowedLuaScenes,
+                            allowPrimitives: c.ResolveOrDefault<ICoreAISettings>()?.AllowWorldPrimitives ?? true);
                         IAuditLog audit = c.ResolveOrDefault<IAuditLog>();
                         return audit != null
-                            ? (ICoreAiWorldCommandExecutor)new AuditedWorldCommandExecutor(inner, audit)
+                            ? (ICoreAiWorldCommandExecutor)new AuditedWorldCommandExecutor(inner: inner,
+                                auditLog: audit)
                             : inner;
                     },
-                    Lifetime.Singleton)
+                    lifetime: Lifetime.Singleton)
                 .As<ICoreAiWorldCommandExecutor>();
 
-            builder.Register(c => new CoreAiComponentCommandExecutor(c.Resolve<IGameLogger>(),
-                    c.ResolveOrDefault<CoreAiComponentCommandOptions>()), Lifetime.Singleton)
+            builder.Register(c => new CoreAiComponentCommandExecutor(logger: c.Resolve<IGameLogger>(),
+                    options: c.ResolveOrDefault<CoreAiComponentCommandOptions>()), lifetime: Lifetime.Singleton)
                 .As<ICoreAiComponentCommandExecutor>();
 
-            builder.Register(c => new UnityGameConfigStore(c.Resolve<IGameLogger>()), Lifetime.Singleton)
+            builder.Register(c => new UnityGameConfigStore(logger: c.Resolve<IGameLogger>()),
+                    lifetime: Lifetime.Singleton)
                 .As<IGameConfigStore>();
 
             builder.Register(c =>
@@ -147,27 +152,26 @@ namespace CoreAI.Composition
                         ICoreAiPrefabRegistry prefabs = c.Resolve<ICoreAiPrefabRegistry>();
                         bool allowPrimitives = c.ResolveOrDefault<ICoreAISettings>()?.AllowWorldPrimitives ?? true;
                         return worldStateSnapshotPath == null
-                            ? new WorldStateManager(logger, prefabs, allowPrimitives)
-                            : new WorldStateManager(logger, prefabs, allowPrimitives, worldStateSnapshotPath);
+                            ? new WorldStateManager(logger: logger, prefabRegistry: prefabs,
+                                allowPrimitives: allowPrimitives)
+                            : new WorldStateManager(logger: logger, prefabRegistry: prefabs,
+                                allowPrimitives: allowPrimitives, saveFilePath: worldStateSnapshotPath);
                     },
-                    Lifetime.Singleton)
+                    lifetime: Lifetime.Singleton)
                 .As<IWorldStateManager>()
                 .As<IWorldStateWriteResults>()
                 .AsSelf();
 
-            RegisterAgentVision(builder);
-            RegisterWorldBuildingRolesTool(builder);
+            RegisterAgentVision(builder: builder);
+            RegisterWorldBuildingRolesTool(builder: builder);
+            RegisterInventoryProfileTool(builder: builder);
         }
 
         /// <summary>
-        /// Attaches the native <c>world_command</c> tool (<see cref="WorldLlmTool"/>) to the built-in
-        /// scene-building chat roles (<see cref="BuiltInAgentRoleIds.Creator"/> and
-        /// <see cref="BuiltInAgentRoleIds.Builder"/>). Both roles' system prompts
-        /// (<see cref="CoreAI.Ai.BuiltInAgentSystemPromptTexts.Creator"/> /
-        /// <see cref="CoreAI.Ai.BuiltInAgentSystemPromptTexts.Builder"/>) tell the model to place objects
-        /// with this tool; without the wiring the roles had no way to build and fell back to text/memory.
-        /// The Programmer role builds through the Lua/Rbx surface instead (see <c>CoreAiModsInstaller</c>)
-        /// and is intentionally left unchanged.
+        /// Registers the native <c>world_command</c> tool (<see cref="WorldLlmTool"/>) into the
+        /// <see cref="BuiltInToolProfileIds.WorldBuilder"/> profile, which the example Creator role
+        /// (<see cref="ExampleAgentRoles"/>) and a game's own native-world roles reference. Legacy: no built-in role
+        /// lists this profile; the Agent builds through the Lua/Rbx surface instead (see <c>CoreAiModsInstaller</c>).
         /// </summary>
         private static void RegisterWorldBuildingRolesTool(IContainerBuilder builder)
         {
@@ -180,13 +184,11 @@ namespace CoreAI.Composition
                     ICoreAISettings settings = container.Resolve<ICoreAISettings>();
                     IGameLogger logger = container.Resolve<IGameLogger>();
 
-                    // WHY: a fresh tool instance per role — WorldLlmTool is lightweight and AddToolForRole
-                    // keeps a per-role list, so sharing state across roles is neither needed nor desirable.
-                    // The contains-guard keeps the registration idempotent: a duplicate world_command name
-                    // resolves as ambiguous downstream, so a second pass (Play-Mode re-entry, a rebuilt or
-                    // shared policy across scopes) must not append it twice.
-                    AddWorldToolIfMissing(policy, BuiltInAgentRoleIds.Creator, executor, settings, logger);
-                    AddWorldToolIfMissing(policy, BuiltInAgentRoleIds.Builder, executor, settings, logger);
+                    // WHY a factory: each role of the profile gets its own lightweight instance, as before. The
+                    // profile replaces an entry by name, so a second pass (Play-Mode re-entry, a rebuilt or
+                    // shared policy across scopes) still leaves one world_command per role.
+                    policy.AddToolToProfile(profileId: BuiltInToolProfileIds.WorldBuilder, toolName: "world_command",
+                        _ => new WorldLlmTool(executor: executor, settings: settings, logger: logger));
                 }
                 catch (VContainerException)
                 {
@@ -197,42 +199,67 @@ namespace CoreAI.Composition
         }
 
         /// <summary>
-        /// Adds a fresh <see cref="WorldLlmTool"/> to <paramref name="roleId"/> only when that role does
-        /// not already expose <c>world_command</c>, so repeated registration never produces the ambiguous
-        /// duplicate tool name that would break tool resolution.
+        /// Registers <c>get_inventory</c> (<see cref="InventoryLlmTool"/>) into the
+        /// <see cref="BuiltInToolProfileIds.Inventory"/> profile, which a game's shopkeeper role lists, when the
+        /// container holds an <see cref="InventoryTool.IInventoryProvider"/>. Without a provider nothing is registered.
         /// </summary>
-        private static void AddWorldToolIfMissing(
-            AgentMemoryPolicy policy,
-            string roleId,
-            ICoreAiWorldCommandExecutor executor,
-            ICoreAISettings settings,
-            IGameLogger logger)
+        private static void RegisterInventoryProfileTool(IContainerBuilder builder)
         {
-            foreach (ILlmTool existing in policy.GetToolsForRole(roleId))
+            builder.RegisterBuildCallback(container =>
             {
-                if (existing != null && existing.Name == "world_command")
+                try
                 {
-                    return;
-                }
-            }
+                    InventoryTool.IInventoryProvider provider =
+                        container.ResolveOrDefault<InventoryTool.IInventoryProvider>();
+                    if (provider == null) return;
 
-            policy.AddToolForRole(roleId, new WorldLlmTool(executor, settings, logger));
+                    container.Resolve<AgentMemoryPolicy>()
+                        .AddToolToProfile(profileId: BuiltInToolProfileIds.Inventory,
+                            tool: new InventoryLlmTool(provider: provider));
+                }
+                catch (VContainerException)
+                {
+                    // WHY: Minimal containers (tests, headless tools) may omit the orchestration services.
+                }
+            });
         }
 
         /// <summary>
-        /// Registers the agent-vision service and attaches the <c>camera</c> tool
-        /// (<c>camera_capture</c>/<c>camera_look</c>/<c>camera_list</c>) to the built-in Programmer role.
-        /// Capture is always read-only-safe on any camera; movement is gated by the opt-in
-        /// <see cref="CoreAI.Vision.CoreAiAgentCamera"/> marker so the player's camera is never hijacked.
-        /// See <c>Docs/CoreAI/agent-vision.md</c>. SmartChat is intentionally not registered by default
-        /// (hosts can add it via <see cref="AgentMemoryPolicy.AddToolForRole"/>).
+        /// Registers the agent-vision blocks (<see cref="Vision.AgentCameraOptions"/>,
+        /// <see cref="Vision.ICameraFrameReadback"/>, <see cref="Vision.IAgentCameraRig"/>), the service built from
+        /// them, and the <c>camera</c> tool (<c>camera_capture</c>/<c>camera_look</c>/<c>camera_orbit</c>/
+        /// <c>camera_list</c>) into the <see cref="BuiltInToolProfileIds.Vision"/> profile, which the built-in
+        /// Agent role references. A block registered before this call is kept, so a game configures or
+        /// replaces one without touching the others. Capture is always read-only-safe on any camera; movement is
+        /// gated by the opt-in <see cref="CoreAI.Vision.CoreAiAgentCamera"/> marker (or the free agent camera) so
+        /// the player's camera is never hijacked. See <c>Docs/CoreAI/agent-vision.md</c>. SmartChat is
+        /// intentionally not given the profile by default (hosts can add it via
+        /// <see cref="AgentMemoryPolicy.SetToolProfilesForRole"/> or <see cref="AgentMemoryPolicy.AddToolForRole"/>).
         /// </summary>
-        private static void RegisterAgentVision(IContainerBuilder builder)
+        internal static void RegisterAgentVision(IContainerBuilder builder)
         {
-            // WHY: Factory lambda: the service's clock/rate-limit ctor args are not container-resolvable, so
-            // construct with its production defaults (Stopwatch clock, 1s capture rate limit).
-            builder.Register(_ => new Vision.AgentCameraService(), Lifetime.Singleton)
-                .As<Vision.IAgentCameraService>();
+            if (!builder.Exists(type: typeof(Vision.AgentCameraOptions)))
+                builder.RegisterInstance(instance: Vision.AgentCameraOptions.CreateDefault());
+
+            if (!builder.Exists(type: typeof(Vision.ICameraFrameReadback), includeInterfaceTypes: true))
+                builder.Register<Vision.ICameraFrameReadback>(_ => Vision.CameraFrameReadback.CreateDefault(),
+                    lifetime: Lifetime.Singleton);
+
+            if (!builder.Exists(type: typeof(Vision.IAgentCameraRig), includeInterfaceTypes: true))
+                builder.Register<Vision.IAgentCameraRig>(
+                    r => new Vision.AgentCameraRig(options: r.Resolve<Vision.AgentCameraOptions>(),
+                        targets: r.ResolveOrDefault<Vision.ICameraTargetResolver>()),
+                    lifetime: Lifetime.Singleton);
+
+            if (!builder.Exists(type: typeof(Vision.IAgentCameraService), includeInterfaceTypes: true))
+                // WHY a factory: the clock argument is not container-resolvable; null keeps the monotonic default.
+                builder.Register(r => new Vision.AgentCameraService(
+                            options: r.Resolve<Vision.AgentCameraOptions>(),
+                            readback: r.Resolve<Vision.ICameraFrameReadback>(),
+                            rig: r.Resolve<Vision.IAgentCameraRig>(),
+                            clockSeconds: null),
+                        lifetime: Lifetime.Singleton)
+                    .As<Vision.IAgentCameraService>();
 
             builder.RegisterBuildCallback(container =>
             {
@@ -241,8 +268,24 @@ namespace CoreAI.Composition
                     AgentMemoryPolicy policy = container.Resolve<AgentMemoryPolicy>();
                     Vision.IAgentCameraService cameraService =
                         container.Resolve<Vision.IAgentCameraService>();
-                    policy.AddToolForRole(BuiltInAgentRoleIds.Programmer,
-                        new CoreAI.Vision.CameraLlmTool(cameraService, BuiltInAgentRoleIds.Programmer));
+                    policy.AddToolToProfile(profileId: BuiltInToolProfileIds.Vision, toolName: "camera",
+                        roleId => new CoreAI.Vision.CameraLlmTool(service: cameraService, agentRoleId: roleId,
+                            rig: null));
+                    policy.AddSkillToProfile(profileId: BuiltInToolProfileIds.Vision,
+                        skill: SkillSet.FromTextContent(name: "camera-vision",
+                            description: "Inspect player UI, survey the world and verify visual changes with screenshots.",
+                            instructionsContent:
+                                "Use camera_capture with {\"cameraName\":\"main\"} to see the player view with visible UI. " +
+                                "Set \"include_ui\":false for the camera rendering alone.\n" +
+                                "Use your own offscreen camera to inspect the world without interrupting the player. " +
+                                "Create and aim it with camera_look {\"cameraName\":\"agent\",\"posX\":8,\"posY\":12,\"posZ\":-6,\"lookAt\":\"Tower\"}. " +
+                                "Call camera_list to see its pose, then camera_capture {\"cameraName\":\"agent\"} to see its frame.\n" +
+                                "Orbit with camera_orbit {\"target\":\"Tower\",\"yaw\":45,\"pitch\":30,\"distance\":16}. " +
+                                "For a top-down survey, use camera_look {\"posX\":0,\"posY\":80,\"posZ\":0,\"rotX\":-90}. " +
+                                "To inspect along a route, repeat camera_look at successive waypoints and capture at each stop. " +
+                                "Positions and distances are in studs. In streaming worlds, keep waypoints inside the terrain loaded around the player. " +
+                                "Far terrain can be missing because the agent camera does not extend the streaming radius. If you need both views, " +
+                                "pass \"include_ui\":true with \"cameraName\":\"agent\" to receive two images."));
                 }
                 catch (VContainerException)
                 {
@@ -268,11 +311,16 @@ namespace CoreAI.Composition
 
             public void Dispose()
             {
-                if (_asset != null)
-                {
-                    Object.Destroy(_asset);
-                    _asset = null;
-                }
+                if (_asset == null) return;
+
+                // WHY both: an edit-mode scope (a test, an editor tool) is disposed outside Play Mode, where
+                // Object.Destroy is refused with an error log and the asset would leak.
+                if (Application.isPlaying)
+                    Object.Destroy(obj: _asset);
+                else
+                    Object.DestroyImmediate(obj: _asset);
+
+                _asset = null;
             }
         }
     }

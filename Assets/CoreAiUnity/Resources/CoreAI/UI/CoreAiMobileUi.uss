@@ -1,0 +1,31 @@
+.coreai-mobile-launchers {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    bottom: 0;
+    align-items: flex-end;
+}
+
+.coreai-mobile-launcher {
+    min-width: 56px;
+    min-height: 44px;
+    margin: 8px;
+    background-color: rgb(19, 34, 53);
+    color: white;
+    border-radius: 9px;
+    border-color: rgb(99, 172, 193);
+    border-width: 1px;
+}
+
+.coreai-mobile-launcher:active {
+    background-color: rgb(42, 86, 111);
+}
+
+.coreai-mobile-launcher--chat {
+    align-self: flex-start;
+}
+
+.coreai-mobile-chat .coreai-chat-overlay__input {
+    min-height: 44px;
+}

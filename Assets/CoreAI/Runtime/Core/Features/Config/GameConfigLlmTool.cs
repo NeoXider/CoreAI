@@ -15,7 +15,7 @@ namespace CoreAI.Config
 
         public GameConfigLlmTool(IGameConfigStore store, GameConfigPolicy policy, string roleId)
         {
-            _tool = new GameConfigTool(store, policy, roleId);
+            _tool = new GameConfigTool(store: store, policy: policy, roleId: roleId);
         }
 
         /// <inheritdoc />

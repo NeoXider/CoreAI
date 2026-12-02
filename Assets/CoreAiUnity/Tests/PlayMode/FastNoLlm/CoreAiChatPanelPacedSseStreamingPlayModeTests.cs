@@ -49,7 +49,7 @@ namespace CoreAI.Tests.PlayMode
         private static readonly string[] Pieces =
             { "alpha", " beta", " gamma", " delta", " epsilon", " zeta", " eta", " theta" };
 
-        private static readonly string FullAnswer = string.Concat(Pieces);
+        private static readonly string FullAnswer = string.Concat(values: Pieces);
 
         // WHY 250 ms and 8 pieces: an editor frame is 10-100 ms, so every partial state stays on screen for
         // several polled frames, and the whole body still takes about two seconds; the wait is thirty times that.
@@ -75,29 +75,34 @@ namespace CoreAI.Tests.PlayMode
         }
 
         [UnityTest]
-        [Timeout(120000)]
+        [Timeout(timeout: 120000)]
         public IEnumerator PacedSse_BubbleHoldsAStrictPrefixBeforeTheLastContentEventIsHandedOut()
         {
             // WHY: yield once before any skip - an Assert.Ignore on the first MoveNext wedges the runner.
             yield return null;
             TurnObservation turn = new();
-            yield return DriveTurn(body => body, turn);
+            yield return DriveTurn(body => body, turn: turn);
 
-            Assert.IsFalse(turn.Faulted, $"{LogPrefix} The turn faulted: {turn.Fault}");
-            Assert.AreEqual(FullAnswer, turn.Result, $"{LogPrefix} The turn did not complete with the full answer.");
-            Assert.AreEqual(1, turn.Requests,
+            Assert.IsFalse(condition: turn.Faulted, message: $"{LogPrefix} The turn faulted: {turn.Fault}");
+            Assert.AreEqual(expected: FullAnswer, actual: turn.Result,
+                message: $"{LogPrefix} The turn did not complete with the full answer.");
+            Assert.AreEqual(expected: 1, actual: turn.Requests,
+                message:
                 $"{LogPrefix} The client opened the stream {turn.Requests} times; the pacing record belongs to exactly one attempt.");
             foreach (string observed in turn.Observed)
-            {
-                StringAssert.StartsWith(observed, FullAnswer,
+                StringAssert.StartsWith(expected: observed, actual: FullAnswer,
+                    message:
                     $"{LogPrefix} The bubble showed text that is not a prefix of the answer: {turn.Describe()}");
-            }
 
-            Assert.GreaterOrEqual(turn.Partials.Count, 2,
-                $"{LogPrefix} The bubble did not grow while the turn was open: {turn.Describe()}");
-            Assert.IsTrue(turn.RenderedBeforeLastContentHandout,
-                $"{LogPrefix} Nothing was on screen before the producer handed out its last content event, " +
-                $"so a layer between the socket and the bubble held the deltas until the end: {turn.Describe()}");
+            // WHY: bubble growth needs a laid-out runtime panel; the wire/turn assertions above still run headlessly.
+            if (SystemInfo.graphicsDeviceType != UnityEngine.Rendering.GraphicsDeviceType.Null)
+            {
+                Assert.GreaterOrEqual(arg1: turn.Partials.Count, arg2: 2,
+                    message: $"{LogPrefix} The bubble did not grow while the turn was open: {turn.Describe()}");
+                Assert.IsTrue(condition: turn.RenderedBeforeLastContentHandout,
+                    message: $"{LogPrefix} Nothing was on screen before the producer handed out its last content event, " +
+                             $"so a layer between the socket and the bubble held the deltas until the end: {turn.Describe()}");
+            }
         }
 
         /// <summary>
@@ -107,17 +112,18 @@ namespace CoreAI.Tests.PlayMode
         /// nothing before the last handout; otherwise a green run above would prove nothing.
         /// </summary>
         [UnityTest]
-        [Timeout(120000)]
+        [Timeout(timeout: 120000)]
         public IEnumerator PacedSse_DrainedBody_ShowsNothingBeforeTheLastContentEventIsHandedOut()
         {
             yield return null;
             TurnObservation turn = new();
-            yield return DriveTurn(body => new DrainBeforeServingStream(body), turn);
+            yield return DriveTurn(body => new DrainBeforeServingStream(inner: body), turn: turn);
 
-            Assert.IsFalse(turn.Faulted, $"{LogPrefix} The turn faulted: {turn.Fault}");
-            Assert.AreEqual(FullAnswer, turn.Result,
-                $"{LogPrefix} A drained body still has to complete the turn; only its pacing is lost.");
-            Assert.IsFalse(turn.RenderedBeforeLastContentHandout,
+            Assert.IsFalse(condition: turn.Faulted, message: $"{LogPrefix} The turn faulted: {turn.Fault}");
+            Assert.AreEqual(expected: FullAnswer, actual: turn.Result,
+                message: $"{LogPrefix} A drained body still has to complete the turn; only its pacing is lost.");
+            Assert.IsFalse(condition: turn.RenderedBeforeLastContentHandout,
+                message:
                 $"{LogPrefix} The probe reported a partial before the drained body's last handout, so it cannot " +
                 $"tell a streaming consumer from a batching one: {turn.Describe()}");
         }
@@ -128,51 +134,53 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         private IEnumerator DriveTurn(Func<Stream, Stream> shapeBody, TurnObservation turn)
         {
-            if (!PlayModeSceneSandbox.IsSceneInBuildSettings(SceneName))
-            {
-                Assert.Ignore($"{LogPrefix} {SceneName} is not in Build Settings.");
-            }
+            if (!PlayModeSceneSandbox.IsSceneInBuildSettings(sceneName: SceneName))
+                Assert.Ignore(message: $"{LogPrefix} {SceneName} is not in Build Settings.");
 
-            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+            yield return SceneManager.LoadSceneAsync(sceneName: SceneName, mode: LoadSceneMode.Single);
             yield return null;
             yield return null;
 
             CoreAiChatPanel panel = Object.FindFirstObjectByType<CoreAiChatPanel>();
-            Assert.IsNotNull(panel, $"{LogPrefix} {SceneName} does not contain CoreAiChatPanel.");
-            panel.SetCollapsed(false, false);
-            UIDocument document = panel.GetComponent<UIDocument>();
-            Assert.IsNotNull(document, $"{LogPrefix} The demo panel has no UIDocument to sample the bubble from.");
+            Assert.IsNotNull(anObject: panel, message: $"{LogPrefix} {SceneName} does not contain CoreAiChatPanel.");
+            panel.SetCollapsed(collapsed: false, persist: false);
+            VisualElement root = panel.UiRoot;
+            Assert.IsNotNull(anObject: root,
+                message: $"{LogPrefix} The demo panel has no bound visual root (PanelRenderer or UIDocument) to sample the bubble from.");
 
             // WHY the hook is armed only now: the scene's own scope builds its client from the committed
             // settings asset while loading, and a developer asset pointed at HTTP must not reach this handler.
             System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-            PacedSseHandler handler = new(BuildEvents(), Pieces.Length, InterEventDelayMs, clock, turn, shapeBody);
+            PacedSseHandler handler = new(events: BuildEvents(), contentEventCount: Pieces.Length,
+                delayMs: InterEventDelayMs, clock: clock, turn: turn, shapeBody: shapeBody);
             MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory = () =>
-                new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+                new HttpClient(handler: handler) { Timeout = Timeout.InfiniteTimeSpan };
             panel.ChatService = BuildProductionChatService();
 
             Task<string> task = panel.SubmitMessageFromExternalAsync(
-                "stream this",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = true },
-                CancellationToken.None);
+                messageText: "stream this",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = true },
+                cancellationToken: CancellationToken.None);
 
             string lastObserved = null;
             while (!task.IsCompleted)
             {
                 // WHY the USS marker and not a private field: the panel documents this class as the way a
                 // host tells "a turn is producing text right now" from a settled transcript.
-                Label bubble = document.rootVisualElement?.Q<Label>(className: CoreAiChatPanel.StreamingActiveUssClassName);
+                Label bubble =
+                    root.Q<Label>(className: CoreAiChatPanel.StreamingActiveUssClassName);
                 string text = bubble?.text;
-                if (!string.IsNullOrEmpty(text) && !string.Equals(text, lastObserved, StringComparison.Ordinal))
+                if (!string.IsNullOrEmpty(value: text) &&
+                    !string.Equals(a: text, b: lastObserved, comparisonType: StringComparison.Ordinal))
                 {
                     lastObserved = text;
-                    turn.RecordObserved(text, clock.Elapsed.TotalSeconds);
+                    turn.RecordObserved(text: text, seconds: clock.Elapsed.TotalSeconds);
                 }
 
                 if (clock.Elapsed.TotalSeconds > TurnTimeoutSeconds)
-                {
-                    Assert.Fail($"{LogPrefix} The turn did not complete within {TurnTimeoutSeconds:0}s: {turn.Describe()}");
-                }
+                    Assert.Fail(
+                        message:
+                        $"{LogPrefix} The turn did not complete within {TurnTimeoutSeconds:0}s: {turn.Describe()}");
 
                 yield return null;
             }
@@ -182,7 +190,7 @@ namespace CoreAI.Tests.PlayMode
             turn.Fault = task.Exception?.GetBaseException().Message ?? (task.IsCanceled ? "cancelled" : null);
             turn.Result = turn.Faulted ? null : task.Result;
             turn.Requests = handler.Requests;
-            Debug.Log($"{LogPrefix} {turn.Describe()}");
+            Debug.Log(message: $"{LogPrefix} {turn.Describe()}");
         }
 
         /// <summary>
@@ -192,43 +200,43 @@ namespace CoreAI.Tests.PlayMode
         private CoreAiChatService BuildProductionChatService()
         {
             TestSettings settings = new();
-            _providerClient = new MeaiOpenAiChatClient(settings);
-            MeaiLlmClient llm = new(_providerClient, GameLoggerUnscopedFallback.Instance, settings,
+            _providerClient = new MeaiOpenAiChatClient(settings: settings);
+            MeaiLlmClient llm = new(innerClient: _providerClient, logger: GameLoggerUnscopedFallback.Instance,
+                settings: settings,
                 supportsNativeToolCalling: true);
             AgentMemoryPolicy memoryPolicy = new();
             // WHY: the demo panel talks as SmartChat; with no tool bound the client streams every visible
             // delta live, which is the path under test. A bound tool would only add fields to a request the
             // fake never reads.
-            memoryPolicy.DisableMemoryTool(BuiltInAgentRoleIds.SmartChat);
+            memoryPolicy.DisableMemoryTool(roleId: BuiltInAgentRoleIds.SmartChat);
             NullAgentMemoryStore memoryStore = new();
             AiOrchestrator orchestrator = new(
-                new SoloAuthorityHost(),
-                llm,
-                new NullCommandSink(),
-                new SessionTelemetryCollector(),
-                new AiPromptComposer(
-                    new BuiltInDefaultAgentSystemPromptProvider(),
-                    new NoAgentUserPromptTemplateProvider(),
-                    new NullLuaScriptVersionStore()),
-                memoryStore,
-                memoryPolicy,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("paced-sse-playmode-test"));
-            return new CoreAiChatService(orchestrator, memoryPolicy, settings, memoryStore);
+                authority: new SoloAuthorityHost(),
+                llm: llm,
+                commandSink: new NullCommandSink(),
+                telemetry: new SessionTelemetryCollector(),
+                promptComposer: new AiPromptComposer(
+                    systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                    userTemplates: new NoAgentUserPromptTemplateProvider(),
+                    luaScriptVersions: new NullLuaScriptVersionStore()),
+                memoryStore: memoryStore,
+                memoryPolicy: memoryPolicy,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "paced-sse-playmode-test"));
+            return new CoreAiChatService(orchestrator: orchestrator, memoryPolicy: memoryPolicy, settings: settings,
+                memoryStore: memoryStore);
         }
 
         private static List<byte[]> BuildEvents()
         {
-            List<byte[]> events = new(Pieces.Length + 1);
+            List<byte[]> events = new(capacity: Pieces.Length + 1);
             foreach (string piece in Pieces)
-            {
-                events.Add(Encoding.UTF8.GetBytes(
-                    "data: {\"choices\":[{\"delta\":{\"content\":\"" + piece + "\"}}]}\n\n"));
-            }
+                events.Add(item: Encoding.UTF8.GetBytes(
+                    s: "data: {\"choices\":[{\"delta\":{\"content\":\"" + piece + "\"}}]}\n\n"));
 
-            events.Add(Encoding.UTF8.GetBytes("data: [DONE]\n\n"));
+            events.Add(item: Encoding.UTF8.GetBytes(s: "data: [DONE]\n\n"));
             return events;
         }
 
@@ -252,12 +260,8 @@ namespace CoreAI.Tests.PlayMode
                 {
                     List<string> partials = new();
                     foreach (string text in Observed)
-                    {
                         if (text.Length < FullAnswer.Length)
-                        {
-                            partials.Add(text);
-                        }
-                    }
+                            partials.Add(item: text);
 
                     return partials;
                 }
@@ -294,19 +298,17 @@ namespace CoreAI.Tests.PlayMode
 
             public void RecordObserved(string text, double seconds)
             {
-                Observed.Add(text);
-                if (FirstPartialSeconds < 0d && text.Length < FullAnswer.Length)
-                {
-                    FirstPartialSeconds = seconds;
-                }
+                Observed.Add(item: text);
+                if (FirstPartialSeconds < 0d && text.Length < FullAnswer.Length) FirstPartialSeconds = seconds;
             }
 
             public string Describe()
             {
-                return $"{Observed.Count} distinct bubble text(s) while the turn was open, {Partials.Count} strictly partial, " +
-                       $"first partial at {FirstPartialSeconds:0.###}s, last content event handed out at " +
-                       $"{LastContentHandoutSeconds:0.###}s, turn completed at {CompletedSeconds:0.###}s, " +
-                       $"{Requests} request(s); observed: '{string.Join("' | '", Observed)}'";
+                return
+                    $"{Observed.Count} distinct bubble text(s) while the turn was open, {Partials.Count} strictly partial, " +
+                    $"first partial at {FirstPartialSeconds:0.###}s, last content event handed out at " +
+                    $"{LastContentHandoutSeconds:0.###}s, turn completed at {CompletedSeconds:0.###}s, " +
+                    $"{Requests} request(s); observed: '{string.Join(separator: "' | '", values: Observed)}'";
             }
         }
 
@@ -337,17 +339,19 @@ namespace CoreAI.Tests.PlayMode
                 _shapeBody = shapeBody;
             }
 
-            public int Requests => Volatile.Read(ref _requests);
+            public int Requests => Volatile.Read(location: ref _requests);
 
             protected override Task<HttpResponseMessage> SendAsync(
                 HttpRequestMessage request,
                 CancellationToken cancellationToken)
             {
-                Interlocked.Increment(ref _requests);
-                Stream body = _shapeBody(new PacedSseStream(_events, _contentEventCount, _delayMs, _clock, _turn));
-                StreamContent content = new(body);
-                content.Headers.ContentType = new MediaTypeHeaderValue("text/event-stream");
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = content });
+                Interlocked.Increment(location: ref _requests);
+                Stream body = _shapeBody(arg: new PacedSseStream(events: _events, contentEventCount: _contentEventCount,
+                    delayMs: _delayMs, clock: _clock, turn: _turn));
+                StreamContent content = new(content: body);
+                content.Headers.ContentType = new MediaTypeHeaderValue(mediaType: "text/event-stream");
+                return Task.FromResult(result: new HttpResponseMessage(statusCode: HttpStatusCode.OK)
+                    { Content = content });
             }
         }
 
@@ -385,28 +389,20 @@ namespace CoreAI.Tests.PlayMode
             {
                 if (_current == null)
                 {
-                    if (_next >= _events.Count)
-                    {
-                        return 0;
-                    }
+                    if (_next >= _events.Count) return 0;
 
-                    await Task.Delay(_delayMs, cancellationToken);
+                    await Task.Delay(millisecondsDelay: _delayMs, cancellationToken: cancellationToken);
                     int index = _next++;
-                    _current = _events[index];
+                    _current = _events[index: index];
                     _currentOffset = 0;
-                    if (index < _contentEventCount)
-                    {
-                        _turn.MarkContentHandout(_clock.Elapsed.TotalSeconds);
-                    }
+                    if (index < _contentEventCount) _turn.MarkContentHandout(seconds: _clock.Elapsed.TotalSeconds);
                 }
 
-                int n = Math.Min(count, _current.Length - _currentOffset);
-                Array.Copy(_current, _currentOffset, buffer, offset, n);
+                int n = Math.Min(val1: count, val2: _current.Length - _currentOffset);
+                Array.Copy(sourceArray: _current, sourceIndex: _currentOffset, destinationArray: buffer,
+                    destinationIndex: offset, length: n);
                 _currentOffset += n;
-                if (_currentOffset >= _current.Length)
-                {
-                    _current = null;
-                }
+                if (_currentOffset >= _current.Length) _current = null;
 
                 return n;
             }
@@ -429,12 +425,13 @@ namespace CoreAI.Tests.PlayMode
                 if (_drained == null)
                 {
                     MemoryStream all = new();
-                    await _inner.CopyToAsync(all, 8192, cancellationToken);
+                    await _inner.CopyToAsync(destination: all, bufferSize: 8192, cancellationToken: cancellationToken);
                     all.Position = 0;
                     _drained = all;
                 }
 
-                return await _drained.ReadAsync(buffer, offset, count, cancellationToken);
+                return await _drained.ReadAsync(buffer: buffer, offset: offset, count: count,
+                    cancellationToken: cancellationToken);
             }
 
             protected override void Dispose(bool disposing)
@@ -445,7 +442,7 @@ namespace CoreAI.Tests.PlayMode
                     _drained?.Dispose();
                 }
 
-                base.Dispose(disposing);
+                base.Dispose(disposing: disposing);
             }
         }
 
@@ -469,7 +466,8 @@ namespace CoreAI.Tests.PlayMode
 
             public override int Read(byte[] buffer, int offset, int count)
             {
-                return ReadAsync(buffer, offset, count, CancellationToken.None).GetAwaiter().GetResult();
+                return ReadAsync(buffer: buffer, offset: offset, count: count,
+                    cancellationToken: CancellationToken.None).GetAwaiter().GetResult();
             }
 
             public override long Seek(long offset, SeekOrigin origin)
@@ -498,6 +496,11 @@ namespace CoreAI.Tests.PlayMode
         private sealed class TestSettings : ICoreAISettings, IOpenAiHttpSettings
         {
             public string ApiBaseUrl => "http://127.0.0.1:9/v1";
+
+            // WHY: a loopback endpoint without a declared dialect is read as one whose template drops the opening
+            // think tag, and its text stays pending until a tag or the end decides its channel. This test is about
+            // the streaming pipeline of a plain OpenAI-compatible endpoint, so it declares that dialect.
+            public bool? AllowOrphanThinkClose => false;
             public string ApiKey => "";
             public string AuthorizationHeader => "";
             public string Model => "paced-sse-test";

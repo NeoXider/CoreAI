@@ -13,7 +13,7 @@ namespace CoreAI.Ai
     public sealed class MemoryDataOverlayVersionStore : IDataOverlayVersionStore
     {
         private readonly object _lock = new();
-        private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Slot> _slots = new(comparer: StringComparer.Ordinal);
         private readonly int _maxIntermediateRevisions;
         private readonly long _maxTotalBytes;
 
@@ -38,33 +38,25 @@ namespace CoreAI.Ai
         public bool TryGetSnapshot(string overlayKey, out DataOverlayVersionRecord snapshot)
         {
             snapshot = null;
-            if (string.IsNullOrWhiteSpace(overlayKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: overlayKey)) return false;
 
             string key = overlayKey.Trim();
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot) || slot.History.Count == 0)
-                {
-                    return false;
-                }
+                if (!_slots.TryGetValue(key: key, value: out Slot slot) || slot.History.Count == 0) return false;
 
-                List<LuaScriptRevision> copy = new(slot.History.Count);
-                for (int i = 0; i < slot.History.Count; i++)
-                {
-                    copy.Add(slot.History[i]);
-                }
+                List<LuaScriptRevision> copy = new(capacity: slot.History.Count);
+                for (int i = 0; i < slot.History.Count; i++) copy.Add(item: slot.History[index: i]);
 
-                snapshot = new DataOverlayVersionRecord(key, slot.OriginalPayload, slot.CurrentPayload, copy);
+                snapshot = new DataOverlayVersionRecord(overlayKey: key, originalPayload: slot.OriginalPayload,
+                    currentPayload: slot.CurrentPayload, history: copy);
                 return true;
             }
         }
 
         public void RecordSuccessfulApply(string overlayKey, string jsonOrTextPayload)
         {
-            RecordSuccessfulApplyChanged(overlayKey, jsonOrTextPayload);
+            RecordSuccessfulApplyChanged(overlayKey: overlayKey, jsonOrTextPayload: jsonOrTextPayload);
         }
 
         /// <summary>
@@ -73,66 +65,60 @@ namespace CoreAI.Ai
         /// </summary>
         public bool RecordSuccessfulApplyChanged(string overlayKey, string jsonOrTextPayload)
         {
-            if (string.IsNullOrWhiteSpace(overlayKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: overlayKey)) return false;
 
             string key = overlayKey.Trim();
             string payload = jsonOrTextPayload ?? "";
             long now = DateTime.UtcNow.Ticks;
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot))
+                if (!_slots.TryGetValue(key: key, value: out Slot slot))
                 {
                     slot = new Slot();
-                    _slots[key] = slot;
+                    _slots[key: key] = slot;
                     slot.OriginalPayload = payload;
                     slot.CurrentPayload = payload;
-                    slot.History.Add(new LuaScriptRevision(0, payload, now));
+                    slot.History.Add(item: new LuaScriptRevision(index: 0, source: payload, utcTicks: now));
                     slot.NextIndex = 1;
                     return true;
                 }
 
-                if (string.Equals(slot.CurrentPayload, payload, StringComparison.Ordinal))
-                {
+                if (string.Equals(a: slot.CurrentPayload, b: payload, comparisonType: StringComparison.Ordinal))
                     return false;
-                }
 
                 int next = slot.NextIndex++;
-                slot.History.Add(new LuaScriptRevision(next, payload, now));
+                slot.History.Add(item: new LuaScriptRevision(index: next, source: payload, utcTicks: now));
                 slot.CurrentPayload = payload;
-                VersionRetentionPolicy.Enforce(slot.History, _maxIntermediateRevisions, _maxTotalBytes);
+                VersionRetentionPolicy.Enforce(history: slot.History,
+                    maxIntermediateRevisions: _maxIntermediateRevisions, maxTotalBytes: _maxTotalBytes);
                 return true;
             }
         }
 
         public void SeedOriginal(string overlayKey, string originalPayload, bool overwriteExistingOriginal = false)
         {
-            SeedOriginalChanged(overlayKey, originalPayload, overwriteExistingOriginal);
+            SeedOriginalChanged(overlayKey: overlayKey, originalPayload: originalPayload,
+                overwriteExistingOriginal: overwriteExistingOriginal);
         }
 
         /// <summary>Same as <see cref="SeedOriginal"/> but reports whether the store was actually mutated.</summary>
         public bool SeedOriginalChanged(string overlayKey, string originalPayload,
             bool overwriteExistingOriginal = false)
         {
-            if (string.IsNullOrWhiteSpace(overlayKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: overlayKey)) return false;
 
             string key = overlayKey.Trim();
             string seed = originalPayload ?? "";
             long now = DateTime.UtcNow.Ticks;
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot))
+                if (!_slots.TryGetValue(key: key, value: out Slot slot))
                 {
                     slot = new Slot();
-                    _slots[key] = slot;
+                    _slots[key: key] = slot;
                     slot.OriginalPayload = seed;
                     slot.CurrentPayload = seed;
-                    slot.History.Add(new LuaScriptRevision(0, seed, now));
+                    slot.History.Add(item: new LuaScriptRevision(index: 0, source: seed, utcTicks: now));
                     slot.NextIndex = 1;
                     return true;
                 }
@@ -142,7 +128,7 @@ namespace CoreAI.Ai
                     slot.OriginalPayload = seed;
                     slot.CurrentPayload = seed;
                     slot.History.Clear();
-                    slot.History.Add(new LuaScriptRevision(0, seed, now));
+                    slot.History.Add(item: new LuaScriptRevision(index: 0, source: seed, utcTicks: now));
                     slot.NextIndex = 1;
                     return true;
                 }
@@ -153,30 +139,24 @@ namespace CoreAI.Ai
 
         public void ResetToOriginal(string overlayKey)
         {
-            ResetToOriginalChanged(overlayKey);
+            ResetToOriginalChanged(overlayKey: overlayKey);
         }
 
         /// <summary>Same as <see cref="ResetToOriginal"/> but reports whether the store was actually mutated.</summary>
         public bool ResetToOriginalChanged(string overlayKey)
         {
-            if (string.IsNullOrWhiteSpace(overlayKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: overlayKey)) return false;
 
             string key = overlayKey.Trim();
             long now = DateTime.UtcNow.Ticks;
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot) || slot.History.Count == 0)
-                {
-                    return false;
-                }
+                if (!_slots.TryGetValue(key: key, value: out Slot slot) || slot.History.Count == 0) return false;
 
                 string o = slot.OriginalPayload;
                 slot.CurrentPayload = o;
                 slot.History.Clear();
-                slot.History.Add(new LuaScriptRevision(0, o, now));
+                slot.History.Add(item: new LuaScriptRevision(index: 0, source: o, utcTicks: now));
                 slot.NextIndex = 1;
                 return true;
             }
@@ -184,52 +164,36 @@ namespace CoreAI.Ai
 
         public void ResetToRevision(string overlayKey, int revisionIndex)
         {
-            ResetToRevisionChanged(overlayKey, revisionIndex);
+            ResetToRevisionChanged(overlayKey: overlayKey, revisionIndex: revisionIndex);
         }
 
         /// <summary>Same as <see cref="ResetToRevision"/> but reports whether the store was actually mutated.</summary>
         public bool ResetToRevisionChanged(string overlayKey, int revisionIndex)
         {
-            if (string.IsNullOrWhiteSpace(overlayKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: overlayKey)) return false;
 
-            if (revisionIndex < 0)
-            {
-                return false;
-            }
+            if (revisionIndex < 0) return false;
 
             string key = overlayKey.Trim();
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot) || slot.History.Count == 0)
-                {
-                    return false;
-                }
+                if (!_slots.TryGetValue(key: key, value: out Slot slot) || slot.History.Count == 0) return false;
 
                 // WHY: Retention preserves revision indices, so an index can differ from its list position.
                 int pos = -1;
                 for (int i = 0; i < slot.History.Count; i++)
-                {
-                    if (slot.History[i].Index == revisionIndex)
+                    if (slot.History[index: i].Index == revisionIndex)
                     {
                         pos = i;
                         break;
                     }
-                }
 
-                if (pos < 0)
-                {
-                    return false;
-                }
+                if (pos < 0) return false;
 
-                LuaScriptRevision rev = slot.History[pos];
+                LuaScriptRevision rev = slot.History[index: pos];
                 slot.CurrentPayload = rev.Source ?? "";
                 if (slot.History.Count > pos + 1)
-                {
-                    slot.History.RemoveRange(pos + 1, slot.History.Count - pos - 1);
-                }
+                    slot.History.RemoveRange(index: pos + 1, count: slot.History.Count - pos - 1);
 
                 slot.NextIndex = revisionIndex + 1;
                 return true;
@@ -241,34 +205,22 @@ namespace CoreAI.Ai
             List<string> keys;
             lock (_lock)
             {
-                keys = new List<string>(_slots.Count);
-                foreach (KeyValuePair<string, Slot> kv in _slots)
-                {
-                    keys.Add(kv.Key);
-                }
+                keys = new List<string>(capacity: _slots.Count);
+                foreach (KeyValuePair<string, Slot> kv in _slots) keys.Add(item: kv.Key);
             }
 
-            for (int i = 0; i < keys.Count; i++)
-            {
-                ResetToOriginal(keys[i]);
-            }
+            for (int i = 0; i < keys.Count; i++) ResetToOriginal(overlayKey: keys[index: i]);
         }
 
         public bool TryGetCurrentPayload(string overlayKey, out string currentPayload)
         {
             currentPayload = null;
-            if (string.IsNullOrWhiteSpace(overlayKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: overlayKey)) return false;
 
             string key = overlayKey.Trim();
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot) || slot.History.Count == 0)
-                {
-                    return false;
-                }
+                if (!_slots.TryGetValue(key: key, value: out Slot slot) || slot.History.Count == 0) return false;
 
                 currentPayload = slot.CurrentPayload ?? "";
                 return true;
@@ -279,34 +231,24 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                List<string> list = new(_slots.Count);
+                List<string> list = new(capacity: _slots.Count);
                 foreach (KeyValuePair<string, Slot> kv in _slots)
-                {
                     if (kv.Value.History.Count > 0)
-                    {
-                        list.Add(kv.Key);
-                    }
-                }
+                        list.Add(item: kv.Key);
 
-                list.Sort(StringComparer.Ordinal);
+                list.Sort(comparer: StringComparer.Ordinal);
                 return list;
             }
         }
 
-        public string BuildProgrammerPromptSection(string overlayKey)
+        public string BuildAgentPromptSection(string overlayKey)
         {
-            if (string.IsNullOrWhiteSpace(overlayKey))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: overlayKey)) return "";
 
             DataOverlayVersionRecord snap = null;
-            if (TryGetSnapshot(overlayKey, out DataOverlayVersionRecord s))
-            {
-                snap = s;
-            }
+            if (TryGetSnapshot(overlayKey: overlayKey, snapshot: out DataOverlayVersionRecord s)) snap = s;
 
-            return DataOverlayVersionPromptFormatter.Format(overlayKey, snap);
+            return DataOverlayVersionPromptFormatter.Format(overlayKey: overlayKey, snapshot: snap);
         }
 
         public void ClearAll()
@@ -319,20 +261,14 @@ namespace CoreAI.Ai
 
         public void ImportFromRecords(IEnumerable<DataOverlayVersionRecord> records)
         {
-            if (records == null)
-            {
-                return;
-            }
+            if (records == null) return;
 
             lock (_lock)
             {
                 _slots.Clear();
                 foreach (DataOverlayVersionRecord r in records)
                 {
-                    if (r == null || string.IsNullOrWhiteSpace(r.OverlayKey))
-                    {
-                        continue;
-                    }
+                    if (r == null || string.IsNullOrWhiteSpace(value: r.OverlayKey)) continue;
 
                     string key = r.OverlayKey.Trim();
                     Slot slot = new()
@@ -341,31 +277,23 @@ namespace CoreAI.Ai
                         CurrentPayload = r.CurrentPayload ?? ""
                     };
                     if (r.History != null && r.History.Count > 0)
-                    {
                         for (int i = 0; i < r.History.Count; i++)
-                        {
-                            slot.History.Add(r.History[i]);
-                        }
-                    }
+                            slot.History.Add(item: r.History[index: i]);
                     else
-                    {
-                        slot.History.Add(new LuaScriptRevision(0, slot.CurrentPayload, DateTime.UtcNow.Ticks));
-                    }
+                        slot.History.Add(item: new LuaScriptRevision(index: 0, source: slot.CurrentPayload,
+                            utcTicks: DateTime.UtcNow.Ticks));
 
                     if (slot.History.Count > 0)
                     {
                         int maxIndex = 0;
                         for (int i = 0; i < slot.History.Count; i++)
-                        {
-                            if (slot.History[i].Index > maxIndex)
-                            {
-                                maxIndex = slot.History[i].Index;
-                            }
-                        }
+                            if (slot.History[index: i].Index > maxIndex)
+                                maxIndex = slot.History[index: i].Index;
 
                         slot.NextIndex = maxIndex + 1;
-                        VersionRetentionPolicy.Enforce(slot.History, _maxIntermediateRevisions, _maxTotalBytes);
-                        _slots[key] = slot;
+                        VersionRetentionPolicy.Enforce(history: slot.History,
+                            maxIntermediateRevisions: _maxIntermediateRevisions, maxTotalBytes: _maxTotalBytes);
+                        _slots[key: key] = slot;
                     }
                 }
             }
@@ -375,22 +303,17 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                List<DataOverlayVersionRecord> list = new(_slots.Count);
+                List<DataOverlayVersionRecord> list = new(capacity: _slots.Count);
                 foreach (KeyValuePair<string, Slot> kv in _slots)
                 {
                     Slot slot = kv.Value;
-                    if (slot.History.Count == 0)
-                    {
-                        continue;
-                    }
+                    if (slot.History.Count == 0) continue;
 
-                    List<LuaScriptRevision> copy = new(slot.History.Count);
-                    for (int i = 0; i < slot.History.Count; i++)
-                    {
-                        copy.Add(slot.History[i]);
-                    }
+                    List<LuaScriptRevision> copy = new(capacity: slot.History.Count);
+                    for (int i = 0; i < slot.History.Count; i++) copy.Add(item: slot.History[index: i]);
 
-                    list.Add(new DataOverlayVersionRecord(kv.Key, slot.OriginalPayload, slot.CurrentPayload, copy));
+                    list.Add(item: new DataOverlayVersionRecord(overlayKey: kv.Key,
+                        originalPayload: slot.OriginalPayload, currentPayload: slot.CurrentPayload, history: copy));
                 }
 
                 return list;

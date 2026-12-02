@@ -31,89 +31,90 @@ namespace CoreAI.Tests.EditMode
         public void CollapsedPanel_AfterTreeRebuild_StaysCollapsedOnScreen()
         {
             using PanelCtx ctx = NewPanel();
-            BindFreshTree(ctx);
-            ctx.Panel.SetCollapsed(true, false);
+            BindFreshTree(ctx: ctx);
+            ctx.Panel.SetCollapsed(collapsed: true, persist: false);
             Assert.IsTrue(
-                CurrentContainer(ctx.Panel).ClassListContains(CollapsedClass),
-                "Sanity: collapsing must mark the container that is on screen right now.");
+                condition: CurrentContainer(panel: ctx.Panel).ClassListContains(cls: CollapsedClass),
+                message: "Sanity: collapsing must mark the container that is on screen right now.");
 
-            VisualElement rebuilt = BindFreshTree(ctx);
+            VisualElement rebuilt = BindFreshTree(ctx: ctx);
 
             Assert.IsTrue(
-                rebuilt.Q<VisualElement>("coreai-chat-root").ClassListContains(CollapsedClass),
-                "After a PanelRenderer rebuild the panel is still collapsed, so the container the player " +
-                "actually sees must carry the collapsed class - otherwise a chat that is supposed to be " +
-                "hidden renders on top of whatever replaced it.");
+                condition: rebuilt.Q<VisualElement>(name: "coreai-chat-root").ClassListContains(cls: CollapsedClass),
+                message: "After a PanelRenderer rebuild the panel is still collapsed, so the container the player " +
+                         "actually sees must carry the collapsed class - otherwise a chat that is supposed to be " +
+                         "hidden renders on top of whatever replaced it.");
             Assert.AreSame(
-                rebuilt.Q<VisualElement>("coreai-chat-root"), CurrentContainer(ctx.Panel),
-                "The panel must be bound to the rebuilt tree, not still holding the discarded one.");
+                expected: rebuilt.Q<VisualElement>(name: "coreai-chat-root"),
+                actual: CurrentContainer(panel: ctx.Panel),
+                message: "The panel must be bound to the rebuilt tree, not still holding the discarded one.");
         }
 
         [Test]
         public void CollapsedPanel_AfterTreeRebuild_ShowsTheFloatingActionButton()
         {
             using PanelCtx ctx = NewPanel();
-            BindFreshTree(ctx);
-            ctx.Panel.SetCollapsed(true, false);
+            BindFreshTree(ctx: ctx);
+            ctx.Panel.SetCollapsed(collapsed: true, persist: false);
 
-            VisualElement rebuilt = BindFreshTree(ctx);
+            VisualElement rebuilt = BindFreshTree(ctx: ctx);
 
             Assert.AreEqual(
-                DisplayStyle.Flex,
-                rebuilt.Q<Button>("coreai-chat-fab").resolvedStyle.display,
-                "The collapsed panel is reachable only through the FAB; a rebuild that leaves it hidden " +
-                "locks the player out of the chat entirely.");
+                expected: DisplayStyle.Flex,
+                actual: rebuilt.Q<Button>(name: "coreai-chat-fab").resolvedStyle.display,
+                message: "The collapsed panel is reachable only through the FAB; a rebuild that leaves it hidden " +
+                         "locks the player out of the chat entirely.");
         }
 
         [Test]
         public void ExpandedPanel_AfterTreeRebuild_StaysExpanded()
         {
             using PanelCtx ctx = NewPanel();
-            BindFreshTree(ctx);
-            ctx.Panel.SetCollapsed(true, false);
-            ctx.Panel.SetCollapsed(false, false);
+            BindFreshTree(ctx: ctx);
+            ctx.Panel.SetCollapsed(collapsed: true, persist: false);
+            ctx.Panel.SetCollapsed(collapsed: false, persist: false);
 
-            VisualElement rebuilt = BindFreshTree(ctx);
+            VisualElement rebuilt = BindFreshTree(ctx: ctx);
 
             Assert.IsFalse(
-                rebuilt.Q<VisualElement>("coreai-chat-root").ClassListContains(CollapsedClass),
-                "Re-applying state must apply the CURRENT state, not the last one that happened to be set.");
+                condition: rebuilt.Q<VisualElement>(name: "coreai-chat-root").ClassListContains(cls: CollapsedClass),
+                message: "Re-applying state must apply the CURRENT state, not the last one that happened to be set.");
             Assert.AreEqual(
-                DisplayStyle.None,
-                rebuilt.Q<Button>("coreai-chat-fab").resolvedStyle.display,
-                "An expanded panel must not show the collapsed-mode FAB after a rebuild.");
+                expected: DisplayStyle.None,
+                actual: rebuilt.Q<Button>(name: "coreai-chat-fab").resolvedStyle.display,
+                message: "An expanded panel must not show the collapsed-mode FAB after a rebuild.");
         }
 
         [Test]
         public void TypingIndicator_AfterTreeRebuildMidTurn_IsStillVisible()
         {
             using PanelCtx ctx = NewPanel();
-            BindFreshTree(ctx);
+            BindFreshTree(ctx: ctx);
             ctx.Panel.ShowTypingIndicator();
 
-            VisualElement rebuilt = BindFreshTree(ctx);
+            VisualElement rebuilt = BindFreshTree(ctx: ctx);
 
             Assert.AreEqual(
-                DisplayStyle.Flex,
-                rebuilt.Q<VisualElement>("coreai-typing-indicator").resolvedStyle.display,
-                "The request keeps running across a UI rebuild, so the 'assistant is answering' row must " +
-                "come back with the new tree instead of leaving a silent, frozen-looking chat.");
+                expected: DisplayStyle.Flex,
+                actual: rebuilt.Q<VisualElement>(name: "coreai-typing-indicator").resolvedStyle.display,
+                message: "The request keeps running across a UI rebuild, so the 'assistant is answering' row must " +
+                         "come back with the new tree instead of leaving a silent, frozen-looking chat.");
         }
 
         [Test]
         public void IdleTypingIndicator_AfterTreeRebuild_StaysHidden()
         {
             using PanelCtx ctx = NewPanel();
-            BindFreshTree(ctx);
+            BindFreshTree(ctx: ctx);
             ctx.Panel.ShowTypingIndicator();
             ctx.Panel.HideTypingIndicator();
 
-            VisualElement rebuilt = BindFreshTree(ctx);
+            VisualElement rebuilt = BindFreshTree(ctx: ctx);
 
             Assert.AreEqual(
-                DisplayStyle.None,
-                rebuilt.Q<VisualElement>("coreai-typing-indicator").resolvedStyle.display,
-                "A finished turn must not resurrect the typing row on the next rebuild.");
+                expected: DisplayStyle.None,
+                actual: rebuilt.Q<VisualElement>(name: "coreai-typing-indicator").resolvedStyle.display,
+                message: "A finished turn must not resurrect the typing row on the next rebuild.");
         }
 
         // ==================== Helpers ====================
@@ -125,14 +126,14 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         private static VisualElement BindFreshTree(PanelCtx ctx)
         {
-            InvokePrivate(ctx.Panel, "UnbindUiCallbacks", true);
-            InvokePrivate(ctx.Panel, "ResetUiReferences");
+            InvokePrivate(target: ctx.Panel, method: "UnbindUiCallbacks", true);
+            InvokePrivate(target: ctx.Panel, method: "ResetUiReferences");
 
             VisualElement root = BuildChatTree();
             ctx.Document.rootVisualElement.Clear();
-            ctx.Document.rootVisualElement.Add(root);
-            SetPrivateField(ctx.Panel, "Root", root);
-            InvokePrivate(ctx.Panel, "BindUI");
+            ctx.Document.rootVisualElement.Add(child: root);
+            SetPrivateField(target: ctx.Panel, field: "Root", value: root);
+            InvokePrivate(target: ctx.Panel, method: "BindUI");
             return root;
         }
 
@@ -141,68 +142,69 @@ namespace CoreAI.Tests.EditMode
         {
             VisualElement root = new() { name = "coreai-chat-host" };
             VisualElement container = new() { name = "coreai-chat-root" };
-            container.Add(new ScrollView { name = "coreai-chat-scroll" });
-            container.Add(new TextField { name = "coreai-chat-input" });
-            container.Add(new Button { name = "coreai-chat-send" });
-            container.Add(new Button { name = "coreai-chat-clear" });
-            container.Add(new Button { name = "coreai-chat-collapse" });
+            container.Add(child: new ScrollView { name = "coreai-chat-scroll" });
+            container.Add(child: new TextField { name = "coreai-chat-input" });
+            container.Add(child: new Button { name = "coreai-chat-send" });
+            container.Add(child: new Button { name = "coreai-chat-clear" });
+            container.Add(child: new Button { name = "coreai-chat-collapse" });
 
             VisualElement typing = new() { name = "coreai-typing-indicator" };
-            typing.Add(new VisualElement { name = "coreai-typing-avatar" });
-            typing.Add(new Label { name = "coreai-typing-label" });
-            container.Add(typing);
+            typing.Add(child: new VisualElement { name = "coreai-typing-avatar" });
+            typing.Add(child: new Label { name = "coreai-typing-label" });
+            container.Add(child: typing);
 
-            root.Add(container);
+            root.Add(child: container);
 
             // WHY: the authored chat tree starts EXPANDED - no collapsed class, FAB hidden. A freshly
             // built tree must therefore be flipped into collapsed mode by the panel, never inherit it.
             Button fab = new() { name = "coreai-chat-fab" };
             fab.style.display = DisplayStyle.None;
-            root.Add(fab);
+            root.Add(child: fab);
             return root;
         }
 
         private static VisualElement CurrentContainer(CoreAiChatPanel panel)
         {
-            return GetPrivateField<VisualElement>(panel, "ChatContainer");
+            return GetPrivateField<VisualElement>(target: panel, field: "ChatContainer");
         }
 
         private static PanelCtx NewPanel()
         {
             PanelSettings panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
-            GameObject panelHost = new("CoreAiChatPanel_StateRebind_PanelHost_Test");
-            panelHost.SetActive(false);
+            GameObject panelHost = new(name: "CoreAiChatPanel_StateRebind_PanelHost_Test");
+            panelHost.SetActive(value: false);
             UIDocument document = panelHost.AddComponent<UIDocument>();
             document.panelSettings = panelSettings;
-            panelHost.SetActive(true);
+            panelHost.SetActive(value: true);
 
-            GameObject go = new("CoreAiChatPanel_StateRebind_Test");
+            GameObject go = new(name: "CoreAiChatPanel_StateRebind_Test");
             CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-            panel.SetRuntimeOptions(new CoreAiChatOptions { RoleId = "SmartChat" });
+            panel.SetRuntimeOptions(options: new CoreAiChatOptions { RoleId = "SmartChat" });
 
-            return new PanelCtx(go, panelHost, panelSettings, document, panel);
+            return new PanelCtx(panelGo: go, hostGo: panelHost, panelSettings: panelSettings, document: document,
+                panel: panel);
         }
 
         private static object InvokePrivate(object target, string method, params object[] args)
         {
             MethodInfo info = target.GetType().GetMethod(
-                method, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-            Assert.IsNotNull(info, $"Method '{method}' was not found on {target.GetType().Name}.");
-            return info.Invoke(target, args);
+                name: method, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+            Assert.IsNotNull(anObject: info, message: $"Method '{method}' was not found on {target.GetType().Name}.");
+            return info.Invoke(obj: target, parameters: args);
         }
 
         private static T GetPrivateField<T>(object target, string field)
         {
-            FieldInfo info = FindField(target.GetType(), field);
-            Assert.IsNotNull(info, $"Field '{field}' was not found on {target.GetType().Name}.");
-            return (T)info.GetValue(target);
+            FieldInfo info = FindField(type: target.GetType(), field: field);
+            Assert.IsNotNull(anObject: info, message: $"Field '{field}' was not found on {target.GetType().Name}.");
+            return (T)info.GetValue(obj: target);
         }
 
         private static void SetPrivateField(object target, string field, object value)
         {
-            FieldInfo info = FindField(target.GetType(), field);
-            Assert.IsNotNull(info, $"Field '{field}' was not found on {target.GetType().Name}.");
-            info.SetValue(target, value);
+            FieldInfo info = FindField(type: target.GetType(), field: field);
+            Assert.IsNotNull(anObject: info, message: $"Field '{field}' was not found on {target.GetType().Name}.");
+            info.SetValue(obj: target, value: value);
         }
 
         private static FieldInfo FindField(Type type, string field)
@@ -210,11 +212,8 @@ namespace CoreAI.Tests.EditMode
             for (Type current = type; current != null; current = current.BaseType)
             {
                 FieldInfo info = current.GetField(
-                    field, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-                if (info != null)
-                {
-                    return info;
-                }
+                    name: field, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+                if (info != null) return info;
             }
 
             return null;
@@ -246,9 +245,9 @@ namespace CoreAI.Tests.EditMode
 
             public void Dispose()
             {
-                UnityEngine.Object.DestroyImmediate(_panelGo);
-                UnityEngine.Object.DestroyImmediate(_hostGo);
-                UnityEngine.Object.DestroyImmediate(_panelSettings);
+                UnityEngine.Object.DestroyImmediate(obj: _panelGo);
+                UnityEngine.Object.DestroyImmediate(obj: _hostGo);
+                UnityEngine.Object.DestroyImmediate(obj: _panelSettings);
             }
         }
     }

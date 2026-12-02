@@ -11,17 +11,17 @@ namespace CoreAI.Editor
 
         internal static void Log(string message)
         {
-            Debug.Log(Prefix + message);
+            Debug.Log(message: Prefix + message);
         }
 
         internal static void LogWarning(string message)
         {
-            Debug.LogWarning(Prefix + message);
+            Debug.LogWarning(message: Prefix + message);
         }
 
         internal static void LogError(string message)
         {
-            Debug.LogError(Prefix + message);
+            Debug.LogError(message: Prefix + message);
         }
     }
 }

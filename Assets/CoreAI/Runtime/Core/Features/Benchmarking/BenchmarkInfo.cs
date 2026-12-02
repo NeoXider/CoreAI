@@ -39,7 +39,7 @@ namespace CoreAI.Benchmarking
         /// <summary>Difficulty (1–10) for a group id; 5 (mid) when the group is unknown.</summary>
         public static int DifficultyFor(string group)
         {
-            return group != null && GroupDifficulty10.TryGetValue(group, out int d) ? d : 5;
+            return group != null && GroupDifficulty10.TryGetValue(key: group, value: out int d) ? d : 5;
         }
 
         /// <summary>Every scenario group in display order, so charts keep one column per group even when a run skipped some.</summary>
@@ -61,7 +61,9 @@ namespace CoreAI.Benchmarking
         /// <summary>Short title for a group id; the id itself when the group is unknown.</summary>
         public static string TitleFor(string group)
         {
-            return group != null && GroupTitles.TryGetValue(group, out string title) ? title : group ?? string.Empty;
+            return group != null && GroupTitles.TryGetValue(key: group, value: out string title)
+                ? title
+                : group ?? string.Empty;
         }
     }
 }

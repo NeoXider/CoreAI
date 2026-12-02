@@ -44,10 +44,7 @@ namespace CoreAI.Presentation.AiDashboard
         /// </summary>
         public void ApplyOptions(AiPermissionsOptions options)
         {
-            if (options == null)
-            {
-                return;
-            }
+            if (options == null) return;
 
             allowCreator = options.AllowCreator;
             allowAnalyzer = options.AllowAnalyzer;

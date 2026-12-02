@@ -4,8 +4,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.Ai;
 
-[assembly: InternalsVisibleTo("CoreAI.Tests.PlayMode.FastNoLlm")]
-[assembly: InternalsVisibleTo("CoreAI.Tests.PlayMode.LlmVerification")]
+[assembly: InternalsVisibleTo(assemblyName: "CoreAI.Tests.PlayMode.FastNoLlm")]
+[assembly: InternalsVisibleTo(assemblyName: "CoreAI.Tests.PlayMode.LlmVerification")]
 
 namespace CoreAI.Tests.PlayMode
 {
@@ -15,21 +15,18 @@ namespace CoreAI.Tests.PlayMode
         private int _current;
         private int _peak;
 
-        public int Current => Volatile.Read(ref _current);
+        public int Current => Volatile.Read(location: ref _current);
 
-        public int Peak => Volatile.Read(ref _peak);
+        public int Peak => Volatile.Read(location: ref _peak);
 
         public void Enter()
         {
-            int now = Interlocked.Increment(ref _current);
-            int seen = Volatile.Read(ref _peak);
+            int now = Interlocked.Increment(location: ref _current);
+            int seen = Volatile.Read(location: ref _peak);
             while (now > seen)
             {
-                int previous = Interlocked.CompareExchange(ref _peak, now, seen);
-                if (previous == seen)
-                {
-                    break;
-                }
+                int previous = Interlocked.CompareExchange(location1: ref _peak, value: now, comparand: seen);
+                if (previous == seen) break;
 
                 seen = previous;
             }
@@ -37,7 +34,7 @@ namespace CoreAI.Tests.PlayMode
 
         public void Exit()
         {
-            Interlocked.Decrement(ref _current);
+            Interlocked.Decrement(location: ref _current);
         }
     }
 
@@ -69,22 +66,24 @@ namespace CoreAI.Tests.PlayMode
 
         public bool SupportsNativeToolCallingForRole(string agentRoleId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
         }
 
         public bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId, routingProfileId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
 
         public int? ResolveContextWindowTokensForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner.ResolveContextWindowTokensForRole(agentRoleId, routingProfileId);
+            return _inner.ResolveContextWindowTokensForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
 
         public void SetTools(IReadOnlyList<ILlmTool> tools)
         {
-            _inner.SetTools(tools);
+            _inner.SetTools(tools: tools);
         }
 
         public async Task<LlmCompletionResult> CompleteAsync(
@@ -94,7 +93,7 @@ namespace CoreAI.Tests.PlayMode
             _meter.Enter();
             try
             {
-                return await _inner.CompleteAsync(request, cancellationToken);
+                return await _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
             }
             finally
             {
@@ -104,15 +103,15 @@ namespace CoreAI.Tests.PlayMode
 
         public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
             LlmCompletionRequest request,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+            [EnumeratorCancellation]
+            CancellationToken cancellationToken = default)
         {
             _meter.Enter();
             try
             {
-                await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request, cancellationToken))
-                {
+                await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request: request,
+                                   cancellationToken: cancellationToken))
                     yield return chunk;
-                }
             }
             finally
             {

@@ -22,7 +22,7 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -50,7 +50,7 @@ namespace CoreAI.Tests.EditMode
                 string sessionApiKey,
                 CancellationToken cancellationToken)
             {
-                return Task.FromResult(new LlmEndpointClientActivation
+                return Task.FromResult(result: new LlmEndpointClientActivation
                 {
                     Client = _client,
                     Mode = LlmExecutionMode.ClientOwnedApi
@@ -83,44 +83,60 @@ namespace CoreAI.Tests.EditMode
         public void SetUp()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
             _settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
         }
 
         [TearDown]
         public void TearDown()
         {
-            UnityEngine.Object.DestroyImmediate(_settings);
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            UnityEngine.Object.DestroyImmediate(obj: _settings);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         [Test]
         public async Task ResolveClientForRole_TakesNoLease_AndCompletionReturnsToZero()
         {
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
             try
             {
-                await registry.AddOrUpdateEndpointAsync(Descriptor("endpoint-a"));
-                registry.AssignRoleProfile("role-a", "endpoint-a");
+                await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-a"));
+                registry.AssignRoleProfile(rolePattern: "role-a", profileId: "endpoint-a");
 
-                ILlmClient client = registry.ResolveClientForRole("role-a");
-                Assert.AreEqual(0, InFlightRequests(registry),
-                    "Resolving alone must not take a lease: callers that only read the tool contract " +
-                    "or the context window never execute or dispose the handle, so the count would leak.");
+                ILlmClient client = registry.ResolveClientForRole(roleId: "role-a");
+                Assert.AreEqual(expected: 0, actual: InFlightRequests(registry: registry),
+                    message: "Resolving alone must not take a lease: callers that only read the tool contract " +
+                             "or the context window never execute or dispose the handle, so the count would leak.");
 
-                LlmCompletionResult result = await client.CompleteAsync(new LlmCompletionRequest
+                LlmCompletionResult result = await client.CompleteAsync(request: new LlmCompletionRequest
                 {
                     AgentRoleId = "role-a",
                     UserPayload = "hi"
                 });
-                Assert.IsTrue(result.Ok);
-                Assert.AreEqual(0, InFlightRequests(registry),
-                    "The lease must be released when the request finishes.");
+                Assert.IsTrue(condition: result.Ok);
+                Assert.AreEqual(expected: 0, actual: InFlightRequests(registry: registry),
+                    message: "The lease must be released when the request finishes.");
             }
             finally
             {
                 registry.Dispose();
             }
+        }
+
+        [Test]
+        public async Task ResolvedEndpoint_CannotEnterARequestAfterTheRegistryIsDisposed()
+        {
+            using LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
+            await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-a"));
+            registry.AssignRoleProfile(rolePattern: "role-a", profileId: "endpoint-a");
+            ILlmClient client = registry.ResolveClientForRole(roleId: "role-a");
+            Assert.AreEqual(expected: 0, actual: InFlightRequests(registry: registry));
+
+            registry.Dispose();
+
+            LlmClientException failure = Assert.ThrowsAsync<LlmClientException>(async () =>
+                await client.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "role-a" }));
+            Assert.AreEqual(expected: LlmErrorCode.BackendUnavailable, actual: failure.ErrorCode);
         }
 
         [Test]
@@ -130,19 +146,16 @@ namespace CoreAI.Tests.EditMode
             // ResolveContextWindowTokensForRole call and neither executes nor disposes the handle. A
             // lease taken at resolve time therefore never comes back, and the endpoint drain — which
             // waits for InFlightRequests to reach zero — hangs forever.
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
             try
             {
-                await registry.AddOrUpdateEndpointAsync(Descriptor("endpoint-a"));
-                registry.AssignRoleProfile("role-a", "endpoint-a");
+                await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-a"));
+                registry.AssignRoleProfile(rolePattern: "role-a", profileId: "endpoint-a");
 
-                for (int i = 0; i < 25; i++)
-                {
-                    registry.ResolveClientForRole("role-a");
-                }
+                for (int i = 0; i < 25; i++) registry.ResolveClientForRole(roleId: "role-a");
 
-                Assert.AreEqual(0, InFlightRequests(registry),
-                    "25 resolves without a request must leave the in-flight count at zero");
+                Assert.AreEqual(expected: 0, actual: InFlightRequests(registry: registry),
+                    message: "25 resolves without a request must leave the in-flight count at zero");
             }
             finally
             {
@@ -153,25 +166,25 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task ResolveClientForRole_TakesNoLease_AndStreamReturnsToZero()
         {
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
             try
             {
-                await registry.AddOrUpdateEndpointAsync(Descriptor("endpoint-a"));
-                registry.AssignRoleProfile("role-a", "endpoint-a");
+                await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-a"));
+                registry.AssignRoleProfile(rolePattern: "role-a", profileId: "endpoint-a");
 
-                ILlmClient client = registry.ResolveClientForRole("role-a");
-                Assert.AreEqual(0, InFlightRequests(registry),
-                    "Resolving alone must not take a lease.");
+                ILlmClient client = registry.ResolveClientForRole(roleId: "role-a");
+                Assert.AreEqual(expected: 0, actual: InFlightRequests(registry: registry),
+                    message: "Resolving alone must not take a lease.");
 
-                await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(new LlmCompletionRequest
-                {
-                    AgentRoleId = "role-a",
-                    UserPayload = "hi"
-                }))
+                await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: new LlmCompletionRequest
+                               {
+                                   AgentRoleId = "role-a",
+                                   UserPayload = "hi"
+                               }))
                 {
                 }
 
-                Assert.AreEqual(0, InFlightRequests(registry));
+                Assert.AreEqual(expected: 0, actual: InFlightRequests(registry: registry));
             }
             finally
             {
@@ -182,27 +195,28 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task ResolveClientForRole_AfterDispose_ThrowsObjectDisposedException()
         {
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
-            await registry.AddOrUpdateEndpointAsync(Descriptor("endpoint-a"));
-            registry.AssignRoleProfile("role-a", "endpoint-a");
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
+            await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-a"));
+            registry.AssignRoleProfile(rolePattern: "role-a", profileId: "endpoint-a");
             registry.Dispose();
 
-            Assert.Throws<ObjectDisposedException>(() => registry.ResolveClientForRole("role-a"));
+            Assert.Throws<ObjectDisposedException>(() => registry.ResolveClientForRole(roleId: "role-a"));
         }
 
         [Test]
         public void ResolveRouteForRole_AfterDispose_ThrowsObjectDisposedException()
         {
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
             registry.Dispose();
 
-            Assert.Throws<ObjectDisposedException>(() => registry.ResolveRouteForRole("role-a", ""));
+            Assert.Throws<ObjectDisposedException>(() =>
+                registry.ResolveRouteForRole(roleId: "role-a", explicitProfileId: ""));
         }
 
         [Test]
         public void GetEndpoints_AfterDispose_ThrowsObjectDisposedException()
         {
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
             registry.Dispose();
 
             Assert.Throws<ObjectDisposedException>(() => registry.GetEndpoints());
@@ -211,47 +225,49 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void AssignRoleProfile_AfterDispose_ThrowsObjectDisposedException()
         {
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
             registry.Dispose();
 
-            Assert.Throws<ObjectDisposedException>(() => registry.AssignRoleProfile("role-a", "endpoint-a"));
+            Assert.Throws<ObjectDisposedException>(() =>
+                registry.AssignRoleProfile(rolePattern: "role-a", profileId: "endpoint-a"));
         }
 
         [Test]
         public void ReportRouteFailure_AfterDispose_ThrowsObjectDisposedException()
         {
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
             registry.Dispose();
 
-            Assert.Throws<ObjectDisposedException>(
-                () => registry.ReportRouteFailure("endpoint-a", 1, LlmErrorCode.BackendUnavailable, "down"));
+            Assert.Throws<ObjectDisposedException>(() =>
+                registry.ReportRouteFailure(profileId: "endpoint-a", generation: 1,
+                    errorCode: LlmErrorCode.BackendUnavailable, error: "down"));
         }
 
         [Test]
         public void AddOrUpdateEndpointAsync_AfterDispose_ThrowsObjectDisposedException()
         {
-            LlmClientRegistry registry = CreateRegistry(new CapturingClient());
+            LlmClientRegistry registry = CreateRegistry(client: new CapturingClient());
             registry.Dispose();
 
-            Assert.ThrowsAsync<ObjectDisposedException>(
-                async () => await registry.AddOrUpdateEndpointAsync(Descriptor("endpoint-a")));
+            Assert.ThrowsAsync<ObjectDisposedException>(async () =>
+                await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-a")));
         }
 
         private LlmClientRegistry CreateRegistry(ILlmClient client)
         {
             return new LlmClientRegistry(
-                GameLoggerUnscopedFallback.Instance,
-                _settings,
-                null,
-                new MemoryStore(),
-                new PerEndpointFactory(client));
+                logger: GameLoggerUnscopedFallback.Instance,
+                settings: _settings,
+                memoryStore: null,
+                persistenceStore: new MemoryStore(),
+                endpointClientFactory: new PerEndpointFactory(client: client));
         }
 
         private static int InFlightRequests(LlmClientRegistry registry)
         {
             IReadOnlyList<LlmEndpointSnapshot> endpoints = registry.GetEndpoints();
-            Assert.AreEqual(1, endpoints.Count);
-            return endpoints[0].InFlightRequests;
+            Assert.AreEqual(expected: 1, actual: endpoints.Count);
+            return endpoints[index: 0].InFlightRequests;
         }
 
         private static LlmEndpointDescriptor Descriptor(string id)

@@ -37,13 +37,13 @@ namespace CoreAI.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         private sealed class StubMemoryStore : IAgentMemoryStore
@@ -70,7 +70,7 @@ namespace CoreAI.Tests.EditMode
             {
             }
 
-            public CoreAI.Ai.ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
+            public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
             {
                 return null;
             }
@@ -88,33 +88,33 @@ namespace CoreAI.Tests.EditMode
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
 
             // Set minimum required fields for HTTP client creation
-            SetField(settings, "apiBaseUrl", "http://localhost:1234/v1");
-            SetField(settings, "modelName", "test-model");
+            SetField(obj: settings, fieldName: "apiBaseUrl", value: "http://localhost:1234/v1");
+            SetField(obj: settings, fieldName: "modelName", value: "test-model");
 
             StubMemoryStore memoryStore = new();
 
             ILlmClient client = LlmPipelineInstaller.BuildHttpClient(
-                settings, LlmExecutionMode.ClientOwnedApi, memoryStore);
+                settings: settings, mode: LlmExecutionMode.ClientOwnedApi, memoryStore: memoryStore);
 
-            Assert.IsNotNull(client, "BuildHttpClient should return a client");
-            Assert.IsInstanceOf<OpenAiChatLlmClient>(client,
-                "ClientOwnedApi mode should return OpenAiChatLlmClient");
+            Assert.IsNotNull(anObject: client, message: "BuildHttpClient should return a client");
+            Assert.IsInstanceOf<OpenAiChatLlmClient>(actual: client,
+                message: "ClientOwnedApi mode should return OpenAiChatLlmClient");
 
             // Verify memory store was propagated by checking the inner MeaiLlmClient
             FieldInfo meaiField = typeof(OpenAiChatLlmClient)
-                .GetField("_client", BindingFlags.NonPublic | BindingFlags.Instance);
-            Assert.IsNotNull(meaiField, "Should find _client field on OpenAiChatLlmClient");
-            object meaiClient = meaiField.GetValue(client);
-            Assert.IsNotNull(meaiClient, "MeaiLlmClient should exist");
+                .GetField(name: "_client", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.IsNotNull(anObject: meaiField, message: "Should find _client field on OpenAiChatLlmClient");
+            object meaiClient = meaiField.GetValue(obj: client);
+            Assert.IsNotNull(anObject: meaiClient, message: "MeaiLlmClient should exist");
 
             FieldInfo storeField = meaiClient.GetType()
-                .GetField("_memoryStore", BindingFlags.NonPublic | BindingFlags.Instance);
-            Assert.IsNotNull(storeField, "Should find _memoryStore field on MeaiLlmClient");
-            object actualStore = storeField.GetValue(meaiClient);
+                .GetField(name: "_memoryStore", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.IsNotNull(anObject: storeField, message: "Should find _memoryStore field on MeaiLlmClient");
+            object actualStore = storeField.GetValue(obj: meaiClient);
 
-            Assert.AreSame(memoryStore, actualStore,
-                "BuildHttpClient must propagate memoryStore to MeaiLlmClient — " +
-                "otherwise memory tool calls are silently stripped in HTTP modes");
+            Assert.AreSame(expected: memoryStore, actual: actualStore,
+                message: "BuildHttpClient must propagate memoryStore to MeaiLlmClient — " +
+                         "otherwise memory tool calls are silently stripped in HTTP modes");
         }
 
         /// <summary>
@@ -128,26 +128,28 @@ namespace CoreAI.Tests.EditMode
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             try
             {
-                settings.ConfigureFallbackBackend(true, "http://localhost:1235/v1", "fallback-model");
+                settings.ConfigureFallbackBackend(enabled: true, secondaryBaseUrl: "http://localhost:1235/v1",
+                    secondaryModel: "fallback-model");
                 StubMemoryStore memoryStore = new();
 
-                ILlmClient client = LlmPipelineInstaller.BuildSecondaryHttpClient(settings, memoryStore);
+                ILlmClient client =
+                    LlmPipelineInstaller.BuildSecondaryHttpClient(settings: settings, memoryStore: memoryStore);
 
-                Assert.IsInstanceOf<OpenAiChatLlmClient>(client,
-                    "the fallback backend is an OpenAI-compatible HTTP client");
+                Assert.IsInstanceOf<OpenAiChatLlmClient>(actual: client,
+                    message: "the fallback backend is an OpenAI-compatible HTTP client");
                 FieldInfo meaiField = typeof(OpenAiChatLlmClient)
-                    .GetField("_client", BindingFlags.NonPublic | BindingFlags.Instance);
-                object meaiClient = meaiField.GetValue(client);
+                    .GetField(name: "_client", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
+                object meaiClient = meaiField.GetValue(obj: client);
                 FieldInfo storeField = meaiClient.GetType()
-                    .GetField("_memoryStore", BindingFlags.NonPublic | BindingFlags.Instance);
+                    .GetField(name: "_memoryStore", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
 
-                Assert.AreSame(memoryStore, storeField.GetValue(meaiClient),
-                    "BuildSecondaryHttpClient must propagate memoryStore to the fallback MeaiLlmClient - " +
-                    "otherwise memory is advertised in the prompt and stripped after a failover");
+                Assert.AreSame(expected: memoryStore, actual: storeField.GetValue(obj: meaiClient),
+                    message: "BuildSecondaryHttpClient must propagate memoryStore to the fallback MeaiLlmClient - " +
+                             "otherwise memory is advertised in the prompt and stripped after a failover");
             }
             finally
             {
-                Object.DestroyImmediate(settings);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -155,57 +157,57 @@ namespace CoreAI.Tests.EditMode
         public void BuildHttpClient_WithoutMemoryStore_StillCreatesClient()
         {
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            SetField(settings, "apiBaseUrl", "http://localhost:1234/v1");
-            SetField(settings, "modelName", "test-model");
+            SetField(obj: settings, fieldName: "apiBaseUrl", value: "http://localhost:1234/v1");
+            SetField(obj: settings, fieldName: "modelName", value: "test-model");
 
             ILlmClient client = LlmPipelineInstaller.BuildHttpClient(
-                settings, LlmExecutionMode.ClientOwnedApi);
+                settings: settings, mode: LlmExecutionMode.ClientOwnedApi);
 
-            Assert.IsNotNull(client, "Should work without memoryStore (backwards compatible)");
+            Assert.IsNotNull(anObject: client, message: "Should work without memoryStore (backwards compatible)");
 
             // memoryStore should be null in the inner client
             FieldInfo meaiField = typeof(OpenAiChatLlmClient)
-                .GetField("_client", BindingFlags.NonPublic | BindingFlags.Instance);
-            object meaiClient = meaiField?.GetValue(client);
+                .GetField(name: "_client", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
+            object meaiClient = meaiField?.GetValue(obj: client);
             FieldInfo storeField = meaiClient?.GetType()
-                .GetField("_memoryStore", BindingFlags.NonPublic | BindingFlags.Instance);
-            object actualStore = storeField?.GetValue(meaiClient);
+                .GetField(name: "_memoryStore", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
+            object actualStore = storeField?.GetValue(obj: meaiClient);
 
-            Assert.IsNull(actualStore, "memoryStore should be null when not provided");
+            Assert.IsNull(anObject: actualStore, message: "memoryStore should be null when not provided");
         }
 
         [Test]
         public void BuildHttpClient_ClientLimited_StillPassesMemoryStore()
         {
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            SetField(settings, "apiBaseUrl", "http://localhost:1234/v1");
-            SetField(settings, "modelName", "test-model");
+            SetField(obj: settings, fieldName: "apiBaseUrl", value: "http://localhost:1234/v1");
+            SetField(obj: settings, fieldName: "modelName", value: "test-model");
 
             StubMemoryStore memoryStore = new();
 
             ILlmClient client = LlmPipelineInstaller.BuildHttpClient(
-                settings, LlmExecutionMode.ClientLimited, memoryStore);
+                settings: settings, mode: LlmExecutionMode.ClientLimited, memoryStore: memoryStore);
 
-            Assert.IsNotNull(client, "Should return a client for ClientLimited mode");
+            Assert.IsNotNull(anObject: client, message: "Should return a client for ClientLimited mode");
             // ClientLimited wraps in decorator — unwrap to verify
-            Assert.IsInstanceOf<ClientLimitedLlmClientDecorator>(client,
-                "ClientLimited should wrap in ClientLimitedLlmClientDecorator");
+            Assert.IsInstanceOf<ClientLimitedLlmClientDecorator>(actual: client,
+                message: "ClientLimited should wrap in ClientLimitedLlmClientDecorator");
 
             FieldInfo innerField = typeof(ClientLimitedLlmClientDecorator)
-                .GetField("_inner", BindingFlags.NonPublic | BindingFlags.Instance);
-            Assert.IsNotNull(innerField, "Should find _inner field");
-            OpenAiChatLlmClient innerClient = innerField.GetValue(client) as OpenAiChatLlmClient;
-            Assert.IsNotNull(innerClient, "Inner client should be OpenAiChatLlmClient");
+                .GetField(name: "_inner", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
+            Assert.IsNotNull(anObject: innerField, message: "Should find _inner field");
+            OpenAiChatLlmClient innerClient = innerField.GetValue(obj: client) as OpenAiChatLlmClient;
+            Assert.IsNotNull(anObject: innerClient, message: "Inner client should be OpenAiChatLlmClient");
 
             FieldInfo meaiField = typeof(OpenAiChatLlmClient)
-                .GetField("_client", BindingFlags.NonPublic | BindingFlags.Instance);
-            object meaiClient = meaiField?.GetValue(innerClient);
+                .GetField(name: "_client", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
+            object meaiClient = meaiField?.GetValue(obj: innerClient);
             FieldInfo storeField = meaiClient?.GetType()
-                .GetField("_memoryStore", BindingFlags.NonPublic | BindingFlags.Instance);
-            object actualStore = storeField?.GetValue(meaiClient);
+                .GetField(name: "_memoryStore", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
+            object actualStore = storeField?.GetValue(obj: meaiClient);
 
-            Assert.AreSame(memoryStore, actualStore,
-                "ClientLimited mode must also propagate memoryStore through the decorator chain");
+            Assert.AreSame(expected: memoryStore, actual: actualStore,
+                message: "ClientLimited mode must also propagate memoryStore through the decorator chain");
         }
 
 #if COREAI_HAS_LLMUNITY
@@ -216,38 +218,35 @@ namespace CoreAI.Tests.EditMode
             IObjectResolver container = null;
             try
             {
-                SetField(settings, "executionMode", LlmExecutionMode.LocalModel);
+                SetField(obj: settings, fieldName: "executionMode", value: LlmExecutionMode.LocalModel);
                 ContainerBuilder builder = new();
-                builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+                builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
                 builder.RegisterCore();
-                builder.RegisterInstance<IAgentMemoryStore>(new StubMemoryStore());
+                builder.RegisterInstance<IAgentMemoryStore>(instance: new StubMemoryStore());
                 LlmPipelineInstaller.RegisterLlmPipelineForPlatform(
-                    builder,
-                    settings,
-                    null,
-                    RuntimePlatform.WebGLPlayer);
+                    builder: builder,
+                    settings: settings,
+                    routingManifest: null,
+                    platform: RuntimePlatform.WebGLPlayer);
 
                 container = builder.Build();
 
-                Assert.IsFalse(container.TryResolve(out ILlmAgentProvider provider));
-                Assert.IsNull(provider);
+                Assert.IsFalse(condition: container.TryResolve(resolved: out ILlmAgentProvider provider));
+                Assert.IsNull(anObject: provider);
 
                 ILlmClient client = container.Resolve<ILlmClient>();
-                LlmCompletionResult result = client.CompleteAsync(new LlmCompletionRequest())
+                LlmCompletionResult result = client.CompleteAsync(request: new LlmCompletionRequest())
                     .GetAwaiter()
                     .GetResult();
-                Assert.IsFalse(result.Ok);
-                Assert.AreEqual(LlmErrorCode.RoutingError, result.ErrorCode);
-                Assert.AreEqual(LocalModelPlatformSupport.BrowserUnavailableMessage, result.Error);
+                Assert.IsFalse(condition: result.Ok);
+                Assert.AreEqual(expected: LlmErrorCode.RoutingError, actual: result.ErrorCode);
+                Assert.AreEqual(expected: LocalModelPlatformSupport.BrowserUnavailableMessage, actual: result.Error);
             }
             finally
             {
-                if (container is System.IDisposable disposable)
-                {
-                    disposable.Dispose();
-                }
+                if (container is IDisposable disposable) disposable.Dispose();
 
-                Object.DestroyImmediate(settings);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -258,18 +257,19 @@ namespace CoreAI.Tests.EditMode
             IObjectResolver container = null;
             try
             {
-                settings.ConfigureClientOwnedApi("https://example.invalid/v1", "test-key", "test-model");
-                container = BuildPlatformContainer(settings, RuntimePlatform.WebGLPlayer);
+                settings.ConfigureClientOwnedApi(baseUrl: "https://example.invalid/v1", key: "test-key",
+                    model: "test-model");
+                container = BuildPlatformContainer(settings: settings, platform: RuntimePlatform.WebGLPlayer);
 
-                Assert.IsFalse(container.TryResolve(out ILlmAgentProvider provider));
-                Assert.IsNull(provider);
+                Assert.IsFalse(condition: container.TryResolve(resolved: out ILlmAgentProvider provider));
+                Assert.IsNull(anObject: provider);
                 Assert.IsInstanceOf<OpenAiChatLlmClient>(
-                    container.Resolve<ILlmClientRegistry>().ResolveClientForRole("SmartChat"));
+                    actual: container.Resolve<ILlmClientRegistry>().ResolveClientForRole(roleId: "SmartChat"));
             }
             finally
             {
-                Dispose(container);
-                Object.DestroyImmediate(settings);
+                Dispose(container: container);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -280,23 +280,24 @@ namespace CoreAI.Tests.EditMode
             IObjectResolver container = null;
             try
             {
-                settings.ConfigureOffline(true, "browser-offline", "SmartChat");
-                container = BuildPlatformContainer(settings, RuntimePlatform.WebGLPlayer);
+                settings.ConfigureOffline(useCustomResponse: true, customResponse: "browser-offline",
+                    roles: "SmartChat");
+                container = BuildPlatformContainer(settings: settings, platform: RuntimePlatform.WebGLPlayer);
 
-                Assert.IsFalse(container.TryResolve(out ILlmAgentProvider provider));
-                Assert.IsNull(provider);
+                Assert.IsFalse(condition: container.TryResolve(resolved: out ILlmAgentProvider provider));
+                Assert.IsNull(anObject: provider);
                 LlmCompletionResult result = container.Resolve<ILlmClientRegistry>()
-                    .ResolveClientForRole("SmartChat")
-                    .CompleteAsync(new LlmCompletionRequest { AgentRoleId = "SmartChat" })
+                    .ResolveClientForRole(roleId: "SmartChat")
+                    .CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "SmartChat" })
                     .GetAwaiter()
                     .GetResult();
-                Assert.IsTrue(result.Ok);
-                Assert.AreEqual("browser-offline", result.Content);
+                Assert.IsTrue(condition: result.Ok);
+                Assert.AreEqual(expected: "browser-offline", actual: result.Content);
             }
             finally
             {
-                Dispose(container);
-                Object.DestroyImmediate(settings);
+                Dispose(container: container);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -308,14 +309,20 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 settings.ConfigureLlmUnity(ggufPath: "desktop.gguf");
-                container = BuildPlatformContainer(settings, RuntimePlatform.WindowsPlayer);
+                container = BuildPlatformContainer(settings: settings, platform: RuntimePlatform.WindowsPlayer);
 
 #if UNITY_WEBGL
-                Assert.IsFalse(container.TryResolve(out ILlmAgentProvider provider));
-                Assert.IsNull(provider);
-                Assert.IsFalse(LlmPipelineInstaller.ShouldRegisterLocalModelProvider(RuntimePlatform.WindowsPlayer),
+                Assert.IsFalse(condition: container.TryResolve(resolved: out ILlmAgentProvider provider));
+                Assert.IsNull(anObject: provider);
+                Assert.IsFalse(
+                    condition: LlmPipelineInstaller.ShouldRegisterLocalModelProvider(
+                        platform: RuntimePlatform.WindowsPlayer),
+                    message:
                     "A WebGL-compiled assembly must not restore the stripped local provider through a platform override.");
-                Assert.IsFalse(CoreAILifetimeScope.ShouldRegisterLlmUnityAutostart(RuntimePlatform.WindowsPlayer),
+                Assert.IsFalse(
+                    condition: CoreAILifetimeScope.ShouldRegisterLlmUnityAutostart(
+                        platform: RuntimePlatform.WindowsPlayer),
+                    message:
                     "A WebGL-compiled assembly must not restore the stripped native autostart through a platform override.");
 #else
                 Assert.IsTrue(container.TryResolve(out ILlmAgentProvider provider));
@@ -323,12 +330,14 @@ namespace CoreAI.Tests.EditMode
                 Assert.IsTrue(LlmPipelineInstaller.ShouldRegisterLocalModelProvider(RuntimePlatform.WindowsPlayer));
                 Assert.IsTrue(CoreAILifetimeScope.ShouldRegisterLlmUnityAutostart(RuntimePlatform.WindowsPlayer));
 #endif
-                Assert.IsFalse(CoreAILifetimeScope.ShouldRegisterLlmUnityAutostart(RuntimePlatform.WebGLPlayer));
+                Assert.IsFalse(
+                    condition: CoreAILifetimeScope.ShouldRegisterLlmUnityAutostart(
+                        platform: RuntimePlatform.WebGLPlayer));
             }
             finally
             {
-                Dispose(container);
-                Object.DestroyImmediate(settings);
+                Dispose(container: container);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -337,41 +346,43 @@ namespace CoreAI.Tests.EditMode
         {
             CoreAISettingsAsset previousSettings = CoreAISettingsAsset.Instance;
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            GameObject root = new("CoreAI hot-swap scope without local provider");
-            root.SetActive(false);
+            GameObject root = new(name: "CoreAI hot-swap scope without local provider");
+            root.SetActive(value: false);
             IObjectResolver container = null;
             try
             {
                 settings.ConfigureLlmUnity(ggufPath: "browser.gguf");
-                CoreAISettingsAsset.SetInstance(settings);
-                container = BuildPlatformContainer(settings, RuntimePlatform.WebGLPlayer);
+                CoreAISettingsAsset.SetInstance(settings: settings);
+                container = BuildPlatformContainer(settings: settings, platform: RuntimePlatform.WebGLPlayer);
                 CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
-                SetScopeContainer(scope, container);
-                Assert.IsFalse(container.TryResolve(out ILlmAgentProvider provider));
-                Assert.IsNull(provider);
+                SetScopeContainer(scope: scope, container: container);
+                Assert.IsFalse(condition: container.TryResolve(resolved: out ILlmAgentProvider provider));
+                Assert.IsNull(anObject: provider);
 
                 ILlmClientRegistry registry = container.Resolve<ILlmClientRegistry>();
-                ILlmClient before = registry.ResolveClientForRole("SmartChat");
+                ILlmClient before = registry.ResolveClientForRole(roleId: "SmartChat");
 
-                bool live = CoreAiBackend.ApplyOffline(true, "hot-swapped-offline", "SmartChat");
-                ILlmClient after = registry.ResolveClientForRole("SmartChat");
+                bool live = CoreAiBackend.ApplyOffline(useCustomResponse: true, customResponse: "hot-swapped-offline",
+                    roles: "SmartChat");
+                ILlmClient after = registry.ResolveClientForRole(roleId: "SmartChat");
                 LlmCompletionResult result = after.CompleteAsync(
-                        new LlmCompletionRequest { AgentRoleId = "SmartChat" })
+                        request: new LlmCompletionRequest { AgentRoleId = "SmartChat" })
                     .GetAwaiter()
                     .GetResult();
 
-                Assert.IsTrue(live, "The existing scope must hot-swap even without ILlmAgentProvider.");
-                Assert.AreNotSame(before, after);
-                Assert.IsInstanceOf<OfflineLlmClient>(after);
-                Assert.IsTrue(result.Ok);
-                Assert.AreEqual("hot-swapped-offline", result.Content);
+                Assert.IsTrue(condition: live,
+                    message: "The existing scope must hot-swap even without ILlmAgentProvider.");
+                Assert.AreNotSame(expected: before, actual: after);
+                Assert.IsInstanceOf<OfflineLlmClient>(actual: after);
+                Assert.IsTrue(condition: result.Ok);
+                Assert.AreEqual(expected: "hot-swapped-offline", actual: result.Content);
             }
             finally
             {
-                CoreAISettingsAsset.SetInstance(previousSettings);
-                Object.DestroyImmediate(root);
-                Dispose(container);
-                Object.DestroyImmediate(settings);
+                CoreAISettingsAsset.SetInstance(settings: previousSettings);
+                Object.DestroyImmediate(obj: root);
+                Dispose(container: container);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -380,48 +391,48 @@ namespace CoreAI.Tests.EditMode
         {
             CoreAISettingsAsset previousSettings = CoreAISettingsAsset.Instance;
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            GameObject root = new("CoreAI HTTP hot-swap scope without local provider");
-            root.SetActive(false);
+            GameObject root = new(name: "CoreAI HTTP hot-swap scope without local provider");
+            root.SetActive(value: false);
             IObjectResolver container = null;
             try
             {
-                settings.ConfigureOffline(true, "before-http", "SmartChat");
-                CoreAISettingsAsset.SetInstance(settings);
-                container = BuildPlatformContainer(settings, RuntimePlatform.WebGLPlayer);
+                settings.ConfigureOffline(useCustomResponse: true, customResponse: "before-http", roles: "SmartChat");
+                CoreAISettingsAsset.SetInstance(settings: settings);
+                container = BuildPlatformContainer(settings: settings, platform: RuntimePlatform.WebGLPlayer);
                 CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
-                SetScopeContainer(scope, container);
+                SetScopeContainer(scope: scope, container: container);
 
                 ILlmClientRegistry registry = container.Resolve<ILlmClientRegistry>();
-                ILlmClient before = registry.ResolveClientForRole("SmartChat");
+                ILlmClient before = registry.ResolveClientForRole(roleId: "SmartChat");
                 bool live = CoreAiBackend.ApplyHttpApi(
-                    "https://example.invalid/v1",
-                    "test-key",
-                    "test-model");
-                ILlmClient after = registry.ResolveClientForRole("SmartChat");
+                    baseUrl: "https://example.invalid/v1",
+                    apiKey: "test-key",
+                    model: "test-model");
+                ILlmClient after = registry.ResolveClientForRole(roleId: "SmartChat");
 
-                Assert.IsTrue(live);
-                Assert.AreNotSame(before, after);
-                Assert.IsInstanceOf<OpenAiChatLlmClient>(after);
+                Assert.IsTrue(condition: live);
+                Assert.AreNotSame(expected: before, actual: after);
+                Assert.IsInstanceOf<OpenAiChatLlmClient>(actual: after);
             }
             finally
             {
-                CoreAISettingsAsset.SetInstance(previousSettings);
-                Object.DestroyImmediate(root);
-                Dispose(container);
-                Object.DestroyImmediate(settings);
+                CoreAISettingsAsset.SetInstance(settings: previousSettings);
+                Object.DestroyImmediate(obj: root);
+                Dispose(container: container);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
-        [TestCase(RuntimePlatform.WindowsPlayer, true)]
-        [TestCase(RuntimePlatform.LinuxPlayer, true)]
-        [TestCase(RuntimePlatform.OSXPlayer, true)]
-        [TestCase(RuntimePlatform.Android, true)]
-        [TestCase(RuntimePlatform.IPhonePlayer, true)]
-        [TestCase(RuntimePlatform.WebGLPlayer, false)]
-        [TestCase(RuntimePlatform.WSAPlayerARM, false)]
+        [TestCase(arg1: RuntimePlatform.WindowsPlayer, arg2: true)]
+        [TestCase(arg1: RuntimePlatform.LinuxPlayer, arg2: true)]
+        [TestCase(arg1: RuntimePlatform.OSXPlayer, arg2: true)]
+        [TestCase(arg1: RuntimePlatform.Android, arg2: true)]
+        [TestCase(arg1: RuntimePlatform.IPhonePlayer, arg2: true)]
+        [TestCase(arg1: RuntimePlatform.WebGLPlayer, arg2: false)]
+        [TestCase(arg1: RuntimePlatform.WSAPlayerARM, arg2: false)]
         public void LocalModelPlatformSupport_MatchesNativeLibraryTargets(RuntimePlatform platform, bool expected)
         {
-            Assert.AreEqual(expected, LocalModelPlatformSupport.IsSupported(platform));
+            Assert.AreEqual(expected: expected, actual: LocalModelPlatformSupport.IsSupported(platform: platform));
         }
 #endif
 
@@ -431,26 +442,28 @@ namespace CoreAI.Tests.EditMode
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             try
             {
-                settings.ConfigureFallbackBackend(true, "http://localhost:1235/v1", "fallback-model",
-                    "fallback-key");
-                settings.SetProviderBodyParameter("top_k", new JValue(40));
-                settings.ConfigureReasoning(LlmReasoningEffort.High, LlmReasoningDialect.QwenTemplate);
-                settings.ConfigureFallbackReasoning(LlmReasoningEffort.Low, LlmReasoningDialect.OpenRouter,
-                    LlmReasoningMode.Disabled, 2048, "{\"top_p\":0.5}");
-                IOpenAiHttpSettings secondary = new LlmPipelineInstaller.SecondarySettingsAdapter(settings);
-                Assert.AreEqual(settings.SecondaryExtraBodyJson, secondary.ExtraBodyJson);
-                Assert.AreNotEqual(settings.ExtraBodyJson, secondary.ExtraBodyJson);
-                Assert.AreEqual(LlmReasoningEffort.Low, secondary.ReasoningEffort);
-                Assert.AreEqual(LlmReasoningDialect.OpenRouter, secondary.ReasoningDialect);
-                Assert.AreEqual(LlmReasoningMode.Disabled, secondary.ReasoningMode);
-                Assert.AreEqual(2048, secondary.ThinkingBudgetTokens);
-                Assert.AreEqual("http://localhost:1235/v1", secondary.ApiBaseUrl);
-                Assert.AreEqual("fallback-key", secondary.ApiKey);
-                Assert.AreEqual("fallback-model", secondary.Model);
+                settings.ConfigureFallbackBackend(enabled: true, secondaryBaseUrl: "http://localhost:1235/v1",
+                    secondaryModel: "fallback-model",
+                    secondaryKey: "fallback-key");
+                settings.SetProviderBodyParameter(key: "top_k", value: new JValue(value: 40));
+                settings.ConfigureReasoning(effort: LlmReasoningEffort.High, dialect: LlmReasoningDialect.QwenTemplate);
+                settings.ConfigureFallbackReasoning(effort: LlmReasoningEffort.Low,
+                    dialect: LlmReasoningDialect.OpenRouter,
+                    mode: LlmReasoningMode.Disabled, thinkingBudget: 2048, extraBody: "{\"top_p\":0.5}");
+                IOpenAiHttpSettings secondary = new LlmPipelineInstaller.SecondarySettingsAdapter(s: settings);
+                Assert.AreEqual(expected: settings.SecondaryExtraBodyJson, actual: secondary.ExtraBodyJson);
+                Assert.AreNotEqual(expected: settings.ExtraBodyJson, actual: secondary.ExtraBodyJson);
+                Assert.AreEqual(expected: LlmReasoningEffort.Low, actual: secondary.ReasoningEffort);
+                Assert.AreEqual(expected: LlmReasoningDialect.OpenRouter, actual: secondary.ReasoningDialect);
+                Assert.AreEqual(expected: LlmReasoningMode.Disabled, actual: secondary.ReasoningMode);
+                Assert.AreEqual(expected: 2048, actual: secondary.ThinkingBudgetTokens);
+                Assert.AreEqual(expected: "http://localhost:1235/v1", actual: secondary.ApiBaseUrl);
+                Assert.AreEqual(expected: "fallback-key", actual: secondary.ApiKey);
+                Assert.AreEqual(expected: "fallback-model", actual: secondary.Model);
             }
             finally
             {
-                Object.DestroyImmediate(settings);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -468,24 +481,26 @@ namespace CoreAI.Tests.EditMode
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             try
             {
-                settings.ConfigureServerManagedApi("https://example.invalid/api/v1/ai", "");
-                settings.SetProviderBodyParameter("top_k", new JValue(40));
+                settings.ConfigureServerManagedApi(backendBaseUrl: "https://example.invalid/api/v1/ai", model: "");
+                settings.SetProviderBodyParameter(key: "top_k", value: new JValue(value: 40));
 
                 IOpenAiHttpSettings serverManaged =
-                    new LlmPipelineInstaller.ServerManagedCoreSettingsAdapter(settings);
+                    new LlmPipelineInstaller.ServerManagedCoreSettingsAdapter(settings: settings);
 
-                Assert.IsNotEmpty(settings.ExtraBodyJson,
+                Assert.IsNotEmpty(aString: settings.ExtraBodyJson,
+                    message:
                     "guard the guard: the asset must actually carry a provider body for this to mean anything");
-                Assert.IsEmpty(serverManaged.ExtraBodyJson,
+                Assert.IsEmpty(aString: serverManaged.ExtraBodyJson,
+                    message:
                     "a client build must not inject unvalidated provider fields into the server-managed proxy");
-                Assert.AreEqual(LlmExecutionMode.ServerManagedApi, serverManaged.ExecutionMode);
-                Assert.AreEqual(settings.MaxTokens, serverManaged.MaxTokens,
-                    "the withholding is scoped to the raw body: server-owned knobs still travel");
-                Assert.AreEqual(settings.ReasoningMode, serverManaged.ReasoningMode);
+                Assert.AreEqual(expected: LlmExecutionMode.ServerManagedApi, actual: serverManaged.ExecutionMode);
+                Assert.AreEqual(expected: settings.MaxTokens, actual: serverManaged.MaxTokens,
+                    message: "the withholding is scoped to the raw body: server-owned knobs still travel");
+                Assert.AreEqual(expected: settings.ReasoningMode, actual: serverManaged.ReasoningMode);
             }
             finally
             {
-                Object.DestroyImmediate(settings);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -494,43 +509,39 @@ namespace CoreAI.Tests.EditMode
             RuntimePlatform platform)
         {
             ContainerBuilder builder = new();
-            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(settings);
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(instance: settings);
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
-            builder.RegisterInstance<IAgentMemoryStore>(new StubMemoryStore());
-            LlmPipelineInstaller.RegisterLlmPipelineForPlatform(builder, settings, null, platform);
+            builder.RegisterInstance<IAgentMemoryStore>(instance: new StubMemoryStore());
+            LlmPipelineInstaller.RegisterLlmPipelineForPlatform(builder: builder, settings: settings,
+                routingManifest: null, platform: platform);
             return builder.Build();
         }
 
         private static void SetScopeContainer(CoreAILifetimeScope scope, IObjectResolver container)
         {
             PropertyInfo property = typeof(LifetimeScope).GetProperty(
-                nameof(LifetimeScope.Container),
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            Assert.IsNotNull(property);
-            property.SetValue(scope, container);
+                name: nameof(LifetimeScope.Container),
+                bindingAttr: BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: property);
+            property.SetValue(obj: scope, value: container);
         }
 
         private static void Dispose(IObjectResolver container)
         {
-            if (container is IDisposable disposable)
-            {
-                disposable.Dispose();
-            }
+            if (container is IDisposable disposable) disposable.Dispose();
         }
 
         private static void SetField(object obj, string fieldName, object value)
         {
-            FieldInfo field = obj.GetType().GetField(fieldName,
-                BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.FlattenHierarchy);
+            FieldInfo field = obj.GetType().GetField(name: fieldName,
+                bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.FlattenHierarchy);
             if (field == null)
-            {
                 // Unity SerializedField naming
-                field = obj.GetType().GetField(fieldName,
-                    BindingFlags.NonPublic | BindingFlags.Instance);
-            }
+                field = obj.GetType().GetField(name: fieldName,
+                    bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance);
 
-            field?.SetValue(obj, value);
+            field?.SetValue(obj: obj, value: value);
         }
     }
 }

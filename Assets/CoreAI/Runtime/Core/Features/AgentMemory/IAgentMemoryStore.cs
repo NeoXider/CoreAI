@@ -43,6 +43,15 @@ namespace CoreAI.Ai
         void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true);
 
         /// <summary>
+        /// Appends request history with a committed coverage boundary. Bounded stores may evict covered rows.
+        /// Use <c>long.MinValue</c> until a checkpoint covers rows. Older stores retain their append behavior.
+        /// </summary>
+        void AppendChatMessage(string roleId, string role, string content, bool persistToDisk, long coveredThrough)
+        {
+            AppendChatMessage(roleId: roleId, role: role, content: content, persistToDisk: persistToDisk);
+        }
+
+        /// <summary>
         /// Returns recent chat history for a role.
         /// <para>
         /// Contract: with <paramref name="maxMessages"/> &gt; 0 the result is the LAST <c>maxMessages</c> messages
@@ -90,8 +99,8 @@ namespace CoreAI.Ai
     {
         /// <summary>Creates the exception for a role whose persisted memory could not be read.</summary>
         public AgentMemoryLoadException(string roleId)
-            : base($"Persisted memory for role '{roleId}' exists but could not be read; " +
-                   "the mutation was aborted to avoid overwriting it.")
+            : base(message: $"Persisted memory for role '{roleId}' exists but could not be read; " +
+                            "the mutation was aborted to avoid overwriting it.")
         {
             RoleId = roleId ?? "";
         }
@@ -123,11 +132,15 @@ namespace CoreAI.Ai
         public string Content;
         public long Timestamp; // Unix timestamp
 
+        /// <summary>A stable, increasing store cursor in append order. Zero denotes an unidentified legacy row.</summary>
+        public long Sequence;
+
         public ChatMessage(string role, string content)
         {
             Role = role;
             Content = content;
             Timestamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            Sequence = 0;
         }
     }
 
@@ -162,31 +175,25 @@ namespace CoreAI.Ai
             Func<AgentMemoryState, TResult> mutator,
             CancellationToken cancellationToken = default)
         {
-            if (store == null)
-            {
-                throw new ArgumentNullException(nameof(store));
-            }
+            if (store == null) throw new ArgumentNullException(paramName: nameof(store));
 
-            if (mutator == null)
-            {
-                throw new ArgumentNullException(nameof(mutator));
-            }
+            if (mutator == null) throw new ArgumentNullException(paramName: nameof(mutator));
 
             if (store is IAtomicAgentMemoryStore atomic)
-            {
-                return await atomic.MutateAsync(roleId, mutator, cancellationToken).ConfigureAwait(false);
-            }
+                return await atomic.MutateAsync(roleId: roleId, mutator: mutator, cancellationToken: cancellationToken)
+                    .ConfigureAwait(continueOnCapturedContext: false);
 
             ConcurrentDictionary<string, SemaphoreSlim> gates = MutationLocks.GetValue(
-                store, _ => new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.Ordinal));
-            SemaphoreSlim gate = gates.GetOrAdd(roleId ?? "", _ => new SemaphoreSlim(1, 1));
-            await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                key: store, _ => new ConcurrentDictionary<string, SemaphoreSlim>(comparer: StringComparer.Ordinal));
+            SemaphoreSlim gate =
+                gates.GetOrAdd(key: roleId ?? "", _ => new SemaphoreSlim(initialCount: 1, maxCount: 1));
+            await gate.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             try
             {
-                AgentMemoryState state = LoadBaselineOrThrow(store, roleId);
+                AgentMemoryState state = LoadBaselineOrThrow(store: store, roleId: roleId);
 
-                TResult result = mutator(state);
-                store.Save(roleId, state);
+                TResult result = mutator(arg: state);
+                store.Save(roleId: roleId, state: state);
                 return result;
             }
             finally
@@ -208,19 +215,13 @@ namespace CoreAI.Ai
             AgentMemoryState state;
             if (store is IAgentMemoryLoadDiagnostics diagnostics)
             {
-                AgentMemoryLoadStatus status = diagnostics.TryLoadDetailed(roleId, out state);
-                if (status == AgentMemoryLoadStatus.Failed)
-                {
-                    throw new AgentMemoryLoadException(roleId);
-                }
+                AgentMemoryLoadStatus status = diagnostics.TryLoadDetailed(roleId: roleId, state: out state);
+                if (status == AgentMemoryLoadStatus.Failed) throw new AgentMemoryLoadException(roleId: roleId);
 
                 return state ?? new AgentMemoryState();
             }
 
-            if (!store.TryLoad(roleId, out state) || state == null)
-            {
-                return new AgentMemoryState();
-            }
+            if (!store.TryLoad(roleId: roleId, state: out state) || state == null) return new AgentMemoryState();
 
             return state;
         }
@@ -230,14 +231,12 @@ namespace CoreAI.Ai
             string roleId)
         {
             if (store == null ||
-                string.IsNullOrWhiteSpace(roleId) ||
-                !store.TryLoad(roleId, out AgentMemoryState state) ||
+                string.IsNullOrWhiteSpace(value: roleId) ||
+                !store.TryLoad(roleId: roleId, state: out AgentMemoryState state) ||
                 state?.Versions == null)
-            {
                 return Array.Empty<AgentMemoryVersionSnapshot>();
-            }
 
-            return new List<AgentMemoryVersionSnapshot>(state.Versions);
+            return new List<AgentMemoryVersionSnapshot>(collection: state.Versions);
         }
 
         /// <summary>
@@ -245,7 +244,7 @@ namespace CoreAI.Ai
         /// </summary>
         public static bool Revert(this IAgentMemoryStore store, string roleId, int version)
         {
-            return store.Revert(roleId, version, out _);
+            return store.Revert(roleId: roleId, version: version, error: out _);
         }
 
         /// <summary>
@@ -260,19 +259,19 @@ namespace CoreAI.Ai
                 return false;
             }
 
-            if (string.IsNullOrWhiteSpace(roleId))
+            if (string.IsNullOrWhiteSpace(value: roleId))
             {
                 error = "Role id is required";
                 return false;
             }
 
-            if (!store.TryLoad(roleId, out AgentMemoryState state) || state == null)
+            if (!store.TryLoad(roleId: roleId, state: out AgentMemoryState state) || state == null)
             {
                 error = $"No memory state exists for role: {roleId}";
                 return false;
             }
 
-            AgentMemoryVersionSnapshot target = FindVersion(state, version);
+            AgentMemoryVersionSnapshot target = FindVersion(state: state, version: version);
             if (target == null)
             {
                 error = $"Version {version} was not found for role: {roleId}";
@@ -280,25 +279,19 @@ namespace CoreAI.Ai
             }
 
             state.Memory = target.ContentAfter ?? "";
-            state.RecordVersion("revert", state.Memory, $"Reverted to version {version}.");
-            store.Save(roleId, state);
+            state.RecordVersion(action: "revert", contentAfter: state.Memory, note: $"Reverted to version {version}.");
+            store.Save(roleId: roleId, state: state);
             return true;
         }
 
         private static AgentMemoryVersionSnapshot FindVersion(AgentMemoryState state, int version)
         {
-            if (state?.Versions == null)
-            {
-                return null;
-            }
+            if (state?.Versions == null) return null;
 
             for (int i = 0; i < state.Versions.Length; i++)
             {
                 AgentMemoryVersionSnapshot snapshot = state.Versions[i];
-                if (snapshot != null && snapshot.Version == version)
-                {
-                    return snapshot;
-                }
+                if (snapshot != null && snapshot.Version == version) return snapshot;
             }
 
             return null;

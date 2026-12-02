@@ -18,48 +18,48 @@ namespace CoreAI.Tests.EditMode
         public void BuildModelsUrl_AppendsModelsSegment()
         {
             Assert.AreEqual(
-                "http://127.0.0.1:1234/v1/models",
-                CoreAiBackend.BuildModelsUrl("http://127.0.0.1:1234/v1"));
+                expected: "http://127.0.0.1:1234/v1/models",
+                actual: CoreAiBackend.BuildModelsUrl(baseUrl: "http://127.0.0.1:1234/v1"));
         }
 
         [Test]
         public void BuildModelsUrl_TrimsTrailingSlashBeforeAppending()
         {
             Assert.AreEqual(
-                "http://127.0.0.1:1234/v1/models",
-                CoreAiBackend.BuildModelsUrl("http://127.0.0.1:1234/v1/"));
+                expected: "http://127.0.0.1:1234/v1/models",
+                actual: CoreAiBackend.BuildModelsUrl(baseUrl: "http://127.0.0.1:1234/v1/"));
         }
 
         [Test]
         public void BuildModelsUrl_AlreadyModelsUrl_IsIdempotent()
         {
             Assert.AreEqual(
-                "http://127.0.0.1:1234/v1/models",
-                CoreAiBackend.BuildModelsUrl("http://127.0.0.1:1234/v1/models"));
+                expected: "http://127.0.0.1:1234/v1/models",
+                actual: CoreAiBackend.BuildModelsUrl(baseUrl: "http://127.0.0.1:1234/v1/models"));
         }
 
         [Test]
         public void BuildModelsUrl_ModelsSuffixMatch_IsCaseInsensitive()
         {
             Assert.AreEqual(
-                "http://localhost/v1/MODELS",
-                CoreAiBackend.BuildModelsUrl("http://localhost/v1/MODELS"));
+                expected: "http://localhost/v1/MODELS",
+                actual: CoreAiBackend.BuildModelsUrl(baseUrl: "http://localhost/v1/MODELS"));
         }
 
         [Test]
         public void BuildModelsUrl_ModelsUrlWithTrailingSlash_IsNormalizedNotDoubled()
         {
             Assert.AreEqual(
-                "http://localhost/v1/models",
-                CoreAiBackend.BuildModelsUrl("http://localhost/v1/models/"));
+                expected: "http://localhost/v1/models",
+                actual: CoreAiBackend.BuildModelsUrl(baseUrl: "http://localhost/v1/models/"));
         }
 
-        [TestCase(null)]
-        [TestCase("")]
-        [TestCase("   ")]
+        [TestCase(arguments: null)]
+        [TestCase(arg: "")]
+        [TestCase(arg: "   ")]
         public void BuildModelsUrl_BlankInput_ReturnsEmpty(string baseUrl)
         {
-            Assert.AreEqual("", CoreAiBackend.BuildModelsUrl(baseUrl));
+            Assert.AreEqual(expected: "", actual: CoreAiBackend.BuildModelsUrl(baseUrl: baseUrl));
         }
 
         // ===================== ParseModelIds =====================
@@ -68,43 +68,43 @@ namespace CoreAI.Tests.EditMode
         public void ParseModelIds_StandardEnvelope_ReturnsIdsInServerOrder()
         {
             IReadOnlyList<string> ids =
-                CoreAiBackend.ParseModelIds("{\"data\":[{\"id\":\"a\"},{\"id\":\"b\"}]}");
+                CoreAiBackend.ParseModelIds(json: "{\"data\":[{\"id\":\"a\"},{\"id\":\"b\"}]}");
 
-            CollectionAssert.AreEqual(new[] { "a", "b" }, ids);
+            CollectionAssert.AreEqual(expected: new[] { "a", "b" }, actual: ids);
         }
 
         [Test]
         public void ParseModelIds_BareTopLevelArray_IsAccepted()
         {
             IReadOnlyList<string> ids =
-                CoreAiBackend.ParseModelIds("[{\"id\":\"x\"},{\"id\":\"y\"}]");
+                CoreAiBackend.ParseModelIds(json: "[{\"id\":\"x\"},{\"id\":\"y\"}]");
 
-            CollectionAssert.AreEqual(new[] { "x", "y" }, ids);
+            CollectionAssert.AreEqual(expected: new[] { "x", "y" }, actual: ids);
         }
 
         [Test]
         public void ParseModelIds_DuplicateIds_AreDeDuplicatedPreservingFirstSeenOrder()
         {
             IReadOnlyList<string> ids = CoreAiBackend.ParseModelIds(
-                "{\"data\":[{\"id\":\"b\"},{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"a\"}]}");
+                json: "{\"data\":[{\"id\":\"b\"},{\"id\":\"a\"},{\"id\":\"b\"},{\"id\":\"a\"}]}");
 
-            CollectionAssert.AreEqual(new[] { "b", "a" }, ids);
+            CollectionAssert.AreEqual(expected: new[] { "b", "a" }, actual: ids);
         }
 
-        [TestCase(null)]
-        [TestCase("")]
-        [TestCase("   ")]
-        [TestCase("<html>502 Bad Gateway</html>")]
-        [TestCase("{\"data\":[{\"id\":\"a\"}")]
+        [TestCase(arguments: null)]
+        [TestCase(arg: "")]
+        [TestCase(arg: "   ")]
+        [TestCase(arg: "<html>502 Bad Gateway</html>")]
+        [TestCase(arg: "{\"data\":[{\"id\":\"a\"}")]
         public void ParseModelIds_BlankOrMalformedBody_ReturnsEmptyList(string json)
         {
-            Assert.AreEqual(0, CoreAiBackend.ParseModelIds(json).Count);
+            Assert.AreEqual(expected: 0, actual: CoreAiBackend.ParseModelIds(json: json).Count);
         }
 
         [Test]
         public void ParseModelIds_EnvelopeWithoutDataArray_ReturnsEmptyList()
         {
-            Assert.AreEqual(0, CoreAiBackend.ParseModelIds("{\"object\":\"list\"}").Count);
+            Assert.AreEqual(expected: 0, actual: CoreAiBackend.ParseModelIds(json: "{\"object\":\"list\"}").Count);
         }
     }
 }

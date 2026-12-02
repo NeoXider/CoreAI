@@ -48,10 +48,10 @@ namespace CoreAI.Benchmarking
         /// <summary>Normalizes the persisted inactivity ceiling: default 120, disabled at zero, capped at 3600.</summary>
         public static double NormalizeStallSeconds(string value)
         {
-            if (!double.TryParse(value, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double seconds) ||
-                double.IsNaN(seconds) || double.IsInfinity(seconds)) return 120.0;
-            return Math.Max(0, Math.Min(seconds, 3600));
+            if (!double.TryParse(s: value, style: System.Globalization.NumberStyles.Float,
+                    provider: System.Globalization.CultureInfo.InvariantCulture, result: out double seconds) ||
+                double.IsNaN(d: seconds) || double.IsInfinity(d: seconds)) return 120.0;
+            return Math.Max(val1: 0, val2: Math.Min(val1: seconds, val2: 3600));
         }
 
         /// <summary>A healthy open response consumes the model's scenario budget, even before its first token.</summary>
@@ -59,7 +59,8 @@ namespace CoreAI.Benchmarking
             bool transportFailed)
         {
             return scenarioDeadline && providerResponseObserved && !transportFailed
-                ? FailureAttribution.Model : FailureAttribution.Environment;
+                ? FailureAttribution.Model
+                : FailureAttribution.Environment;
         }
 
         /// <summary>Only total or scenario deadlines on a live provider response measure model work.</summary>
@@ -67,7 +68,9 @@ namespace CoreAI.Benchmarking
             bool responseWaitExpired, bool providerResponseObserved, bool transportFailed)
         {
             if (responseWaitExpired) return FailureAttribution.Environment;
-            return ClassifyDeadline(scenarioDeadline || totalRequestDeadline, providerResponseObserved, transportFailed);
+            return ClassifyDeadline(scenarioDeadline: scenarioDeadline || totalRequestDeadline,
+                providerResponseObserved: providerResponseObserved,
+                transportFailed: transportFailed);
         }
 
         /// <summary>Classifies a deadline while preserving evidence that the provider stopped producing activity.</summary>
@@ -75,10 +78,12 @@ namespace CoreAI.Benchmarking
             bool responseWaitExpired, bool providerResponseObserved, bool transportFailed,
             double providerStallSeconds, double providerStallThresholdSeconds)
         {
-            if (IsProviderStall(providerStallSeconds, providerStallThresholdSeconds))
+            if (IsProviderStall(providerStallSeconds: providerStallSeconds,
+                    providerStallThresholdSeconds: providerStallThresholdSeconds))
                 return FailureAttribution.Environment;
-            return ClassifyDeadline(scenarioDeadline, totalRequestDeadline, responseWaitExpired,
-                providerResponseObserved, transportFailed);
+            return ClassifyDeadline(scenarioDeadline: scenarioDeadline, totalRequestDeadline: totalRequestDeadline,
+                responseWaitExpired: responseWaitExpired,
+                providerResponseObserved: providerResponseObserved, transportFailed: transportFailed);
         }
 
         /// <summary>A live provider stream that stopped producing observable activity is an infrastructure stall.</summary>
@@ -90,7 +95,7 @@ namespace CoreAI.Benchmarking
         /// <summary>Retries infrastructure failures without replaying a measured model deadline.</summary>
         public static bool ShouldRetry(FailureAttribution attribution, string failure)
         {
-            return attribution == FailureAttribution.Environment && !string.IsNullOrEmpty(failure);
+            return attribution == FailureAttribution.Environment && !string.IsNullOrEmpty(value: failure);
         }
 
         /// <summary>A model deadline with no executed work receives no hygiene or default-world credit.</summary>
@@ -144,7 +149,7 @@ namespace CoreAI.Benchmarking
             bool mandatory = false, string detail = null,
             BenchmarkDimension dimension = BenchmarkDimension.TaskCompletion)
         {
-            Id = id ?? throw new ArgumentNullException(nameof(id));
+            Id = id ?? throw new ArgumentNullException(paramName: nameof(id));
             Description = description ?? string.Empty;
             Weight = weight < 0 ? 0 : weight;
             Passed = passed;
@@ -258,9 +263,14 @@ namespace CoreAI.Benchmarking
         internal static GoalScore Restore(double checkpointScore, double penalties, int? hardCap, double judgeScore,
             double judgeWeight, double mergedBase, double correctnessBonus, double tokenBonus,
             double timeBonus, double efficiencyBonus, double bonus, double @base, double total,
-            BenchmarkClassification classification) => new GoalScore(checkpointScore, penalties, hardCap,
-                judgeScore, judgeWeight, mergedBase, correctnessBonus, tokenBonus, timeBonus,
-                efficiencyBonus, bonus, @base, total, classification);
+            BenchmarkClassification classification)
+        {
+            return new GoalScore(checkpointScore: checkpointScore, penalties: penalties, hardCap: hardCap,
+                judgeScore: judgeScore, judgeWeight: judgeWeight, mergedBase: mergedBase,
+                correctnessBonus: correctnessBonus, tokenBonus: tokenBonus, timeBonus: timeBonus,
+                efficiencyBonus: efficiencyBonus, bonus: bonus, @base: @base, total: total,
+                classification: classification);
+        }
 
         /// <summary>Maximum total bonus (correctness + efficiency) a scenario may award.</summary>
         public const double MaxBonus = 20;
@@ -307,8 +317,8 @@ namespace CoreAI.Benchmarking
             double timeBudgetMs = 0)
         {
             // WHY: Sanitize so a single non-finite input can never poison a score.
-            rawBonus = Finite(rawBonus);
-            judgeWeight = Finite(judgeWeight);
+            rawBonus = Finite(value: rawBonus);
+            judgeWeight = Finite(value: judgeWeight);
             if (hardCap.HasValue)
             {
                 int hc = hardCap.Value;
@@ -318,46 +328,34 @@ namespace CoreAI.Benchmarking
             double totalWeight = 0;
             double earnedWeight = 0;
             if (checkpoints != null)
-            {
                 foreach (BenchmarkCheckpoint cp in checkpoints)
                 {
                     totalWeight += cp.Weight;
-                    if (cp.Passed)
-                    {
-                        earnedWeight += cp.Weight;
-                    }
+                    if (cp.Passed) earnedWeight += cp.Weight;
                 }
-            }
 
             double checkpointScore = totalWeight > 0 ? earnedWeight / totalWeight * 100.0 : 0.0;
 
             // WHY: Blend judge in, keeping deterministic weight at >= 50%.
-            double clampedJudgeWeight = Clamp(judgeWeight, 0, 0.5);
+            double clampedJudgeWeight = Clamp(value: judgeWeight, min: 0, max: 0.5);
             double judge = judgeScore ?? double.NaN;
             double mergedBase = checkpointScore;
             // WHY: A NaN/Inf judge score means the judge did not run — ignore it rather than poisoning the base.
-            bool judgeUsable = judgeScore.HasValue && !double.IsNaN(judgeScore.Value)
-                                                   && !double.IsInfinity(judgeScore.Value);
+            bool judgeUsable = judgeScore.HasValue && !double.IsNaN(d: judgeScore.Value)
+                                                   && !double.IsInfinity(d: judgeScore.Value);
             if (judgeUsable && clampedJudgeWeight > 0)
             {
-                double j = Clamp(Finite(judgeScore.Value), 0, 100);
+                double j = Clamp(value: Finite(value: judgeScore.Value), min: 0, max: 100);
                 mergedBase = (1.0 - clampedJudgeWeight) * checkpointScore + clampedJudgeWeight * j;
             }
 
             double penaltyPoints = 0;
             if (penalties != null)
-            {
                 foreach (BenchmarkPenalty p in penalties)
-                {
-                    penaltyPoints += Finite(p.Points);
-                }
-            }
+                    penaltyPoints += Finite(value: p.Points);
 
-            double baseScore = Clamp(mergedBase - penaltyPoints, 0, 100);
-            if (hardCap.HasValue && baseScore > hardCap.Value)
-            {
-                baseScore = hardCap.Value;
-            }
+            double baseScore = Clamp(value: mergedBase - penaltyPoints, min: 0, max: 100);
+            if (hardCap.HasValue && baseScore > hardCap.Value) baseScore = hardCap.Value;
 
             // WHY: Bonus is gated: a task must already be near-perfect to earn it. It rewards being MORE CORRECT
             // than the pass bar — deliberately NOT being faster. Speed/efficiency is reported separately as a
@@ -371,60 +369,46 @@ namespace CoreAI.Benchmarking
             double bonus = 0;
             if (baseScore >= BonusEligibilityBase)
             {
-                correctnessBonus = Clamp(rawBonus, 0, MaxBonus);
+                correctnessBonus = Clamp(value: rawBonus, min: 0, max: MaxBonus);
                 bonus = correctnessBonus;
             }
 
             bool allMandatoryPassed = true;
             if (checkpoints != null)
-            {
                 foreach (BenchmarkCheckpoint cp in checkpoints)
-                {
                     if (cp.Mandatory && !cp.Passed)
                     {
                         allMandatoryPassed = false;
                         break;
                     }
-                }
-            }
 
             BenchmarkClassification classification;
             if (baseScore >= PassBase && allMandatoryPassed)
-            {
                 classification = BenchmarkClassification.Pass;
-            }
             else if (baseScore >= PartialBase)
-            {
                 classification = BenchmarkClassification.Partial;
-            }
             else
-            {
                 classification = BenchmarkClassification.Fail;
-            }
 
-            return Restore(checkpointScore, penaltyPoints, hardCap, judge, clampedJudgeWeight,
-                mergedBase, correctnessBonus, tokenBonus, timeBonus, efficiencyBonus, bonus, baseScore,
-                baseScore + bonus, classification);
+            return Restore(checkpointScore: checkpointScore, penalties: penaltyPoints, hardCap: hardCap,
+                judgeScore: judge, judgeWeight: clampedJudgeWeight,
+                mergedBase: mergedBase, correctnessBonus: correctnessBonus, tokenBonus: tokenBonus,
+                timeBonus: timeBonus, efficiencyBonus: efficiencyBonus, bonus: bonus, @base: baseScore,
+                total: baseScore + bonus, classification: classification);
         }
 
         private static double Clamp(double value, double min, double max)
         {
-            if (double.IsNaN(value))
-            {
-                return min;
-            }
+            if (double.IsNaN(d: value)) return min;
 
-            if (value < min)
-            {
-                return min;
-            }
+            if (value < min) return min;
 
             return value > max ? max : value;
         }
 
         private static double Finite(double value)
         {
-            return double.IsNaN(value) || double.IsInfinity(value) ? 0 : value;
+            return double.IsNaN(d: value) || double.IsInfinity(d: value) ? 0 : value;
         }
     }
 }

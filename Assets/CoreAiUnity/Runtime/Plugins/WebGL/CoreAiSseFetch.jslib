@@ -219,6 +219,7 @@ mergeInto(LibraryManager.library, {
         headers: headerObj,
         body: body,
         credentials: credentials,
+        redirect: 'error',
         signal: controller.signal,
         cache: 'no-store'
       });

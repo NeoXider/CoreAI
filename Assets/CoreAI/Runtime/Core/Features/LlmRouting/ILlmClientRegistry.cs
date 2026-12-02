@@ -7,12 +7,35 @@ namespace CoreAI.Ai
     /// </summary>
     public sealed class LlmRoleRouteSnapshot
     {
+        /// <summary>Endpoint captured atomically with this route; empty for legacy hosts.</summary>
+        public string EndpointId { get; set; } = "";
+
+        public string Model { get; set; } = "";
+
+        /// <summary>Image-input capability of the concrete endpoint, if one was resolved.</summary>
+        public bool? SupportsVision { get; set; }
+
+        /// <summary>Credential-free provider hostname for usage pricing.</summary>
+        public string PricingHost { get; set; } = "";
+
+        /// <summary>Whether this route is billed locally.</summary>
+        public bool IsLocal { get; set; }
         public ILlmClient Client { get; set; }
         public string ProfileId { get; set; } = "";
         public int ContextWindowTokens { get; set; }
 
+        /// <summary>
+        /// Window actually reported by the endpoint or profile, or null when <see cref="ContextWindowTokens"/>
+        /// is only the host default. Tool budgeting must not treat a default as endpoint knowledge.
+        /// </summary>
+        public int? ReportedContextWindowTokens { get; set; }
+
         /// <summary>Optional output token cap from the selected route profile.</summary>
         public int? MaxOutputTokens { get; set; }
+
+        /// <summary>Thinking override from the selected route profile.</summary>
+        public LlmReasoningEffort ReasoningEffort { get; set; }
+
         public LlmExecutionMode Mode { get; set; }
 
         /// <summary>
@@ -44,7 +67,7 @@ namespace CoreAI.Ai
         /// </summary>
         ILlmClient ResolveClientForRole(string roleId, string explicitProfileId)
         {
-            return ResolveClientForRole(roleId);
+            return ResolveClientForRole(roleId: roleId);
         }
 
         /// <summary>Context window in tokens for the role route.</summary>
@@ -53,7 +76,7 @@ namespace CoreAI.Ai
         /// <summary>Context window resolved with an optional explicit profile.</summary>
         int ResolveContextWindowForRole(string roleId, string explicitProfileId)
         {
-            return ResolveContextWindowForRole(roleId);
+            return ResolveContextWindowForRole(roleId: roleId);
         }
 
         /// <summary>Product-facing execution mode for the role route.</summary>
@@ -62,7 +85,7 @@ namespace CoreAI.Ai
         /// <summary>Execution mode resolved with an optional explicit profile.</summary>
         LlmExecutionMode ResolveExecutionModeForRole(string roleId, string explicitProfileId)
         {
-            return ResolveExecutionModeForRole(roleId);
+            return ResolveExecutionModeForRole(roleId: roleId);
         }
 
         /// <summary>Routing profile id for the role route.</summary>
@@ -71,7 +94,7 @@ namespace CoreAI.Ai
         /// <summary>Effective profile id resolved with an optional explicit profile.</summary>
         string ResolveProfileIdForRole(string roleId, string explicitProfileId)
         {
-            return ResolveProfileIdForRole(roleId);
+            return ResolveProfileIdForRole(roleId: roleId);
         }
 
         /// <summary>
@@ -81,17 +104,20 @@ namespace CoreAI.Ai
         /// </summary>
         LlmRoleRouteSnapshot ResolveRouteForRole(string roleId, string explicitProfileId)
         {
-            string profileId = ResolveProfileIdForRole(roleId, explicitProfileId);
+            string profileId = ResolveProfileIdForRole(roleId: roleId, explicitProfileId: explicitProfileId);
+            // WHY: best effort for registries without profile-existence knowledge; the concrete
+            // LlmClientRegistry overrides this with an exact profile lookup.
+            bool isRouted = !string.IsNullOrEmpty(value: profileId) &&
+                            !string.Equals(a: profileId, b: "fallback", comparisonType: System.StringComparison.Ordinal);
+            int window = ResolveContextWindowForRole(roleId: roleId, explicitProfileId: explicitProfileId);
             return new LlmRoleRouteSnapshot
             {
-                Client = ResolveClientForRole(roleId, explicitProfileId),
+                Client = ResolveClientForRole(roleId: roleId, explicitProfileId: explicitProfileId),
                 ProfileId = profileId,
-                ContextWindowTokens = ResolveContextWindowForRole(roleId, explicitProfileId),
-                Mode = ResolveExecutionModeForRole(roleId, explicitProfileId),
-                // WHY: best effort for registries without profile-existence knowledge; the concrete
-                // LlmClientRegistry overrides this with an exact profile lookup.
-                IsRouted = !string.IsNullOrEmpty(profileId) &&
-                           !string.Equals(profileId, "fallback", System.StringComparison.Ordinal)
+                ContextWindowTokens = window,
+                ReportedContextWindowTokens = isRouted ? window : null,
+                Mode = ResolveExecutionModeForRole(roleId: roleId, explicitProfileId: explicitProfileId),
+                IsRouted = isRouted
             };
         }
 

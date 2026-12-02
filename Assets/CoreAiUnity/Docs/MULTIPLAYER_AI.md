@@ -13,11 +13,11 @@ CoreAI has two separate multiplayer pieces:
 In `CoreAILifetimeScope` (**Network / AI authority** section), **Ai Network Execution Policy**
 (`AiNetworkExecutionPolicy`):
 
-| Value | Meaning |
-|------|--------|
+| Value                  | Meaning                                                                                                     |
+|------------------------|-------------------------------------------------------------------------------------------------------------|
 | **AllPeers** (default) | LLM/orchestrator may run on every node. Handy for prototypes; duplicate calls and token spend are possible. |
-| **HostOnly** | AI only on the node with `IsHostAuthority` (host, dedicated server, solo). |
-| **ClientPeersOnly** | AI only on “pure” clients (`IsPureClient`), without host role. |
+| **HostOnly**           | AI only on the node with `IsHostAuthority` (host, dedicated server, solo).                                  |
+| **ClientPeersOnly**    | AI only on “pure” clients (`IsPureClient`), without host role.                                              |
 
 `NetworkedAuthorityHost` turns the policy and the peer into `IAuthorityHost.CanRunAiTasks`. On a peer the
 policy excludes, `RunTaskAsync` returns a failed result (`AI execution disabled.`) and a streaming request

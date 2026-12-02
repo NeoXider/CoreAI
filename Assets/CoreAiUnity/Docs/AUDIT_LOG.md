@@ -6,11 +6,17 @@ The audit log records every significant interaction in a single append-only JSON
 
 - **LLM requests and responses** (start/finish, model, prompt hash, routing profile, streaming flag)
 - **Tool calls** (tool name, arguments, actor, result or error, duration)
-- **World mutations** that pass through `ICoreAiWorldCommandExecutor`: the `world_command` tool and every `ApplyAiGameCommand` the `AiGameCommandRouter` routes (command type, payload, actor, success/failure)
+- **World mutations** that pass through `ICoreAiWorldCommandExecutor`: the `world_command` tool and every
+  `ApplyAiGameCommand` the `AiGameCommandRouter` routes (command type, payload, actor, success/failure)
 
-The audit log is wired by default: `CoreServicesInstaller.RegisterCore` calls `AuditLogInstaller.RegisterAuditLog()`, so nothing needs to be set up.
+The audit log is wired by default: `CoreServicesInstaller.RegisterCore` calls `AuditLogInstaller.RegisterAuditLog()`, so
+nothing needs to be set up.
 
-All entries are written to one file (`persistentDataPath/CoreAI/Audit/audit.jsonl`) with a **SHA-256 hash chain**. The chain detects **accidental corruption, partial writes and interior reordering/deletion** (a clean trailing truncation is caught by `Seq`/`ChainReset`/`VerifyChainedSet`, not single-file `Verify`) — it is an integrity checksum, **not** proof against a determined tamperer who owns the file (see [Threat model](#threat-model-what-the-chain-does-and-does-not-prove)).
+All entries are written to one file (`persistentDataPath/CoreAI/Audit/audit.jsonl`) with a **SHA-256 hash chain**. The
+chain detects **accidental corruption, partial writes and interior reordering/deletion** (a clean trailing truncation is
+caught by `Seq`/`ChainReset`/`VerifyChainedSet`, not single-file `Verify`) — it is an integrity checksum, **not** proof
+against a determined tamperer who owns the file
+(see [Threat model](#threat-model-what-the-chain-does-and-does-not-prove)).
 
 ## Architecture
 
@@ -36,44 +42,44 @@ CoreAiUnity    ┌────────────────────�
 
 `AuditEntryKind` values:
 
-| Kind | Published by | Captures |
-|---|---|---|
-| `LlmRequest` | `LlmAuditInterceptor` (on `LlmRequestStarted`) | traceId, actor, model, promptHash; `Args` holds `routingProfile` and `streaming` |
-| `LlmResponse` | `LlmAuditInterceptor` (on `LlmRequestCompleted`) | traceId, actor, model, promptHash, success/error |
-| `ToolCall` | `ToolCallAuditInterceptor` (on `CoreAi.OnToolCallCompleted` / `OnToolCallFailed`) | toolName, arguments JSON, result JSON or error, durationMs |
-| `WorldMutation` | `AuditedWorldCommandExecutor` | commandTypeId, payload, actor, success, sourceTag |
-| `PolicyDecision` | nothing yet | reserved; no code writes this kind |
-| `ChainReset` | `AuditLogWriter.ResumeChain` | audits that the hash chain was restarted from genesis (corrupt tail line or I/O failure on resume) |
-| `RotationMarker` | `AuditLogWriter.RotateNow` | last entry of a file about to be rotated away; its hash is what the next file's anchor embeds |
-| `RotationAnchor` | `AuditLogWriter.RotateNow` | first entry of a file created by rotation; its own `prevHash` is the previous file's final hash, not `""` |
-| `QueueDropped` | `AuditLogWriter.FlushBatch` | audits that the bounded in-memory queue dropped older entries under sustained backpressure |
+| Kind             | Published by                                                                      | Captures                                                                                                  |
+|------------------|-----------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------|
+| `LlmRequest`     | `LlmAuditInterceptor` (on `LlmRequestStarted`)                                    | traceId, actor, model, promptHash; `Args` holds `routingProfile` and `streaming`                          |
+| `LlmResponse`    | `LlmAuditInterceptor` (on `LlmRequestCompleted`)                                  | traceId, actor, model, promptHash, success/error                                                          |
+| `ToolCall`       | `ToolCallAuditInterceptor` (on `CoreAi.OnToolCallCompleted` / `OnToolCallFailed`) | toolName, arguments JSON, result JSON or error, durationMs                                                |
+| `WorldMutation`  | `AuditedWorldCommandExecutor`                                                     | commandTypeId, payload, actor, success, sourceTag                                                         |
+| `PolicyDecision` | nothing yet                                                                       | reserved; no code writes this kind                                                                        |
+| `ChainReset`     | `AuditLogWriter.ResumeChain`                                                      | audits that the hash chain was restarted from genesis (corrupt tail line or I/O failure on resume)        |
+| `RotationMarker` | `AuditLogWriter.RotateNow`                                                        | last entry of a file about to be rotated away; its hash is what the next file's anchor embeds             |
+| `RotationAnchor` | `AuditLogWriter.RotateNow`                                                        | first entry of a file created by rotation; its own `prevHash` is the previous file's final hash, not `""` |
+| `QueueDropped`   | `AuditLogWriter.FlushBatch`                                                       | audits that the bounded in-memory queue dropped older entries under sustained backpressure                |
 
 ## File Format
 
 JSONL (one JSON object per line). The keys are the `AuditEntry` property names as Newtonsoft writes
 them (PascalCase), except the two chain fields:
 
-| Field | Description |
-|---|---|
-| `Seq` | Sequence number, monotonic within a chain segment; it restarts after a rotation anchor (`0`) or a chain reset |
-| `Ts` | UTC ISO-8601 timestamp (set when the writer flushes the entry) |
-| `Kind` | Entry kind as its `AuditEntryKind` integer value (`0` = `LlmRequest` … `8` = `QueueDropped`) |
-| `TraceId` | Correlation id for the full LLM round-trip |
-| `Actor` | Actor id (`local` for the default single-player identity); `system` for the writer's own entries |
-| `Role` | Agent role id. The interceptors set it, but `AuditLogWriter` does not copy it into the stored line, so it is currently written as `""` |
-| `Model` | LLM client type (from `LlmBackendSelected`) |
-| `PromptHash` | SHA-256 of the assembled prompt (system prompt, user payload, chat history) |
-| `ToolName` | Tool or command type name |
-| `Args` | JSON: tool arguments or command payload |
+| Field            | Description                                                                                                                                                                             |
+|------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Seq`            | Sequence number, monotonic within a chain segment; it restarts after a rotation anchor (`0`) or a chain reset                                                                           |
+| `Ts`             | UTC ISO-8601 timestamp (set when the writer flushes the entry)                                                                                                                          |
+| `Kind`           | Entry kind as its `AuditEntryKind` integer value (`0` = `LlmRequest` … `8` = `QueueDropped`)                                                                                            |
+| `TraceId`        | Correlation id for the full LLM round-trip                                                                                                                                              |
+| `Actor`          | Actor id (`local` for the default single-player identity); `system` for the writer's own entries                                                                                        |
+| `Role`           | Agent role id. The interceptors set it, but `AuditLogWriter` does not copy it into the stored line, so it is currently written as `""`                                                  |
+| `Model`          | LLM client type (from `LlmBackendSelected`)                                                                                                                                             |
+| `PromptHash`     | SHA-256 of the assembled prompt (system prompt, user payload, chat history)                                                                                                             |
+| `ToolName`       | Tool or command type name                                                                                                                                                               |
+| `Args`           | JSON: tool arguments or command payload                                                                                                                                                 |
 | `PolicyDecision` | `allowed` / `denied` (tool calls), `allowed` / `failed` (world mutations), `started` / `completed` / `failed` (LLM), `reset` / `rotated` / `anchored` / `backpressure` (writer entries) |
-| `Result` | `ok` / `error` / `pending` / `dropped` |
-| `ResultDetail` | Result JSON or error string |
-| `DurationMs` | Execution duration |
-| `WorldDiff` | Reserved; currently always `""` |
-| `RollbackHandle` | Reserved; currently always `""` |
-| `SourceTag` | Origin tag for world mutations (e.g. `lua:world_command`, `lua:component_command`) |
-| `prevHash` | SHA-256 of the previous line — chain root is `""` |
-| `hash` | `SHA-256(prevHash + preimage)`, see below |
+| `Result`         | `ok` / `error` / `pending` / `dropped`                                                                                                                                                  |
+| `ResultDetail`   | Result JSON or error string                                                                                                                                                             |
+| `DurationMs`     | Execution duration                                                                                                                                                                      |
+| `WorldDiff`      | Reserved; currently always `""`                                                                                                                                                         |
+| `RollbackHandle` | Reserved; currently always `""`                                                                                                                                                         |
+| `SourceTag`      | Origin tag for world mutations (e.g. `lua:world_command`, `lua:component_command`)                                                                                                      |
+| `prevHash`       | SHA-256 of the previous line — chain root is `""`                                                                                                                                       |
+| `hash`           | `SHA-256(prevHash + preimage)`, see below                                                                                                                                               |
 
 ## Chain Integrity
 
@@ -96,8 +102,8 @@ To verify: use `AuditLogVerifier.Verify(filePath)`. It re-chains from genesis (`
 for each line: parsing it, checking the stored `prevHash` equals the running chain head, blanking
 the `hash` field, recomputing `SHA256(runningPrevHash + preimage)`, and comparing against the
 stored `hash`. It returns `{ Ok, FirstBrokenSeq, LineCount, ChainResetCount, Error }` — `Ok` is
-false at the first line whose `prevHash` or `hash` doesn't match, or that fails to parse at all
-(e.g. a truncated tail line), and `FirstBrokenSeq` identifies it. A legitimate `ChainReset` entry
+false at the first line whose `prevHash` or `hash` doesn't match, or that fails to parse at all (e.g. a truncated tail
+line), and `FirstBrokenSeq` identifies it. A legitimate `ChainReset` entry
 is accepted as the start of a new chain segment instead of failing verification, but every
 mid-file reset is counted in `ChainResetCount` and reported with a warning — a self-hashed
 `ChainReset` line could otherwise hide tail truncation, so resets are operator-visible, never
@@ -133,8 +139,8 @@ It does **not** prove:
 
 When tamper-evidence against the file owner is actually required, use the **opt-in** keyed path:
 `AuditHash.HmacChain(key, prevHash, jsonLine)` (HMAC-SHA256) and verify with
-`AuditLogVerifier.Verify(path, hmacKey)` / `VerifyChainedSet(paths, hmacKey)`. This is tamper-evident
-**only** to the extent the key is withheld from whoever owns the file — e.g. a host- or
+`AuditLogVerifier.Verify(path, hmacKey)` / `VerifyChainedSet(paths, hmacKey)`. This is tamper-evident **only** to the
+extent the key is withheld from whoever owns the file — e.g. a host- or
 server-held session key in the host-authoritative pattern (see `DETERMINISM_AND_REPLAY.md`), where
 the untrusted client never sees the key. The default `AuditLogWriter` writes the **unkeyed** chain;
 wiring a keyed writer plus key custody is left to the integrator and is out of scope for the local
@@ -150,8 +156,7 @@ reset itself is an audited, chain-linked event rather than a hole that looks lik
 ### Rotation: linked, independently-verifiable files
 
 At 50 MB, `AuditLogWriter` rotates the active file instead of growing it forever. Rotation writes
-two administrative entries so each file verifies **standalone** while the pair still proves the
-**set** is linked:
+two administrative entries so each file verifies **standalone** while the pair still proves the **set** is linked:
 
 1. A `RotationMarker` entry is appended as the **last** line of the file being rotated away,
    chained normally from the current head. Its resulting hash is the cross-file link.
@@ -203,13 +208,13 @@ that needs a central log replaces or wraps `IAuditLog` in DI.
 
 ## Integration Points
 
-| Hook | Location |
-|---|---|
-| Prompt hash | `AiOrchestrator.BuildRequestAsync` (`AuditContext.SetPromptHash`; recomputed for a structured retry) |
-| Model + request | `LlmBackendSelected` + `LlmRequestStarted` / `LlmRequestCompleted` (MessagePipe) |
-| Tool call result | `CoreAi.OnToolCallCompleted` / `CoreAi.OnToolCallFailed` |
-| World mutation | `AuditedWorldCommandExecutor` wraps `CoreAiWorldCommandExecutor` (`WorldCommandsInstaller`, whenever an `IAuditLog` is registered) |
-| VContainer | `AuditLogInstaller.RegisterAuditLog()` (called from `CoreServicesInstaller.RegisterCore`) |
+| Hook             | Location                                                                                                                           |
+|------------------|------------------------------------------------------------------------------------------------------------------------------------|
+| Prompt hash      | `AiOrchestrator.BuildRequestAsync` (`AuditContext.SetPromptHash`; recomputed for a structured retry)                               |
+| Model + request  | `LlmBackendSelected` + `LlmRequestStarted` / `LlmRequestCompleted` (MessagePipe)                                                   |
+| Tool call result | `CoreAi.OnToolCallCompleted` / `CoreAi.OnToolCallFailed`                                                                           |
+| World mutation   | `AuditedWorldCommandExecutor` wraps `CoreAiWorldCommandExecutor` (`WorldCommandsInstaller`, whenever an `IAuditLog` is registered) |
+| VContainer       | `AuditLogInstaller.RegisterAuditLog()` (called from `CoreServicesInstaller.RegisterCore`)                                          |
 
 Rbx API changes made from Lua (`Instance.new`, property writes) do not pass through
 `ICoreAiWorldCommandExecutor`, so they produce no `WorldMutation` entry; the `execute_lua` /

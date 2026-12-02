@@ -1,4 +1,4 @@
-﻿using CoreAI.Logging;
+using CoreAI.Logging;
 using System;
 using System.Collections.Generic;
 using CoreAI.Session;
@@ -39,53 +39,73 @@ namespace CoreAI.Ai
         }
 
         /// <summary>
-        /// Builds the final system prompt for a role from global prefix, role base prompt,
-        /// and per-role prompt additions.
+        /// True when a prompt provider (a manifest, a Resources text or a built-in prompt) defines
+        /// <paramref name="roleId"/>; the generic text the built-in provider writes for any id does not count.
         /// </summary>
-        public string GetSystemPrompt(string roleId, string overrideBasePrompt = null)
+        public bool HasRolePrompt(string roleId)
+        {
+            if (_systemPrompts == null || string.IsNullOrWhiteSpace(value: roleId)) return false;
+
+            string trimmed = roleId.Trim();
+            return _systemPrompts.TryGetSystemPrompt(roleId: trimmed, systemPrompt: out string prompt) &&
+                   !string.IsNullOrWhiteSpace(value: prompt) &&
+                   !BuiltInDefaultAgentSystemPromptProvider.IsFallbackPrompt(roleId: trimmed, prompt: prompt);
+        }
+
+        /// <summary>
+        /// Builds the final system prompt for a role from global prefix, role base prompt, per-role prompt additions
+        /// and the line of its tool mode (<see cref="AgentMemoryPolicy.GetToolModePromptNote"/>, none in
+        /// <see cref="AgentToolMode.Full"/>). The base prompt is the request override, else the inline prompt of
+        /// the role's definition, else the prompt chain looked up under the definition's prompt reference
+        /// (<see cref="AgentMemoryPolicy.ResolvePromptRoleId"/>, the role itself by default).
+        /// </summary>
+        public string GetSystemPrompt(string roleId, string overrideBasePrompt = null) =>
+            GetSystemPrompt(roleId: roleId, overrideBasePrompt: overrideBasePrompt, includeRoleAdditions: true);
+
+        internal string GetSystemPrompt(string roleId, string overrideBasePrompt, bool includeRoleAdditions)
         {
             bool skipPrefix = _memoryPolicy != null &&
-                              _memoryPolicy.IsUniversalPrefixOverridden(roleId);
+                              _memoryPolicy.IsUniversalPrefixOverridden(roleId: roleId);
 
             string prefix = skipPrefix
                 ? ""
                 : _settings?.UniversalSystemPromptPrefix ?? CoreAISettings.UniversalSystemPromptPrefix;
 
+            string promptRoleId = _memoryPolicy?.ResolvePromptRoleId(roleId: roleId) ?? roleId;
             string basePrompt;
-            if (!string.IsNullOrWhiteSpace(overrideBasePrompt))
-            {
+            if (!string.IsNullOrWhiteSpace(value: overrideBasePrompt))
                 basePrompt = overrideBasePrompt.Trim();
-            }
-            else if (_systemPrompts.TryGetSystemPrompt(roleId, out string s) && !string.IsNullOrWhiteSpace(s))
-            {
+            else if (_memoryPolicy != null &&
+                     _memoryPolicy.TryGetInlineSystemPrompt(roleId: roleId, prompt: out string inline))
+                basePrompt = inline;
+            else if (_systemPrompts.TryGetSystemPrompt(roleId: promptRoleId, systemPrompt: out string s) &&
+                     !string.IsNullOrWhiteSpace(value: s))
                 basePrompt = s.Trim();
-            }
             else
-            {
                 basePrompt = $"You are agent \"{roleId}\".";
-            }
 
             string additional = "";
-            if (_memoryPolicy != null &&
-                _memoryPolicy.TryGetAdditionalSystemPrompt(roleId, out string extra) &&
-                !string.IsNullOrWhiteSpace(extra))
-            {
+            if (includeRoleAdditions && _memoryPolicy != null &&
+                _memoryPolicy.TryGetAdditionalSystemPrompt(roleId: roleId, prompt: out string extra) &&
+                !string.IsNullOrWhiteSpace(value: extra))
                 additional = extra.Trim();
-            }
 
             StringBuilder sb = new();
-            if (!string.IsNullOrWhiteSpace(prefix))
+            if (!string.IsNullOrWhiteSpace(value: prefix))
             {
-                sb.Append(prefix.TrimEnd());
-                sb.Append('\n');
+                sb.Append(value: prefix.TrimEnd());
+                sb.Append(value: '\n');
             }
 
-            sb.Append(basePrompt);
-            if (!string.IsNullOrEmpty(additional))
+            sb.Append(value: basePrompt);
+            if (!string.IsNullOrEmpty(value: additional))
             {
-                sb.Append("\n\n");
-                sb.Append(additional);
+                sb.Append(value: "\n\n");
+                sb.Append(value: additional);
             }
+
+            string modeNote = _memoryPolicy?.GetToolModePromptNote(roleId: roleId)?.Trim() ?? "";
+            if (modeNote.Length > 0) sb.Append(value: "\n\n").Append(value: modeNote);
 
             return sb.ToString();
         }
@@ -104,11 +124,8 @@ namespace CoreAI.Ai
         /// </summary>
         public string AppendRuntimeContext(string systemPrompt, AiTaskRequest request, string roleId, string traceId)
         {
-            string runtimeContext = BuildRuntimeContext(request, roleId, traceId);
-            if (runtimeContext.Length == 0)
-            {
-                return systemPrompt ?? "";
-            }
+            string runtimeContext = BuildRuntimeContext(request: request, roleId: roleId, traceId: traceId);
+            if (runtimeContext.Length == 0) return systemPrompt ?? "";
 
             return (systemPrompt ?? "").TrimEnd() + "\n\n" + RuntimeContextHeading + "\n" + runtimeContext;
         }
@@ -125,47 +142,48 @@ namespace CoreAI.Ai
         /// two documents described a single block under different names.
         /// </para>
         /// </summary>
-        public string BuildRuntimeContext(AiTaskRequest request, string roleId, string traceId)
+        public string BuildRuntimeContext(AiTaskRequest request, string roleId, string traceId) =>
+            BuildRuntimeContext(request: request, roleId: roleId, traceId: traceId, includeBudgetedProject: true);
+
+        internal CoreAIProjectInstructionContext GetBudgetedProjectContext(AiTaskRequest request) =>
+            (_memoryPolicy?.ProjectContextProvider as ICoreAIProjectContextProvider)?.GetProjectContext(request: request);
+
+        internal string BuildRuntimeContext(AiTaskRequest request, string roleId, string traceId,
+            bool includeBudgetedProject)
         {
-            if (_contextProviders == null)
-            {
-                return "";
-            }
+            if (_contextProviders == null) return "";
 
             StringBuilder sections = new();
             if (_memoryPolicy != null &&
-                _memoryPolicy.TryGetRuntimeContextProvider(roleId, out IAgentRuntimeContextProvider roleProvider) &&
+                _memoryPolicy.TryGetRuntimeContextProvider(roleId: roleId,
+                    provider: out IAgentRuntimeContextProvider roleProvider) &&
                 roleProvider != null)
-            {
-                AppendContextSection(sections, roleProvider.BuildContext(request, roleId, traceId));
-            }
+                AppendContextSection(sections: sections,
+                    section: roleProvider.BuildContext(request: request, roleId: roleId, traceId: traceId));
 
             foreach (IAiPromptContextProvider provider in _contextProviders)
             {
-                if (provider == null)
-                {
-                    continue;
-                }
+                if (provider == null) continue;
 
-                AppendContextSection(sections, provider.BuildContext(request, roleId, traceId));
+                AppendContextSection(sections: sections,
+                    section: provider.BuildContext(request: request, roleId: roleId, traceId: traceId));
             }
 
-            if (sections.Length == 0)
-            {
-                return "";
-            }
+            IAiPromptContextProvider project = _memoryPolicy?.ProjectContextProvider;
+            if (includeBudgetedProject || !(project is ICoreAIProjectContextProvider))
+                AppendContextSection(sections: sections,
+                    section: project?.BuildContext(request: request, roleId: roleId, traceId: traceId));
+
+            if (sections.Length == 0) return "";
 
             return sections.ToString().TrimEnd();
         }
 
         private static void AppendContextSection(StringBuilder sections, string section)
         {
-            if (string.IsNullOrWhiteSpace(section))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: section)) return;
 
-            sections.AppendLine(section.Trim());
+            sections.AppendLine(value: section.Trim());
             sections.AppendLine();
         }
 
@@ -183,87 +201,73 @@ namespace CoreAI.Ai
         /// </summary>
         public string BuildUserPayload(GameSessionSnapshot snap, AiTaskRequest task)
         {
-            string roleId = task.RoleId ?? BuiltInAgentRoleIds.Creator;
+            string roleId = task.RoleId ?? BuiltInAgentRoleIds.Agent;
             string body;
-            if (_userTemplates.TryGetUserTemplate(roleId, out string tmpl))
+            if (_userTemplates.TryGetUserTemplate(roleId: roleId, template: out string tmpl))
             {
-                string telemetryJson = BuildTelemetryJsonObject(snap);
+                string telemetryJson = BuildTelemetryJsonObject(snap: snap);
                 body = tmpl
-                    .Replace("{telemetry}", telemetryJson)
-                    .Replace("{hint}", task.Hint ?? "")
-                    .Replace("{source_tag}", task.SourceTag ?? "");
+                    .Replace(oldValue: "{telemetry}", newValue: telemetryJson)
+                    .Replace(oldValue: "{hint}", newValue: task.Hint ?? "")
+                    .Replace(oldValue: "{source_tag}", newValue: task.SourceTag ?? "");
                 foreach (KeyValuePair<string, string> kv in snap.Telemetry)
                 {
-                    if (string.IsNullOrEmpty(kv.Key))
-                    {
-                        continue;
-                    }
+                    if (string.IsNullOrEmpty(value: kv.Key)) continue;
 
-                    body = body.Replace("{" + kv.Key + "}", kv.Value ?? "");
+                    body = body.Replace(oldValue: "{" + kv.Key + "}", newValue: kv.Value ?? "");
                 }
             }
             else
             {
-                body = BuildDefaultUserBody(snap, task);
+                body = BuildDefaultUserBody(snap: snap, task: task);
             }
 
-            body = AppendMutationStateContext(body, roleId, task);
-            return AppendLuaRepairContext(body, task);
+            body = AppendMutationStateContext(body: body, roleId: roleId, task: task);
+            return AppendLuaRepairContext(body: body, task: task);
         }
 
         private string AppendMutationStateContext(string body, string roleId, AiTaskRequest task)
         {
-            if (!string.Equals(roleId, BuiltInAgentRoleIds.Programmer, StringComparison.Ordinal))
-            {
-                return body;
-            }
+            if (!string.Equals(a: roleId, b: BuiltInAgentRoleIds.Agent,
+                    comparisonType: StringComparison.Ordinal)) return body;
 
-            bool hasLua = _luaScriptVersions != null && !string.IsNullOrWhiteSpace(task.LuaScriptVersionKey);
-            List<string> dataKeys = CollectVersionKeys(task.DataOverlayVersionKeysCsv);
+            bool hasLua = _luaScriptVersions != null && !string.IsNullOrWhiteSpace(value: task.LuaScriptVersionKey);
+            List<string> dataKeys = CollectVersionKeys(csv: task.DataOverlayVersionKeysCsv);
             bool hasData = _dataOverlayVersions != null && dataKeys.Count > 0;
-            if (!hasLua && !hasData)
-            {
-                return body;
-            }
+            if (!hasLua && !hasData) return body;
 
             LuaScriptVersionRecord luaSnapshot = null;
             if (hasLua)
-            {
-                _luaScriptVersions.TryGetSnapshot(task.LuaScriptVersionKey, out luaSnapshot);
-            }
+                _luaScriptVersions.TryGetSnapshot(scriptKey: task.LuaScriptVersionKey, snapshot: out luaSnapshot);
 
             List<DataOverlayVersionRecord> dataSnaps = null;
             if (hasData)
             {
-                dataSnaps = new List<DataOverlayVersionRecord>(dataKeys.Count);
+                dataSnaps = new List<DataOverlayVersionRecord>(capacity: dataKeys.Count);
                 for (int i = 0; i < dataKeys.Count; i++)
                 {
-                    _dataOverlayVersions.TryGetSnapshot(dataKeys[i], out DataOverlayVersionRecord s);
-                    dataSnaps.Add(s);
+                    _dataOverlayVersions.TryGetSnapshot(overlayKey: dataKeys[index: i],
+                        snapshot: out DataOverlayVersionRecord s);
+                    dataSnaps.Add(item: s);
                 }
             }
 
             string section =
-                MutationStatePromptFormatter.Format(task.LuaScriptVersionKey, luaSnapshot, dataKeys, dataSnaps);
-            return string.IsNullOrEmpty(section) ? body : body + "\n\n" + section;
+                MutationStatePromptFormatter.Format(luaKey: task.LuaScriptVersionKey, luaSnapshot: luaSnapshot,
+                    dataKeys: dataKeys, dataSnapshots: dataSnaps);
+            return string.IsNullOrEmpty(value: section) ? body : body + "\n\n" + section;
         }
 
         private static List<string> CollectVersionKeys(string csv)
         {
             List<string> list = new();
-            if (string.IsNullOrWhiteSpace(csv))
-            {
-                return list;
-            }
+            if (string.IsNullOrWhiteSpace(value: csv)) return list;
 
-            string[] parts = csv.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+            string[] parts = csv.Split(separator: new[] { ',', ';' }, options: StringSplitOptions.RemoveEmptyEntries);
             for (int i = 0; i < parts.Length; i++)
             {
                 string k = parts[i].Trim();
-                if (k.Length > 0)
-                {
-                    list.Add(k);
-                }
+                if (k.Length > 0) list.Add(item: k);
             }
 
             return list;
@@ -271,21 +275,19 @@ namespace CoreAI.Ai
 
         private static string BuildTelemetryJsonObject(GameSessionSnapshot snap)
         {
-            StringBuilder sb = new(256);
-            sb.Append('{');
+            StringBuilder sb = new(capacity: 256);
+            sb.Append(value: '{');
             bool first = true;
             foreach (KeyValuePair<string, string> kv in snap.Telemetry)
             {
-                if (!first)
-                {
-                    sb.Append(',');
-                }
+                if (!first) sb.Append(value: ',');
 
                 first = false;
-                sb.Append('\"').Append(EscapeJson(kv.Key)).Append("\":\"").Append(EscapeJson(kv.Value)).Append('\"');
+                sb.Append(value: '\"').Append(value: EscapeJson(s: kv.Key)).Append(value: "\":\"")
+                    .Append(value: EscapeJson(s: kv.Value)).Append(value: '\"');
             }
 
-            sb.Append('}');
+            sb.Append(value: '}');
             return sb.ToString();
         }
 
@@ -304,19 +306,17 @@ namespace CoreAI.Ai
         /// </summary>
         private static string BuildDefaultUserBody(GameSessionSnapshot snap, AiTaskRequest task)
         {
-            if (snap?.Telemetry == null || snap.Telemetry.Count == 0)
-            {
-                return task.Hint ?? "";
-            }
+            if (snap?.Telemetry == null || snap.Telemetry.Count == 0) return task.Hint ?? "";
 
-            StringBuilder sb = new(256);
-            sb.Append('{');
-            sb.Append("\"telemetry\":");
-            sb.Append(BuildTelemetryJsonObject(snap));
-            sb.Append(',');
-            sb.Append("\"hint\":\"").Append(EscapeJson(task.Hint ?? "")).Append("\",");
-            sb.Append("\"ai_task_source\":\"").Append(EscapeJson(task.SourceTag ?? "")).Append("\"");
-            sb.Append('}');
+            StringBuilder sb = new(capacity: 256);
+            sb.Append(value: '{');
+            sb.Append(value: "\"telemetry\":");
+            sb.Append(value: BuildTelemetryJsonObject(snap: snap));
+            sb.Append(value: ',');
+            sb.Append(value: "\"hint\":\"").Append(value: EscapeJson(s: task.Hint ?? "")).Append(value: "\",");
+            sb.Append(value: "\"ai_task_source\":\"").Append(value: EscapeJson(s: task.SourceTag ?? ""))
+                .Append(value: "\"");
+            sb.Append(value: '}');
             return sb.ToString();
         }
 
@@ -329,15 +329,12 @@ namespace CoreAI.Ai
         /// </summary>
         private static string EscapeJson(string s)
         {
-            if (string.IsNullOrEmpty(s))
-            {
-                return "";
-            }
+            if (string.IsNullOrEmpty(value: s)) return "";
 
             StringBuilder escaped = null;
             for (int i = 0; i < s.Length; i++)
             {
-                char c = s[i];
+                char c = s[index: i];
                 string replacement = c switch
                 {
                     '\\' => "\\\\",
@@ -347,17 +344,17 @@ namespace CoreAI.Ai
                     '\t' => "\\t",
                     '\b' => "\\b",
                     '\f' => "\\f",
-                    _ => c < ' ' ? "\\u" + ((int)c).ToString("x4") : null
+                    _ => c < ' ' ? "\\u" + ((int)c).ToString(format: "x4") : null
                 };
 
                 if (replacement == null)
                 {
-                    escaped?.Append(c);
+                    escaped?.Append(value: c);
                     continue;
                 }
 
-                escaped ??= new StringBuilder(s.Length + 16).Append(s, 0, i);
-                escaped.Append(replacement);
+                escaped ??= new StringBuilder(capacity: s.Length + 16).Append(value: s, startIndex: 0, count: i);
+                escaped.Append(value: replacement);
             }
 
             return escaped == null ? s : escaped.ToString();
@@ -365,13 +362,12 @@ namespace CoreAI.Ai
 
         private static string AppendLuaRepairContext(string body, AiTaskRequest task)
         {
-            if (string.IsNullOrEmpty(task.LuaRepairErrorMessage))
-            {
-                return body;
-            }
+            if (string.IsNullOrEmpty(value: task.LuaRepairErrorMessage)) return body;
 
-            string err = ShortenForPrompt(task.LuaRepairErrorMessage, LuaRepairErrorMaxChars, "lua_error");
-            string code = ShortenForPrompt(task.LuaRepairPreviousCode ?? "", LuaRepairCodeMaxChars, "fix_this_lua");
+            string err = ShortenForPrompt(s: task.LuaRepairErrorMessage, max: LuaRepairErrorMaxChars,
+                field: "lua_error");
+            string code = ShortenForPrompt(s: task.LuaRepairPreviousCode ?? "", max: LuaRepairCodeMaxChars,
+                field: "fix_this_lua");
             return $"{body}; lua_repair_generation={task.LuaRepairGeneration}; lua_error={err}; fix_this_lua={code}";
         }
 
@@ -387,20 +383,16 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string ShortenForPrompt(string s, int max, string field)
         {
-            if (string.IsNullOrEmpty(s))
-            {
-                return "";
-            }
+            if (string.IsNullOrEmpty(value: s)) return "";
 
-            s = s.Replace('\r', ' ').Replace('\n', ' ');
-            string clipped = TruncationMarker.ClipPrefix(s, max, out int dropped);
+            s = s.Replace(oldChar: '\r', newChar: ' ').Replace(oldChar: '\n', newChar: ' ');
+            string clipped = TruncationMarker.ClipPrefix(text: s, maxChars: max, droppedChars: out int dropped);
             if (dropped > 0)
-            {
                 Log.Instance.Info(
+                    message:
                     $"[AiPromptComposer] Lua repair {field} clipped for the prompt: {s.Length} chars total -> " +
                     $"{s.Length - dropped} kept, {dropped} dropped (limit {max}).",
-                    LogTag.Llm);
-            }
+                    tag: LogTag.Llm);
 
             return clipped;
         }

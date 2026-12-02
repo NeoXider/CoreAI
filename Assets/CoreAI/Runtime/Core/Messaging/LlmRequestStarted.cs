@@ -10,8 +10,10 @@ namespace CoreAI.Messaging
         /// <summary>Preserves the original constructor signature for existing compiled hosts.</summary>
         public LlmRequestStarted(string traceId, string roleId, string routingProfileId,
             LlmExecutionMode executionMode, bool streaming, string actorId)
-            : this(traceId, roleId, routingProfileId, executionMode, streaming, actorId,
-                LlmReasoningEffort.Default, LlmReasoningDialect.Auto, null, null)
+            : this(traceId: traceId, roleId: roleId, routingProfileId: routingProfileId, executionMode: executionMode,
+                streaming: streaming, actorId: actorId,
+                reasoningEffort: LlmReasoningEffort.Default, reasoningDialect: LlmReasoningDialect.Auto,
+                temperature: null, maxOutputTokens: null)
         {
         }
 

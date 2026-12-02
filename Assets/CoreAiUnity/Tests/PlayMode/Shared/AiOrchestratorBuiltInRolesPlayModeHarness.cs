@@ -26,7 +26,7 @@ namespace CoreAI.Tests.PlayMode
 
             public void Publish(ApplyAiGameCommand command)
             {
-                Commands.Add(command);
+                Commands.Add(item: command);
             }
         }
 
@@ -41,28 +41,28 @@ namespace CoreAI.Tests.PlayMode
             SoloAuthorityHost host = new();
             SessionTelemetryCollector telemetry = new();
             AiPromptComposer composer = new(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
             AiOrchestrator orch = new(
-                host,
-                llm,
-                sink,
-                telemetry,
-                composer,
-                new NullAgentMemoryStore(),
-                new AgentMemoryPolicy(),
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                new LocalActorIdentityProvider("built-in-role-test"));
+                authority: host,
+                llm: llm,
+                commandSink: sink,
+                telemetry: telemetry,
+                promptComposer: composer,
+                memoryStore: new NullAgentMemoryStore(),
+                memoryPolicy: new AgentMemoryPolicy(),
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "built-in-role-test"));
 
             List<string> failedRoles = new();
 
             foreach (string role in BuiltInAgentRoleIds.AllBuiltInRoles)
             {
                 sink.Commands.Clear();
-                Debug.Log($"[Test] Testing role: {role}");
+                Debug.Log(message: $"[Test] Testing role: {role}");
 
                 // WHY: a slow model can blow the per-role budget, and without a token the abandoned
                 // request keeps holding the single live backend — the next roles then fail for lack of a
@@ -72,42 +72,45 @@ namespace CoreAI.Tests.PlayMode
                 using CancellationTokenSource ownedRoleCts = requests == null ? new CancellationTokenSource() : null;
                 CancellationTokenSource roleCts = ownedRoleCts ?? requests.CreateCancellation();
                 Task task = orch.RunTaskAsync(
-                    new AiTaskRequest
+                    task: new AiTaskRequest
                     {
                         RoleId = role,
                         Hint =
                             "playmode test: reply with a single short line of plain text (for example the word OK). No empty reply."
                     },
-                    roleCts.Token);
+                    cancellationToken: roleCts.Token);
 
-                float timeout = role == BuiltInAgentRoleIds.Programmer ? 300f : 180f;
+                float timeout = role == BuiltInAgentRoleIds.Agent ? 300f : 180f;
                 if (requests != null)
                 {
-                    requests.Track(task);
-                    timeout = requests.Cap(timeout);
+                    requests.Track(task: task);
+                    timeout = requests.Cap(desiredSeconds: timeout);
                 }
 
-                yield return PlayModeTestAwait.WaitTask(task, timeout, $"orchestrator role '{role}'", roleCts);
+                yield return PlayModeTestAwait.WaitTask(task: task, timeoutSeconds: timeout,
+                    operationName: $"orchestrator role '{role}'", cancellationOnTimeout: roleCts);
 
                 if (sink.Commands.Count == 0)
                 {
-                    Debug.LogWarning($"[Test] Role {role} produced no commands, continuing...");
-                    failedRoles.Add(role);
+                    Debug.LogWarning(message: $"[Test] Role {role} produced no commands, continuing...");
+                    failedRoles.Add(item: role);
                     continue;
                 }
 
-                Assert.AreEqual(1, sink.Commands.Count, role);
-                Assert.AreEqual(Envelope, sink.Commands[0].CommandTypeId);
-                Assert.IsFalse(string.IsNullOrEmpty(sink.Commands[0].JsonPayload), role);
-                Debug.Log($"[Test] Role {role} passed, response: {sink.Commands[0].JsonPayload}");
+                Assert.AreEqual(expected: 1, actual: sink.Commands.Count, message: role);
+                Assert.AreEqual(expected: Envelope, actual: sink.Commands[index: 0].CommandTypeId);
+                Assert.IsFalse(condition: string.IsNullOrEmpty(value: sink.Commands[index: 0].JsonPayload),
+                    message: role);
+                Debug.Log(message: $"[Test] Role {role} passed, response: {sink.Commands[index: 0].JsonPayload}");
             }
 
             // WHY: a role that publishes no envelope is a real regression (LLM produced nothing usable),
             // not a warning. Fail the sweep so zero-output roles cannot pass green.
             Assert.AreEqual(
-                0,
-                failedRoles.Count,
-                $"Built-in roles produced no command envelope: {string.Join(", ", failedRoles)}");
+                expected: 0,
+                actual: failedRoles.Count,
+                message:
+                $"Built-in roles produced no command envelope: {string.Join(separator: ", ", values: failedRoles)}");
         }
     }
 }

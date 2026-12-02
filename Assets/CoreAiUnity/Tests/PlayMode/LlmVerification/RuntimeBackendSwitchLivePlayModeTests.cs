@@ -39,24 +39,24 @@ namespace CoreAI.Tests.PlayMode
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            _requests = new LiveTestRequestScope(TestTimeoutMs);
+            _requests = new LiveTestRequestScope(frameworkTimeoutMilliseconds: TestTimeoutMs);
             _previousInstance = CoreAISettingsAsset.Instance;
             _settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             _settings.ConfigureOffline();
-            CoreAISettingsAsset.SetInstance(_settings);
+            CoreAISettingsAsset.SetInstance(settings: _settings);
 
-            _scopeGo = new GameObject("RuntimeBackendSwitchLiveScope");
-            _scopeGo.SetActive(false);
+            _scopeGo = new GameObject(name: "RuntimeBackendSwitchLiveScope");
+            _scopeGo.SetActive(value: false);
             CoreAILifetimeScope scope = _scopeGo.AddComponent<CoreAILifetimeScope>();
             typeof(CoreAILifetimeScope)
-                .GetField("coreAiSettings", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?.SetValue(scope, _settings);
+                .GetField(name: "coreAiSettings", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.SetValue(obj: scope, value: _settings);
             // WHY: the default Persistent mode appended every SmartChat turn of this fixture to the
             // developer's own Application.persistentDataPath/CoreAI/AgentMemory/SmartChat.history.jsonl,
             // which the demo scene and its live tests then replayed to the model as context. The switch
             // under test needs no storage that outlives the process.
-            scope.SetAgentMemoryPersistenceMode(AgentMemoryPersistenceMode.SessionOnly);
-            _scopeGo.SetActive(true);
+            scope.SetAgentMemoryPersistenceMode(mode: AgentMemoryPersistenceMode.SessionOnly);
+            _scopeGo.SetActive(value: true);
 
             CoreAi.Invalidate();
             yield return null;
@@ -73,52 +73,45 @@ namespace CoreAI.Tests.PlayMode
                 _requests = null;
             }
 
-            if (_scopeGo != null)
-            {
-                Object.Destroy(_scopeGo);
-            }
+            if (_scopeGo != null) Object.Destroy(obj: _scopeGo);
 
-            CoreAISettingsAsset.SetInstance(_previousInstance);
+            CoreAISettingsAsset.SetInstance(settings: _previousInstance);
             CoreAi.Invalidate();
-            if (_settings != null)
-            {
-                Object.Destroy(_settings);
-            }
+            if (_settings != null) Object.Destroy(obj: _settings);
 
             yield return null;
         }
 
         [UnityTest]
-        [Timeout(TestTimeoutMs)]
+        [Timeout(timeout: TestTimeoutMs)]
         public IEnumerator OfflineScope_SwitchedToLiveHttp_AnswersThroughRealModel()
         {
-            PlayModeOpenAiTestConfig.ResolvedConfig config = PlayModeOpenAiTestConfig.Resolve(null);
-            if (!config.IsComplete)
-            {
-                Assert.Ignore(PlayModeOpenAiTestConfig.BuildIgnoreReason(config));
-            }
+            PlayModeOpenAiTestConfig.ResolvedConfig config = PlayModeOpenAiTestConfig.Resolve(modelOverride: null);
+            if (!config.IsComplete) Assert.Ignore(message: PlayModeOpenAiTestConfig.BuildIgnoreReason(config: config));
 
             // Boot state: offline stub answers.
-            Assert.AreEqual(LlmExecutionMode.Offline, CoreAiBackend.Status.Mode);
+            Assert.AreEqual(expected: LlmExecutionMode.Offline, actual: CoreAiBackend.Status.Mode);
 
             // Runtime switch to the live server (no scene reload, no container rebuild).
-            bool live = CoreAiBackend.ApplyHttpApi(config.BaseUrl, config.ApiKey, config.Model,
+            bool live = CoreAiBackend.ApplyHttpApi(baseUrl: config.BaseUrl, apiKey: config.ApiKey, model: config.Model,
                 timeoutSeconds: 120);
-            Assert.IsTrue(live, "Switch must hot-swap the active client.");
-            Assert.AreEqual(LlmExecutionMode.ClientOwnedApi, CoreAiBackend.Status.Mode);
+            Assert.IsTrue(condition: live, message: "Switch must hot-swap the active client.");
+            Assert.AreEqual(expected: LlmExecutionMode.ClientOwnedApi, actual: CoreAiBackend.Status.Mode);
 
             // Health probe round-trips through the real model.
             CancellationTokenSource cts = _requests.CreateCancellation();
-            Task<CoreAiBackendHealth> verify = _requests.Track(CoreAiBackend.VerifyAsync(120, cts.Token));
-            yield return PlayModeTestAwait.WaitTask(verify, _requests.Cap(180f), "live health probe", cts);
-            Assert.IsTrue(verify.Result.Ok,
-                $"Health probe must pass against the live backend. Error: {verify.Result.Error}");
-            Assert.Greater(verify.Result.LatencyMs, 0);
-            Debug.Log($"[RuntimeBackendSwitch] Live probe OK in {verify.Result.LatencyMs:F0} ms " +
-                      $"({verify.Result.Model})");
+            Task<CoreAiBackendHealth> verify =
+                _requests.Track(task: CoreAiBackend.VerifyAsync(timeoutSeconds: 120, cancellationToken: cts.Token));
+            yield return PlayModeTestAwait.WaitTask(task: verify, timeoutSeconds: _requests.Cap(desiredSeconds: 180f),
+                operationName: "live health probe", cancellationOnTimeout: cts);
+            Assert.IsTrue(condition: verify.Result.Ok,
+                message: $"Health probe must pass against the live backend. Error: {verify.Result.Error}");
+            Assert.Greater(arg1: verify.Result.LatencyMs, arg2: 0);
+            Debug.Log(message: $"[RuntimeBackendSwitch] Live probe OK in {verify.Result.LatencyMs:F0} ms " +
+                               $"({verify.Result.Model})");
 
             // A real orchestrated request through the swapped backend.
-            Task<string> ask = _requests.Track(CoreAi.OrchestrateAsync(new AiTaskRequest
+            Task<string> ask = _requests.Track(task: CoreAi.OrchestrateAsync(task: new AiTaskRequest
             {
                 RoleId = BuiltInAgentRoleIds.SmartChat,
                 Hint = "Reply with the single word: pong",
@@ -130,12 +123,13 @@ namespace CoreAI.Tests.PlayMode
                 // settled this with 128000 and the rule it states: an empty visible answer AFTER a
                 // generous budget is the real failure signal. This test now applies that same rule.
                 MaxOutputTokens = 128000
-            }, cts.Token));
-            yield return PlayModeTestAwait.WaitTask(ask, _requests.Cap(180f), "live orchestrated turn", cts);
+            }, cancellationToken: cts.Token));
+            yield return PlayModeTestAwait.WaitTask(task: ask, timeoutSeconds: _requests.Cap(desiredSeconds: 180f),
+                operationName: "live orchestrated turn", cancellationOnTimeout: cts);
 
-            Assert.IsFalse(string.IsNullOrWhiteSpace(ask.Result),
-                "The live model must produce a non-empty answer after the runtime switch.");
-            Debug.Log($"[RuntimeBackendSwitch] Live answer: {ask.Result}");
+            Assert.IsFalse(condition: string.IsNullOrWhiteSpace(value: ask.Result),
+                message: "The live model must produce a non-empty answer after the runtime switch.");
+            Debug.Log(message: $"[RuntimeBackendSwitch] Live answer: {ask.Result}");
         }
     }
 
@@ -160,7 +154,7 @@ namespace CoreAI.Tests.PlayMode
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            _requests = new LiveTestRequestScope(TestTimeoutMs);
+            _requests = new LiveTestRequestScope(frameworkTimeoutMilliseconds: TestTimeoutMs);
             yield break;
         }
 
@@ -179,84 +173,80 @@ namespace CoreAI.Tests.PlayMode
             _handle = null;
             if (_settings != null)
             {
-                Object.Destroy(_settings);
+                Object.Destroy(obj: _settings);
                 _settings = null;
             }
         }
 
         [UnityTest]
-        [Timeout(TestTimeoutMs)]
+        [Timeout(timeout: TestTimeoutMs)]
         public IEnumerator ThreeDifferentStudentTails_ReuseStableRolePrefix_ByThirdRequest()
         {
             if (!PlayModeOpenAiTestConfig.IsPromptCacheProbeEnabled())
-            {
                 Assert.Ignore(
-                    $"Paid prompt-cache probe is disabled. Set " +
-                    $"{PlayModeOpenAiTestConfig.EnvPromptCacheProbe}=true after configuring the live endpoint.");
-            }
+                    message: $"Paid prompt-cache probe is disabled. Set " +
+                             $"{PlayModeOpenAiTestConfig.EnvPromptCacheProbe}=true after configuring the live endpoint.");
 
             if (!PlayModeProductionLikeLlmFactory.TryCreate(
-                    PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp,
-                    0f,
-                    90,
-                    out PlayModeProductionLikeLlmHandle handle,
-                    out string ignoreReason))
-            {
-                Assert.Ignore(ignoreReason);
-            }
+                    explicitPreference: PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp,
+                    openAiTemperature: 0f,
+                    openAiTimeoutSeconds: 90,
+                    handle: out PlayModeProductionLikeLlmHandle handle,
+                    ignoreReason: out string ignoreReason))
+                Assert.Ignore(message: ignoreReason);
 
             // WHY: handle and settings are released in [UnityTearDown] after the request drain, never under a
             // still-running turn.
             _handle = handle;
 
-            CapturingLlmClient capturing = new(handle.Client);
-            InMemoryAgentTurnTraceSink traceSink = new(AttemptCount + 2);
+            CapturingLlmClient capturing = new(inner: handle.Client);
+            InMemoryAgentTurnTraceSink traceSink = new(capacity: AttemptCount + 2);
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             _settings = settings;
-            settings.SetOrchestratorTimeoutSeconds(90);
+            settings.SetOrchestratorTimeoutSeconds(seconds: 90);
 
             AgentMemoryPolicy policy = new();
             string stableRolePrompt = BuildLongStableRolePrompt();
-            new AgentBuilder(RoleId, settings)
-                .WithMode(AgentMode.ToolsOnly)
+            new AgentBuilder(roleId: RoleId, settings: settings)
+                .WithMode(mode: AgentMode.ToolsOnly)
                 .WithoutChatHistory()
-                .WithSystemPrompt(stableRolePrompt)
-                .WithTool(new DelegateLlmTool(
-                    "lookup_curriculum_standard",
-                    "Look up a curriculum standard by its stable catalog code.",
-                    (System.Func<string>)(() => "not used by this probe")))
+                .WithSystemPrompt(prompt: stableRolePrompt)
+                .WithTool(tool: new DelegateLlmTool(
+                    name: "lookup_curriculum_standard",
+                    description: "Look up a curriculum standard by its stable catalog code.",
+                    action: (System.Func<string>)(() => "not used by this probe")))
                 // WHY: Reasoning models can spend a 32-token allowance before emitting visible text.
-                .WithMaxOutputTokens(256)
-                .WithMaxToolCallRoundtrips(1)
+                .WithMaxOutputTokens(tokens: 256)
+                .WithMaxToolCallRoundtrips(roundtrips: 1)
                 .Build()
-                .ApplyToPolicy(policy);
+                .ApplyToPolicy(policy: policy);
 
             AiPromptComposer composer = new(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore(),
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore(),
                 memoryPolicy: policy,
                 settings: settings);
             AiOrchestrator orchestrator = new(
-                new SoloAuthorityHost(),
-                capturing,
-                new NullCommandSink(),
-                new SessionTelemetryCollector(),
-                composer,
-                new NullAgentMemoryStore(),
-                policy,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                actorIdentityProvider: new LocalActorIdentityProvider("backend-switch-live-test"),
+                authority: new SoloAuthorityHost(),
+                llm: capturing,
+                commandSink: new NullCommandSink(),
+                telemetry: new SessionTelemetryCollector(),
+                promptComposer: composer,
+                memoryStore: new NullAgentMemoryStore(),
+                memoryPolicy: policy,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "backend-switch-live-test"),
                 traceSink: traceSink);
 
             string[] tailMarkers = { "synthetic-learner-a", "synthetic-learner-b", "synthetic-learner-c" };
             for (int i = 0; i < AttemptCount; i++)
             {
                 CancellationTokenSource cts = _requests.CreateCancellation();
-                cts.CancelAfter(System.TimeSpan.FromSeconds(90));
-                Task<string> turn = _requests.Track(orchestrator.RunTaskAsync(new AiTaskRequest
+                cts.CancelAfter(delay: System.TimeSpan.FromSeconds(value: 90));
+                Task<string> turn = _requests.Track(task: orchestrator.RunTaskAsync(task: new AiTaskRequest
                 {
                     RoleId = RoleId,
                     TraceId = $"prompt-cache-live-{i + 1}",
@@ -267,64 +257,63 @@ namespace CoreAI.Tests.PlayMode
                     ForcedToolMode = LlmToolChoiceMode.None,
                     MaxOutputTokens = 256,
                     MaxToolCallRoundtrips = 1
-                }, cts.Token));
+                }, cancellationToken: cts.Token));
 
-                yield return PlayModeTestAwait.WaitTask(turn, _requests.Cap(95f),
-                    $"prompt-cache live request {i + 1}", cts);
-                Assert.IsFalse(string.IsNullOrWhiteSpace(turn.Result),
-                    $"Live cache attempt {i + 1} returned no assistant text.");
+                yield return PlayModeTestAwait.WaitTask(task: turn, timeoutSeconds: _requests.Cap(desiredSeconds: 95f),
+                    operationName: $"prompt-cache live request {i + 1}", cancellationOnTimeout: cts);
+                Assert.IsFalse(condition: string.IsNullOrWhiteSpace(value: turn.Result),
+                    message: $"Live cache attempt {i + 1} returned no assistant text.");
 
                 if (i + 1 < AttemptCount)
                 {
                     // WHY: Some providers publish a new cache entry asynchronously. Keep the delay short and bounded.
                     float delayUntil = Time.realtimeSinceStartup + 1.25f;
-                    while (Time.realtimeSinceStartup < delayUntil)
-                    {
-                        yield return null;
-                    }
+                    while (Time.realtimeSinceStartup < delayUntil) yield return null;
                 }
             }
 
-            Assert.AreEqual(AttemptCount, capturing.Requests.Count,
-                "Each synthetic student should produce exactly one top-level CoreAI completion request.");
-            string stableSystemPrompt = capturing.Requests[0].SystemPrompt;
-            Assert.Greater(stableSystemPrompt.Length, 16000,
-                "The live probe needs a realistically long cache-eligible role/tool prefix.");
+            Assert.AreEqual(expected: AttemptCount, actual: capturing.Requests.Count,
+                message: "Each synthetic student should produce exactly one top-level CoreAI completion request.");
+            string stableSystemPrompt = capturing.Requests[index: 0].SystemPrompt;
+            Assert.Greater(arg1: stableSystemPrompt.Length, arg2: 16000,
+                message: "The live probe needs a realistically long cache-eligible role/tool prefix.");
             for (int i = 0; i < AttemptCount; i++)
             {
-                Assert.IsTrue(string.Equals(
-                        stableSystemPrompt,
-                        capturing.Requests[i].SystemPrompt,
-                        System.StringComparison.Ordinal),
-                    $"SystemPrompt changed for synthetic student {i + 1}; shared cache reuse is impossible.");
-                Assert.IsTrue(capturing.Requests[i].ChatHistory != null &&
-                              capturing.Requests[i].ChatHistory.Any(message =>
-                                  (message.Text ?? "").Contains(tailMarkers[i])),
-                    $"Synthetic student {i + 1} instructions did not reach the volatile history tail.");
+                Assert.IsTrue(condition: string.Equals(
+                        a: stableSystemPrompt,
+                        b: capturing.Requests[index: i].SystemPrompt,
+                        comparisonType: System.StringComparison.Ordinal),
+                    message: $"SystemPrompt changed for synthetic student {i + 1}; shared cache reuse is impossible.");
+                Assert.IsTrue(condition: capturing.Requests[index: i].ChatHistory != null &&
+                                         capturing.Requests[index: i].ChatHistory.Any(message =>
+                                             (message.Text ?? "").Contains(value: tailMarkers[i])),
+                    message: $"Synthetic student {i + 1} instructions did not reach the volatile history tail.");
             }
 
             AgentTurnTrace[] traces = traceSink.Snapshot();
-            Assert.AreEqual(AttemptCount, traces.Length);
-            string diagnostics = BuildCacheDiagnostics(handle, traces, stableSystemPrompt.Length);
-            Debug.Log("[PromptCacheLive] " + diagnostics);
-            Assert.IsTrue(traces.Skip(1).Take(AttemptCount - 1).Any(trace => trace.CacheReadTokens > 0),
-                "No provider-reported cache hit by the third request. " + diagnostics +
-                " Check model cache support, exact endpoint/provider pinning, and the configured cohort session_id.");
+            Assert.AreEqual(expected: AttemptCount, actual: traces.Length);
+            string diagnostics =
+                BuildCacheDiagnostics(handle: handle, traces: traces, prefixChars: stableSystemPrompt.Length);
+            Debug.Log(message: "[PromptCacheLive] " + diagnostics);
+            Assert.IsTrue(
+                condition: traces.Skip(count: 1).Take(count: AttemptCount - 1).Any(trace => trace.CacheReadTokens > 0),
+                message: "No provider-reported cache hit by the third request. " + diagnostics +
+                         " Check model cache support, exact endpoint/provider pinning, and the configured cohort session_id.");
         }
 
         private static string BuildLongStableRolePrompt()
         {
             StringBuilder prompt = new();
             prompt.AppendLine(
+                value:
                 "You are the shared CoreAI curriculum teacher. Apply the stable policy below identically for every learner.");
             for (int i = 0; i < 220; i++)
-            {
-                prompt.Append("Stable curriculum policy ").Append(i.ToString("D3"))
+                prompt.Append(value: "Stable curriculum policy ").Append(value: i.ToString(format: "D3"))
                     .Append(
+                        value:
                         ": verify the concept, give one concise answer, preserve safety boundaries, and never infer private learner data.\n");
-            }
 
-            prompt.Append("Answer the current user request after all volatile context messages.");
+            prompt.Append(value: "Answer the current user request after all volatile context messages.");
             return prompt.ToString();
         }
 
@@ -337,7 +326,7 @@ namespace CoreAI.Tests.PlayMode
             string provider;
             try
             {
-                provider = new System.Uri(baseUrl).Host;
+                provider = new System.Uri(uriString: baseUrl).Host;
             }
             catch
             {
@@ -345,9 +334,9 @@ namespace CoreAI.Tests.PlayMode
             }
 
             string configuredModel = handle.ResolvedConfig?.Model ?? "unknown-model";
-            string attempts = string.Join(", ", traces.Select((trace, index) =>
+            string attempts = string.Join(separator: ", ", values: traces.Select((trace, index) =>
                 $"#{index + 1}[servedModel=" +
-                $"{(string.IsNullOrWhiteSpace(trace.Model) ? "provider-unreported" : trace.Model)}," +
+                $"{(string.IsNullOrWhiteSpace(value: trace.Model) ? "provider-unreported" : trace.Model)}," +
                 $"prompt={trace.PromptTokens},completion={trace.CompletionTokens}," +
                 $"cacheRead={trace.CacheReadTokens},cacheWrite={trace.CacheWriteTokens}]"));
             return
@@ -368,30 +357,32 @@ namespace CoreAI.Tests.PlayMode
 
             public bool SupportsNativeToolCallingForRole(string agentRoleId)
             {
-                return _inner.SupportsNativeToolCallingForRole(agentRoleId);
+                return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
             }
 
             public bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
             {
-                return _inner.SupportsNativeToolCallingForRole(agentRoleId, routingProfileId);
+                return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId,
+                    routingProfileId: routingProfileId);
             }
 
             public int? ResolveContextWindowTokensForRole(string agentRoleId, string routingProfileId)
             {
-                return _inner.ResolveContextWindowTokensForRole(agentRoleId, routingProfileId);
+                return _inner.ResolveContextWindowTokensForRole(agentRoleId: agentRoleId,
+                    routingProfileId: routingProfileId);
             }
 
             public void SetTools(IReadOnlyList<ILlmTool> tools)
             {
-                _inner.SetTools(tools);
+                _inner.SetTools(tools: tools);
             }
 
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                Requests.Add(request);
-                return _inner.CompleteAsync(request, cancellationToken);
+                Requests.Add(item: request);
+                return _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -399,11 +390,10 @@ namespace CoreAI.Tests.PlayMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken cancellationToken = default)
             {
-                Requests.Add(request);
-                await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request, cancellationToken))
-                {
+                Requests.Add(item: request);
+                await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request: request,
+                                   cancellationToken: cancellationToken))
                     yield return chunk;
-                }
             }
         }
 

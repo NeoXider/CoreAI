@@ -29,19 +29,15 @@ namespace CoreAI.Tests.EditMode
 
             foreach (string asmdef in CoreAiAssemblyDefinitions())
             {
-                string text = File.ReadAllText(asmdef);
-                foreach (string reference in ReferencedAssemblies(text))
-                {
+                string text = File.ReadAllText(path: asmdef);
+                foreach (string reference in ReferencedAssemblies(asmdefText: text))
                     if (ForeignAssemblyPrefixes.Any(prefix =>
-                            reference.StartsWith(prefix, StringComparison.Ordinal)))
-                    {
-                        problems.Add(Relative(asmdef) + " references '" + reference
-                                     + "', which CoreAI does not ship");
-                    }
-                }
+                            reference.StartsWith(value: prefix, comparisonType: StringComparison.Ordinal)))
+                        problems.Add(item: Relative(path: asmdef) + " references '" + reference
+                                           + "', which CoreAI does not ship");
             }
 
-            Assert.IsEmpty(problems, string.Join("\n", problems));
+            Assert.IsEmpty(collection: problems, message: string.Join(separator: "\n", values: problems));
         }
 
         [Test]
@@ -50,22 +46,20 @@ namespace CoreAI.Tests.EditMode
             List<string> problems = new();
 
             foreach (string source in CoreAiSourceFiles())
+            foreach (string line in File.ReadLines(path: source))
             {
-                foreach (string line in File.ReadLines(source))
+                string trimmed = line.TrimStart();
+                if (trimmed.StartsWith(value: "using Neo.", comparisonType: StringComparison.Ordinal)
+                    || trimmed.StartsWith(value: "using Neoxider", comparisonType: StringComparison.Ordinal))
                 {
-                    string trimmed = line.TrimStart();
-                    if (trimmed.StartsWith("using Neo.", StringComparison.Ordinal)
-                        || trimmed.StartsWith("using Neoxider", StringComparison.Ordinal))
-                    {
-                        problems.Add(Relative(source) + ": " + trimmed);
-                        break;
-                    }
+                    problems.Add(item: Relative(path: source) + ": " + trimmed);
+                    break;
                 }
             }
 
-            Assert.IsEmpty(problems,
-                "CoreAI code may not import another product's namespace:\n"
-                + string.Join("\n", problems));
+            Assert.IsEmpty(collection: problems,
+                message: "CoreAI code may not import another product's namespace:\n"
+                         + string.Join(separator: "\n", values: problems));
         }
 
         [Test]
@@ -77,20 +71,17 @@ namespace CoreAI.Tests.EditMode
             List<string> problems = new();
 
             foreach (string scene in Directory.GetFiles(
-                         Path.Combine(Application.dataPath, "CoreAI.Demos"), "*.unity",
-                         SearchOption.AllDirectories))
+                         path: Path.Combine(path1: Application.dataPath, path2: "CoreAI.Demos"),
+                         searchPattern: "*.unity",
+                         searchOption: SearchOption.AllDirectories))
             {
-                string text = File.ReadAllText(scene);
+                string text = File.ReadAllText(path: scene);
                 foreach (string prefix in ForeignAssemblyPrefixes)
-                {
-                    if (text.Contains(prefix, StringComparison.Ordinal))
-                    {
-                        problems.Add(Relative(scene) + " still names '" + prefix + "'");
-                    }
-                }
+                    if (text.Contains(value: prefix, comparisonType: StringComparison.Ordinal))
+                        problems.Add(item: Relative(path: scene) + " still names '" + prefix + "'");
             }
 
-            Assert.IsEmpty(problems, string.Join("\n", problems));
+            Assert.IsEmpty(collection: problems, message: string.Join(separator: "\n", values: problems));
         }
 
         [Test]
@@ -98,69 +89,61 @@ namespace CoreAI.Tests.EditMode
         {
             // The negative twin: every assertion above passes vacuously if the demos are deleted or
             // moved, and "no violations found" must not be reachable by removing what is constrained.
-            string demos = Path.Combine(Application.dataPath, "CoreAI.Demos",
-                "CoreAI.Demos.asmdef");
+            string demos = Path.Combine(path1: Application.dataPath, path2: "CoreAI.Demos",
+                path3: "CoreAI.Demos.asmdef");
 
-            Assert.IsTrue(File.Exists(demos), "Missing " + Relative(demos));
+            Assert.IsTrue(condition: File.Exists(path: demos), message: "Missing " + Relative(path: demos));
             Assert.IsNotEmpty(
-                Directory.GetFiles(Path.Combine(Application.dataPath, "CoreAI.Demos"), "*.unity",
-                    SearchOption.AllDirectories),
-                "the demos ship scenes; a check over zero scenes proves nothing");
+                collection: Directory.GetFiles(path: Path.Combine(path1: Application.dataPath, path2: "CoreAI.Demos"),
+                    searchPattern: "*.unity",
+                    searchOption: SearchOption.AllDirectories),
+                message: "the demos ship scenes; a check over zero scenes proves nothing");
         }
 
         private static IEnumerable<string> CoreAiAssemblyDefinitions()
         {
             return CoreAiFolders().SelectMany(folder =>
-                Directory.GetFiles(folder, "*.asmdef", SearchOption.AllDirectories));
+                Directory.GetFiles(path: folder, searchPattern: "*.asmdef", searchOption: SearchOption.AllDirectories));
         }
 
         private static IEnumerable<string> CoreAiSourceFiles()
         {
             return CoreAiFolders().SelectMany(folder =>
-                Directory.GetFiles(folder, "*.cs", SearchOption.AllDirectories));
+                Directory.GetFiles(path: folder, searchPattern: "*.cs", searchOption: SearchOption.AllDirectories));
         }
 
         private static IEnumerable<string> CoreAiFolders()
         {
-            return Directory.GetDirectories(Application.dataPath, "CoreAI*",
-                    SearchOption.TopDirectoryOnly)
-                .Concat(Directory.GetDirectories(Application.dataPath, "CoreAi*",
-                    SearchOption.TopDirectoryOnly))
-                .Distinct(StringComparer.OrdinalIgnoreCase);
+            return Directory.GetDirectories(path: Application.dataPath, searchPattern: "CoreAI*",
+                    searchOption: SearchOption.TopDirectoryOnly)
+                .Concat(second: Directory.GetDirectories(path: Application.dataPath, searchPattern: "CoreAi*",
+                    searchOption: SearchOption.TopDirectoryOnly))
+                .Distinct(comparer: StringComparer.OrdinalIgnoreCase);
         }
 
         private static IEnumerable<string> ReferencedAssemblies(string asmdefText)
         {
-            int start = asmdefText.IndexOf("\"references\"", StringComparison.Ordinal);
-            if (start < 0)
-            {
-                yield break;
-            }
+            int start = asmdefText.IndexOf(value: "\"references\"", comparisonType: StringComparison.Ordinal);
+            if (start < 0) yield break;
 
-            int open = asmdefText.IndexOf('[', start);
-            int close = asmdefText.IndexOf(']', open + 1);
-            if (open < 0 || close < 0)
-            {
-                yield break;
-            }
+            int open = asmdefText.IndexOf(value: '[', startIndex: start);
+            int close = asmdefText.IndexOf(value: ']', startIndex: open + 1);
+            if (open < 0 || close < 0) yield break;
 
-            foreach (string entry in asmdefText.Substring(open + 1, close - open - 1)
-                         .Split(',', StringSplitOptions.RemoveEmptyEntries))
+            foreach (string entry in asmdefText.Substring(startIndex: open + 1, length: close - open - 1)
+                         .Split(separator: ',', options: StringSplitOptions.RemoveEmptyEntries))
             {
-                string trimmed = entry.Trim().Trim('"');
-                if (trimmed.Length > 0)
-                {
-                    yield return trimmed;
-                }
+                string trimmed = entry.Trim().Trim(trimChar: '"');
+                if (trimmed.Length > 0) yield return trimmed;
             }
         }
 
         private static string Relative(string path)
         {
-            string root = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string full = Path.GetFullPath(path);
-            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase)
-                ? full.Substring(root.Length).TrimStart('\\', '/')
+            string root = Path.GetFullPath(path: Path.Combine(path1: Application.dataPath, path2: ".."));
+            string full = Path.GetFullPath(path: path);
+            return full.StartsWith(value: root, comparisonType: StringComparison.OrdinalIgnoreCase)
+                ? full.Substring(startIndex: root.Length).TrimStart('\\', '/')
                 : path;
         }
     }

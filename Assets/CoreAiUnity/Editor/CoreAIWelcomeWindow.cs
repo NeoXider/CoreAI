@@ -46,69 +46,75 @@ namespace CoreAI.Editor
         // Scenes are referenced by NAME (no path) so the launcher is package-path-safe.
         private static readonly Demo[] Demos =
         {
-            new("🔥 Live Mechanics — AI changes the game from chat",
-                "LiveMechanicsDemo",
-                "A real LLM rewrites gameplay live: the Programmer role writes Lua through execute_lua → logic slots / mods / world commands.",
-                true, true),
-            new("🔥 Moddable Units — a whole game built from mods",
-                "ModdableUnitsDemo",
+            new(title: "🔥 Live Mechanics — AI changes the game from chat",
+                sceneName: "LiveMechanicsDemo",
+                blurb:
+                "A real LLM rewrites gameplay live: the Agent role writes Lua through execute_lua → logic slots / mods / world commands.",
+                needsLlm: true, featured: true),
+            new(title: "🔥 Moddable Units — a whole game built from mods",
+                sceneName: "ModdableUnitsDemo",
+                blurb:
                 "Mods define new unit types and armies (forge_define / forge_spawn) and drive the fight via hooks; the host just runs the auto-battle.",
-                true, true),
-            new("🔥 Hub — drop-in AI control panel",
-                "CoreAiHubDemo",
+                needsLlm: true, featured: true),
+            new(title: "🔥 Hub — drop-in AI control panel",
+                sceneName: "CoreAiHubDemo",
+                blurb:
                 "A ready UI Toolkit Hub with Chat, Settings, Statistics, Mods, and World State pages — the fastest way to feel the whole stack.",
-                true, true),
-            new("Skills — agents load tools on demand",
-                "SkillsDemo",
+                needsLlm: true, featured: true),
+            new(title: "Skills — agents load tools on demand",
+                sceneName: "SkillsDemo",
+                blurb:
                 "SkillSet + AgentBuilder: a game-master agent with crafting/combat skills via read_skill / call_skill_tool.",
-                true, false),
-            new("Full Access — Programmer inspects & moves the scene",
-                "FullAccessDemo",
+                needsLlm: true, featured: false),
+            new(title: "Full Access — Agent inspects & moves the scene",
+                sceneName: "FullAccessDemo",
+                blurb:
                 "Opt-in full-tier unity_* access: inspect objects/components/transforms, then move/rotate/parent from Lua.",
-                true, false),
-            new("Mini RPG — first-person world + Hub chat",
-                "MiniRpgModsDemo",
-                "A small first-person environment wired to the Hub chat with mod-ready prompts.",
-                true, false),
-            new("Wave Auto-Battler — rules changed by mods",
-                "WaveAutoBattlerModsDemo",
+                needsLlm: true, featured: false),
+            new(title: "Mini RPG — first-person world + Hub chat",
+                sceneName: "MiniRpgModsDemo",
+                blurb: "A small first-person environment wired to the Hub chat with mod-ready prompts.",
+                needsLlm: true, featured: false),
+            new(title: "Wave Auto-Battler — rules changed by mods",
+                sceneName: "WaveAutoBattlerModsDemo",
+                blurb:
                 "A playable wave loop whose rules and rewards are edited by persistent Lua mods (F9 mods panel, F10 usage overlay).",
-                true, false),
-            new("Live Mechanics Mods Chat — persistent manage_mods",
-                "LiveMechanicsModsChatDemo",
-                "Chat-driven load/reload/unload of Lua mods that persist and autoload on the next scene start.",
-                true, false),
-            new("Lua Mods — hooks, timers, events (offline)",
-                "LuaModsDemo",
+                needsLlm: true, featured: false),
+            new(title: "Live Mechanics Mods Chat — persistent manage_mods",
+                sceneName: "LiveMechanicsModsChatDemo",
+                blurb: "Chat-driven load/reload/unload of Lua mods that persist and autoload on the next scene start.",
+                needsLlm: true, featured: false),
+            new(title: "Lua Mods — hooks, timers, events (offline)",
+                sceneName: "LuaModsDemo",
+                blurb:
                 "Lua mod hooks/timers/events/store + capability tiers; override the damage formula from Lua. Runs with no model.",
-                false, false),
-            new("World Commands — the AI command pipeline (offline)",
-                "WorldCommandsDemo",
+                needsLlm: false, featured: false),
+            new(title: "World Commands — the AI command pipeline (offline)",
+                sceneName: "WorldCommandsDemo",
+                blurb:
                 "IAiGameCommandSink → AiGameCommandRouter → world executor: the same path LLM agents and Lua use. Runs with no model.",
-                false, false)
+                needsLlm: false, featured: false)
         };
 
         /// <summary>Resolves a scene asset path by name across Assets/ and Packages/, or null if not found.</summary>
         private static string ResolveScenePath(string sceneName)
         {
-            string[] guids = AssetDatabase.FindAssets($"{sceneName} t:Scene");
+            string[] guids = AssetDatabase.FindAssets(filter: $"{sceneName} t:Scene");
             for (int i = 0; i < guids.Length; i++)
             {
-                string path = AssetDatabase.GUIDToAssetPath(guids[i]);
-                if (Path.GetFileNameWithoutExtension(path) == sceneName)
-                {
-                    return path;
-                }
+                string path = AssetDatabase.GUIDToAssetPath(guid: guids[i]);
+                if (Path.GetFileNameWithoutExtension(path: path) == sceneName) return path;
             }
 
             return null;
         }
 
-        [MenuItem("CoreAI/Getting Started", priority = 0)]
+        [MenuItem(itemName: "CoreAI/Getting Started", priority = 0)]
         public static void Open()
         {
-            CoreAIWelcomeWindow window = GetWindow<CoreAIWelcomeWindow>(true, "CoreAI — Getting Started");
-            window.minSize = new Vector2(520, 560);
+            CoreAIWelcomeWindow window =
+                GetWindow<CoreAIWelcomeWindow>(utility: true, title: "CoreAI — Getting Started");
+            window.minSize = new Vector2(x: 520, y: 560);
             window.Show();
         }
 
@@ -118,19 +124,16 @@ namespace CoreAI.Editor
         {
             EditorApplication.delayCall += () =>
             {
-                if (EditorPrefs.GetBool(AutoShownKey, false) || Application.isBatchMode)
-                {
-                    return;
-                }
+                if (EditorPrefs.GetBool(key: AutoShownKey, defaultValue: false) || Application.isBatchMode) return;
 
-                EditorPrefs.SetBool(AutoShownKey, true);
+                EditorPrefs.SetBool(key: AutoShownKey, value: true);
                 Open();
             };
         }
 
         private void OnGUI()
         {
-            _scroll = EditorGUILayout.BeginScrollView(_scroll);
+            _scroll = EditorGUILayout.BeginScrollView(scrollPosition: _scroll);
 
             DrawHeader();
             DrawBackendStatus();
@@ -138,140 +141,134 @@ namespace CoreAI.Editor
             DrawDemos();
             DrawDocs();
 
-            EditorGUILayout.Space(8);
+            EditorGUILayout.Space(width: 8);
             EditorGUILayout.EndScrollView();
         }
 
         private static void DrawHeader()
         {
-            EditorGUILayout.Space(6);
-            GUIStyle title = new(EditorStyles.boldLabel) { fontSize = 17 };
-            EditorGUILayout.LabelField("CoreAI — LLM agents that play your game", title);
+            EditorGUILayout.Space(width: 6);
+            GUIStyle title = new(other: EditorStyles.boldLabel) { fontSize = 17 };
+            EditorGUILayout.LabelField(label: "CoreAI — LLM agents that play your game", style: title);
             EditorGUILayout.LabelField(
+                label:
                 "Function calling, tools, memory and runtime Lua — on a local model or any OpenAI-compatible API.",
-                EditorStyles.wordWrappedMiniLabel);
-            EditorGUILayout.Space(6);
+                style: EditorStyles.wordWrappedMiniLabel);
+            EditorGUILayout.Space(width: 6);
         }
 
         private void DrawBackendStatus()
         {
             CoreAISettingsAsset settings = CoreAISettingsAsset.Instance;
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            using (new EditorGUILayout.VerticalScope(style: EditorStyles.helpBox))
             {
-                EditorGUILayout.LabelField("Backend", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(label: "Backend", style: EditorStyles.boldLabel);
                 if (settings == null)
                 {
                     EditorGUILayout.HelpBox(
+                        message:
                         "No CoreAISettings found yet. Click \"Create Chat Demo Scene\" below — it creates the " +
                         "default settings for you. Set a local LM Studio / LLMUnity model or an OpenAI-compatible " +
                         "API in CoreAI → Settings to bring the AI demos to life.",
-                        MessageType.Info);
+                        type: MessageType.Info);
                 }
                 else
                 {
-                    EditorGUILayout.LabelField("Mode / backend", settings.BackendType.ToString());
-                    string model = string.IsNullOrWhiteSpace(settings.ModelName) ? "(unset)" : settings.ModelName;
-                    EditorGUILayout.LabelField("Model", model);
+                    EditorGUILayout.LabelField(label: "Mode / backend", label2: settings.BackendType.ToString());
+                    string model = string.IsNullOrWhiteSpace(value: settings.ModelName)
+                        ? "(unset)"
+                        : settings.ModelName;
+                    EditorGUILayout.LabelField(label: "Model", label2: model);
                     EditorGUILayout.HelpBox(
+                        message:
                         "Every demo OPENS without a model. Demos marked \"needs model\" only come alive with a " +
                         "configured backend (local GGUF or OpenAI-compatible API).",
-                        MessageType.None);
+                        type: MessageType.None);
                 }
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (GUILayout.Button("Open Settings"))
-                    {
-                        EditorApplication.ExecuteMenuItem("CoreAI/Settings");
-                    }
+                    if (GUILayout.Button(text: "Open Settings"))
+                        EditorApplication.ExecuteMenuItem(menuItemPath: "CoreAI/Settings");
 
-                    if (GUILayout.Button("Recommended models (docs)"))
-                    {
-                        OpenDoc("LLMUNITY_SETUP_AND_MODELS", DocsRoot + "LLMUNITY_SETUP_AND_MODELS.md");
-                    }
+                    if (GUILayout.Button(text: "Recommended models (docs)"))
+                        OpenDoc(docName: "LLMUNITY_SETUP_AND_MODELS",
+                            preferredPath: DocsRoot + "LLMUNITY_SETUP_AND_MODELS.md");
                 }
             }
 
-            EditorGUILayout.Space(4);
+            EditorGUILayout.Space(width: 4);
         }
 
         private static void DrawQuickStart()
         {
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            using (new EditorGUILayout.VerticalScope(style: EditorStyles.helpBox))
             {
-                EditorGUILayout.LabelField("30-second start", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(label: "30-second start", style: EditorStyles.boldLabel);
                 EditorGUILayout.LabelField(
-                    "Create a working streaming chat scene, press Play, and type.",
-                    EditorStyles.wordWrappedLabel);
+                    label: "Create a working streaming chat scene, press Play, and type.",
+                    style: EditorStyles.wordWrappedLabel);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (GUILayout.Button("Create Chat Demo Scene", GUILayout.Height(28)))
-                    {
-                        EditorApplication.ExecuteMenuItem("CoreAI/Setup/Create Chat Demo Scene");
-                    }
+                    if (GUILayout.Button(text: "Create Chat Demo Scene", GUILayout.Height(height: 28)))
+                        EditorApplication.ExecuteMenuItem(menuItemPath: "CoreAI/Setup/Create Chat Demo Scene");
 
-                    if (GUILayout.Button("Validate Scene", GUILayout.Height(28)))
-                    {
-                        EditorApplication.ExecuteMenuItem("CoreAI/Setup/Validate Scene");
-                    }
+                    if (GUILayout.Button(text: "Validate Scene", GUILayout.Height(height: 28)))
+                        EditorApplication.ExecuteMenuItem(menuItemPath: "CoreAI/Setup/Validate Scene");
                 }
             }
 
-            EditorGUILayout.Space(4);
+            EditorGUILayout.Space(width: 4);
         }
 
         private void DrawDemos()
         {
-            EditorGUILayout.Space(2);
-            EditorGUILayout.LabelField("Demos — open in one click", EditorStyles.boldLabel);
+            EditorGUILayout.Space(width: 2);
+            EditorGUILayout.LabelField(label: "Demos — open in one click", style: EditorStyles.boldLabel);
             EditorGUILayout.LabelField(
-                "★ = best first impression. Each scene is self-contained.",
-                EditorStyles.miniLabel);
-            EditorGUILayout.Space(2);
+                label: "★ = best first impression. Each scene is self-contained.",
+                style: EditorStyles.miniLabel);
+            EditorGUILayout.Space(width: 2);
 
-            for (int i = 0; i < Demos.Length; i++)
-            {
-                DrawDemoRow(Demos[i]);
-            }
+            for (int i = 0; i < Demos.Length; i++) DrawDemoRow(demo: Demos[i]);
         }
 
         private void DrawDemoRow(Demo demo)
         {
-            string scenePath = ResolveScenePath(demo.SceneName);
-            bool exists = !string.IsNullOrEmpty(scenePath);
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            string scenePath = ResolveScenePath(sceneName: demo.SceneName);
+            bool exists = !string.IsNullOrEmpty(value: scenePath);
+            using (new EditorGUILayout.VerticalScope(style: EditorStyles.helpBox))
             {
                 using (new EditorGUILayout.HorizontalScope())
                 {
                     string label = (demo.Featured ? "★ " : "") + demo.Title;
-                    EditorGUILayout.LabelField(label, EditorStyles.boldLabel);
+                    EditorGUILayout.LabelField(label: label, style: EditorStyles.boldLabel);
                     GUILayout.FlexibleSpace();
                     EditorGUILayout.LabelField(
-                        demo.NeedsLlm ? "needs model" : "offline",
-                        EditorStyles.miniLabel, GUILayout.Width(80));
+                        label: demo.NeedsLlm ? "needs model" : "offline",
+                        style: EditorStyles.miniLabel, GUILayout.Width(width: 80));
                 }
 
-                EditorGUILayout.LabelField(demo.Blurb, EditorStyles.wordWrappedMiniLabel);
+                EditorGUILayout.LabelField(label: demo.Blurb, style: EditorStyles.wordWrappedMiniLabel);
 
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    using (new EditorGUI.DisabledScope(!exists))
+                    using (new EditorGUI.DisabledScope(disabled: !exists))
                     {
-                        if (GUILayout.Button(exists ? "Open scene" : "Scene not found", GUILayout.Width(140)))
-                        {
-                            OpenScene(scenePath);
-                        }
+                        if (GUILayout.Button(text: exists ? "Open scene" : "Scene not found",
+                                GUILayout.Width(width: 140)))
+                            OpenScene(scenePath: scenePath);
                     }
 
                     // Sibling README, resolved relative to wherever the scene actually resolved.
-                    string readme = exists ? Path.GetDirectoryName(scenePath) + "/README.md" : null;
-                    bool hasReadme = readme != null && AssetDatabase.LoadAssetAtPath<TextAsset>(readme) != null;
-                    using (new EditorGUI.DisabledScope(!hasReadme))
+                    string readme = exists ? Path.GetDirectoryName(path: scenePath) + "/README.md" : null;
+                    bool hasReadme = readme != null &&
+                                     AssetDatabase.LoadAssetAtPath<TextAsset>(assetPath: readme) != null;
+                    using (new EditorGUI.DisabledScope(disabled: !hasReadme))
                     {
-                        if (GUILayout.Button("README", GUILayout.Width(90)))
-                        {
-                            AssetDatabase.OpenAsset(AssetDatabase.LoadAssetAtPath<TextAsset>(readme));
-                        }
+                        if (GUILayout.Button(text: "README", GUILayout.Width(width: 90)))
+                            AssetDatabase.OpenAsset(
+                                target: AssetDatabase.LoadAssetAtPath<TextAsset>(assetPath: readme));
                     }
                 }
             }
@@ -279,42 +276,35 @@ namespace CoreAI.Editor
 
         private static void DrawDocs()
         {
-            EditorGUILayout.Space(4);
-            using (new EditorGUILayout.VerticalScope(EditorStyles.helpBox))
+            EditorGUILayout.Space(width: 4);
+            using (new EditorGUILayout.VerticalScope(style: EditorStyles.helpBox))
             {
-                EditorGUILayout.LabelField("Learn more", EditorStyles.boldLabel);
+                EditorGUILayout.LabelField(label: "Learn more", style: EditorStyles.boldLabel);
                 using (new EditorGUILayout.HorizontalScope())
                 {
-                    if (GUILayout.Button("Quick Start"))
-                    {
-                        OpenDoc("QUICK_START", DocsRoot + "QUICK_START.md");
-                    }
+                    if (GUILayout.Button(text: "Quick Start"))
+                        OpenDoc(docName: "QUICK_START", preferredPath: DocsRoot + "QUICK_START.md");
 
-                    if (GUILayout.Button("Full Walkthrough"))
-                    {
-                        OpenDoc("QUICK_START_FULL", DocsRoot + "QUICK_START_FULL.md");
-                    }
+                    if (GUILayout.Button(text: "Full Walkthrough"))
+                        OpenDoc(docName: "QUICK_START_FULL", preferredPath: DocsRoot + "QUICK_START_FULL.md");
 
-                    if (GUILayout.Button("All demos (README)"))
-                    {
-                        OpenDoc("README", DemosRoot + "README.md");
-                    }
+                    if (GUILayout.Button(text: "All demos (README)"))
+                        OpenDoc(docName: "README", preferredPath: DemosRoot + "README.md");
                 }
             }
         }
 
         private static void OpenScene(string scenePath)
         {
-            if (string.IsNullOrEmpty(scenePath) || AssetDatabase.LoadAssetAtPath<SceneAsset>(scenePath) == null)
+            if (string.IsNullOrEmpty(value: scenePath) ||
+                AssetDatabase.LoadAssetAtPath<SceneAsset>(assetPath: scenePath) == null)
             {
-                CoreAIEditorLog.LogError($"Demo scene not found: {scenePath}");
+                CoreAIEditorLog.LogError(message: $"Demo scene not found: {scenePath}");
                 return;
             }
 
             if (EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
-            {
-                EditorSceneManager.OpenScene(scenePath);
-            }
+                EditorSceneManager.OpenScene(scenePath: scenePath);
         }
 
         /// <summary>
@@ -324,17 +314,18 @@ namespace CoreAI.Editor
         private static void OpenDoc(string docName, string preferredPath = null)
         {
             string path = preferredPath;
-            if (string.IsNullOrEmpty(path) || AssetDatabase.LoadAssetAtPath<TextAsset>(path) == null)
+            if (string.IsNullOrEmpty(value: path) || AssetDatabase.LoadAssetAtPath<TextAsset>(assetPath: path) == null)
             {
                 path = null;
-                string bare = Path.GetFileNameWithoutExtension(docName);
-                string[] guids = AssetDatabase.FindAssets($"{bare} t:TextAsset");
+                string bare = Path.GetFileNameWithoutExtension(path: docName);
+                string[] guids = AssetDatabase.FindAssets(filter: $"{bare} t:TextAsset");
                 for (int i = 0; i < guids.Length; i++)
                 {
-                    string candidate = AssetDatabase.GUIDToAssetPath(guids[i]);
-                    if (Path.GetFileName(candidate).Equals(docName + ".md", System.StringComparison.OrdinalIgnoreCase)
-                        || Path.GetFileNameWithoutExtension(candidate)
-                            .Equals(bare, System.StringComparison.OrdinalIgnoreCase))
+                    string candidate = AssetDatabase.GUIDToAssetPath(guid: guids[i]);
+                    if (Path.GetFileName(path: candidate).Equals(value: docName + ".md",
+                            comparisonType: System.StringComparison.OrdinalIgnoreCase)
+                        || Path.GetFileNameWithoutExtension(path: candidate)
+                            .Equals(value: bare, comparisonType: System.StringComparison.OrdinalIgnoreCase))
                     {
                         path = candidate;
                         break;
@@ -342,15 +333,13 @@ namespace CoreAI.Editor
                 }
             }
 
-            TextAsset doc = string.IsNullOrEmpty(path) ? null : AssetDatabase.LoadAssetAtPath<TextAsset>(path);
+            TextAsset doc = string.IsNullOrEmpty(value: path)
+                ? null
+                : AssetDatabase.LoadAssetAtPath<TextAsset>(assetPath: path);
             if (doc != null)
-            {
-                AssetDatabase.OpenAsset(doc);
-            }
+                AssetDatabase.OpenAsset(target: doc);
             else
-            {
-                CoreAIEditorLog.LogError($"Doc not found: {docName}");
-            }
+                CoreAIEditorLog.LogError(message: $"Doc not found: {docName}");
         }
     }
 }

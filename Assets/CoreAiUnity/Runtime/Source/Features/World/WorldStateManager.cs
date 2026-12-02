@@ -2,15 +2,21 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using CoreAI.Composition;
 using CoreAI.Infrastructure.Logging;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using VContainer;
 
 namespace CoreAI.Infrastructure.World
 {
     public sealed class WorldStateManager : IWorldStateManager, IWorldStateWriteResults, IDisposable
     {
+        /// <summary>Finds the optional native snapshot service in the current host.</summary>
+        public static IWorldStateManager FindForCurrentHost() =>
+            UnityEngine.Object.FindFirstObjectByType<CoreAILifetimeScope>()?.Container?.ResolveOrDefault<IWorldStateManager>();
+
         private const string SaveFileName = "world_state.json";
         private const string FormatVersion = "1.1";
 
@@ -42,12 +48,12 @@ namespace CoreAI.Infrastructure.World
         {
             if (_disposed)
             {
-                InvokeDurabilityCallback(onConfirmed, false);
+                InvokeDurabilityCallback(onConfirmed: onConfirmed, durable: false);
                 return;
             }
 
             // WHY: A host-supplied arming observer may still be asynchronous even though Unity's default resolves immediately.
-            ConfirmDurabilityAsync(onConfirmed).Forget();
+            ConfirmDurabilityAsync(onConfirmed: onConfirmed).Forget();
         }
 
         private async UniTaskVoid ConfirmDurabilityAsync(Action<bool> onConfirmed)
@@ -63,24 +69,24 @@ namespace CoreAI.Infrastructure.World
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(GameLogFeature.Core,
-                    $"[WorldState] Automatic persistence arming check failed: {ex.Message}");
+                _logger.LogWarning(feature: GameLogFeature.Core,
+                    message: $"[WorldState] Automatic persistence arming check failed: {ex.Message}");
                 durable = false;
             }
 
-            InvokeDurabilityCallback(onConfirmed, !_disposed && durable);
+            InvokeDurabilityCallback(onConfirmed: onConfirmed, durable: !_disposed && durable);
         }
 
         private void InvokeDurabilityCallback(Action<bool> onConfirmed, bool durable)
         {
             try
             {
-                onConfirmed?.Invoke(durable);
+                onConfirmed?.Invoke(obj: durable);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(GameLogFeature.Core,
-                    $"[WorldState] Durability confirmation handler threw: {ex.Message}");
+                _logger.LogWarning(feature: GameLogFeature.Core,
+                    message: $"[WorldState] Durability confirmation handler threw: {ex.Message}");
             }
         }
 
@@ -99,13 +105,14 @@ namespace CoreAI.Infrastructure.World
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(GameLogFeature.Core,
+                _logger.LogWarning(feature: GameLogFeature.Core,
+                    message:
                     $"[WorldState] Automatic persistence arming check failed after local operation: {ex.Message}");
                 return false;
             }
         }
 
-        private static readonly Color NoColor = new(-1f, -1f, -1f, -1f);
+        private static readonly Color NoColor = new(r: -1f, g: -1f, b: -1f, a: -1f);
 
         [Serializable]
         private sealed class ObjectData
@@ -151,7 +158,18 @@ namespace CoreAI.Infrastructure.World
         private Dictionary<string, string> _pendingParentByChildId = new();
         private static WorldStateManager _pendingParentOwner;
 
-        public bool HasSavedState => File.Exists(_saveFilePath);
+        public bool HasSavedState => File.Exists(path: _saveFilePath);
+
+        public bool HasLiveObjects
+        {
+            get
+            {
+                foreach (WorldObjectComponent tag in UnityEngine.Object.FindObjectsByType<WorldObjectComponent>(
+                             findObjectsInactive: FindObjectsInactive.Include, sortMode: FindObjectsSortMode.None))
+                    if (tag != null && !tag.PendingDestroy) return true;
+                return false;
+            }
+        }
 
         /// <summary>The snapshot path selected before startup restoration and auto-save.</summary>
         public string SaveFilePath => _saveFilePath;
@@ -191,7 +209,7 @@ namespace CoreAI.Infrastructure.World
             _logger = logger;
             _prefabRegistry = prefabRegistry;
             _allowPrimitives = allowPrimitives;
-            _saveFilePath = NormalizeSaveFilePath(saveFilePath);
+            _saveFilePath = NormalizeSaveFilePath(saveFilePath: saveFilePath);
         }
 
         /// <summary>The default snapshot file under the current <see cref="CoreAiStorageRoot"/>.</summary>
@@ -207,26 +225,21 @@ namespace CoreAI.Infrastructure.World
         /// <exception cref="ArgumentException">The path is empty, relative, contains traversal segments or names no file.</exception>
         internal static string NormalizeSaveFilePath(string saveFilePath)
         {
-            if (string.IsNullOrWhiteSpace(saveFilePath) || !Path.IsPathFullyQualified(saveFilePath))
-            {
-                throw new ArgumentException("The world snapshot path must be an absolute file path.", nameof(saveFilePath));
-            }
+            if (string.IsNullOrWhiteSpace(value: saveFilePath) || !Path.IsPathFullyQualified(path: saveFilePath))
+                throw new ArgumentException(message: "The world snapshot path must be an absolute file path.",
+                    paramName: nameof(saveFilePath));
 
             string[] segments = saveFilePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             foreach (string segment in segments)
-            {
                 if (segment == "." || segment == "..")
-                {
-                    throw new ArgumentException("The world snapshot path must not contain traversal segments.", nameof(saveFilePath));
-                }
-            }
+                    throw new ArgumentException(message: "The world snapshot path must not contain traversal segments.",
+                        paramName: nameof(saveFilePath));
 
-            if (string.IsNullOrEmpty(Path.GetFileName(saveFilePath)))
-            {
-                throw new ArgumentException("The world snapshot path must name a file.", nameof(saveFilePath));
-            }
+            if (string.IsNullOrEmpty(value: Path.GetFileName(path: saveFilePath)))
+                throw new ArgumentException(message: "The world snapshot path must name a file.",
+                    paramName: nameof(saveFilePath));
 
-            return Path.GetFullPath(saveFilePath);
+            return Path.GetFullPath(path: saveFilePath);
         }
 
         public void Initialize()
@@ -235,8 +248,8 @@ namespace CoreAI.Infrastructure.World
 
             if (HasSavedState)
             {
-                _logger.LogInfo(GameLogFeature.Core,
-                    $"[WorldState] Save file found, auto-loading...");
+                _logger.LogInfo(feature: GameLogFeature.Core,
+                    message: $"[WorldState] Save file found, auto-loading...");
                 TryLoad();
             }
 
@@ -250,10 +263,7 @@ namespace CoreAI.Infrastructure.World
             // WHY: Always-on crash protection: previously this only ran in the Hub demo scene via the
             // optional WorldStateAutoSaveHook MonoBehaviour, so every other scene only persisted on a
             // clean Application.quitting. Starting it here covers every scene that wires WorldStateManager.
-            if (Application.isPlaying)
-            {
-                StartAutoSave(DefaultAutoSaveIntervalSeconds);
-            }
+            if (Application.isPlaying) StartAutoSave(intervalSeconds: DefaultAutoSaveIntervalSeconds);
         }
 
         /// <summary>
@@ -271,24 +281,20 @@ namespace CoreAI.Infrastructure.World
             old?.Cancel();
             old?.Dispose();
 
-            if (intervalSeconds <= 0f || _disposed)
-            {
-                return;
-            }
+            if (intervalSeconds <= 0f || _disposed) return;
 
             _autoSaveCts = new CancellationTokenSource();
-            AutoSaveLoop(intervalSeconds, _autoSaveCts.Token).Forget();
+            AutoSaveLoop(intervalSeconds: intervalSeconds, ct: _autoSaveCts.Token).Forget();
         }
 
         private async UniTaskVoid AutoSaveLoop(float intervalSeconds, CancellationToken ct)
         {
-            int delayMs = Mathf.Max(1, Mathf.RoundToInt(intervalSeconds * 1000f));
+            int delayMs = Mathf.Max(a: 1, b: Mathf.RoundToInt(f: intervalSeconds * 1000f));
             while (!ct.IsCancellationRequested)
-            {
                 try
                 {
-                    await UniTask.Delay(delayMs, cancellationToken: ct);
-                    Save();
+                    await UniTask.Delay(millisecondsDelay: delayMs, cancellationToken: ct);
+                    SaveWithResult(createEmptySnapshot: false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -300,7 +306,6 @@ namespace CoreAI.Infrastructure.World
                     // from; tolerate it and exit instead of surfacing the leak-fix as an exception.
                     break;
                 }
-            }
         }
 
         public void Save()
@@ -308,48 +313,45 @@ namespace CoreAI.Infrastructure.World
             SaveWithResult();
         }
 
-        public WorldStateWriteResult SaveWithResult()
+        public WorldStateWriteResult SaveWithResult() => SaveWithResult(createEmptySnapshot: true);
+
+        private WorldStateWriteResult SaveWithResult(bool createEmptySnapshot)
         {
             if (_disposed)
-            {
-                return new WorldStateWriteResult(WorldStateWriteStatus.Unsupported,
+                return new WorldStateWriteResult(status: WorldStateWriteStatus.Unsupported,
                     error: "The world state manager is disposed.");
-            }
 
             try
             {
-                return SaveCore();
+                return SaveCore(createEmptySnapshot: createEmptySnapshot);
             }
             catch (OperationCanceledException)
             {
-                return new WorldStateWriteResult(WorldStateWriteStatus.Cancelled,
+                return new WorldStateWriteResult(status: WorldStateWriteStatus.Cancelled,
                     error: "The local snapshot write was cancelled.");
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(GameLogFeature.Core, $"[WorldState] Save failed: {ex.Message}");
-                return new WorldStateWriteResult(WorldStateWriteStatus.Failed,
+                _logger.LogWarning(feature: GameLogFeature.Core, message: $"[WorldState] Save failed: {ex.Message}");
+                return new WorldStateWriteResult(status: WorldStateWriteStatus.Failed,
                     error: "The local snapshot write failed.");
             }
         }
 
-        private WorldStateWriteResult SaveCore()
+        private WorldStateWriteResult SaveCore(bool createEmptySnapshot)
         {
             string sceneName = SceneManager.GetActiveScene().name;
             WorldObjectComponent[] allTags = UnityEngine.Object.FindObjectsByType<WorldObjectComponent>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Include, sortMode: FindObjectsSortMode.None);
 
-            List<ObjectData> objects = new(allTags.Length);
+            List<ObjectData> objects = new(capacity: allTags.Length);
             for (int i = 0; i < allTags.Length; i++)
             {
                 WorldObjectComponent tag = allTags[i];
-                if (tag == null || tag.gameObject == null)
-                {
-                    continue;
-                }
+                if (tag == null || tag.gameObject == null || tag.PendingDestroy) continue;
 
                 Transform t = tag.transform;
-                Color color = ReadColor(tag.gameObject, _colorScratch ??= new MaterialPropertyBlock());
+                Color color = ReadColor(go: tag.gameObject, scratch: _colorScratch ??= new MaterialPropertyBlock());
                 bool hasColor = color.r >= 0f;
                 Vector3 position = t.position;
                 Vector3 euler = t.eulerAngles;
@@ -366,12 +368,10 @@ namespace CoreAI.Infrastructure.World
 
                     // WHY: Only a tracked persistent parent can replace the retained link. A transient
                     // carrier must not erase it because that parent cannot survive a later restore.
-                    if (parentTag != null && !string.IsNullOrEmpty(parentTag.persistentId))
-                    {
-                        _pendingParentByChildId.Remove(tag.persistentId);
-                    }
+                    if (parentTag != null && !string.IsNullOrEmpty(value: parentTag.persistentId))
+                        _pendingParentByChildId.Remove(key: tag.persistentId);
                 }
-                else if (_pendingParentByChildId.TryGetValue(tag.persistentId, out string pendingParent))
+                else if (_pendingParentByChildId.TryGetValue(key: tag.persistentId, value: out string pendingParent))
                 {
                     // WHY: This child sits at the scene root only because its parent's prefab was
                     // unresolved on the last load. Persist the intended parent id, not the live root,
@@ -379,7 +379,7 @@ namespace CoreAI.Infrastructure.World
                     parentValue = pendingParent;
                 }
 
-                objects.Add(new ObjectData
+                objects.Add(item: new ObjectData
                 {
                     id = tag.persistentId,
                     prefabKey = tag.prefabKey,
@@ -407,93 +407,72 @@ namespace CoreAI.Infrastructure.World
             if (_unresolvedObjects.Count > 0)
             {
                 HashSet<string> savedIds = new();
-                foreach (ObjectData saved in objects)
-                {
-                    savedIds.Add(saved.id);
-                }
+                foreach (ObjectData saved in objects) savedIds.Add(item: saved.id);
 
                 foreach (ObjectData retained in _unresolvedObjects)
-                {
-                    if (!savedIds.Contains(retained.id))
-                    {
-                        objects.Add(retained);
-                    }
-                }
+                    if (!savedIds.Contains(item: retained.id))
+                        objects.Add(item: retained);
             }
+
+            if (!createEmptySnapshot && objects.Count == 0 && !HasSavedState)
+                return new WorldStateWriteResult(status: WorldStateWriteStatus.Succeeded, persistenceArmed: true);
 
             SaveData data = new()
             {
                 version = FormatVersion,
-                timestamp = DateTime.UtcNow.ToString("O"),
+                timestamp = DateTime.UtcNow.ToString(format: "O"),
                 scene = sceneName,
                 objects = objects.ToArray()
             };
 
-            string dir = Path.GetDirectoryName(_saveFilePath);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
+            string dir = Path.GetDirectoryName(path: _saveFilePath);
+            if (!string.IsNullOrEmpty(value: dir) && !Directory.Exists(path: dir)) Directory.CreateDirectory(path: dir);
 
-            string json = JsonUtility.ToJson(data, true);
+            string json = JsonUtility.ToJson(obj: data, prettyPrint: true);
             string tmpPath = _saveFilePath + ".tmp";
-            File.WriteAllText(tmpPath, json);
-            if (File.Exists(_saveFilePath))
-            {
-                File.Replace(tmpPath, _saveFilePath, null);
-            }
+            File.WriteAllText(path: tmpPath, contents: json);
+            if (File.Exists(path: _saveFilePath))
+                File.Replace(sourceFileName: tmpPath, destinationFileName: _saveFilePath,
+                    destinationBackupFileName: null);
             else
-            {
-                File.Move(tmpPath, _saveFilePath);
-            }
+                File.Move(sourceFileName: tmpPath, destFileName: _saveFilePath);
 
             bool persistenceArmed = PersistFsForWebGl();
             if (persistenceArmed)
-            {
-                _logger.LogInfo(GameLogFeature.Core,
-                    $"[WorldState] Saved {objects.Count} objects.");
-            }
+                _logger.LogInfo(feature: GameLogFeature.Core,
+                    message: $"[WorldState] Saved {objects.Count} objects.");
             else
-            {
-                _logger.LogWarning(GameLogFeature.Core,
+                _logger.LogWarning(feature: GameLogFeature.Core,
+                    message:
                     $"[WorldState] Saved {objects.Count} objects locally, but automatic persistence is not armed.");
-            }
 
-            return new WorldStateWriteResult(WorldStateWriteStatus.Succeeded, persistenceArmed,
-                persistenceArmed ? null : "Automatic persistence is not armed.");
+            return new WorldStateWriteResult(status: WorldStateWriteStatus.Succeeded,
+                persistenceArmed: persistenceArmed,
+                error: persistenceArmed ? null : "Automatic persistence is not armed.");
         }
 
         public bool TryLoad(string sceneName = null)
         {
-            if (_disposed)
-            {
-                return false;
-            }
+            if (_disposed) return false;
 
             _pendingParentByChildId.Clear();
 
-            if (!File.Exists(_saveFilePath))
-            {
-                return false;
-            }
+            if (!File.Exists(path: _saveFilePath)) return false;
 
             SaveData data;
             try
             {
-                string json = File.ReadAllText(_saveFilePath);
-                data = JsonUtility.FromJson<SaveData>(json);
+                string json = File.ReadAllText(path: _saveFilePath);
+                data = JsonUtility.FromJson<SaveData>(json: json);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(GameLogFeature.Core,
-                    $"[WorldState] Load parse failed: {ex.Message}");
+                _logger.LogWarning(feature: GameLogFeature.Core,
+                    message: $"[WorldState] Load parse failed: {ex.Message}");
                 return false;
             }
 
-            if (data == null)
-            {
-                return false;
-            }
+            if (data == null) return false;
 
             // WHY: A snapshot with an empty objects array is a valid state (the world was emptied and
             // saved as such) — it must still clean-slate the scene, not be treated as "no data".
@@ -501,11 +480,12 @@ namespace CoreAI.Infrastructure.World
 
             string currentScene = SceneManager.GetActiveScene().name;
             string targetScene = sceneName ?? data.scene;
-            if (!string.IsNullOrEmpty(targetScene) &&
-                !string.IsNullOrEmpty(currentScene) &&
-                !string.Equals(currentScene, targetScene, StringComparison.OrdinalIgnoreCase))
+            if (!string.IsNullOrEmpty(value: targetScene) &&
+                !string.IsNullOrEmpty(value: currentScene) &&
+                !string.Equals(a: currentScene, b: targetScene, comparisonType: StringComparison.OrdinalIgnoreCase))
             {
-                _logger.LogInfo(GameLogFeature.Core,
+                _logger.LogInfo(feature: GameLogFeature.Core,
+                    message:
                     $"[WorldState] Scene mismatch (current='{currentScene}', saved='{targetScene}'), skipping load.");
                 return false;
             }
@@ -516,71 +496,65 @@ namespace CoreAI.Infrastructure.World
 
             int spawned = 0;
             int failed = 0;
-            bool hasColor = string.Compare(data.version, "1.1", StringComparison.Ordinal) >= 0;
-            Dictionary<string, GameObject> idToGo = new(snapshotObjects.Length);
+            bool hasColor = string.Compare(strA: data.version, strB: "1.1", comparisonType: StringComparison.Ordinal) >=
+                            0;
+            Dictionary<string, GameObject> idToGo = new(capacity: snapshotObjects.Length);
             List<ObjectData> unresolved = new();
 
             for (int i = 0; i < snapshotObjects.Length; i++)
             {
                 ObjectData obj = snapshotObjects[i];
-                if (string.IsNullOrEmpty(obj.prefabKey))
+                if (string.IsNullOrEmpty(value: obj.prefabKey))
                 {
                     failed++;
-                    unresolved.Add(obj);
+                    unresolved.Add(item: obj);
                     continue;
                 }
 
                 try
                 {
-                    GameObject go = SpawnFromSnapshot(obj, hasColor);
+                    GameObject go = SpawnFromSnapshot(obj: obj, hasColor: hasColor);
                     if (go != null)
                     {
-                        idToGo[obj.id] = go;
+                        idToGo[key: obj.id] = go;
                         spawned++;
                     }
                     else
                     {
                         failed++;
-                        unresolved.Add(obj);
+                        unresolved.Add(item: obj);
                     }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(GameLogFeature.Core,
-                        $"[WorldState] Failed to spawn '{obj.name}' ({obj.prefabKey}): {ex.Message}");
+                    _logger.LogWarning(feature: GameLogFeature.Core,
+                        message: $"[WorldState] Failed to spawn '{obj.name}' ({obj.prefabKey}): {ex.Message}");
                     failed++;
-                    unresolved.Add(obj);
+                    unresolved.Add(item: obj);
                 }
             }
 
             _unresolvedObjects = unresolved;
             if (unresolved.Count > 0)
-            {
-                _logger.LogWarning(GameLogFeature.Core,
-                    "[WorldState] Retained unresolved object(s), will retry on next load: " +
-                    string.Join(", ", unresolved.ConvertAll(o => o.id)));
-            }
+                _logger.LogWarning(feature: GameLogFeature.Core,
+                    message: "[WorldState] Retained unresolved object(s), will retry on next load: " +
+                             string.Join(separator: ", ", values: unresolved.ConvertAll(o => o.id)));
 
             // WHY: A spawned child whose snapshot parent is one of the unresolved objects cannot be
             // reattached below (the parent does not exist in the scene). Remember the intended link
             // so Save() re-writes it instead of the live scene-root, keeping the child reattachable
             // once the parent's prefab resolves on a later load.
             HashSet<string> unresolvedIds = new();
-            foreach (ObjectData u in unresolved)
-            {
-                unresolvedIds.Add(u.id);
-            }
+            foreach (ObjectData u in unresolved) unresolvedIds.Add(item: u.id);
 
             Dictionary<string, string> pendingParents = new();
             for (int i = 0; i < snapshotObjects.Length; i++)
             {
                 ObjectData obj = snapshotObjects[i];
-                if (!string.IsNullOrEmpty(obj.parent) &&
-                    unresolvedIds.Contains(obj.parent) &&
-                    idToGo.ContainsKey(obj.id))
-                {
-                    pendingParents[obj.id] = obj.parent;
-                }
+                if (!string.IsNullOrEmpty(value: obj.parent) &&
+                    unresolvedIds.Contains(item: obj.parent) &&
+                    idToGo.ContainsKey(key: obj.id))
+                    pendingParents[key: obj.id] = obj.parent;
             }
 
             _pendingParentByChildId = pendingParents;
@@ -589,30 +563,25 @@ namespace CoreAI.Infrastructure.World
             for (int i = 0; i < snapshotObjects.Length; i++)
             {
                 ObjectData obj = snapshotObjects[i];
-                if (string.IsNullOrEmpty(obj.parent))
-                {
-                    continue;
-                }
+                if (string.IsNullOrEmpty(value: obj.parent)) continue;
 
-                if (idToGo.TryGetValue(obj.id, out GameObject child) &&
-                    idToGo.TryGetValue(obj.parent, out GameObject parent))
+                if (idToGo.TryGetValue(key: obj.id, value: out GameObject child) &&
+                    idToGo.TryGetValue(key: obj.parent, value: out GameObject parent))
                 {
-                    child.transform.SetParent(parent.transform, true);
+                    child.transform.SetParent(parent: parent.transform, worldPositionStays: true);
                 }
                 else
                 {
-                    GameObject found = GameObject.Find(obj.parent);
-                    if (found != null && idToGo.TryGetValue(obj.id, out child))
-                    {
-                        child.transform.SetParent(found.transform, true);
-                    }
+                    GameObject found = GameObject.Find(name: obj.parent);
+                    if (found != null && idToGo.TryGetValue(key: obj.id, value: out child))
+                        child.transform.SetParent(parent: found.transform, worldPositionStays: true);
                 }
             }
 
-            RestoreTransforms(snapshotObjects, idToGo);
+            RestoreTransforms(snapshotObjects: snapshotObjects, idToGo: idToGo);
 
-            _logger.LogInfo(GameLogFeature.Core,
-                $"[WorldState] Loaded {spawned} objects ({failed} failed).");
+            _logger.LogInfo(feature: GameLogFeature.Core,
+                message: $"[WorldState] Loaded {spawned} objects ({failed} failed).");
             return true;
         }
 
@@ -620,10 +589,8 @@ namespace CoreAI.Infrastructure.World
         internal static void ForgetPendingParent(GameObject child)
         {
             WorldObjectComponent tag = child != null ? child.GetComponent<WorldObjectComponent>() : null;
-            if (tag != null && !string.IsNullOrEmpty(tag.persistentId))
-            {
-                _pendingParentOwner?._pendingParentByChildId.Remove(tag.persistentId);
-            }
+            if (tag != null && !string.IsNullOrEmpty(value: tag.persistentId))
+                _pendingParentOwner?._pendingParentByChildId.Remove(key: tag.persistentId);
         }
 
         public void Reset()
@@ -634,10 +601,8 @@ namespace CoreAI.Infrastructure.World
         public WorldStateWriteResult ResetWithResult()
         {
             if (_disposed)
-            {
-                return new WorldStateWriteResult(WorldStateWriteStatus.Unsupported,
+                return new WorldStateWriteResult(status: WorldStateWriteStatus.Unsupported,
                     error: "The world state manager is disposed.");
-            }
 
             DestroyAllWorldObjects();
 
@@ -653,16 +618,10 @@ namespace CoreAI.Infrastructure.World
             string error = null;
             try
             {
-                if (File.Exists(_saveFilePath))
-                {
-                    File.Delete(_saveFilePath);
-                }
+                if (File.Exists(path: _saveFilePath)) File.Delete(path: _saveFilePath);
 
                 string tmpPath = _saveFilePath + ".tmp";
-                if (File.Exists(tmpPath))
-                {
-                    File.Delete(tmpPath);
-                }
+                if (File.Exists(path: tmpPath)) File.Delete(path: tmpPath);
             }
             catch (OperationCanceledException)
             {
@@ -673,86 +632,73 @@ namespace CoreAI.Infrastructure.World
             {
                 status = WorldStateWriteStatus.Failed;
                 error = "The local snapshot deletion failed.";
-                _logger.LogWarning(GameLogFeature.Core,
-                    $"[WorldState] Reset: failed to delete save file: {ex.Message}");
+                _logger.LogWarning(feature: GameLogFeature.Core,
+                    message: $"[WorldState] Reset: failed to delete save file: {ex.Message}");
             }
 
             bool persistenceArmed = PersistFsForWebGl();
             NotifyStateReset();
             if (status == WorldStateWriteStatus.Succeeded)
             {
-                _logger.LogInfo(GameLogFeature.Core,
-                    "[WorldState] Reset: all world objects destroyed, local snapshot deleted.");
-                if (!persistenceArmed)
-                {
-                    error = "Automatic persistence is not armed.";
-                }
+                _logger.LogInfo(feature: GameLogFeature.Core,
+                    message: "[WorldState] Reset: all world objects destroyed, local snapshot deleted.");
+                if (!persistenceArmed) error = "Automatic persistence is not armed.";
             }
 
-            return new WorldStateWriteResult(status, persistenceArmed, error);
+            return new WorldStateWriteResult(status: status, persistenceArmed: persistenceArmed, error: error);
         }
 
         private void NotifyStateReset()
         {
             Action handlers = StateReset;
-            if (handlers == null)
-            {
-                return;
-            }
+            if (handlers == null) return;
 
             foreach (Delegate handler in handlers.GetInvocationList())
-            {
                 try
                 {
                     ((Action)handler).Invoke();
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(GameLogFeature.Core, $"[WorldState] Reset observer failed: {ex.Message}");
+                    _logger.LogWarning(feature: GameLogFeature.Core,
+                        message: $"[WorldState] Reset observer failed: {ex.Message}");
                 }
-            }
         }
 
         private static void RestoreTransforms(ObjectData[] snapshotObjects, Dictionary<string, GameObject> idToGo)
         {
-            List<ObjectData> ordered = new List<ObjectData>(snapshotObjects.Length);
-            Dictionary<string, int> depths = new Dictionary<string, int>(snapshotObjects.Length);
+            List<ObjectData> ordered = new(capacity: snapshotObjects.Length);
+            Dictionary<string, int> depths = new(capacity: snapshotObjects.Length);
             foreach (ObjectData obj in snapshotObjects)
             {
-                if (!idToGo.TryGetValue(obj.id, out GameObject go))
-                {
-                    continue;
-                }
+                if (!idToGo.TryGetValue(key: obj.id, value: out GameObject go)) continue;
 
                 int depth = 0;
-                for (Transform parent = go.transform.parent; parent != null; parent = parent.parent)
-                {
-                    depth++;
-                }
+                for (Transform parent = go.transform.parent; parent != null; parent = parent.parent) depth++;
 
-                depths[obj.id] = depth;
-                ordered.Add(obj);
+                depths[key: obj.id] = depth;
+                ordered.Add(item: obj);
             }
 
-            ordered.Sort((left, right) => depths[left.id].CompareTo(depths[right.id]));
+            ordered.Sort((left, right) => depths[key: left.id].CompareTo(value: depths[key: right.id]));
             foreach (ObjectData obj in ordered)
             {
-                Transform transform = idToGo[obj.id].transform;
-                transform.localScale = new Vector3(obj.sx, obj.sy, obj.sz);
-                transform.SetPositionAndRotation(new Vector3(obj.px, obj.py, obj.pz),
-                    Quaternion.Euler(obj.rx, obj.ry, obj.rz));
+                Transform transform = idToGo[key: obj.id].transform;
+                transform.localScale = new Vector3(x: obj.sx, y: obj.sy, z: obj.sz);
+                transform.SetPositionAndRotation(position: new Vector3(x: obj.px, y: obj.py, z: obj.pz),
+                    rotation: Quaternion.Euler(x: obj.rx, y: obj.ry, z: obj.rz));
             }
         }
 
         private static void DestroyAllWorldObjects()
         {
             WorldObjectComponent[] allTags = UnityEngine.Object.FindObjectsByType<WorldObjectComponent>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Include, sortMode: FindObjectsSortMode.None);
             for (int i = 0; i < allTags.Length; i++)
-            {
                 if (allTags[i] != null && allTags[i].gameObject != null)
                 {
                     GameObject go = allTags[i].gameObject;
+                    allTags[i].PendingDestroy = true;
 
                     // WHY: Object.Destroy() only takes effect at the end of the frame, but the load path
                     // spawns replacement instances (same names, possibly same parents) within the
@@ -761,20 +707,16 @@ namespace CoreAI.Infrastructure.World
                     // pending destruction. DestroyImmediate() is avoided here since this method also
                     // runs from Reset(), which may be called mid-callback where immediate destruction
                     // of components could be unsafe.
-                    go.transform.SetParent(null, true);
-                    go.SetActive(false);
+                    go.transform.SetParent(parent: null, worldPositionStays: true);
+                    go.SetActive(value: false);
                     go.name += "__pending_destroy";
-                    UnityEngine.Object.Destroy(go);
+                    UnityEngine.Object.Destroy(obj: go);
                 }
-            }
         }
 
         public void Dispose()
         {
-            if (_disposed)
-            {
-                return;
-            }
+            if (_disposed) return;
 
             _disposed = true;
             Application.quitting -= OnApplicationQuitting;
@@ -784,10 +726,7 @@ namespace CoreAI.Infrastructure.World
             old?.Dispose();
             // WHY: a stale owner would pin this disposed manager and swallow ForgetPendingParent calls
             // meant for the next scene's manager.
-            if (ReferenceEquals(_pendingParentOwner, this))
-            {
-                _pendingParentOwner = null;
-            }
+            if (ReferenceEquals(objA: _pendingParentOwner, objB: this)) _pendingParentOwner = null;
         }
 
         /// <summary>
@@ -809,72 +748,58 @@ namespace CoreAI.Infrastructure.World
         internal static Color ReadColor(GameObject go, MaterialPropertyBlock scratch)
         {
             Renderer renderer = go.GetComponent<Renderer>();
-            if (renderer == null)
-            {
-                return NoColor;
-            }
+            if (renderer == null) return NoColor;
 
             // WHY Clear: GetPropertyBlock fills the block from the renderer; clearing first makes the
             // reused block indistinguishable from the fresh one the previous shape allocated per call.
             scratch.Clear();
-            renderer.GetPropertyBlock(scratch);
-            if (scratch.HasColor("_Color"))
-            {
-                return scratch.GetColor("_Color");
-            }
+            renderer.GetPropertyBlock(properties: scratch);
+            if (scratch.HasColor(name: "_Color")) return scratch.GetColor(name: "_Color");
 
-            if (scratch.HasColor("_BaseColor"))
-            {
-                return scratch.GetColor("_BaseColor");
-            }
+            if (scratch.HasColor(name: "_BaseColor")) return scratch.GetColor(name: "_BaseColor");
 
             return NoColor;
         }
 
         private static void ApplyColor(GameObject go, Color color)
         {
-            if (go == null || color.r < 0f)
-            {
-                return;
-            }
+            if (go == null || color.r < 0f) return;
 
             Renderer[] renderers = go.GetComponents<Renderer>();
-            if (renderers.Length == 0)
-            {
-                return;
-            }
+            if (renderers.Length == 0) return;
 
             MaterialPropertyBlock mpb = new();
             foreach (Renderer renderer in renderers)
             {
-                renderer.GetPropertyBlock(mpb);
-                mpb.SetColor("_Color", color);
-                mpb.SetColor("_BaseColor", color);
-                renderer.SetPropertyBlock(mpb);
+                renderer.GetPropertyBlock(properties: mpb);
+                mpb.SetColor(name: "_Color", value: color);
+                mpb.SetColor(name: "_BaseColor", value: color);
+                renderer.SetPropertyBlock(properties: mpb);
             }
         }
 
         private void OnApplicationQuitting()
         {
-            Save();
+            SaveWithResult(createEmptySnapshot: false);
         }
 
         private GameObject SpawnFromSnapshot(ObjectData obj, bool hasColor = false)
         {
-            Vector3 pos = new(obj.px, obj.py, obj.pz);
-            Quaternion rot = Quaternion.Euler(obj.rx, obj.ry, obj.rz);
-            Vector3 scale = new(obj.sx, obj.sy, obj.sz);
+            Vector3 pos = new(x: obj.px, y: obj.py, z: obj.pz);
+            Quaternion rot = Quaternion.Euler(x: obj.rx, y: obj.ry, z: obj.rz);
+            Vector3 scale = new(x: obj.sx, y: obj.sy, z: obj.sz);
 
             string key = obj.prefabKey;
             GameObject go = null;
 
-            if (_prefabRegistry != null && _prefabRegistry.TryResolve(key, out GameObject prefab) && prefab != null)
+            if (_prefabRegistry != null && _prefabRegistry.TryResolve(keyOrName: key, prefab: out GameObject prefab) &&
+                prefab != null)
             {
-                go = UnityEngine.Object.Instantiate(prefab, pos, rot);
+                go = UnityEngine.Object.Instantiate(original: prefab, position: pos, rotation: rot);
             }
-            else if (_allowPrimitives && CoreAiPrimitiveFactory.IsPrimitiveKey(key))
+            else if (_allowPrimitives && CoreAiPrimitiveFactory.IsPrimitiveKey(key: key))
             {
-                go = CoreAiPrimitiveFactory.Create(key);
+                go = CoreAiPrimitiveFactory.Create(key: key);
                 if (go != null)
                 {
                     go.transform.position = pos;
@@ -882,23 +807,18 @@ namespace CoreAI.Infrastructure.World
                 }
             }
 
-            if (go == null)
-            {
-                return null;
-            }
+            if (go == null) return null;
 
             go.name = obj.name;
             go.transform.localScale = scale;
-            go.SetActive(obj.active);
+            go.SetActive(value: obj.active);
 
             WorldObjectComponent tag = go.AddComponent<WorldObjectComponent>();
             tag.persistentId = obj.id;
             tag.prefabKey = obj.prefabKey;
 
             if (hasColor && obj.cr >= 0f)
-            {
-                ApplyColor(go, new Color(obj.cr, obj.cg, obj.cb, obj.ca));
-            }
+                ApplyColor(go: go, color: new Color(r: obj.cr, g: obj.cg, b: obj.cb, a: obj.ca));
 
             return go;
         }

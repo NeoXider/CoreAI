@@ -13,11 +13,11 @@ namespace CoreAI.Diagnostics
     /// </summary>
     public sealed class OrchestrationDashboard : MonoBehaviour
     {
-        [Header("Metrics Source")]
-        [Tooltip("Optional metrics source. If null, one is created on Start.")]
+        [Header(header: "Metrics Source")]
+        [Tooltip(tooltip: "Optional metrics source. If null, one is created on Start.")]
         private InMemoryAiOrchestrationMetrics _metrics;
 
-        [Header("Display Settings")]
+        [Header(header: "Display Settings")]
         [SerializeField]
         private bool _showDashboard = true;
 
@@ -27,7 +27,7 @@ namespace CoreAI.Diagnostics
         [SerializeField]
         private float _unresponsiveThresholdSeconds = 300f;
 
-        private Rect _windowRect = new(10, 10, 360, 280);
+        private Rect _windowRect = new(x: 10, y: 10, width: 360, height: 280);
         private GUIStyle _headerStyle;
         private GUIStyle _valueStyle;
         private GUIStyle _alertStyle;
@@ -51,10 +51,7 @@ namespace CoreAI.Diagnostics
 
         private void Update()
         {
-            if (IsToggleKeyPressedThisFrame())
-            {
-                _showDashboard = !_showDashboard;
-            }
+            if (IsToggleKeyPressedThisFrame()) _showDashboard = !_showDashboard;
         }
 
         /// <summary>
@@ -63,20 +60,14 @@ namespace CoreAI.Diagnostics
         private bool IsToggleKeyPressedThisFrame()
         {
 #if ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKeyDown(_toggleKey))
-            {
-                return true;
-            }
+            if (Input.GetKeyDown(key: _toggleKey)) return true;
 #endif
 #if ENABLE_INPUT_SYSTEM && (COREAI_HAS_INPUT_SYSTEM || UNITY_6000_7_OR_NEWER)
             Keyboard kb = Keyboard.current;
             if (kb != null)
             {
-                Key key = ToInputSystemKey(_toggleKey);
-                if (key != Key.None && kb[key].wasPressedThisFrame)
-                {
-                    return true;
-                }
+                Key key = ToInputSystemKey(keyCode: _toggleKey);
+                if (key != Key.None && kb[key: key].wasPressedThisFrame) return true;
             }
 #endif
             return false;
@@ -114,27 +105,24 @@ namespace CoreAI.Diagnostics
 
         private void InitStyles()
         {
-            if (_stylesInitialized)
-            {
-                return;
-            }
+            if (_stylesInitialized) return;
 
-            _headerStyle = new GUIStyle(GUI.skin.label)
+            _headerStyle = new GUIStyle(other: GUI.skin.label)
             {
                 fontStyle = FontStyle.Bold,
                 fontSize = 14,
-                normal = { textColor = new Color(0.3f, 0.8f, 1f) }
+                normal = { textColor = new Color(r: 0.3f, g: 0.8f, b: 1f) }
             };
-            _valueStyle = new GUIStyle(GUI.skin.label)
+            _valueStyle = new GUIStyle(other: GUI.skin.label)
             {
                 fontSize = 12,
                 normal = { textColor = Color.white }
             };
-            _alertStyle = new GUIStyle(GUI.skin.label)
+            _alertStyle = new GUIStyle(other: GUI.skin.label)
             {
                 fontStyle = FontStyle.Bold,
                 fontSize = 12,
-                normal = { textColor = new Color(1f, 0.3f, 0.3f) }
+                normal = { textColor = new Color(r: 1f, g: 0.3f, b: 0.3f) }
             };
 
             _stylesInitialized = true;
@@ -142,14 +130,12 @@ namespace CoreAI.Diagnostics
 
         private void OnGUI()
         {
-            if (!_showDashboard || _metrics == null)
-            {
-                return;
-            }
+            if (!_showDashboard || _metrics == null) return;
 
             InitStyles();
 
-            _windowRect = GUI.Window(98765, _windowRect, DrawWindow, "CoreAI - Orchestration Dashboard");
+            _windowRect = GUI.Window(id: 98765, clientRect: _windowRect, func: DrawWindow,
+                text: "CoreAI - Orchestration Dashboard");
         }
 
         /// <summary>
@@ -161,26 +147,23 @@ namespace CoreAI.Diagnostics
         private void RefreshViewModelIfDue()
         {
             float now = Time.unscaledTime;
-            if (now - _lastViewModelRefreshTime < ViewModelRefreshIntervalSeconds)
-            {
-                return;
-            }
+            if (now - _lastViewModelRefreshTime < ViewModelRefreshIntervalSeconds) return;
 
             _lastViewModelRefreshTime = now;
 
             _scratch.Clear();
             _scratch.AppendLine(
-                $"  Completions: {_metrics.TotalCompletions} " +
-                $"(OK: {_metrics.SuccessfulCompletions}, Provider fail: {_metrics.ProviderFailures}, " +
-                $"Cancelled: {_metrics.CancelledCompletions}, Replaced: {_metrics.ReplacedCompletions}, " +
-                $"Deadline: {_metrics.DeadlineCancelledCompletions})");
-            _scratch.AppendLine($"  Avg Latency: {_metrics.AverageLatencyMs:F0} ms");
-            _scratch.AppendLine($"  Retries:     {_metrics.StructuredRetries}");
-            _scratch.AppendLine($"  Published:   {_metrics.CommandsPublished}");
+                value: $"  Completions: {_metrics.TotalCompletions} " +
+                       $"(OK: {_metrics.SuccessfulCompletions}, Provider fail: {_metrics.ProviderFailures}, " +
+                       $"Cancelled: {_metrics.CancelledCompletions}, Replaced: {_metrics.ReplacedCompletions}, " +
+                       $"Deadline: {_metrics.DeadlineCancelledCompletions})");
+            _scratch.AppendLine(value: $"  Avg Latency: {_metrics.AverageLatencyMs:F0} ms");
+            _scratch.AppendLine(value: $"  Retries:     {_metrics.StructuredRetries}");
+            _scratch.AppendLine(value: $"  Published:   {_metrics.CommandsPublished}");
             _globalMetricsText = _scratch.ToString();
 
             double secsSinceLast = _metrics.SecondsSinceLastSuccess;
-            _unresponsiveCached = _metrics.IsLlmUnresponsive(_unresponsiveThresholdSeconds);
+            _unresponsiveCached = _metrics.IsLlmUnresponsive(thresholdSeconds: _unresponsiveThresholdSeconds);
             _healthLastOkText = $"  Last OK: {secsSinceLast:F0}s ago";
 
             _roleLines.Clear();
@@ -189,9 +172,9 @@ namespace CoreAI.Diagnostics
             {
                 InMemoryAiOrchestrationMetrics.RoleMetrics rm = kvp.Value;
                 _roleLines.Add(
-                    $"  {kvp.Key}: {rm.Successes}/{rm.Completions} OK, {rm.Failures} provider fail, " +
-                    $"{rm.Cancellations} cancelled ({rm.Replacements} replaced, " +
-                    $"{rm.DeadlineCancellations} deadline), {rm.AverageLatencyMs:F0}ms avg");
+                    item: $"  {kvp.Key}: {rm.Successes}/{rm.Completions} OK, {rm.Failures} provider fail, " +
+                          $"{rm.Cancellations} cancelled ({rm.Replacements} replaced, " +
+                          $"{rm.DeadlineCancellations} deadline), {rm.AverageLatencyMs:F0}ms avg");
             }
         }
 
@@ -199,27 +182,22 @@ namespace CoreAI.Diagnostics
         {
             RefreshViewModelIfDue();
 
-            GUILayout.Label("Global Metrics", _headerStyle);
-            GUILayout.Label(_globalMetricsText, _valueStyle);
+            GUILayout.Label(text: "Global Metrics", style: _headerStyle);
+            GUILayout.Label(text: _globalMetricsText, style: _valueStyle);
 
-            GUILayout.Label("Health", _headerStyle);
-            GUILayout.Label(_healthLastOkText, _unresponsiveCached ? _alertStyle : _valueStyle);
+            GUILayout.Label(text: "Health", style: _headerStyle);
+            GUILayout.Label(text: _healthLastOkText, style: _unresponsiveCached ? _alertStyle : _valueStyle);
 
-            if (_unresponsiveCached)
-            {
-                GUILayout.Label("  ! LLM UNRESPONSIVE", _alertStyle);
-            }
+            if (_unresponsiveCached) GUILayout.Label(text: "  ! LLM UNRESPONSIVE", style: _alertStyle);
 
             if (_roleLines.Count > 0)
             {
-                GUILayout.Label("Per-Role", _headerStyle);
+                GUILayout.Label(text: "Per-Role", style: _headerStyle);
                 for (int i = 0; i < _roleLines.Count; i++)
-                {
-                    GUILayout.Label(_roleLines[i], _valueStyle);
-                }
+                    GUILayout.Label(text: _roleLines[index: i], style: _valueStyle);
             }
 
-            GUILayout.Label(ToggleHintText, _valueStyle);
+            GUILayout.Label(text: ToggleHintText, style: _valueStyle);
             GUI.DragWindow();
         }
 

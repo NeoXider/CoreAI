@@ -1,3 +1,5 @@
+using System.IO;
+using System.Text.RegularExpressions;
 using NUnit.Framework;
 using CoreAI.Composition;
 using UnityEditor;
@@ -19,16 +21,51 @@ namespace CoreAI.Tests.EditMode
         public void WaveAutoBattlerModsDemo_HasFullLuaEnabled()
         {
             AssertSceneGrantsFullLua(
-                WaveScenePath,
-                "Wave auto-battler demo must grant Full Lua for scene-object mod tasks.");
+                scenePath: WaveScenePath,
+                message: "Wave auto-battler demo must grant Full Lua for scene-object mod tasks.");
+        }
+
+        [TestCase(arg: "Assets/CoreAI.Demos/MiniRpg/MiniRpgModsDemo.unity")]
+        [TestCase(arg: "Assets/CoreAI.Demos/LiveMechanicsMods/LiveMechanicsModsChatDemo.unity")]
+        public void DemoScene_DoesNotReferenceTheImGuiTokenBudgetOverlay(string scenePath)
+        {
+            string text = File.ReadAllText(path: ResolveAssetPath(relativePath: scenePath));
+            StringAssert.DoesNotContain(expected: "f684e3ef8cb34affb7e1aa9006e81e6c", actual: text,
+                message: "The UITK token-budget page replaces the IMGUI overlay in shipped demos.");
+        }
+
+        [Test]
+        public void ModdableUnitsDemo_PromptEntriesAreNotEmpty()
+        {
+            string text = File.ReadAllText(path: ResolveAssetPath(
+                relativePath: "Assets/CoreAI.Demos/ModdableUnits/ModdableUnitsDemo.unity"));
+            Assert.IsFalse(condition: Regex.IsMatch(input: text, pattern: @"(?m)^\s*Prompt:\s*$"),
+                message: "Every serialized chat prompt must carry text.");
+        }
+
+        [Test]
+        public void DemoPromptControllers_EnableTheChatExampleMenu()
+        {
+            string controller = File.ReadAllText(path: ResolveAssetPath(
+                relativePath: "Assets/CoreAI.Demos/LiveMechanicsMods/Scripts/ChatPromptButtonsController.cs"));
+            string binder = File.ReadAllText(path: ResolveAssetPath(
+                relativePath: "Assets/CoreAI.Demos/Shared/Scripts/DemoHubPagesBinder.cs"));
+            StringAssert.Contains(expected: "EnableExamplePrompts()", actual: controller);
+            StringAssert.Contains(expected: "EnableExamplePrompts()", actual: binder);
+        }
+
+        private static string ResolveAssetPath(string relativePath)
+        {
+            return Path.Combine(path1: Application.dataPath,
+                path2: relativePath.Substring(startIndex: "Assets/".Length));
         }
 
         [Test]
         public void LiveMechanicsModsChatDemo_HasFullLuaEnabled()
         {
             AssertSceneGrantsFullLua(
-                ChatScenePath,
-                "Mods-chat demo must grant Full Lua so its persistence controller restores Full-tier mods.");
+                scenePath: ChatScenePath,
+                message: "Mods-chat demo must grant Full Lua so its persistence controller restores Full-tier mods.");
         }
 
 #if COREAI_LUA
@@ -37,62 +74,65 @@ namespace CoreAI.Tests.EditMode
 
         // WHY: the first case is the defect. The hidden legacy module flag is on and the mods scope flag is
         // off; the controller used to read the legacy flag and asked for a tier the host never granted.
-        [TestCase(false, true, false)]
-        [TestCase(true, false, true)]
-        [TestCase(true, true, true)]
-        [TestCase(false, false, false)]
+        [TestCase(arg1: false, arg2: true, arg3: false)]
+        [TestCase(arg1: true, arg2: false, arg3: true)]
+        [TestCase(arg1: true, arg2: true, arg3: true)]
+        [TestCase(arg1: false, arg2: false, arg3: false)]
         public void PersistenceController_RequestsFullOnlyWhenModsScopeGrantsIt(
             bool modsScopeFull,
             bool legacyModuleFull,
             bool expectFull)
         {
-            System.Type controllerType = System.Type.GetType(PersistenceControllerTypeName);
-            Assert.IsNotNull(controllerType, "Demo assembly must provide the mods-chat persistence controller.");
+            System.Type controllerType = System.Type.GetType(typeName: PersistenceControllerTypeName);
+            Assert.IsNotNull(anObject: controllerType,
+                message: "Demo assembly must provide the mods-chat persistence controller.");
             MethodInfo resolve = controllerType.GetMethod(
-                "ResolveModLoadCapabilities",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(resolve, "Controller must pick its load tier in ResolveModLoadCapabilities.");
+                name: "ResolveModLoadCapabilities",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: resolve,
+                message: "Controller must pick its load tier in ResolveModLoadCapabilities.");
 
             SceneSetup[] originalSetup = EditorSceneManager.GetSceneManagerSetup();
             try
             {
                 // WHY: an empty scene so the controller's scene-wide scope lookup sees only these objects.
-                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                EditorSceneManager.NewScene(setup: NewSceneSetup.EmptyScene, mode: NewSceneMode.Single);
 
-                GameObject coreRoot = new("CoreAI Scope");
-                coreRoot.SetActive(false);
+                GameObject coreRoot = new(name: "CoreAI Scope");
+                coreRoot.SetActive(value: false);
                 CoreAILifetimeScope coreScope = coreRoot.AddComponent<CoreAILifetimeScope>();
-                GameObject moduleObject = new("Lua Module");
-                moduleObject.transform.SetParent(coreRoot.transform, false);
+                GameObject moduleObject = new(name: "Lua Module");
+                moduleObject.transform.SetParent(parent: coreRoot.transform, worldPositionStays: false);
                 CoreAiLuaWorldModule module = moduleObject.AddComponent<CoreAiLuaWorldModule>();
-                module.ConfigureForMigration(null, null, legacyModuleFull, legacyModuleFull);
-                coreScope.SetLuaWorldModuleForMigration(module);
+                module.ConfigureForMigration(prefabRegistry: null, scenes: null, fullAccess: legacyModuleFull,
+                    fullPrivateAccess: legacyModuleFull);
+                coreScope.SetLuaWorldModuleForMigration(module: module);
 
-                GameObject modsRoot = new("CoreAI Mods Scope");
-                modsRoot.SetActive(false);
+                GameObject modsRoot = new(name: "CoreAI Mods Scope");
+                modsRoot.SetActive(value: false);
                 CoreAiModsLifetimeScope modsScope = modsRoot.AddComponent<CoreAiModsLifetimeScope>();
-                SerializedObject modsSerialized = new(modsScope);
-                modsSerialized.FindProperty("enableFullLuaAccess").boolValue = modsScopeFull;
+                SerializedObject modsSerialized = new(obj: modsScope);
+                modsSerialized.FindProperty(propertyPath: "enableFullLuaAccess").boolValue = modsScopeFull;
                 modsSerialized.ApplyModifiedPropertiesWithoutUndo();
 
-                GameObject controllerObject = new("Mods Chat Persistence");
-                controllerObject.SetActive(false);
-                Component controller = controllerObject.AddComponent(controllerType);
-                SerializedObject controllerSerialized = new(controller);
-                controllerSerialized.FindProperty("coreAiScope").objectReferenceValue = coreScope;
+                GameObject controllerObject = new(name: "Mods Chat Persistence");
+                controllerObject.SetActive(value: false);
+                Component controller = controllerObject.AddComponent(componentType: controllerType);
+                SerializedObject controllerSerialized = new(obj: controller);
+                controllerSerialized.FindProperty(propertyPath: "coreAiScope").objectReferenceValue = coreScope;
                 controllerSerialized.ApplyModifiedPropertiesWithoutUndo();
 
-                LuaCapabilities requested = (LuaCapabilities)resolve.Invoke(controller, null);
+                LuaCapabilities requested = (LuaCapabilities)resolve.Invoke(obj: controller, parameters: null);
 
-                Assert.AreEqual(LuaCapabilities.All, requested & LuaCapabilities.All,
-                    "Saved mods always get the standard tiers.");
-                Assert.AreEqual(expectFull, (requested & LuaCapabilities.Full) != 0,
-                    $"Full must follow the mods scope flag ({modsScopeFull}), " +
-                    $"not the legacy module flag ({legacyModuleFull}).");
+                Assert.AreEqual(expected: LuaCapabilities.All, actual: requested & LuaCapabilities.All,
+                    message: "Saved mods always get the standard tiers.");
+                Assert.AreEqual(expected: expectFull, actual: (requested & LuaCapabilities.Full) != 0,
+                    message: $"Full must follow the mods scope flag ({modsScopeFull}), " +
+                             $"not the legacy module flag ({legacyModuleFull}).");
             }
             finally
             {
-                RestoreSceneSetupOrCreateEmptyScene(originalSetup);
+                RestoreSceneSetupOrCreateEmptyScene(originalSetup: originalSetup);
             }
         }
 #endif
@@ -102,53 +142,49 @@ namespace CoreAI.Tests.EditMode
             SceneSetup[] originalSetup = EditorSceneManager.GetSceneManagerSetup();
             try
             {
-                EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Single);
+                EditorSceneManager.OpenScene(scenePath: scenePath, mode: OpenSceneMode.Single);
 
-                MonoBehaviour scope = FindBehaviour("CoreAI.Composition.CoreAILifetimeScope");
-                Assert.IsNotNull(scope, "Scene must include CoreAILifetimeScope.");
+                MonoBehaviour scope = FindBehaviour(fullName: "CoreAI.Composition.CoreAILifetimeScope");
+                Assert.IsNotNull(anObject: scope, message: "Scene must include CoreAILifetimeScope.");
 
-                CoreAiLuaWorldModule module = scope.GetComponentInChildren<CoreAiLuaWorldModule>(true);
-                Assert.IsNotNull(module, "Scene must own world-command configuration in a child module.");
+                CoreAiLuaWorldModule module = scope.GetComponentInChildren<CoreAiLuaWorldModule>(includeInactive: true);
+                Assert.IsNotNull(anObject: module,
+                    message: "Scene must own world-command configuration in a child module.");
 
                 // WHY: only the mods scope grants the Full tier to execute_lua, manage_mods and the demo's own
                 // mod loads; the module's legacy flag is ignored.
                 CoreAiModsLifetimeScope modsScope =
-                    Object.FindFirstObjectByType<CoreAiModsLifetimeScope>(FindObjectsInactive.Include);
-                Assert.IsNotNull(modsScope, "Scene must include CoreAiModsLifetimeScope.");
-                Assert.IsTrue(modsScope.FullLuaAccessEnabled, message);
+                    Object.FindFirstObjectByType<CoreAiModsLifetimeScope>(
+                        findObjectsInactive: FindObjectsInactive.Include);
+                Assert.IsNotNull(anObject: modsScope, message: "Scene must include CoreAiModsLifetimeScope.");
+                Assert.IsTrue(condition: modsScope.FullLuaAccessEnabled, message: message);
             }
             finally
             {
-                RestoreSceneSetupOrCreateEmptyScene(originalSetup);
+                RestoreSceneSetupOrCreateEmptyScene(originalSetup: originalSetup);
             }
         }
 
         private static void RestoreSceneSetupOrCreateEmptyScene(SceneSetup[] originalSetup)
         {
             foreach (SceneSetup scene in originalSetup)
-            {
                 if (scene.isLoaded)
                 {
-                    EditorSceneManager.RestoreSceneManagerSetup(originalSetup);
+                    EditorSceneManager.RestoreSceneManagerSetup(value: originalSetup);
                     return;
                 }
-            }
 
-            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorSceneManager.NewScene(setup: NewSceneSetup.EmptyScene, mode: NewSceneMode.Single);
         }
 
         private static MonoBehaviour FindBehaviour(string fullName)
         {
             MonoBehaviour[] behaviours = Object.FindObjectsByType<MonoBehaviour>(
-                FindObjectsInactive.Include,
-                FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Include,
+                sortMode: FindObjectsSortMode.None);
             foreach (MonoBehaviour behaviour in behaviours)
-            {
                 if (behaviour != null && behaviour.GetType().FullName == fullName)
-                {
                     return behaviour;
-                }
-            }
 
             return null;
         }

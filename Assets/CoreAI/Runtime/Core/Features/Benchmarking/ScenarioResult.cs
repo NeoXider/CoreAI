@@ -12,8 +12,10 @@ namespace CoreAI.Benchmarking
     {
         /// <summary>Original legacy result row retained verbatim when repairing a finished report.</summary>
         public string ImportedJson { get; set; } = "";
+
         /// <summary>Original Markdown evidence retained unchanged for a legacy row that is not rerun.</summary>
         public string ImportedFailureMarkdown { get; set; } = "";
+
         public string ImportedSessionMarkdown { get; set; } = "";
         public string ImportedSceneMarkdown { get; set; } = "";
         public string ScenarioId { get; set; } = string.Empty;
@@ -89,7 +91,11 @@ namespace CoreAI.Benchmarking
         public double GenerationMs { get; set; }
 
         /// <summary>Client-turn milliseconds, including internal tool execution, prefill and decode.</summary>
-        public double ClientTurnMs { get => GenerationMs; set => GenerationMs = value; }
+        public double ClientTurnMs
+        {
+            get => GenerationMs;
+            set => GenerationMs = value;
+        }
 
         public double CostUsd { get; set; }
         public bool CostKnown { get; set; }

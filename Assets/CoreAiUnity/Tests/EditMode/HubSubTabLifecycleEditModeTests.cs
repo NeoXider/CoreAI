@@ -12,57 +12,57 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void SubTabPage_FirstSelection_ActivatesFirstChildOnly()
         {
-            RecordingPage first = new("a", "A");
-            RecordingPage second = new("b", "B");
-            HubSubTabPage page = new("group", "Group", 0, first, second);
+            RecordingPage first = new(pageId: "a", displayName: "A");
+            RecordingPage second = new(pageId: "b", displayName: "B");
+            HubSubTabPage page = new(pageId: "group", displayName: "Group", order: 0, first, second);
 
             page.CreatePageContent();
 
-            CollectionAssert.AreEqual(new[] { "activated", "content" }, first.Events);
-            CollectionAssert.IsEmpty(second.Events);
+            CollectionAssert.AreEqual(expected: new[] { "activated", "content" }, actual: first.Events);
+            CollectionAssert.IsEmpty(collection: second.Events);
         }
 
         [Test]
         public void SubTabPage_RevisitingATab_StillFiresLifecycleOnTheRightChild()
         {
-            RecordingPage first = new("a", "A");
-            RecordingPage second = new("b", "B");
-            HubSubTabPage page = new("group", "Group", 0, first, second);
+            RecordingPage first = new(pageId: "a", displayName: "A");
+            RecordingPage second = new(pageId: "b", displayName: "B");
+            HubSubTabPage page = new(pageId: "group", displayName: "Group", order: 0, first, second);
             HubSubTabView view = (HubSubTabView)page.CreatePageContent();
             first.Events.Clear();
             second.Events.Clear();
 
-            view.Select(1);
-            view.Select(0);
+            view.Select(index: 1);
+            view.Select(index: 0);
 
             // The A → B → A round trip must deactivate/activate both children each way; content is cached,
             // so the second visit to A builds nothing but must still receive OnActivated.
-            CollectionAssert.AreEqual(new[] { "deactivated", "activated" }, first.Events);
-            CollectionAssert.AreEqual(new[] { "activated", "content", "deactivated" }, second.Events);
+            CollectionAssert.AreEqual(expected: new[] { "deactivated", "activated" }, actual: first.Events);
+            CollectionAssert.AreEqual(expected: new[] { "activated", "content", "deactivated" }, actual: second.Events);
         }
 
         [Test]
         public void SubTabPage_ForwardsTopTabLifecycleToTheVisibleChild()
         {
-            RecordingPage first = new("a", "A");
-            RecordingPage second = new("b", "B");
-            HubSubTabPage page = new("group", "Group", 0, first, second);
+            RecordingPage first = new(pageId: "a", displayName: "A");
+            RecordingPage second = new(pageId: "b", displayName: "B");
+            HubSubTabPage page = new(pageId: "group", displayName: "Group", order: 0, first, second);
             HubSubTabView view = (HubSubTabView)page.CreatePageContent();
-            view.Select(1);
+            view.Select(index: 1);
             first.Events.Clear();
             second.Events.Clear();
 
             page.OnDeactivated();
             page.OnActivated();
 
-            CollectionAssert.IsEmpty(first.Events);
-            CollectionAssert.AreEqual(new[] { "deactivated", "activated" }, second.Events);
+            CollectionAssert.IsEmpty(collection: first.Events);
+            CollectionAssert.AreEqual(expected: new[] { "deactivated", "activated" }, actual: second.Events);
         }
 
         private sealed class RecordingPage : HubPageBase
         {
             public RecordingPage(string pageId, string displayName)
-                : base(pageId, displayName, 0)
+                : base(pageId: pageId, displayName: displayName, order: 0)
             {
             }
 
@@ -72,18 +72,18 @@ namespace CoreAI.Tests.EditMode
 
             public override void OnActivated()
             {
-                Events.Add("activated");
+                Events.Add(item: "activated");
             }
 
             public override void OnDeactivated()
             {
-                Events.Add("deactivated");
+                Events.Add(item: "deactivated");
             }
 
             private object Build()
             {
-                Events.Add("content");
-                return new Label(DisplayName);
+                Events.Add(item: "content");
+                return new Label(text: DisplayName);
             }
         }
     }

@@ -18,20 +18,24 @@ namespace CoreAI.Ai
             IConversationTranscriptStore inner,
             IAgentMemoryScopeProvider scopeProvider)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
             _scopeProvider = scopeProvider ?? new DefaultAgentMemoryScopeProvider();
         }
 
         /// <inheritdoc />
         public void AppendTranscriptEntry(string roleId, ConversationEntry entry, bool persistToDisk = true)
         {
-            _inner.AppendTranscriptEntry(AgentMemoryScopeKey.Resolve(_scopeProvider, roleId), entry, persistToDisk);
+            _inner.AppendTranscriptEntry(
+                roleId: AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId), entry: entry,
+                persistToDisk: persistToDisk);
         }
 
         /// <inheritdoc />
         public IReadOnlyList<ConversationEntry> GetTranscriptEntries(string roleId, int maxEntries)
         {
-            return _inner.GetTranscriptEntries(AgentMemoryScopeKey.Resolve(_scopeProvider, roleId), maxEntries);
+            return _inner.GetTranscriptEntries(
+                roleId: AgentMemoryScopeKey.Resolve(scopeProvider: _scopeProvider, roleId: roleId),
+                maxEntries: maxEntries);
         }
     }
 }

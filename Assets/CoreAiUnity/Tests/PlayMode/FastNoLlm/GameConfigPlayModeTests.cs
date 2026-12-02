@@ -32,11 +32,11 @@ namespace CoreAI.Tests.PlayModeTest
             _policy = new GameConfigPolicy();
 
             //   
-            _testStore.TrySave("session", "{\"difficulty\":1,\"enemy_hp_mult\":1.0,\"max_enemies\":50}");
+            _testStore.TrySave(key: "session", json: "{\"difficulty\":1,\"enemy_hp_mult\":1.0,\"max_enemies\":50}");
 
             // Creator   
-            _policy.GrantFullAccess("Creator");
-            _policy.SetKnownKeys(new[] { "session" });
+            _policy.GrantFullAccess(roleId: "Creator");
+            _policy.SetKnownKeys(keys: new[] { "session" });
         }
 
         [TearDown]
@@ -55,30 +55,32 @@ namespace CoreAI.Tests.PlayModeTest
             yield return null; //  Unity 
 
             // Arrange
-            GameConfigTool tool = new(_testStore, _policy, "Creator");
+            GameConfigTool tool = new(store: _testStore, policy: _policy, roleId: "Creator");
 
             // Act 1: AI   
             GameConfigTool.GameConfigResult readResult =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("read").Result);
-            Assert.IsTrue(readResult.Success, $"Read failed: {readResult.Error}");
-            Assert.IsTrue(readResult.ConfigJson.Contains("difficulty"));
-            Assert.IsTrue(readResult.ConfigJson.Contains("1.0"), "Initial enemy_hp_mult should be 1.0");
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool.ExecuteAsync(action: "read")
+                    .Result);
+            Assert.IsTrue(condition: readResult.Success, message: $"Read failed: {readResult.Error}");
+            Assert.IsTrue(condition: readResult.ConfigJson.Contains(value: "difficulty"));
+            Assert.IsTrue(condition: readResult.ConfigJson.Contains(value: "1.0"),
+                message: "Initial enemy_hp_mult should be 1.0");
 
             // Act 2: AI    (  LLM)
             string modifiedConfig = "{\"difficulty\":2,\"enemy_hp_mult\":1.5,\"max_enemies\":80}";
             GameConfigTool.GameConfigResult writeResult =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool
-                    .ExecuteAsync("update", modifiedConfig).Result);
-            Assert.IsTrue(writeResult.Success, $"Update failed: {writeResult.Error}");
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool
+                    .ExecuteAsync(action: "update", content: modifiedConfig).Result);
+            Assert.IsTrue(condition: writeResult.Success, message: $"Update failed: {writeResult.Error}");
 
             // Assert:    
-            _testStore.TryLoad("session", out string finalJson);
-            Assert.IsNotNull(finalJson);
-            Assert.IsTrue(finalJson.Contains("2"), "Difficulty should be 2");
-            Assert.IsTrue(finalJson.Contains("1.5"), "enemy_hp_mult should be 1.5");
-            Assert.IsTrue(finalJson.Contains("80"), "max_enemies should be 80");
+            _testStore.TryLoad(key: "session", json: out string finalJson);
+            Assert.IsNotNull(anObject: finalJson);
+            Assert.IsTrue(condition: finalJson.Contains(value: "2"), message: "Difficulty should be 2");
+            Assert.IsTrue(condition: finalJson.Contains(value: "1.5"), message: "enemy_hp_mult should be 1.5");
+            Assert.IsTrue(condition: finalJson.Contains(value: "80"), message: "max_enemies should be 80");
 
-            Debug.Log($"[GameConfigTest] AI successfully updated config: {finalJson}");
+            Debug.Log(message: $"[GameConfigTest] AI successfully updated config: {finalJson}");
         }
 
         /// <summary>
@@ -90,16 +92,17 @@ namespace CoreAI.Tests.PlayModeTest
             yield return null;
 
             GameConfigPolicy restrictedPolicy = new();
-            restrictedPolicy.RevokeAccess("AINpc");
+            restrictedPolicy.RevokeAccess(roleId: "AINpc");
 
-            GameConfigTool tool = new(_testStore, restrictedPolicy, "AINpc");
+            GameConfigTool tool = new(store: _testStore, policy: restrictedPolicy, roleId: "AINpc");
             GameConfigTool.GameConfigResult result =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("read").Result);
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool.ExecuteAsync(action: "read")
+                    .Result);
 
-            Assert.IsFalse(result.Success);
-            StringAssert.Contains("no allowed config", result.Error);
+            Assert.IsFalse(condition: result.Success);
+            StringAssert.Contains(expected: "no allowed config", actual: result.Error);
 
-            Debug.Log("[GameConfigTest] Restricted role correctly denied access");
+            Debug.Log(message: "[GameConfigTest] Restricted role correctly denied access");
         }
 
         /// <summary>
@@ -110,21 +113,22 @@ namespace CoreAI.Tests.PlayModeTest
         {
             yield return null;
 
-            _testStore.TrySave("crafting", "{\"max_ingredients\":6,\"quality_min\":0,\"quality_max\":100}");
-            _policy.GrantFullAccess("Creator");
-            _policy.SetKnownKeys(new[] { "session", "crafting" });
+            _testStore.TrySave(key: "crafting", json: "{\"max_ingredients\":6,\"quality_min\":0,\"quality_max\":100}");
+            _policy.GrantFullAccess(roleId: "Creator");
+            _policy.SetKnownKeys(keys: new[] { "session", "crafting" });
 
-            GameConfigTool tool = new(_testStore, _policy, "Creator");
+            GameConfigTool tool = new(store: _testStore, policy: _policy, roleId: "Creator");
             GameConfigTool.GameConfigResult result =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("read").Result);
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool.ExecuteAsync(action: "read")
+                    .Result);
 
-            Assert.IsTrue(result.Success, $"Read failed: {result.Error}");
-            Assert.IsTrue(result.ConfigJson.Contains("session"));
-            Assert.IsTrue(result.ConfigJson.Contains("crafting"));
-            Assert.IsTrue(result.ConfigJson.Contains("difficulty"));
-            Assert.IsTrue(result.ConfigJson.Contains("max_ingredients"));
+            Assert.IsTrue(condition: result.Success, message: $"Read failed: {result.Error}");
+            Assert.IsTrue(condition: result.ConfigJson.Contains(value: "session"));
+            Assert.IsTrue(condition: result.ConfigJson.Contains(value: "crafting"));
+            Assert.IsTrue(condition: result.ConfigJson.Contains(value: "difficulty"));
+            Assert.IsTrue(condition: result.ConfigJson.Contains(value: "max_ingredients"));
 
-            Debug.Log($"[GameConfigTest] Multi-key read: {result.ConfigJson}");
+            Debug.Log(message: $"[GameConfigTest] Multi-key read: {result.ConfigJson}");
         }
 
         #region Test Config Store
@@ -135,18 +139,18 @@ namespace CoreAI.Tests.PlayModeTest
 
             public bool TryLoad(string key, out string json)
             {
-                return _configs.TryGetValue(key, out json);
+                return _configs.TryGetValue(key: key, value: out json);
             }
 
             public bool TrySave(string key, string json)
             {
-                _configs[key] = json;
+                _configs[key: key] = json;
                 return true;
             }
 
             public string[] GetKnownKeys()
             {
-                return new List<string>(_configs.Keys).ToArray();
+                return new List<string>(collection: _configs.Keys).ToArray();
             }
         }
 

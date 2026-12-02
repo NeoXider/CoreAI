@@ -19,46 +19,40 @@ namespace CoreAI.Features.Audit
 
         private void OnCompleted(LlmToolCallCompleted evt)
         {
-            if (_disposed)
-            {
-                return;
-            }
+            if (_disposed) return;
 
-            _auditLog.Record(AuditEntry.ForToolCall(
-                0,
-                evt.TraceId,
-                evt.ActorId,
-                AuditContext.GetModel(evt.TraceId),
-                AuditContext.GetPromptHash(evt.TraceId),
-                evt.ToolName,
-                evt.ArgumentsJson,
-                "allowed",
-                "ok",
-                evt.ResultJson,
-                evt.DurationMs,
-                evt.RoleId));
+            _auditLog.Record(entry: AuditEntry.ForToolCall(
+                seq: 0,
+                traceId: evt.TraceId,
+                actor: evt.ActorId,
+                model: AuditContext.GetModel(traceId: evt.TraceId),
+                promptHash: AuditContext.GetPromptHash(traceId: evt.TraceId),
+                toolName: evt.ToolName,
+                args: evt.ArgumentsJson,
+                policyDecision: "allowed",
+                result: "ok",
+                resultDetail: evt.ResultJson,
+                durationMs: evt.DurationMs,
+                role: evt.RoleId));
         }
 
         private void OnFailed(LlmToolCallFailed evt)
         {
-            if (_disposed)
-            {
-                return;
-            }
+            if (_disposed) return;
 
-            _auditLog.Record(AuditEntry.ForToolCall(
-                0,
-                evt.TraceId,
-                evt.ActorId,
-                AuditContext.GetModel(evt.TraceId),
-                AuditContext.GetPromptHash(evt.TraceId),
-                evt.ToolName,
-                evt.ArgumentsJson,
-                "denied",
-                "error",
-                evt.Error,
-                evt.DurationMs,
-                evt.RoleId));
+            _auditLog.Record(entry: AuditEntry.ForToolCall(
+                seq: 0,
+                traceId: evt.TraceId,
+                actor: evt.ActorId,
+                model: AuditContext.GetModel(traceId: evt.TraceId),
+                promptHash: AuditContext.GetPromptHash(traceId: evt.TraceId),
+                toolName: evt.ToolName,
+                args: evt.ArgumentsJson,
+                policyDecision: "denied",
+                result: "error",
+                resultDetail: evt.Error,
+                durationMs: evt.DurationMs,
+                role: evt.RoleId));
         }
 
         public void Dispose()

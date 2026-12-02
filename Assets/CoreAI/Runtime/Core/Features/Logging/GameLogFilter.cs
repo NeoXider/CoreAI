@@ -62,13 +62,13 @@ namespace CoreAI.Infrastructure.Logging
         /// <summary>Turns a single category on or off without disturbing the others.</summary>
         public static void SetFeatureEnabled(GameLogFeature feature, bool enabled)
         {
-            RuntimeSettings.SetFeatureEnabled(feature, enabled);
+            RuntimeSettings.SetFeatureEnabled(feature: feature, enabled: enabled);
         }
 
         /// <summary>Reports whether the supplied category currently passes the filter.</summary>
         public static bool IsFeatureEnabled(GameLogFeature feature)
         {
-            return RuntimeSettings.IsFeatureEnabled(feature);
+            return RuntimeSettings.IsFeatureEnabled(feature: feature);
         }
 
         /// <summary>Copies the current mask and level into a portable snapshot.</summary>
@@ -92,13 +92,13 @@ namespace CoreAI.Infrastructure.Logging
                 IncludeFeaturePrefix = authored?.IncludeFeaturePrefix ?? true
             };
 
-            RuntimeSettings.Apply(_authored);
+            RuntimeSettings.Apply(options: _authored);
         }
 
         /// <summary>Discards runtime edits and restores the authored values.</summary>
         public static void ResetToAuthored()
         {
-            RuntimeSettings.Apply(_authored);
+            RuntimeSettings.Apply(options: _authored);
         }
     }
 }

@@ -35,134 +35,167 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void WindowResume_CompletedDeferredTargetNeedsNoOriginalConfiguration()
         {
-            string model = "deferred-" + Guid.NewGuid().ToString("N");
+            string model = "deferred-" + Guid.NewGuid().ToString(format: "N");
             BenchmarkStoredTarget deferred = BenchmarkStoredTarget.Deferred(
-                new BenchmarkTarget(model, "http://localhost:8899/v1", "", "deferred"), "deferred");
-            BenchmarkRunStore store = new(_tempDir, "deferred_test");
-            store.SaveManifest(new BenchmarkRunManifest
+                target: new BenchmarkTarget(model: model, baseUrl: "http://localhost:8899/v1", apiKey: "",
+                    label: "deferred"), slug: "deferred");
+            BenchmarkRunStore store = new(resultsRoot: _tempDir, runId: "deferred_test");
+            store.SaveManifest(manifest: new BenchmarkRunManifest
             {
                 RunId = "deferred_test", Targets = new List<BenchmarkStoredTarget>
                 {
-                    deferred, BenchmarkStoredTarget.From(new BenchmarkTarget("pending", "http://localhost:8898/v1", "", "pending"), "pending")
+                    deferred,
+                    BenchmarkStoredTarget.From(
+                        target: new BenchmarkTarget(model: "pending", baseUrl: "http://localhost:8898/v1", apiKey: "",
+                            label: "pending"), slug: "pending")
                 }
             });
-            store.Save("deferred", new BenchmarkTargetState
+            store.Save(slug: "deferred", state: new BenchmarkTargetState
             {
                 ReportsWritten = true,
                 Metadata = new BenchmarkRunMetadata { RunId = "deferred_test", ModelId = "deferred" }
             });
-            File.WriteAllText(Path.Combine(_tempDir, "deferred.json"), "{}");
-            File.Delete(store.CompletionPath("deferred"));
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, null);
+            File.WriteAllText(path: Path.Combine(path1: _tempDir, path2: "deferred.json"), contents: "{}");
+            File.Delete(path: store.CompletionPath(slug: "deferred"));
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets, value: null);
             try
             {
-                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(_tempDir, "deferred_test");
-                Assert.AreEqual(2, BenchmarkTargetList.Parse(Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets)).Count);
+                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(root: _tempDir, runId: "deferred_test");
+                Assert.AreEqual(expected: 2,
+                    actual: BenchmarkTargetList
+                        .Parse(spec: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher
+                            .EnvTargets)).Count);
             }
             finally
             {
                 GameCreationBenchmarkLauncher.RestoreResumeEnvironment();
             }
-            File.Delete(Path.Combine(_tempDir, "deferred.json"));
+
+            File.Delete(path: Path.Combine(path1: _tempDir, path2: "deferred.json"));
             InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
-                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(_tempDir, "deferred_test"));
-            StringAssert.Contains("original legacy target configuration", error.Message);
+                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(root: _tempDir, runId: "deferred_test"));
+            StringAssert.Contains(expected: "original legacy target configuration", actual: error.Message);
         }
 
         [Test]
         public void WindowResume_ReplacesStaleTargetsAndRestoresAllProcessOverrides()
         {
-            BenchmarkRunStore store = new(_tempDir, "resume_test");
-            store.SaveManifest(new BenchmarkRunManifest
+            BenchmarkRunStore store = new(resultsRoot: _tempDir, runId: "resume_test");
+            store.SaveManifest(manifest: new BenchmarkRunManifest
             {
                 RunId = "resume_test",
                 Options = new Dictionary<string, string>
                 {
-                    [GameCreationBenchmarkLauncher.EnvGroups] = "G1",
-                    [GameCreationBenchmarkLauncher.EnvStreaming] = "1",
-                    [GameCreationBenchmarkLauncher.EnvRetries] = "1"
+                    [key: GameCreationBenchmarkLauncher.EnvGroups] = "G1",
+                    [key: GameCreationBenchmarkLauncher.EnvStreaming] = "1",
+                    [key: GameCreationBenchmarkLauncher.EnvRetries] = "1"
                 },
                 Targets = new List<BenchmarkStoredTarget>
                 {
-                    BenchmarkStoredTarget.From(new BenchmarkTarget("original-model", "http://localhost:8899/v1", "", "original"), "original")
+                    BenchmarkStoredTarget.From(
+                        target: new BenchmarkTarget(model: "original-model", baseUrl: "http://localhost:8899/v1",
+                            apiKey: "", label: "original"), slug: "original")
                 }
             });
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, "stale|other-model|http://localhost:8898/v1");
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvGroups, "G8");
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvRetries, "9");
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets,
+                value: "stale|other-model|http://localhost:8898/v1");
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvGroups, value: "G8");
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvRetries, value: "9");
             const string addedOption = "COREAI_BENCHMARK_WINDOW_RESUME_TEST";
-            string previousAddedOption = Environment.GetEnvironmentVariable(addedOption);
+            string previousAddedOption = Environment.GetEnvironmentVariable(variable: addedOption);
             try
             {
-                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(_tempDir, "resume_test");
-                Assert.AreEqual("original-model", BenchmarkTargetList.Parse(Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets))[0].Model);
-                Assert.AreEqual("G1", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvGroups));
-                Assert.AreEqual("9", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvRetries));
-                Environment.SetEnvironmentVariable(addedOption, "created while running");
-                GameCreationBenchmarkLauncher.HandleResumePlayModeState(PlayModeStateChange.EnteredPlayMode);
-                Assert.AreEqual("G1", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvGroups));
-                GameCreationBenchmarkLauncher.HandleResumePlayModeState(PlayModeStateChange.EnteredEditMode);
-                StringAssert.Contains("stale", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets));
-                Assert.AreEqual("G8", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvGroups));
-                Assert.AreEqual(previousAddedOption, Environment.GetEnvironmentVariable(addedOption));
+                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(root: _tempDir, runId: "resume_test");
+                Assert.AreEqual(expected: "original-model",
+                    actual: BenchmarkTargetList.Parse(
+                        spec: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets))[
+                        index: 0].Model);
+                Assert.AreEqual(expected: "G1",
+                    actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvGroups));
+                Assert.AreEqual(expected: "9",
+                    actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvRetries));
+                Environment.SetEnvironmentVariable(variable: addedOption, value: "created while running");
+                GameCreationBenchmarkLauncher.HandleResumePlayModeState(state: PlayModeStateChange.EnteredPlayMode);
+                Assert.AreEqual(expected: "G1",
+                    actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvGroups));
+                GameCreationBenchmarkLauncher.HandleResumePlayModeState(state: PlayModeStateChange.EnteredEditMode);
+                StringAssert.Contains(expected: "stale",
+                    actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets));
+                Assert.AreEqual(expected: "G8",
+                    actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvGroups));
+                Assert.AreEqual(expected: previousAddedOption,
+                    actual: Environment.GetEnvironmentVariable(variable: addedOption));
             }
             finally
             {
                 GameCreationBenchmarkLauncher.RestoreResumeEnvironment();
-                Environment.SetEnvironmentVariable(addedOption, previousAddedOption);
+                Environment.SetEnvironmentVariable(variable: addedOption, value: previousAddedOption);
             }
         }
 
         [Test]
         public void WindowResume_MissingLiteralKeyExplainsRecoveryAndRestoresEnvironment()
         {
-            string model = "missing-secret-" + Guid.NewGuid().ToString("N");
-            BenchmarkRunStore store = new(_tempDir, "literal_test");
-            store.SaveManifest(new BenchmarkRunManifest
+            string model = "missing-secret-" + Guid.NewGuid().ToString(format: "N");
+            BenchmarkRunStore store = new(resultsRoot: _tempDir, runId: "literal_test");
+            store.SaveManifest(manifest: new BenchmarkRunManifest
             {
                 RunId = "literal_test",
                 Targets = new List<BenchmarkStoredTarget>
                 {
-                    BenchmarkStoredTarget.From(new BenchmarkTarget(model, "http://localhost:8899/v1", "secret", "target"), "target")
+                    BenchmarkStoredTarget.From(
+                        target: new BenchmarkTarget(model: model, baseUrl: "http://localhost:8899/v1", apiKey: "secret",
+                            label: "target"), slug: "target")
                 }
             });
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, "stale|other-model|http://localhost:8898/v1");
-            string previousResume = Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets,
+                value: "stale|other-model|http://localhost:8898/v1");
+            string previousResume =
+                Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume);
             InvalidOperationException error = Assert.Throws<InvalidOperationException>(() =>
-                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(_tempDir, "literal_test"));
-            StringAssert.Contains("literal API key", error.Message);
-            StringAssert.Contains("targets file", error.Message);
-            Assert.AreEqual(previousResume, Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume));
-            StringAssert.Contains("stale", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets));
+                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(root: _tempDir, runId: "literal_test"));
+            StringAssert.Contains(expected: "literal API key", actual: error.Message);
+            StringAssert.Contains(expected: "targets file", actual: error.Message);
+            Assert.AreEqual(expected: previousResume,
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume));
+            StringAssert.Contains(expected: "stale",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets));
         }
 
         [Test]
         public void WindowResume_EmptySessionRowDoesNotShadowAvailableOriginalLiteralKey()
         {
-            string model = "available-secret-" + Guid.NewGuid().ToString("N");
-            BenchmarkTarget original = new(model, "http://localhost:8899/v1", "available-key", "target");
-            BenchmarkRunStore store = new(_tempDir, "available_test");
-            store.SaveManifest(new BenchmarkRunManifest
+            string model = "available-secret-" + Guid.NewGuid().ToString(format: "N");
+            BenchmarkTarget original = new(model: model, baseUrl: "http://localhost:8899/v1", apiKey: "available-key",
+                label: "target");
+            BenchmarkRunStore store = new(resultsRoot: _tempDir, runId: "available_test");
+            store.SaveManifest(manifest: new BenchmarkRunManifest
             {
                 RunId = "available_test",
-                Targets = new List<BenchmarkStoredTarget> { BenchmarkStoredTarget.From(original, "target") }
+                Targets = new List<BenchmarkStoredTarget>
+                    { BenchmarkStoredTarget.From(target: original, slug: "target") }
             });
-            string previousRows = SessionState.GetString(GameCreationBenchmarkLauncher.SessionTargetsKey, "");
+            string previousRows =
+                SessionState.GetString(key: GameCreationBenchmarkLauncher.SessionTargetsKey, defaultValue: "");
             try
             {
-                GameCreationBenchmarkLauncher.SaveSessionTargetRows(new[]
+                GameCreationBenchmarkLauncher.SaveSessionTargetRows(rows: new[]
                 {
                     new TargetRow { model = model, baseUrl = original.BaseUrl, label = original.Label, apiKey = "" }
                 });
-                Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, BenchmarkTargetList.ToJson(new[] { original }, true));
-                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(_tempDir, "available_test");
-                BenchmarkTarget resumed = BenchmarkTargetList.Parse(Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets))[0];
-                Assert.AreEqual("available-key", resumed.ResolveApiKey());
+                Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets,
+                    value: BenchmarkTargetList.ToJson(targets: new[] { original }, includeLiteralKeys: true));
+                GameCreationBenchmarkLauncher.PrepareResumeEnvironment(root: _tempDir, runId: "available_test");
+                BenchmarkTarget resumed =
+                    BenchmarkTargetList.Parse(
+                        spec: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets))[
+                        index: 0];
+                Assert.AreEqual(expected: "available-key", actual: resumed.ResolveApiKey());
             }
             finally
             {
                 GameCreationBenchmarkLauncher.RestoreResumeEnvironment();
-                SessionState.SetString(GameCreationBenchmarkLauncher.SessionTargetsKey, previousRows);
+                SessionState.SetString(key: GameCreationBenchmarkLauncher.SessionTargetsKey, value: previousRows);
             }
         }
 
@@ -170,73 +203,69 @@ namespace CoreAI.Tests.EditMode
         public void SetUp()
         {
             foreach (string name in LauncherEnvVars)
-            {
-                _savedEnv[name] = Environment.GetEnvironmentVariable(name);
-            }
+                _savedEnv[key: name] = Environment.GetEnvironmentVariable(variable: name);
 
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvReasoningEffort, null);
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume, null);
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvOnlyTargets, null);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvReasoningEffort, value: null);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume, value: null);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvOnlyTargets, value: null);
 
-            _hadTargetsPref = EditorPrefs.HasKey(GameCreationBenchmarkLauncher.PrefTargets);
-            _savedTargetsPref = EditorPrefs.GetString(GameCreationBenchmarkLauncher.PrefTargets, "");
-            _tempDir = Path.Combine(Path.GetTempPath(), "CoreAiBenchmarkTargets_" + Path.GetRandomFileName());
-            Directory.CreateDirectory(_tempDir);
+            _hadTargetsPref = EditorPrefs.HasKey(key: GameCreationBenchmarkLauncher.PrefTargets);
+            _savedTargetsPref = EditorPrefs.GetString(key: GameCreationBenchmarkLauncher.PrefTargets, defaultValue: "");
+            _tempDir = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAiBenchmarkTargets_" + Path.GetRandomFileName());
+            Directory.CreateDirectory(path: _tempDir);
         }
 
         [TearDown]
         public void TearDown()
         {
             foreach (KeyValuePair<string, string> saved in _savedEnv)
-            {
-                Environment.SetEnvironmentVariable(saved.Key, saved.Value);
-            }
+                Environment.SetEnvironmentVariable(variable: saved.Key, value: saved.Value);
 
             if (_hadTargetsPref)
-            {
-                EditorPrefs.SetString(GameCreationBenchmarkLauncher.PrefTargets, _savedTargetsPref);
-            }
+                EditorPrefs.SetString(key: GameCreationBenchmarkLauncher.PrefTargets, value: _savedTargetsPref);
             else
-            {
-                EditorPrefs.DeleteKey(GameCreationBenchmarkLauncher.PrefTargets);
-            }
+                EditorPrefs.DeleteKey(key: GameCreationBenchmarkLauncher.PrefTargets);
 
             BenchmarkProgress.EndSession();
-            if (Directory.Exists(_tempDir))
-            {
-                Directory.Delete(_tempDir, true);
-            }
+            if (Directory.Exists(path: _tempDir)) Directory.Delete(path: _tempDir, recursive: true);
         }
 
-        [TestCase(null)]
-        [TestCase("")]
-        [TestCase("   ")]
-        [TestCase("# only a comment\n\n;")]
+        [TestCase(arguments: null)]
+        [TestCase(arg: "")]
+        [TestCase(arg: "   ")]
+        [TestCase(arg: "# only a comment\n\n;")]
         public void Parse_EmptySpec_MeansTheSingleModelRun(string spec)
         {
-            Assert.IsTrue(BenchmarkTargetList.TryParse(spec, out List<BenchmarkTarget> targets, out string error),
-                error);
-            Assert.AreEqual(0, targets.Count);
+            Assert.IsTrue(
+                condition: BenchmarkTargetList.TryParse(spec: spec, targets: out List<BenchmarkTarget> targets,
+                    error: out string error),
+                message: error);
+            Assert.AreEqual(expected: 0, actual: targets.Count);
         }
 
         [Test]
         public void Parse_Compact_LocatesFieldsAroundTheUrl()
         {
             List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(
-                "qwen3.5-4b|http://127.0.0.1:8831/v1/ ; " +
-                "sonnet|claude-sonnet-5|http://127.0.0.1:8832/v1|sk-test-1\n" +
-                "# a bridge that is down today\n" +
-                "glm-5.2|https://api.example.com/v1|env:GLM_KEY\n" +
-                "q8 | local-model | http://127.0.0.1:8833/v1");
+                spec: "qwen3.5-4b|http://127.0.0.1:8831/v1/ ; " +
+                      "sonnet|claude-sonnet-5|http://127.0.0.1:8832/v1|sk-test-1\n" +
+                      "# a bridge that is down today\n" +
+                      "glm-5.2|https://api.example.com/v1|env:GLM_KEY\n" +
+                      "q8 | local-model | http://127.0.0.1:8833/v1");
 
-            Assert.AreEqual(4, targets.Count);
-            AssertTarget(targets[0], "", "qwen3.5-4b", "http://127.0.0.1:8831/v1", "");
-            AssertTarget(targets[1], "sonnet", "claude-sonnet-5", "http://127.0.0.1:8832/v1", "sk-test-1");
-            AssertTarget(targets[2], "", "glm-5.2", "https://api.example.com/v1", "env:GLM_KEY");
-            AssertTarget(targets[3], "q8", "local-model", "http://127.0.0.1:8833/v1", "");
-            Assert.AreEqual("qwen3.5-4b", targets[0].DisplayName);
-            Assert.AreEqual("sonnet", targets[1].DisplayName);
-            Assert.IsTrue(targets[2].HasKeyReference);
+            Assert.AreEqual(expected: 4, actual: targets.Count);
+            AssertTarget(target: targets[index: 0], label: "", model: "qwen3.5-4b", baseUrl: "http://127.0.0.1:8831/v1",
+                key: "");
+            AssertTarget(target: targets[index: 1], label: "sonnet", model: "claude-sonnet-5",
+                baseUrl: "http://127.0.0.1:8832/v1", key: "sk-test-1");
+            AssertTarget(target: targets[index: 2], label: "", model: "glm-5.2", baseUrl: "https://api.example.com/v1",
+                key: "env:GLM_KEY");
+            AssertTarget(target: targets[index: 3], label: "q8", model: "local-model",
+                baseUrl: "http://127.0.0.1:8833/v1", key: "");
+            Assert.AreEqual(expected: "qwen3.5-4b", actual: targets[index: 0].DisplayName);
+            Assert.AreEqual(expected: "sonnet", actual: targets[index: 1].DisplayName);
+            Assert.IsTrue(condition: targets[index: 2].HasKeyReference);
         }
 
         [Test]
@@ -249,189 +278,206 @@ namespace CoreAI.Tests.EditMode
                                 "{\"name\":\"n4\",\"modelId\":\"m4\",\"endpoint\":\"https://h4/v1/\"}" +
                                 "]";
 
-            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(json);
+            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(spec: json);
 
-            Assert.AreEqual(3, targets.Count, "The disabled entry is skipped.");
-            AssertTarget(targets[0], "aB", "m1", "http://h:1/v1", "k\"1");
-            AssertTarget(targets[1], "", "m2", "http://h:2/v1", "");
-            AssertTarget(targets[2], "n4", "m4", "https://h4/v1", "");
+            Assert.AreEqual(expected: 3, actual: targets.Count, message: "The disabled entry is skipped.");
+            AssertTarget(target: targets[index: 0], label: "aB", model: "m1", baseUrl: "http://h:1/v1", key: "k\"1");
+            AssertTarget(target: targets[index: 1], label: "", model: "m2", baseUrl: "http://h:2/v1", key: "");
+            AssertTarget(target: targets[index: 2], label: "n4", model: "m4", baseUrl: "https://h4/v1", key: "");
         }
 
         [Test]
         public void Parse_FileReference_ReadsEitherForm()
         {
-            string path = Path.Combine(_tempDir, "targets.txt");
-            File.WriteAllText(path, "m1|http://127.0.0.1:8831/v1\nm2|http://127.0.0.1:8832/v1\n");
+            string path = Path.Combine(path1: _tempDir, path2: "targets.txt");
+            File.WriteAllText(path: path, contents: "m1|http://127.0.0.1:8831/v1\nm2|http://127.0.0.1:8832/v1\n");
 
-            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse("@" + path);
+            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(spec: "@" + path);
 
-            CollectionAssert.AreEqual(new[] { "m1", "m2" }, targets.Select(t => t.Model).ToArray());
+            CollectionAssert.AreEqual(expected: new[] { "m1", "m2" }, actual: targets.Select(t => t.Model).ToArray());
         }
 
-        [TestCase("model-only", "no http(s) base URL")]
-        [TestCase("m|http://a/v1|http://b/v1", "more than one base URL")]
-        [TestCase("http://a/v1|m", "label|model|baseUrl|apiKey")]
-        [TestCase("a|b|c|http://a/v1", "label|model|baseUrl|apiKey")]
-        [TestCase("m|http://a/v1|key|high|extra", "label|model|baseUrl|apiKey|effort")]
-        [TestCase("m|http://a/v1|key|extreme", "reasoning effort 'extreme' must be one of")]
-        [TestCase("m|http://a/v1|high", "is ambiguous")]
-        [TestCase("[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"reasoningEffort\":\"max\"}]",
-            "reasoning effort 'max' must be one of")]
-        [TestCase("[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"effort\":3}]", "must be a string")]
-        [TestCase("[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"extraBody\":[1]}]", "must be a JSON object")]
-        [TestCase("[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"extraBody\":\"top_k=20\"}]",
-            "must be a JSON object")]
-        [TestCase("m|ftp://a/v1", "no http(s) base URL")]
-        [TestCase("[{\"model\":\"m\"}]", "needs an absolute http(s) base URL")]
-        [TestCase("[{\"baseUrl\":\"http://a/v1\"}]", "has no model id")]
-        [TestCase("[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"unknown\":1}]", "unknown property")]
-        [TestCase("[{\"model\":5,\"baseUrl\":\"http://a/v1\"}]", "must be a string")]
-        [TestCase("[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\"", "malformed JSON")]
-        [TestCase("[\"m|http://a/v1\"]", "is not a JSON object")]
-        [TestCase("[{\"model\":\"m\",\"model\":\"n\",\"baseUrl\":\"http://a/v1\"}]", "duplicate property")]
-        [TestCase("@Z:\\does\\not\\exist\\targets.json", "cannot read the target file")]
+        [TestCase(arg1: "model-only", arg2: "no http(s) base URL")]
+        [TestCase(arg1: "m|http://a/v1|http://b/v1", arg2: "more than one base URL")]
+        [TestCase(arg1: "http://a/v1|m", arg2: "label|model|baseUrl|apiKey")]
+        [TestCase(arg1: "a|b|c|http://a/v1", arg2: "label|model|baseUrl|apiKey")]
+        [TestCase(arg1: "m|http://a/v1|key|high|extra", arg2: "label|model|baseUrl|apiKey|effort")]
+        [TestCase(arg1: "m|http://a/v1|key|extreme", arg2: "reasoning effort 'extreme' must be one of")]
+        [TestCase(arg1: "m|http://a/v1|high", arg2: "is ambiguous")]
+        [TestCase(arg1: "[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"reasoningEffort\":\"max\"}]",
+            arg2: "reasoning effort 'max' must be one of")]
+        [TestCase(arg1: "[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"effort\":3}]", arg2: "must be a string")]
+        [TestCase(arg1: "[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"extraBody\":[1]}]",
+            arg2: "must be a JSON object")]
+        [TestCase(arg1: "[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"extraBody\":\"top_k=20\"}]",
+            arg2: "must be a JSON object")]
+        [TestCase(arg1: "m|ftp://a/v1", arg2: "no http(s) base URL")]
+        [TestCase(arg1: "[{\"model\":\"m\"}]", arg2: "needs an absolute http(s) base URL")]
+        [TestCase(arg1: "[{\"baseUrl\":\"http://a/v1\"}]", arg2: "has no model id")]
+        [TestCase(arg1: "[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\",\"unknown\":1}]", arg2: "unknown property")]
+        [TestCase(arg1: "[{\"model\":5,\"baseUrl\":\"http://a/v1\"}]", arg2: "must be a string")]
+        [TestCase(arg1: "[{\"model\":\"m\",\"baseUrl\":\"http://a/v1\"", arg2: "malformed JSON")]
+        [TestCase(arg1: "[\"m|http://a/v1\"]", arg2: "is not a JSON object")]
+        [TestCase(arg1: "[{\"model\":\"m\",\"model\":\"n\",\"baseUrl\":\"http://a/v1\"}]", arg2: "duplicate property")]
+        [TestCase(arg1: "@Z:\\does\\not\\exist\\targets.json", arg2: "cannot read the target file")]
         public void Parse_BadInput_FailsWithAReason(string spec, string expected)
         {
-            Assert.IsFalse(BenchmarkTargetList.TryParse(spec, out List<BenchmarkTarget> targets, out string error));
-            Assert.AreEqual(0, targets.Count);
-            StringAssert.Contains(expected, error);
-            Assert.Throws<FormatException>(() => BenchmarkTargetList.Parse(spec));
+            Assert.IsFalse(condition: BenchmarkTargetList.TryParse(spec: spec,
+                targets: out List<BenchmarkTarget> targets, error: out string error));
+            Assert.AreEqual(expected: 0, actual: targets.Count);
+            StringAssert.Contains(expected: expected, actual: error);
+            Assert.Throws<FormatException>(() => BenchmarkTargetList.Parse(spec: spec));
         }
 
         [Test]
         public void Parse_ErrorNeverEchoesTheApiKey()
         {
-            Assert.IsFalse(BenchmarkTargetList.TryParse("m|http://a/v1|sk-very-secret|high|extra", out _,
-                out string error));
-            StringAssert.DoesNotContain("sk-very-secret", error);
+            Assert.IsFalse(condition: BenchmarkTargetList.TryParse(spec: "m|http://a/v1|sk-very-secret|high|extra",
+                targets: out _,
+                error: out string error));
+            StringAssert.DoesNotContain(expected: "sk-very-secret", actual: error);
         }
 
         [Test]
         public void Parse_DuplicateDisplayNames_GetNumberedLabels()
         {
             List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(
-                "m|http://127.0.0.1:8831/v1;m|http://127.0.0.1:8832/v1;M|http://127.0.0.1:8833/v1;" +
-                "fast|x|http://127.0.0.1:8834/v1;fast|y|http://127.0.0.1:8835/v1");
+                spec: "m|http://127.0.0.1:8831/v1;m|http://127.0.0.1:8832/v1;M|http://127.0.0.1:8833/v1;" +
+                      "fast|x|http://127.0.0.1:8834/v1;fast|y|http://127.0.0.1:8835/v1");
 
-            CollectionAssert.AreEqual(new[] { "m", "m#2", "M#3", "fast", "fast#2" },
-                targets.Select(t => t.DisplayName).ToArray());
-            Assert.AreEqual("m", targets[1].Model, "Disambiguation never changes the requested model.");
+            CollectionAssert.AreEqual(expected: new[] { "m", "m#2", "M#3", "fast", "fast#2" },
+                actual: targets.Select(t => t.DisplayName).ToArray());
+            Assert.AreEqual(expected: "m", actual: targets[index: 1].Model,
+                message: "Disambiguation never changes the requested model.");
         }
 
         [Test]
         public void ToJson_RoundTripsAndKeepsLiteralKeysOnlyWhenAsked()
         {
             List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(
-                "lab \"q\"|m1|http://127.0.0.1:8831/v1|sk-literal;m2|http://127.0.0.1:8832/v1|env:KEY_VAR");
+                spec: "lab \"q\"|m1|http://127.0.0.1:8831/v1|sk-literal;m2|http://127.0.0.1:8832/v1|env:KEY_VAR");
 
-            List<BenchmarkTarget> withKeys = BenchmarkTargetList.Parse(BenchmarkTargetList.ToJson(targets, true));
-            AssertTarget(withKeys[0], "lab \"q\"", "m1", "http://127.0.0.1:8831/v1", "sk-literal");
-            AssertTarget(withKeys[1], "", "m2", "http://127.0.0.1:8832/v1", "env:KEY_VAR");
+            List<BenchmarkTarget> withKeys =
+                BenchmarkTargetList.Parse(spec: BenchmarkTargetList.ToJson(targets: targets, includeLiteralKeys: true));
+            AssertTarget(target: withKeys[index: 0], label: "lab \"q\"", model: "m1",
+                baseUrl: "http://127.0.0.1:8831/v1", key: "sk-literal");
+            AssertTarget(target: withKeys[index: 1], label: "", model: "m2", baseUrl: "http://127.0.0.1:8832/v1",
+                key: "env:KEY_VAR");
 
-            string safe = BenchmarkTargetList.ToJson(targets, false);
-            StringAssert.DoesNotContain("sk-literal", safe);
-            StringAssert.Contains("env:KEY_VAR", safe);
+            string safe = BenchmarkTargetList.ToJson(targets: targets, includeLiteralKeys: false);
+            StringAssert.DoesNotContain(expected: "sk-literal", actual: safe);
+            StringAssert.Contains(expected: "env:KEY_VAR", actual: safe);
         }
 
-        [TestCase(null, 9, 9)]
-        [TestCase("", 9, 9)]
-        [TestCase("0", 9, 9)]
-        [TestCase("3", 9, 3)]
-        [TestCase("12", 9, 9)]
-        [TestCase("-2", 9, 9)]
-        [TestCase("lots", 9, 9)]
-        [TestCase("4", 0, 0)]
+        [TestCase(arg1: null, arg2: 9, arg3: 9)]
+        [TestCase(arg1: "", arg2: 9, arg3: 9)]
+        [TestCase(arg1: "0", arg2: 9, arg3: 9)]
+        [TestCase(arg1: "3", arg2: 9, arg3: 3)]
+        [TestCase(arg1: "12", arg2: 9, arg3: 9)]
+        [TestCase(arg1: "-2", arg2: 9, arg3: 9)]
+        [TestCase(arg1: "lots", arg2: 9, arg3: 9)]
+        [TestCase(arg1: "4", arg2: 0, arg3: 0)]
         public void ResolveParallelism_ClampsToTheTargetCount(string raw, int targets, int expected)
         {
-            Assert.AreEqual(expected, BenchmarkTargetList.ResolveParallelism(raw, targets));
+            Assert.AreEqual(expected: expected,
+                actual: BenchmarkTargetList.ResolveParallelism(raw: raw, targetCount: targets));
         }
 
         [Test]
         public void ResolveApiKey_ReadsAnEnvReferenceAndKeepsALiteral()
         {
-            string variable = "COREAI_TEST_TARGET_KEY_" + Guid.NewGuid().ToString("N");
+            string variable = "COREAI_TEST_TARGET_KEY_" + Guid.NewGuid().ToString(format: "N");
             try
             {
-                Environment.SetEnvironmentVariable(variable, "from-env");
-                Assert.AreEqual("from-env", new BenchmarkTarget("m", "http://a/v1", "env:" + variable).ResolveApiKey());
-                Assert.AreEqual("literal", new BenchmarkTarget("m", "http://a/v1", "literal").ResolveApiKey());
-                Assert.AreEqual("", new BenchmarkTarget("m", "http://a/v1", "env:UNSET_" + variable).ResolveApiKey());
+                Environment.SetEnvironmentVariable(variable: variable, value: "from-env");
+                Assert.AreEqual(expected: "from-env",
+                    actual: new BenchmarkTarget(model: "m", baseUrl: "http://a/v1", apiKey: "env:" + variable)
+                        .ResolveApiKey());
+                Assert.AreEqual(expected: "literal",
+                    actual: new BenchmarkTarget(model: "m", baseUrl: "http://a/v1", apiKey: "literal").ResolveApiKey());
+                Assert.AreEqual(expected: "",
+                    actual: new BenchmarkTarget(model: "m", baseUrl: "http://a/v1", apiKey: "env:UNSET_" + variable)
+                        .ResolveApiKey());
             }
             finally
             {
-                Environment.SetEnvironmentVariable(variable, null);
+                Environment.SetEnvironmentVariable(variable: variable, value: null);
             }
         }
 
         [Test]
         public void Progress_SingleRunShortcut_ReadsAsBefore()
         {
-            BenchmarkProgress.Begin(3, "qwen");
-            BenchmarkProgress.StartScenario("G2 · Flat damage", 120f);
+            BenchmarkProgress.Begin(total: 3, modelId: "qwen");
+            BenchmarkProgress.StartScenario(label: "G2 · Flat damage", timeoutSeconds: 120f);
 
-            Assert.IsTrue(BenchmarkProgress.IsRunning);
-            Assert.AreEqual("qwen", BenchmarkProgress.ModelId);
-            Assert.AreEqual("G2 · Flat damage", BenchmarkProgress.CurrentLabel);
-            Assert.AreEqual(3, BenchmarkProgress.Total);
-            Assert.IsTrue(BenchmarkProgress.HasScenarioClock);
+            Assert.IsTrue(condition: BenchmarkProgress.IsRunning);
+            Assert.AreEqual(expected: "qwen", actual: BenchmarkProgress.ModelId);
+            Assert.AreEqual(expected: "G2 · Flat damage", actual: BenchmarkProgress.CurrentLabel);
+            Assert.AreEqual(expected: 3, actual: BenchmarkProgress.Total);
+            Assert.IsTrue(condition: BenchmarkProgress.HasScenarioClock);
 
-            BenchmarkProgress.CompleteScenario("✅ Flat damage — 100", "●○○○○ 2/10");
-            Assert.AreEqual(1, BenchmarkProgress.Completed);
-            Assert.AreEqual("✅ Flat damage — 100", BenchmarkProgress.RecentLines()[0].Left,
-                "A single run's lines carry no target prefix.");
+            BenchmarkProgress.CompleteScenario(left: "✅ Flat damage — 100", right: "●○○○○ 2/10");
+            Assert.AreEqual(expected: 1, actual: BenchmarkProgress.Completed);
+            Assert.AreEqual(expected: "✅ Flat damage — 100", actual: BenchmarkProgress.RecentLines()[index: 0].Left,
+                message: "A single run's lines carry no target prefix.");
 
             BenchmarkProgress.RequestStop();
-            Assert.IsTrue(BenchmarkProgress.StopRequested);
+            Assert.IsTrue(condition: BenchmarkProgress.StopRequested);
             BenchmarkProgress.End();
-            Assert.IsFalse(BenchmarkProgress.IsRunning);
-            Assert.AreEqual("", BenchmarkProgress.CurrentLabel);
+            Assert.IsFalse(condition: BenchmarkProgress.IsRunning);
+            Assert.AreEqual(expected: "", actual: BenchmarkProgress.CurrentLabel);
 
-            BenchmarkProgress.Begin(1, "next");
-            Assert.IsFalse(BenchmarkProgress.StopRequested, "A new run starts without the previous stop.");
+            BenchmarkProgress.Begin(total: 1, modelId: "next");
+            Assert.IsFalse(condition: BenchmarkProgress.StopRequested,
+                message: "A new run starts without the previous stop.");
         }
 
         [Test]
         public void Progress_SeveralRuns_AggregateAndStopIndependently()
         {
             BenchmarkProgress.BeginSession();
-            BenchmarkRunProgress alpha = BenchmarkProgress.BeginRun("alpha", 4, true);
-            BenchmarkRunProgress beta = BenchmarkProgress.BeginRun("beta", 6, true);
-            alpha.StartScenario("G1 · Spawn", 100f);
-            beta.StartScenario("G6 · Free build", 570f);
-            alpha.CompleteScenario("✅ Spawn — 100");
-            beta.CompleteScenario("❌ Castle — 12");
-            beta.CompleteScenario("✅ Win — 95");
+            BenchmarkRunProgress alpha = BenchmarkProgress.BeginRun(displayName: "alpha", total: 4, prefixLines: true);
+            BenchmarkRunProgress beta = BenchmarkProgress.BeginRun(displayName: "beta", total: 6, prefixLines: true);
+            alpha.StartScenario(label: "G1 · Spawn", timeoutSeconds: 100f);
+            beta.StartScenario(label: "G6 · Free build", timeoutSeconds: 570f);
+            alpha.CompleteScenario(left: "✅ Spawn — 100");
+            beta.CompleteScenario(left: "❌ Castle — 12");
+            beta.CompleteScenario(left: "✅ Win — 95");
 
-            Assert.AreEqual(10, BenchmarkProgress.Total);
-            Assert.AreEqual(3, BenchmarkProgress.Completed);
-            Assert.AreEqual("2 targets", BenchmarkProgress.ModelId);
-            Assert.IsFalse(BenchmarkProgress.HasScenarioClock, "No single scenario clock with several runs.");
-            CollectionAssert.AreEqual(new[] { "alpha · ✅ Spawn — 100", "beta · ❌ Castle — 12", "beta · ✅ Win — 95" },
-                BenchmarkProgress.RecentLines().Select(l => l.Left).ToArray());
+            Assert.AreEqual(expected: 10, actual: BenchmarkProgress.Total);
+            Assert.AreEqual(expected: 3, actual: BenchmarkProgress.Completed);
+            Assert.AreEqual(expected: "2 targets", actual: BenchmarkProgress.ModelId);
+            Assert.IsFalse(condition: BenchmarkProgress.HasScenarioClock,
+                message: "No single scenario clock with several runs.");
+            CollectionAssert.AreEqual(
+                expected: new[] { "alpha · ✅ Spawn — 100", "beta · ❌ Castle — 12", "beta · ✅ Win — 95" },
+                actual: BenchmarkProgress.RecentLines().Select(l => l.Left).ToArray());
 
             IReadOnlyList<BenchmarkRunSnapshot> runs = BenchmarkProgress.Runs();
-            Assert.AreEqual(2, runs.Count);
-            Assert.AreEqual("alpha", runs[0].DisplayName);
-            Assert.AreEqual(1, runs[0].Completed);
-            Assert.AreEqual("G6 · Free build", runs[1].CurrentLabel);
-            Assert.IsTrue(runs[1].HasScenarioClock);
-            Assert.AreEqual(2f / 6f, runs[1].Fraction, 1e-5);
+            Assert.AreEqual(expected: 2, actual: runs.Count);
+            Assert.AreEqual(expected: "alpha", actual: runs[index: 0].DisplayName);
+            Assert.AreEqual(expected: 1, actual: runs[index: 0].Completed);
+            Assert.AreEqual(expected: "G6 · Free build", actual: runs[index: 1].CurrentLabel);
+            Assert.IsTrue(condition: runs[index: 1].HasScenarioClock);
+            Assert.AreEqual(expected: 2f / 6f, actual: runs[index: 1].Fraction, delta: 1e-5);
 
-            Assert.IsTrue(BenchmarkProgress.RequestStop("alpha"));
-            Assert.IsTrue(alpha.StopRequested);
-            Assert.IsFalse(beta.StopRequested, "Stopping one target leaves the others running.");
-            Assert.IsFalse(BenchmarkProgress.RequestStop("missing"));
+            Assert.IsTrue(condition: BenchmarkProgress.RequestStop(displayName: "alpha"));
+            Assert.IsTrue(condition: alpha.StopRequested);
+            Assert.IsFalse(condition: beta.StopRequested, message: "Stopping one target leaves the others running.");
+            Assert.IsFalse(condition: BenchmarkProgress.RequestStop(displayName: "missing"));
 
             alpha.End();
-            Assert.AreEqual("1 of 2 targets running", BenchmarkProgress.CurrentLabel);
-            Assert.IsTrue(BenchmarkProgress.IsRunning);
-            Assert.IsFalse(BenchmarkProgress.RequestStop("alpha"), "A finished run cannot be stopped.");
+            Assert.AreEqual(expected: "1 of 2 targets running", actual: BenchmarkProgress.CurrentLabel);
+            Assert.IsTrue(condition: BenchmarkProgress.IsRunning);
+            Assert.IsFalse(condition: BenchmarkProgress.RequestStop(displayName: "alpha"),
+                message: "A finished run cannot be stopped.");
 
             BenchmarkProgress.RequestStop();
-            Assert.IsTrue(beta.StopRequested, "The session stop reaches every run.");
+            Assert.IsTrue(condition: beta.StopRequested, message: "The session stop reaches every run.");
             BenchmarkProgress.EndSession();
-            Assert.IsFalse(BenchmarkProgress.IsRunning);
-            Assert.IsFalse(BenchmarkProgress.Runs()[1].IsActive);
+            Assert.IsFalse(condition: BenchmarkProgress.IsRunning);
+            Assert.IsFalse(condition: BenchmarkProgress.Runs()[index: 1].IsActive);
         }
 
         [Test]
@@ -444,43 +490,48 @@ namespace CoreAI.Tests.EditMode
                 new TargetRow { model = "m2", baseUrl = "http://127.0.0.1:8832/v1", label = "two" }
             };
 
-            Assert.IsTrue(GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows, out string spec, out string error),
-                error);
-            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(spec);
-            Assert.AreEqual(2, targets.Count);
-            Assert.AreEqual("sk-live", targets[0].ApiKey, "The launched spec carries this session's key.");
-            Assert.AreEqual("two", targets[1].DisplayName);
+            Assert.IsTrue(
+                condition: GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows: rows, spec: out string spec,
+                    error: out string error),
+                message: error);
+            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(spec: spec);
+            Assert.AreEqual(expected: 2, actual: targets.Count);
+            Assert.AreEqual(expected: "sk-live", actual: targets[index: 0].ApiKey,
+                message: "The launched spec carries this session's key.");
+            Assert.AreEqual(expected: "two", actual: targets[index: 1].DisplayName);
 
-            Assert.IsTrue(GameCreationBenchmarkLauncher.TryBuildTargetSpec(new List<TargetRow>(), out spec, out _));
-            Assert.IsNull(spec, "No rows means the single-model run.");
+            Assert.IsTrue(condition: GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows: new List<TargetRow>(),
+                spec: out spec, error: out _));
+            Assert.IsNull(anObject: spec, message: "No rows means the single-model run.");
 
-            rows.Add(new TargetRow { model = "m3", baseUrl = "localhost:8833" });
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows, out _, out error));
-            StringAssert.Contains("row 4", error);
+            rows.Add(item: new TargetRow { model = "m3", baseUrl = "localhost:8833" });
+            Assert.IsFalse(
+                condition: GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows: rows, spec: out _, error: out error));
+            StringAssert.Contains(expected: "row 4", actual: error);
         }
 
         [Test]
         public void SaveTargetRows_NeverStoresALiteralKey()
         {
-            GameCreationBenchmarkLauncher.SaveTargetRows(new[]
+            GameCreationBenchmarkLauncher.SaveTargetRows(rows: new[]
             {
                 new TargetRow { model = "m1", baseUrl = "http://a/v1", apiKey = "sk-live-secret" },
                 new TargetRow { model = "m2", baseUrl = "http://b/v1", apiKey = "env:PROVIDER_KEY", enabled = false }
             });
 
-            StringAssert.DoesNotContain("sk-live-secret",
-                EditorPrefs.GetString(GameCreationBenchmarkLauncher.PrefTargets, ""));
+            StringAssert.DoesNotContain(expected: "sk-live-secret",
+                actual: EditorPrefs.GetString(key: GameCreationBenchmarkLauncher.PrefTargets, defaultValue: ""));
             List<TargetRow> loaded = GameCreationBenchmarkLauncher.LoadSavedTargetRows();
-            Assert.AreEqual(2, loaded.Count);
-            Assert.AreEqual("", loaded[0].apiKey);
-            Assert.AreEqual("env:PROVIDER_KEY", loaded[1].apiKey);
-            Assert.IsFalse(loaded[1].enabled);
+            Assert.AreEqual(expected: 2, actual: loaded.Count);
+            Assert.AreEqual(expected: "", actual: loaded[index: 0].apiKey);
+            Assert.AreEqual(expected: "env:PROVIDER_KEY", actual: loaded[index: 1].apiKey);
+            Assert.IsFalse(condition: loaded[index: 1].enabled);
         }
 
         [Test]
         public void CliArguments_SetTargetsAndParallel()
         {
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, null);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets, value: null);
             string[] args =
             {
                 "Unity.exe", "-batchmode", GameCreationBenchmarkLauncher.ArgTargets,
@@ -488,147 +539,163 @@ namespace CoreAI.Tests.EditMode
                 GameCreationBenchmarkLauncher.ArgParallel, "2", GameCreationBenchmarkLauncher.ArgGroups, "G1,G6"
             };
 
-            Assert.IsTrue(GameCreationBenchmarkLauncher.TryApplyCliArguments(args, out string error), error);
-            Assert.AreEqual(2, BenchmarkTargetList.Parse(
-                Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets)).Count);
-            Assert.AreEqual("2", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvParallel));
-            Assert.AreEqual("G1,G6", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvGroups));
+            Assert.IsTrue(
+                condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: args, error: out string error),
+                message: error);
+            Assert.AreEqual(expected: 2, actual: BenchmarkTargetList.Parse(
+                spec: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets)).Count);
+            Assert.AreEqual(expected: "2",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvParallel));
+            Assert.AreEqual(expected: "G1,G6",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvGroups));
         }
 
         [Test]
         public void CliArguments_KeepAnEnvTargetListAndRejectBadInput()
         {
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, "m|http://127.0.0.1:8831/v1");
-            Assert.IsTrue(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[] { "Unity.exe" }, out string error),
-                error);
-            Assert.AreEqual("m|http://127.0.0.1:8831/v1",
-                Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets),
-                "An absent argument leaves the env var alone.");
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets,
+                value: "m|http://127.0.0.1:8831/v1");
+            Assert.IsTrue(
+                condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[] { "Unity.exe" },
+                    error: out string error),
+                message: error);
+            Assert.AreEqual(expected: "m|http://127.0.0.1:8831/v1",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets),
+                message: "An absent argument leaves the env var alone.");
 
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(
-                new[] { "Unity.exe", GameCreationBenchmarkLauncher.ArgTargets, "no-url-here" }, out error));
-            StringAssert.Contains("no http(s) base URL", error);
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(
+                args: new[] { "Unity.exe", GameCreationBenchmarkLauncher.ArgTargets, "no-url-here" },
+                error: out error));
+            StringAssert.Contains(expected: "no http(s) base URL", actual: error);
 
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(
-                new[] { "Unity.exe", GameCreationBenchmarkLauncher.ArgParallel, "many" }, out error));
-            StringAssert.Contains(GameCreationBenchmarkLauncher.ArgParallel, error);
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(
+                args: new[] { "Unity.exe", GameCreationBenchmarkLauncher.ArgParallel, "many" }, error: out error));
+            StringAssert.Contains(expected: GameCreationBenchmarkLauncher.ArgParallel, actual: error);
         }
 
         [Test]
         public void ConfigureTargets_ClearsAStaleListForASingleModelRun()
         {
-            GameCreationBenchmarkLauncher.ConfigureTargets("m|http://127.0.0.1:8831/v1", 3);
-            Assert.AreEqual("3", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvParallel));
+            GameCreationBenchmarkLauncher.ConfigureTargets(targetSpec: "m|http://127.0.0.1:8831/v1", parallel: 3);
+            Assert.AreEqual(expected: "3",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvParallel));
 
-            GameCreationBenchmarkLauncher.ConfigureTargets(null, 3);
-            Assert.IsNull(Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets));
-            Assert.IsNull(Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvParallel));
+            GameCreationBenchmarkLauncher.ConfigureTargets(targetSpec: null, parallel: 3);
+            Assert.IsNull(
+                anObject: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets));
+            Assert.IsNull(
+                anObject: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvParallel));
         }
 
-        [TestCase("20261015_224850")]
-        [TestCase("latest")]
-        [TestCase("LATEST")]
+        [TestCase(arg: "20261015_224850")]
+        [TestCase(arg: "latest")]
+        [TestCase(arg: "LATEST")]
         public void CliArguments_ResumeAndTargetFilterOverrideEnvironment(string runId)
         {
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, null);
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume, "previous_run");
-            Assert.IsTrue(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[]
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets, value: null);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume,
+                value: "previous_run");
+            Assert.IsTrue(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[]
             {
                 "Unity.exe", GameCreationBenchmarkLauncher.ArgResume, runId,
                 GameCreationBenchmarkLauncher.ArgOnlyTargets, " affected, second "
-            }, out string error), error);
+            }, error: out string error), message: error);
 
-            Assert.AreEqual(string.Equals(runId, "latest", StringComparison.OrdinalIgnoreCase) ? "latest" : runId,
-                Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume));
-            Assert.AreEqual("affected,second",
-                Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvOnlyTargets));
+            Assert.AreEqual(
+                expected: string.Equals(a: runId, b: "latest", comparisonType: StringComparison.OrdinalIgnoreCase)
+                    ? "latest"
+                    : runId,
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume));
+            Assert.AreEqual(expected: "affected,second",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvOnlyTargets));
         }
 
         [Test]
         public void CliArguments_AbsentOverridesPreserveResumeShapingAndConnectionEnvironment()
         {
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, null);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets, value: null);
             Dictionary<string, string> expected = new()
             {
-                [GameCreationBenchmarkLauncher.EnvResume] = "latest",
-                [GameCreationBenchmarkLauncher.EnvOnlyTargets] = "affected",
-                [GameCreationBenchmarkLauncher.EnvModel] = "model-from-env",
-                [GameCreationBenchmarkLauncher.EnvBaseUrl] = "http://localhost:8831/v1",
-                [GameCreationBenchmarkLauncher.EnvApiKey] = "session-secret",
-                [GameCreationBenchmarkLauncher.EnvStreaming] = "1",
-                [GameCreationBenchmarkLauncher.EnvNativeTools] = "0",
-                [GameCreationBenchmarkLauncher.EnvGroups] = "G2,G6",
-                [GameCreationBenchmarkLauncher.EnvRepetitions] = "3",
-                [GameCreationBenchmarkLauncher.EnvRetries] = "2",
-                [GameCreationBenchmarkLauncher.EnvTimeout] = "480"
+                [key: GameCreationBenchmarkLauncher.EnvResume] = "latest",
+                [key: GameCreationBenchmarkLauncher.EnvOnlyTargets] = "affected",
+                [key: GameCreationBenchmarkLauncher.EnvModel] = "model-from-env",
+                [key: GameCreationBenchmarkLauncher.EnvBaseUrl] = "http://localhost:8831/v1",
+                [key: GameCreationBenchmarkLauncher.EnvApiKey] = "session-secret",
+                [key: GameCreationBenchmarkLauncher.EnvStreaming] = "1",
+                [key: GameCreationBenchmarkLauncher.EnvNativeTools] = "0",
+                [key: GameCreationBenchmarkLauncher.EnvGroups] = "G2,G6",
+                [key: GameCreationBenchmarkLauncher.EnvRepetitions] = "3",
+                [key: GameCreationBenchmarkLauncher.EnvRetries] = "2",
+                [key: GameCreationBenchmarkLauncher.EnvTimeout] = "480"
             };
             foreach (KeyValuePair<string, string> pair in expected)
-            {
-                Environment.SetEnvironmentVariable(pair.Key, pair.Value);
-            }
+                Environment.SetEnvironmentVariable(variable: pair.Key, value: pair.Value);
 
-            Assert.IsTrue(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[] { "Unity.exe" },
-                out string error), error);
+            Assert.IsTrue(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[] { "Unity.exe" },
+                error: out string error), message: error);
             foreach (KeyValuePair<string, string> pair in expected)
-            {
-                Assert.AreEqual(pair.Value, Environment.GetEnvironmentVariable(pair.Key), pair.Key);
-            }
+                Assert.AreEqual(expected: pair.Value, actual: Environment.GetEnvironmentVariable(variable: pair.Key),
+                    message: pair.Key);
         }
 
-        [TestCase("../outside")]
-        [TestCase("folder/run")]
-        [TestCase("")]
+        [TestCase(arg: "../outside")]
+        [TestCase(arg: "folder/run")]
+        [TestCase(arg: "")]
         public void CliArguments_RejectInvalidResumeWithoutChangingEnvironment(string runId)
         {
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume, "previous_run");
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[]
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume,
+                value: "previous_run");
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[]
             {
                 "Unity.exe", GameCreationBenchmarkLauncher.ArgResume, runId,
                 GameCreationBenchmarkLauncher.ArgModel, "replacement"
-            }, out string error));
-            StringAssert.Contains(GameCreationBenchmarkLauncher.ArgResume, error);
-            Assert.AreEqual("previous_run", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume));
+            }, error: out string error));
+            StringAssert.Contains(expected: GameCreationBenchmarkLauncher.ArgResume, actual: error);
+            Assert.AreEqual(expected: "previous_run",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume));
         }
 
         [Test]
         public void CliArguments_RejectInvalidResumeEnvironment()
         {
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume, "../outside");
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[] { "Unity.exe" },
-                out string error));
-            StringAssert.Contains(GameCreationBenchmarkLauncher.EnvResume, error);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume, value: "../outside");
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[] { "Unity.exe" },
+                error: out string error));
+            StringAssert.Contains(expected: GameCreationBenchmarkLauncher.EnvResume, actual: error);
         }
 
         [Test]
         public void CliArguments_RejectMissingResumeValueBeforeAnotherFlag()
         {
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[]
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[]
             {
                 "Unity.exe", GameCreationBenchmarkLauncher.ArgResume,
                 GameCreationBenchmarkLauncher.ArgOnlyTargets, "affected"
-            }, out string error));
-            StringAssert.Contains(GameCreationBenchmarkLauncher.ArgResume, error);
+            }, error: out string error));
+            StringAssert.Contains(expected: GameCreationBenchmarkLauncher.ArgResume, actual: error);
         }
 
-        [TestCase("a,,b")]
-        [TestCase(" ")]
+        [TestCase(arg: "a,,b")]
+        [TestCase(arg: " ")]
         public void CliArguments_RejectEmptyTargetFilterLabels(string labels)
         {
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[]
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[]
             {
                 "Unity.exe", GameCreationBenchmarkLauncher.ArgResume, "latest",
                 GameCreationBenchmarkLauncher.ArgOnlyTargets, labels
-            }, out string error));
-            StringAssert.Contains(GameCreationBenchmarkLauncher.ArgOnlyTargets, error);
+            }, error: out string error));
+            StringAssert.Contains(expected: GameCreationBenchmarkLauncher.ArgOnlyTargets, actual: error);
         }
 
         [Test]
         public void ConfigureResume_FreshRunClearsResumeAndTargetFilter()
         {
-            GameCreationBenchmarkLauncher.ConfigureResume("latest", "affected");
-            GameCreationBenchmarkLauncher.ConfigureResume(null);
-            Assert.IsNull(Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvResume));
-            Assert.IsNull(Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvOnlyTargets));
+            GameCreationBenchmarkLauncher.ConfigureResume(runId: "latest", onlyTargetsCsv: "affected");
+            GameCreationBenchmarkLauncher.ConfigureResume(runId: null);
+            Assert.IsNull(
+                anObject: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvResume));
+            Assert.IsNull(
+                anObject: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvOnlyTargets));
         }
 
         [Test]
@@ -642,44 +709,47 @@ namespace CoreAI.Tests.EditMode
                          plain + "_g6_free_build_hero.png", labelled + ".json", labelled + ".md",
                          labelled + "_modelcard.png", labelled + "_g6_free_build_hero.png"
                      })
-            {
-                File.WriteAllText(Path.Combine(_tempDir, name), "x");
-            }
+                File.WriteAllText(path: Path.Combine(path1: _tempDir, path2: name), contents: "x");
 
-            List<string> files = GameCreationBenchmarkLauncher.RunCompanionFiles(_tempDir, plain)
-                .Select(Path.GetFileName).OrderBy(n => n, StringComparer.Ordinal).ToList();
-            CollectionAssert.AreEqual(new[]
+            List<string> files = GameCreationBenchmarkLauncher.RunCompanionFiles(dir: _tempDir, stem: plain)
+                .Select(selector: Path.GetFileName).OrderBy(n => n, comparer: StringComparer.Ordinal).ToList();
+            CollectionAssert.AreEqual(expected: new[]
             {
                 plain + ".json", plain + ".md", plain + ".tools.jsonl", plain + "_g6_free_build_hero.png",
                 plain + "_modelcard.png"
-            }, files);
+            }, actual: files);
 
-            Assert.IsTrue(GameCreationBenchmarkLauncher.DeleteRun(new GameCreationBenchmarkLauncher.RunEntry
-            {
-                JsonPath = Path.Combine(_tempDir, plain + ".json"), MdPath = Path.Combine(_tempDir, plain + ".md")
-            }));
-            Assert.IsTrue(File.Exists(Path.Combine(_tempDir, labelled + ".json")));
-            Assert.IsTrue(File.Exists(Path.Combine(_tempDir, labelled + "_g6_free_build_hero.png")),
-                "Deleting one target's run must keep its sibling's images.");
+            Assert.IsTrue(condition: GameCreationBenchmarkLauncher.DeleteRun(
+                entry: new GameCreationBenchmarkLauncher.RunEntry
+                {
+                    JsonPath = Path.Combine(path1: _tempDir, path2: plain + ".json"),
+                    MdPath = Path.Combine(path1: _tempDir, path2: plain + ".md")
+                }));
+            Assert.IsTrue(condition: File.Exists(path: Path.Combine(path1: _tempDir, path2: labelled + ".json")));
+            Assert.IsTrue(
+                condition: File.Exists(path: Path.Combine(path1: _tempDir,
+                    path2: labelled + "_g6_free_build_hero.png")),
+                message: "Deleting one target's run must keep its sibling's images.");
         }
 
         [Test]
         public void LauncherWatchdog_StaysAboveTheSixHourBackstop()
         {
-            Assert.Greater(GameCreationBenchmarkLauncher.TimeoutSeconds, 6 * 3600d);
+            Assert.Greater(arg1: GameCreationBenchmarkLauncher.TimeoutSeconds, arg2: 6 * 3600d);
         }
 
-        [TestCase(null, true, "")]
-        [TestCase("", true, "")]
-        [TestCase(" HIGH ", true, "high")]
-        [TestCase("none", true, "none")]
-        [TestCase("xhigh", true, "xhigh")]
-        [TestCase("max", false, "")]
-        [TestCase("hi", false, "")]
+        [TestCase(arg1: null, arg2: true, arg3: "")]
+        [TestCase(arg1: "", arg2: true, arg3: "")]
+        [TestCase(arg1: " HIGH ", arg2: true, arg3: "high")]
+        [TestCase(arg1: "none", arg2: true, arg3: "none")]
+        [TestCase(arg1: "xhigh", arg2: true, arg3: "xhigh")]
+        [TestCase(arg1: "max", arg2: false, arg3: "")]
+        [TestCase(arg1: "hi", arg2: false, arg3: "")]
         public void TryNormalizeReasoningEffort_AcceptsOnlyTheKnownLevels(string raw, bool valid, string expected)
         {
-            Assert.AreEqual(valid, BenchmarkTargetList.TryNormalizeReasoningEffort(raw, out string effort));
-            Assert.AreEqual(expected, effort);
+            Assert.AreEqual(expected: valid,
+                actual: BenchmarkTargetList.TryNormalizeReasoningEffort(raw: raw, effort: out string effort));
+            Assert.AreEqual(expected: expected, actual: effort);
         }
 
         [Test]
@@ -693,45 +763,54 @@ namespace CoreAI.Tests.EditMode
                                 "{\"model\":\"m3\",\"baseUrl\":\"http://h:3/v1\",\"reasoning_effort\":\"\",\"extraBody\":null}" +
                                 "]";
 
-            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(json);
+            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(spec: json);
 
-            Assert.AreEqual("high", targets[0].ReasoningEffort);
-            Assert.AreEqual("{\"top_k\":20,\"provider\":{\"order\":[\"x\"]}}", targets[0].ExtraBodyJson);
-            Assert.AreEqual("low", targets[1].ReasoningEffort);
-            Assert.AreEqual("{\"min_p\":0.1}", targets[1].ExtraBodyJson, "A string holding an object is accepted.");
-            Assert.AreEqual("", targets[2].ReasoningEffort);
-            Assert.AreEqual("", targets[2].ExtraBodyJson);
-            Assert.AreEqual("medium", targets[2].EffectiveReasoningEffort("Medium"), "The suite default fills in.");
-            Assert.AreEqual("high", targets[0].EffectiveReasoningEffort("low"), "A target's own effort wins.");
+            Assert.AreEqual(expected: "high", actual: targets[index: 0].ReasoningEffort);
+            Assert.AreEqual(expected: "{\"top_k\":20,\"provider\":{\"order\":[\"x\"]}}",
+                actual: targets[index: 0].ExtraBodyJson);
+            Assert.AreEqual(expected: "low", actual: targets[index: 1].ReasoningEffort);
+            Assert.AreEqual(expected: "{\"min_p\":0.1}", actual: targets[index: 1].ExtraBodyJson,
+                message: "A string holding an object is accepted.");
+            Assert.AreEqual(expected: "", actual: targets[index: 2].ReasoningEffort);
+            Assert.AreEqual(expected: "", actual: targets[index: 2].ExtraBodyJson);
+            Assert.AreEqual(expected: "medium",
+                actual: targets[index: 2].EffectiveReasoningEffort(defaultEffort: "Medium"),
+                message: "The suite default fills in.");
+            Assert.AreEqual(expected: "high", actual: targets[index: 0].EffectiveReasoningEffort(defaultEffort: "low"),
+                message: "A target's own effort wins.");
         }
 
         [Test]
         public void Parse_Compact_FifthFieldIsTheEffort()
         {
             List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(
-                "lab|m1|http://127.0.0.1:8831/v1|sk-1|XHIGH;m2|http://127.0.0.1:8832/v1||medium;" +
-                "m3|http://127.0.0.1:8833/v1|sk-3");
+                spec: "lab|m1|http://127.0.0.1:8831/v1|sk-1|XHIGH;m2|http://127.0.0.1:8832/v1||medium;" +
+                      "m3|http://127.0.0.1:8833/v1|sk-3");
 
-            AssertTarget(targets[0], "lab", "m1", "http://127.0.0.1:8831/v1", "sk-1");
-            Assert.AreEqual("xhigh", targets[0].ReasoningEffort);
-            AssertTarget(targets[1], "", "m2", "http://127.0.0.1:8832/v1", "");
-            Assert.AreEqual("medium", targets[1].ReasoningEffort);
-            Assert.AreEqual("", targets[2].ReasoningEffort);
-            Assert.AreEqual("sk-3", targets[2].ApiKey);
+            AssertTarget(target: targets[index: 0], label: "lab", model: "m1", baseUrl: "http://127.0.0.1:8831/v1",
+                key: "sk-1");
+            Assert.AreEqual(expected: "xhigh", actual: targets[index: 0].ReasoningEffort);
+            AssertTarget(target: targets[index: 1], label: "", model: "m2", baseUrl: "http://127.0.0.1:8832/v1",
+                key: "");
+            Assert.AreEqual(expected: "medium", actual: targets[index: 1].ReasoningEffort);
+            Assert.AreEqual(expected: "", actual: targets[index: 2].ReasoningEffort);
+            Assert.AreEqual(expected: "sk-3", actual: targets[index: 2].ApiKey);
         }
 
         [Test]
         public void ToJson_RoundTripsEffortAndExtraBody()
         {
             List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(
-                "[{\"label\":\"a\",\"model\":\"m\",\"baseUrl\":\"http://h:1/v1\",\"reasoningEffort\":\"high\"," +
-                "\"extraBody\":{\"top_k\":20}}]");
+                spec: "[{\"label\":\"a\",\"model\":\"m\",\"baseUrl\":\"http://h:1/v1\",\"reasoningEffort\":\"high\"," +
+                      "\"extraBody\":{\"top_k\":20}}]");
 
-            List<BenchmarkTarget> back = BenchmarkTargetList.Parse(BenchmarkTargetList.ToJson(targets, false));
+            List<BenchmarkTarget> back =
+                BenchmarkTargetList.Parse(
+                    spec: BenchmarkTargetList.ToJson(targets: targets, includeLiteralKeys: false));
 
-            Assert.AreEqual("high", back[0].ReasoningEffort);
-            Assert.AreEqual("{\"top_k\":20}", back[0].ExtraBodyJson);
-            Assert.AreEqual("a", back[0].Label);
+            Assert.AreEqual(expected: "high", actual: back[index: 0].ReasoningEffort);
+            Assert.AreEqual(expected: "{\"top_k\":20}", actual: back[index: 0].ExtraBodyJson);
+            Assert.AreEqual(expected: "a", actual: back[index: 0].Label);
         }
 
         [Test]
@@ -746,30 +825,35 @@ namespace CoreAI.Tests.EditMode
                 }
             };
 
-            Assert.IsTrue(GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows, out string spec, out string error),
-                error);
-            BenchmarkTarget target = BenchmarkTargetList.Parse(spec)[0];
-            Assert.AreEqual("high", target.ReasoningEffort);
-            Assert.AreEqual("{\"top_k\":20}", target.ExtraBodyJson);
+            Assert.IsTrue(
+                condition: GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows: rows, spec: out string spec,
+                    error: out string error),
+                message: error);
+            BenchmarkTarget target = BenchmarkTargetList.Parse(spec: spec)[index: 0];
+            Assert.AreEqual(expected: "high", actual: target.ReasoningEffort);
+            Assert.AreEqual(expected: "{\"top_k\":20}", actual: target.ExtraBodyJson);
 
-            rows[0].reasoningEffort = "ultra";
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows, out _, out error));
-            StringAssert.Contains("reasoning effort 'ultra'", error);
+            rows[index: 0].reasoningEffort = "ultra";
+            Assert.IsFalse(
+                condition: GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows: rows, spec: out _, error: out error));
+            StringAssert.Contains(expected: "reasoning effort 'ultra'", actual: error);
 
-            rows[0].reasoningEffort = "";
-            rows[0].extraBody = "{\"model\":\"other\"}";
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows, out _, out error));
-            StringAssert.Contains("controlled by CoreAI", error);
+            rows[index: 0].reasoningEffort = "";
+            rows[index: 0].extraBody = "{\"model\":\"other\"}";
+            Assert.IsFalse(
+                condition: GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows: rows, spec: out _, error: out error));
+            StringAssert.Contains(expected: "controlled by CoreAI", actual: error);
 
-            rows[0].extraBody = "{\"top_k\":";
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows, out _, out error));
-            StringAssert.Contains("one valid JSON object", error);
+            rows[index: 0].extraBody = "{\"top_k\":";
+            Assert.IsFalse(
+                condition: GameCreationBenchmarkLauncher.TryBuildTargetSpec(rows: rows, spec: out _, error: out error));
+            StringAssert.Contains(expected: "one valid JSON object", actual: error);
         }
 
         [Test]
         public void SaveTargetRows_KeepsEffortAndExtraBody()
         {
-            GameCreationBenchmarkLauncher.SaveTargetRows(new[]
+            GameCreationBenchmarkLauncher.SaveTargetRows(rows: new[]
             {
                 new TargetRow
                 {
@@ -777,48 +861,58 @@ namespace CoreAI.Tests.EditMode
                 }
             });
 
-            TargetRow loaded = GameCreationBenchmarkLauncher.LoadSavedTargetRows()[0];
-            Assert.AreEqual("low", loaded.reasoningEffort);
-            Assert.AreEqual("{\"top_k\":20}", loaded.extraBody);
+            TargetRow loaded = GameCreationBenchmarkLauncher.LoadSavedTargetRows()[index: 0];
+            Assert.AreEqual(expected: "low", actual: loaded.reasoningEffort);
+            Assert.AreEqual(expected: "{\"top_k\":20}", actual: loaded.extraBody);
         }
 
         [Test]
         public void CliArguments_SetAndValidateTheReasoningEffort()
         {
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvTargets, null);
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvReasoningEffort, null);
-            Assert.IsTrue(GameCreationBenchmarkLauncher.TryApplyCliArguments(
-                new[] { "Unity.exe", GameCreationBenchmarkLauncher.ArgReasoningEffort, "High" }, out string error), error);
-            Assert.AreEqual("high", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvReasoningEffort));
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvTargets, value: null);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvReasoningEffort, value: null);
+            Assert.IsTrue(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(
+                    args: new[] { "Unity.exe", GameCreationBenchmarkLauncher.ArgReasoningEffort, "High" },
+                    error: out string error),
+                message: error);
+            Assert.AreEqual(expected: "high",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvReasoningEffort));
 
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(
-                new[] { "Unity.exe", GameCreationBenchmarkLauncher.ArgReasoningEffort, "ultra" }, out error));
-            StringAssert.Contains(GameCreationBenchmarkLauncher.ArgReasoningEffort, error);
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(
+                args: new[] { "Unity.exe", GameCreationBenchmarkLauncher.ArgReasoningEffort, "ultra" },
+                error: out error));
+            StringAssert.Contains(expected: GameCreationBenchmarkLauncher.ArgReasoningEffort, actual: error);
 
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvReasoningEffort, "turbo");
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[] { "Unity.exe" }, out error));
-            StringAssert.Contains(GameCreationBenchmarkLauncher.EnvReasoningEffort, error);
-            Environment.SetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvReasoningEffort, null);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvReasoningEffort,
+                value: "turbo");
+            Assert.IsFalse(
+                condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[] { "Unity.exe" },
+                    error: out error));
+            StringAssert.Contains(expected: GameCreationBenchmarkLauncher.EnvReasoningEffort, actual: error);
+            Environment.SetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvReasoningEffort, value: null);
 
-            Assert.IsFalse(GameCreationBenchmarkLauncher.TryApplyCliArguments(new[]
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.TryApplyCliArguments(args: new[]
             {
                 "Unity.exe", GameCreationBenchmarkLauncher.ArgTargets,
                 "[{\"model\":\"m\",\"baseUrl\":\"http://127.0.0.1:8831/v1\",\"extraBody\":{\"tools\":[]}}]"
-            }, out error));
-            StringAssert.Contains("controlled by CoreAI", error);
+            }, error: out error));
+            StringAssert.Contains(expected: "controlled by CoreAI", actual: error);
         }
 
         [Test]
         public void ConfigureReasoningEffort_SetsAndClears()
         {
-            GameCreationBenchmarkLauncher.ConfigureReasoningEffort("xhigh");
-            Assert.AreEqual("xhigh", Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvReasoningEffort));
-            GameCreationBenchmarkLauncher.ConfigureReasoningEffort("");
-            Assert.IsNull(Environment.GetEnvironmentVariable(GameCreationBenchmarkLauncher.EnvReasoningEffort));
+            GameCreationBenchmarkLauncher.ConfigureReasoningEffort(effort: "xhigh");
+            Assert.AreEqual(expected: "xhigh",
+                actual: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher.EnvReasoningEffort));
+            GameCreationBenchmarkLauncher.ConfigureReasoningEffort(effort: "");
+            Assert.IsNull(
+                anObject: Environment.GetEnvironmentVariable(variable: GameCreationBenchmarkLauncher
+                    .EnvReasoningEffort));
         }
 
-        [TestCase("high", "reasoning high")]
-        [TestCase("", "reasoning provider default")]
+        [TestCase(arg1: "high", arg2: "reasoning high")]
+        [TestCase(arg1: "", arg2: "reasoning provider default")]
         public void ReasoningEffort_RoundTripsThroughTheReportJsonAndMarkdown(string effort, string markdown)
         {
             BenchmarkReport report = new()
@@ -828,44 +922,48 @@ namespace CoreAI.Tests.EditMode
                     RunId = "20261015_101500", ModelId = "m", ReasoningEffort = effort, SuiteVersion = "1.16"
                 }
             };
-            report.Add(new ScenarioResult
+            report.Add(result: new ScenarioResult
             {
                 ScenarioId = "s", ScenarioName = "S", Group = "G2", ModelId = "m",
-                Score = GoalScore.Compute(new[] { new BenchmarkCheckpoint("c", "check", 10, true) })
+                Score = GoalScore.Compute(checkpoints: new[]
+                    { new BenchmarkCheckpoint(id: "c", description: "check", weight: 10, passed: true) })
             });
 
-            string json = BenchmarkReportFormatter.ToJson(report);
-            StringAssert.Contains($"\"reasoningEffort\":\"{effort}\"", json);
-            Assert.AreEqual(effort, ModelComparison.ParseSummaryJson(json).ReasoningEffort);
-            Assert.AreEqual(effort, ModelSummary.From(report).ReasoningEffort);
-            StringAssert.Contains(markdown, BenchmarkReportFormatter.ToMarkdown(report));
+            string json = BenchmarkReportFormatter.ToJson(report: report);
+            StringAssert.Contains(expected: $"\"reasoningEffort\":\"{effort}\"", actual: json);
+            Assert.AreEqual(expected: effort, actual: ModelComparison.ParseSummaryJson(json: json).ReasoningEffort);
+            Assert.AreEqual(expected: effort, actual: ModelSummary.From(report: report).ReasoningEffort);
+            StringAssert.Contains(expected: markdown, actual: BenchmarkReportFormatter.ToMarkdown(report: report));
         }
 
-        [TestCase("temperature", "0", 0f)]
-        [TestCase("temperature", "0.7", 0.7f)]
-        [TestCase("temp", "2", 2f)]
-        [TestCase("TEMP", "7e-1", 0.7f)]
+        [TestCase(arg1: "temperature", arg2: "0", arg3: 0f)]
+        [TestCase(arg1: "temperature", arg2: "0.7", arg3: 0.7f)]
+        [TestCase(arg1: "temp", arg2: "2", arg3: 2f)]
+        [TestCase(arg1: "TEMP", arg2: "7e-1", arg3: 0.7f)]
         public void Temperature_ParsesAndRoundTripsWithDuplicateLabels(string key, string jsonValue, float expected)
         {
             string entry = "{\"model\":\"m\",\"baseUrl\":\"http://h/v1\",\"" + key + "\":" + jsonValue + "}";
-            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse("[" + entry + "," + entry + "]");
-            List<BenchmarkTarget> back = BenchmarkTargetList.Parse(BenchmarkTargetList.ToJson(targets, false));
-            Assert.AreEqual(expected, back[0].Temperature);
-            Assert.AreEqual(expected, back[1].Temperature, "Disambiguating labels must preserve temperature.");
-            Assert.AreEqual("m#2", back[1].Label);
+            List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(spec: "[" + entry + "," + entry + "]");
+            List<BenchmarkTarget> back =
+                BenchmarkTargetList.Parse(
+                    spec: BenchmarkTargetList.ToJson(targets: targets, includeLiteralKeys: false));
+            Assert.AreEqual(expected: expected, actual: back[index: 0].Temperature);
+            Assert.AreEqual(expected: expected, actual: back[index: 1].Temperature,
+                message: "Disambiguating labels must preserve temperature.");
+            Assert.AreEqual(expected: "m#2", actual: back[index: 1].Label);
         }
 
-        [TestCase("-0.01")]
-        [TestCase("2.00000001")]
-        [TestCase("\"0.7\"")]
-        [TestCase("true")]
-        [TestCase("{}")]
+        [TestCase(arg: "-0.01")]
+        [TestCase(arg: "2.00000001")]
+        [TestCase(arg: "\"0.7\"")]
+        [TestCase(arg: "true")]
+        [TestCase(arg: "{}")]
         public void Temperature_RejectsInvalidJsonValues(string value)
         {
-            Assert.IsFalse(BenchmarkTargetList.TryParse(
-                "[{\"model\":\"m\",\"baseUrl\":\"http://h/v1\",\"temperature\":" + value + "}]",
-                out _, out string error));
-            StringAssert.Contains("temperature", error);
+            Assert.IsFalse(condition: BenchmarkTargetList.TryParse(
+                spec: "[{\"model\":\"m\",\"baseUrl\":\"http://h/v1\",\"temperature\":" + value + "}]",
+                targets: out _, error: out string error));
+            StringAssert.Contains(expected: "temperature", actual: error);
         }
 
         [Test]
@@ -873,84 +971,94 @@ namespace CoreAI.Tests.EditMode
         {
             // WHY: Mono's number reader rejects 1e999 as malformed JSON while .NET reads it as infinity and
             // the range check rejects it; both runtimes must refuse the target, whatever the message.
-            Assert.IsFalse(BenchmarkTargetList.TryParse(
-                "[{\"model\":\"m\",\"baseUrl\":\"http://h/v1\",\"temperature\":1e999}]",
-                out _, out string error));
-            Assert.IsFalse(string.IsNullOrEmpty(error));
+            Assert.IsFalse(condition: BenchmarkTargetList.TryParse(
+                spec: "[{\"model\":\"m\",\"baseUrl\":\"http://h/v1\",\"temperature\":1e999}]",
+                targets: out _, error: out string error));
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: error));
         }
 
         [Test]
         public void Temperature_UnsetAndNullUseProviderDefaultAndCompactHasNoSixthField()
         {
             List<BenchmarkTarget> targets = BenchmarkTargetList.Parse(
-                "[{\"model\":\"m\",\"baseUrl\":\"http://h/v1\"}," +
-                "{\"model\":\"n\",\"baseUrl\":\"http://h/v1\",\"temperature\":null}]");
-            Assert.IsNull(targets[0].Temperature);
-            Assert.IsNull(targets[1].Temperature);
-            StringAssert.DoesNotContain("temperature", BenchmarkTargetList.ToJson(targets, false));
-            Assert.IsNull(BenchmarkTargetList.Parse("label|m|http://h/v1||high")[0].Temperature);
-            Assert.IsFalse(BenchmarkTargetList.TryParse("label|m|http://h/v1||high|0.7", out _, out _));
+                spec: "[{\"model\":\"m\",\"baseUrl\":\"http://h/v1\"}," +
+                      "{\"model\":\"n\",\"baseUrl\":\"http://h/v1\",\"temperature\":null}]");
+            Assert.IsNull(anObject: targets[index: 0].Temperature);
+            Assert.IsNull(anObject: targets[index: 1].Temperature);
+            StringAssert.DoesNotContain(expected: "temperature",
+                actual: BenchmarkTargetList.ToJson(targets: targets, includeLiteralKeys: false));
+            Assert.IsNull(anObject: BenchmarkTargetList.Parse(spec: "label|m|http://h/v1||high")[index: 0].Temperature);
+            Assert.IsFalse(condition: BenchmarkTargetList.TryParse(spec: "label|m|http://h/v1||high|0.7",
+                targets: out _, error: out _));
         }
 
-        [TestCase(-0.1f)]
-        [TestCase(2.1f)]
-        [TestCase(float.NaN)]
-        [TestCase(float.PositiveInfinity)]
+        [TestCase(arg: -0.1f)]
+        [TestCase(arg: 2.1f)]
+        [TestCase(arg: float.NaN)]
+        [TestCase(arg: float.PositiveInfinity)]
         public void Temperature_ConstructorRejectsInvalidValues(float temperature)
         {
-            Assert.Throws<ArgumentOutOfRangeException>(() => new BenchmarkTarget("m", "http://h/v1",
+            Assert.Throws<ArgumentOutOfRangeException>(() => new BenchmarkTarget(model: "m", baseUrl: "http://h/v1",
                 temperature: temperature));
         }
 
-        [TestCase("", true)]
-        [TestCase("0", true)]
-        [TestCase("0.7", true)]
-        [TestCase("2", true)]
-        [TestCase("2.1", false)]
-        [TestCase("NaN", false)]
-        [TestCase("Infinity", false)]
-        [TestCase("0,7", false)]
+        [TestCase(arg1: "", arg2: true)]
+        [TestCase(arg1: "0", arg2: true)]
+        [TestCase(arg1: "0.7", arg2: true)]
+        [TestCase(arg1: "2", arg2: true)]
+        [TestCase(arg1: "2.1", arg2: false)]
+        [TestCase(arg1: "NaN", arg2: false)]
+        [TestCase(arg1: "Infinity", arg2: false)]
+        [TestCase(arg1: "0,7", arg2: false)]
         public void Temperature_TargetRowsValidateAndPersist(string temperature, bool valid)
         {
             TargetRow row = new() { model = "m", baseUrl = "http://h/v1", temperature = temperature };
-            Assert.AreEqual(valid, GameCreationBenchmarkLauncher.TryBuildTargetSpec(new[] { row },
-                out string spec, out string error), error);
-            GameCreationBenchmarkLauncher.SaveTargetRows(new[] { row });
-            Assert.AreEqual(temperature, GameCreationBenchmarkLauncher.LoadSavedTargetRows()[0].temperature);
+            Assert.AreEqual(expected: valid, actual: GameCreationBenchmarkLauncher.TryBuildTargetSpec(
+                rows: new[] { row },
+                spec: out string spec, error: out string error), message: error);
+            GameCreationBenchmarkLauncher.SaveTargetRows(rows: new[] { row });
+            Assert.AreEqual(expected: temperature,
+                actual: GameCreationBenchmarkLauncher.LoadSavedTargetRows()[index: 0].temperature);
             if (valid)
             {
-                Assert.IsTrue(BenchmarkTargetList.TryParseTemperature(temperature, out float? expected));
-                Assert.AreEqual(expected, BenchmarkTargetList.Parse(spec)[0].Temperature);
+                Assert.IsTrue(condition: BenchmarkTargetList.TryParseTemperature(raw: temperature,
+                    temperature: out float? expected));
+                Assert.AreEqual(expected: expected,
+                    actual: BenchmarkTargetList.Parse(spec: spec)[index: 0].Temperature);
             }
             else
             {
-                StringAssert.Contains("temperature", error);
+                StringAssert.Contains(expected: "temperature", actual: error);
             }
         }
 
-        [TestCase(null, "null", "provider default")]
-        [TestCase(0f, "0", "0")]
-        [TestCase(0.7f, "0.7", "0.7")]
+        [TestCase(arg1: null, arg2: "null", arg3: "provider default")]
+        [TestCase(arg1: 0f, arg2: "0", arg3: "0")]
+        [TestCase(arg1: 0.7f, arg2: "0.7", arg3: "0.7")]
         public void Temperature_ReportAndSummaryPreserveProviderDefaultOrExplicitValue(
             float? temperature, string jsonValue, string markdownValue)
         {
             BenchmarkReport report = new() { Metadata = new BenchmarkRunMetadata { Temperature = temperature } };
-            string json = BenchmarkReportFormatter.ToJson(report);
-            StringAssert.Contains("\"temperature\":" + jsonValue, json);
-            StringAssert.Contains("temperature " + markdownValue, BenchmarkReportFormatter.ToMarkdown(report));
-            Assert.AreEqual(temperature, ModelSummary.From(report).Temperature);
-            Assert.AreEqual(temperature, ModelComparison.ParseSummaryJson(json).Temperature);
-            Assert.IsNull(ModelComparison.ParseSummaryJson(json.Replace("\"temperature\":" + jsonValue + ",", "")).Temperature,
-                "Older reports without temperature must remain readable.");
+            string json = BenchmarkReportFormatter.ToJson(report: report);
+            StringAssert.Contains(expected: "\"temperature\":" + jsonValue, actual: json);
+            StringAssert.Contains(expected: "temperature " + markdownValue,
+                actual: BenchmarkReportFormatter.ToMarkdown(report: report));
+            Assert.AreEqual(expected: temperature, actual: ModelSummary.From(report: report).Temperature);
+            Assert.AreEqual(expected: temperature, actual: ModelComparison.ParseSummaryJson(json: json).Temperature);
+            Assert.IsNull(
+                anObject: ModelComparison
+                    .ParseSummaryJson(json: json.Replace(oldValue: "\"temperature\":" + jsonValue + ",", newValue: ""))
+                    .Temperature,
+                message: "Older reports without temperature must remain readable.");
         }
 
         private static void AssertTarget(BenchmarkTarget target, string label, string model, string baseUrl,
             string key)
         {
-            Assert.AreEqual(label, target.Label, "label");
-            Assert.AreEqual(model, target.Model, "model");
-            Assert.AreEqual(baseUrl, target.BaseUrl, "baseUrl");
-            Assert.AreEqual(key, target.ApiKey, "apiKey");
+            Assert.AreEqual(expected: label, actual: target.Label, message: "label");
+            Assert.AreEqual(expected: model, actual: target.Model, message: "model");
+            Assert.AreEqual(expected: baseUrl, actual: target.BaseUrl, message: "baseUrl");
+            Assert.AreEqual(expected: key, actual: target.ApiKey, message: "apiKey");
         }
     }
 }

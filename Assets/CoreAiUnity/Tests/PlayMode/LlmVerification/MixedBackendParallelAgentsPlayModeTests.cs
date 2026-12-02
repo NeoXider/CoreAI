@@ -80,14 +80,17 @@ namespace CoreAI.Tests.PlayMode
             InMemoryStore localStore = new();
             ILlmClient localClient = SharedLlmUnity.CreateClientWithMemoryStore(localStore);
             Assert.IsNotNull(localClient, "LLMUnity client must be created from the shared native host.");
-            AiOrchestrator localAgent = ParallelHttpAgentsPlayModeTests.BuildOrchestrator(localClient, localStore, CoreAISettingsAsset.Instance);
+            AiOrchestrator localAgent =
+ ParallelHttpAgentsPlayModeTests.BuildOrchestrator(localClient, localStore, CoreAISettingsAsset.Instance);
 
             // HTTP client + its own orchestrator/store, configured explicitly for the LM Studio endpoint.
             _httpSettings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             _httpSettings.ConfigureClientOwnedApi(http.BaseUrl, http.ApiKey, http.Model, timeoutSeconds: 120);
             InMemoryStore httpStore = new();
-            ILlmClient httpClient = MeaiLlmClient.CreateHttp(_httpSettings, logger, supportsNativeToolCalling: true, memoryStore: httpStore);
-            AiOrchestrator httpAgent = ParallelHttpAgentsPlayModeTests.BuildOrchestrator(httpClient, httpStore, _httpSettings);
+            ILlmClient httpClient =
+ MeaiLlmClient.CreateHttp(_httpSettings, logger, supportsNativeToolCalling: true, memoryStore: httpStore);
+            AiOrchestrator httpAgent =
+ ParallelHttpAgentsPlayModeTests.BuildOrchestrator(httpClient, httpStore, _httpSettings);
 
             // --- Fire BOTH agent turns without awaiting, so they overlap on the wire. ---
             CancellationTokenSource cts = _requests.CreateCancellation();

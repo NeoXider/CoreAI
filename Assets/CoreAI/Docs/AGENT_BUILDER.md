@@ -1,14 +1,82 @@
 # 🏗️ Agent Builder — Custom Agent Constructor
 
+## Quick start: the player's agent in three lines
+
+In a scene with a CoreAI scope and a configured model, the player's agent answers from code:
+
+```csharp
+string answer = await CoreAi.Agent.AskAsync("Build a red tower next to me");
+await foreach (string text in CoreAi.Agent.StreamAsync("Explain the last mod")) Debug.Log(text);
+string idea = await CoreAi.Agent.AskAsync("Name this level", new AgentAskOptions { UseSession = false });
+```
+
+`CoreAi.Agent` talks to the built-in universal agent (`BuiltInAgentRoleIds.Agent`). To define an agent of your own
+(an NPC, a shopkeeper, a quest giver), use `AgentBuilder` below.
+
+## CoreAi.Agent: the player's agent from code
+
+`CoreAi.Agent` (Unity, `Assets/CoreAiUnity/Runtime/Source/Api/CoreAi.cs`) is one front door to the agent the T overlay
+and the F2 chat talk to: the same role (the Agent), the same history and the same orchestrator session. It is a
+`CoreAiAgent` (portable core, `Assets/CoreAI/Runtime/Core/Features/Chat/CoreAiAgent.cs`) over a port:
+`CoreAiChatServiceAgentPort` in Unity, `OrchestratorAgentPort` for plain C# and tests
+(`new CoreAiAgent(new OrchestratorAgentPort(orchestrator, policy, memoryStore, identity))`).
+
+| Member | What it does |
+|---|---|
+| `AskAsync(message, options, ct)` | Asks and returns the answer. A failed turn throws `LlmRequestFailedException`; no model throws `AgentNotConfiguredException`. |
+| `AskResultAsync(message, options, ct)` | Asks and returns the whole `LlmCompletionResult`; never throws for a failure (`Ok = false` with the error, also when no model is set). A stopped turn throws `OperationCanceledException`. |
+| `StreamAsync(message, options, ct)` | `IAsyncEnumerable<string>` of the answer's text as it arrives; a failed turn throws at its end. |
+| `Send(message, options)` | Starts a turn without awaiting it (a button, a UnityEvent); the answer and any failure arrive through `StatusChanged`. |
+| `Stop()` | Stops the session's running turns, the chat windows' included; one-offs keep running. |
+| `IsBusy` | True while a session turn this agent started runs. |
+| `StatusChanged` | `AgentAskStatus`: `Phase` (`Started`, `Completed`, `Failed`, `Stopped`), `UsesSession`, `Text`, `Error`. |
+| `Session` | `History` (the conversation, oldest first), `Clear()`, `Snapshot()` (an `AgentSessionCopy`: role, history, mode, thinking, busy, persisted). |
+| `Mode` | The role's runtime tool mode (`AgentToolMode`), from the next request. |
+| `Thinking` | The reasoning effort of its calls (`LlmReasoningEffort`; `Default` inherits). |
+
+`AgentAskOptions` (every member optional, per call):
+
+| Option | Default | Meaning |
+|---|---|---|
+| `UseSession` | true | False is a one-off: no history read or written, no long-term memory writes, its own cancellation scope, so it never waits for the chat's turn and is not stopped with it. |
+| `Mode` | null | `NoTools` turns tools off for this call, `ReadOnly` keeps only tools that change nothing; null uses `Mode`. |
+| `Thinking` | null | Reasoning effort for this call; null uses `Thinking`. |
+| `RoutingProfileId` | empty | Model and endpoint for this call; empty uses the role's routing. |
+| `Attachments` | null | Images or text files sent with the message. |
+| `SystemPromptAddition` | empty | Instructions for this call only, in the request tail after the cached system prompt. |
+
+Rules:
+
+- **Concurrency.** Session turns are the chat's turns, so start one at a time; a second one sent while one runs is
+  queued by the orchestrator. A one-off has no history and its own cancellation scope, so it runs beside the session
+  (the orchestrator has no default cap on concurrent runs: `MaxConcurrentOrchestrations` is 0; set 1 for an endpoint
+  that answers one request at a time).
+- **WebGL.** Everything is async and never blocks a thread. Await the tasks; never call `.Result` or `.Wait()`.
+- **No model.** Without a configured endpoint, `AskAsync` and `StreamAsync` throw `AgentNotConfiguredException` and
+  `AskResultAsync` returns `Ok = false`, all with: "No model endpoint is configured: open F2 > AI Settings and choose a
+  model, or set the backend, base URL and model on the CoreAISettings asset (or call CoreAi.GetSettings() and configure
+  it from code)."
+- **One-offs are an option, not a second object.** `UseSession = false` covers "ask once without touching the
+  conversation", so there is no separate `OneShot` API with copies of every method.
+- **Lua.** `AIService:GetAssistant()` talks to the same Agent role and history through the chat's turn engine. The T
+  overlay feed and the F2 panel still keep their own transcripts; one shared transcript is planned.
+- **Other roles.** The role-addressed calls `CoreAi.AskAsync`, `AskResultAsync`, `StreamAsync`, `SmartAskAsync` and
+  `OrchestrateAsync(..., roleId)` stay as they are: they address any role by id (NPCs, other agents).
+
 ## Usage without Unity
 
-`AgentBuilder`, `SkillSet`, tool and memory contracts belong to the portable core. It can be built into `CoreAI.Core.dll` for `netstandard2.1` without the Unity Editor: [building and referencing in .NET](../../../tools/portable/README.md).
+`AgentBuilder`, `SkillSet`, tool and memory contracts belong to the portable core. It can be built into
+`CoreAI.Core.dll` for `netstandard2.1` without the Unity
+Editor: [building and referencing in .NET](../../../tools/portable/README.md).
 
-[The console sample](../../../examples/dotnet/README.md) shows a real HTTP client, tool loop, and a skill with `SKILL.md` plus an extra document. The `CoreAi` Unity facade, scene components, and UI belong to CoreAiUnity; a plain host provides its own storage, settings, and lifecycle.
+[The console sample](../../../examples/dotnet/README.md) shows a real HTTP client, tool loop, and a skill with
+`SKILL.md` plus an extra document. The `CoreAi` Unity facade, scene components, and UI belong to CoreAiUnity; a plain
+host provides its own storage, settings, and lifecycle.
 
 ## Overview
 
-**AgentBuilder** is a fluent API for quickly creating custom agents with unique tools, prompts, and operating modes. It makes it easy to add new NPCs to a game without changing the CoreAI core.
+**AgentBuilder** is a fluent API for quickly creating custom agents with unique tools, prompts, and operating modes. It
+makes it easy to add new NPCs to a game without changing the CoreAI core.
 
 ## Asynchronous skill readiness
 
@@ -110,10 +178,13 @@ declaration, or a built-in fallback, `MissingSystemPrompt` is still reported. No
 ## Skills
 
 `SkillSet` — a group of tools + instructions that the model loads **on demand** via two meta-tools:
-- `read_skill(skill_name)` — load instructions + tool schemas
-- `call_skill_tool(tool_name, arguments_json)` — execute a skill's tool (the arguments are checked against that tool's parameters first)
 
-Skills add two meta-tools, regardless of the number of nested tools. Their schemas load on demand; the catalog of names and descriptions grows with the skill set. The role's regular tools may be available at the same time.
+- `read_skill(skill_name)` — load instructions + tool schemas
+- `call_skill_tool(tool_name, arguments_json)` — execute a skill's tool (the arguments are checked against that tool's
+  parameters first)
+
+Skills add two meta-tools, regardless of the number of nested tools. Their schemas load on demand; the catalog of names
+and descriptions grows with the skill set. The role's regular tools may be available at the same time.
 
 ### Creating skills
 
@@ -245,15 +316,15 @@ names and one-line descriptions; the body arrives solely through `read_skill`.
 
 `Create → CoreAI → Skill Set Asset` — ScriptableObject for designers.
 
-| Field | Purpose |
-|-------|---------|
-| **Skill Name** | Name shown in the catalog |
-| **Description** | Short one-liner |
-| **Instructions Asset** | `.txt` / `.md` TextAsset with full instructions |
+| Field                             | Purpose                                                                                           |
+|-----------------------------------|---------------------------------------------------------------------------------------------------|
+| **Skill Name**                    | Name shown in the catalog                                                                         |
+| **Description**                   | Short one-liner                                                                                   |
+| **Instructions Asset**            | `.txt` / `.md` TextAsset with full instructions                                                   |
 | **Additional Instruction Assets** | More files for a skill written across several documents; they follow the one above, in list order |
-| **Instruction Path** | Logical path of the main document, e.g. `SKILL.md`; when empty, the TextAsset name is used |
-| **Additional Instruction Paths** | Relative paths of additional documents in the order of the matching TextAssets |
-| **Inline Instructions** | Or type directly in Inspector (used if no TextAsset is assigned) |
+| **Instruction Path**              | Logical path of the main document, e.g. `SKILL.md`; when empty, the TextAsset name is used        |
+| **Additional Instruction Paths**  | Relative paths of additional documents in the order of the matching TextAssets                    |
+| **Inline Instructions**           | Or type directly in Inspector (used if no TextAsset is assigned)                                  |
 
 With more than one file assigned, each is introduced by a `## filename` heading. A single file keeps
 its text exactly as written.
@@ -346,7 +417,45 @@ delete error keeps the previous skill in the catalog; a disk error is never repo
 Authored tool allowlists use the callable names advertised to the model. A multi-function wrapper
 named `scene_tool` may expose `find_objects` and `get_hierarchy`; authoring a skill with only
 `find_objects` retains that function alone through editing and rehydration. It does not grant its sibling.
-Editing a host-registered wrapper skill's instructions preserves its existing callable allowlist.
+Host-registered skills, including wrapper and profile skills, are read-only to `manage_skills`.
+Create a differently named authored skill instead of editing or deleting a host skill. Ownership follows
+the skill registered under a name now: a host skill added later under a name the agent had written is
+read-only from then on, and names that only pass for a host skill (`rbx_api` next to `Rbx API`) are refused.
+An authored skill grants no tool: `call_skill_tool` runs its tools only while the role still has them.
+
+A role built with `WithSkillAuthoring` is switched at runtime, from its next turn, with
+`policy.SetSkillAuthoringEnabled(roleId, enabled)` and `policy.SetSkillAuthoringLimits(roleId, limits)`;
+`policy.IsSkillAuthoringEnabled(roleId)` reports whether the role offers `manage_skills`. Off removes the
+tool and its prompt line and keeps the authored skills readable. A request that does not offer `manage_skills`
+(a restricted sub-agent of the role) gets no authoring line. See
+[LLM_TOOLS.md](LLM_TOOLS.md#agent-authored-skills-manage_skills) for the safety rules and the measured cost.
+
+#### Per-world authoring: one opt-in switch, including at runtime
+
+Framework defaults and built-in roles do not enable authoring. In Unity, apply the host configuration
+after installing tools/skills, and retain the provider for the lifetime of the policy:
+
+```csharp
+WorldSkillStoreProvider stores = new();
+WorldSkillAuthoringOptions options = new() { Enabled = true };
+stores.Apply(policy, options, () => currentPublishedWorldId);
+options.Enabled = false;
+stores.Apply(policy, options, () => currentPublishedWorldId);
+```
+
+Both types are in `CoreAI.Infrastructure.Llm`. Reapplying changes the next turn without rebuilding an
+agent; off removes `manage_skills` and its one prompt line but retains stored skills for reading, also when the
+provider is first applied with authoring off. Off adds no tool or prompt token to a role.
+`Roles` defaults to `Agent`; limits and `RequireKnownTools` are configured on the same options
+and changed through the same `Apply` API. The default store is
+`CoreAI/Skills/worlds/<sha256(exact world id)>/{skills/,versions.json}` under `CoreAiStorageRoot`.
+Use the currently published world's stable id so existing tools follow world switches. Any game may
+use this block; the Block World scene opts in through its module's `skillAuthoring.Enabled` setting
+and exposes `SetSkillAuthoring(options)` at runtime. Restricted Team definitions also allow the three
+skill tools explicitly. For a custom store/non-Unity host, `ScopedSkillAuthoring.Enable` accepts a
+callback returning a `SkillAuthoringScope` backed by the host's stores.
+See [LLM_TOOLS.md](LLM_TOOLS.md#per-world-authoring-and-runtime-switching-unity-host) for layout,
+resource limits, Team access and measured token overhead.
 
 A custom LLM adapter binds declarative memory targets for the admitted role with
 `CallSkillToolLlmTool.BindForRole(proxy, memoryStore, roleId)`. Build one invocation-local effective
@@ -381,14 +490,17 @@ means automatic persistence is armed. A failed confirmation after an asynchronou
 explicit committed/unconfirmed outcome and must be reconciled before retrying a mutation.
 
 A skill's logical name is case-insensitive on Windows, Linux/Android, and WebGL. A new path looks like
-`skill-v2-<SHA-256>.json`, where the hash is computed over the strict UTF-8 bytes of the originally persisted `Id.Trim()`.
+`skill-v2-<SHA-256>.json`, where the hash is computed over the strict UTF-8 bytes of the originally persisted
+`Id.Trim()`.
 Case-variant lookup uses `OrdinalIgnoreCase`; an update keeps the original `Id` and path.
 Upper-casing is not used as identity: different Unicode names may share
-the same upper-cased form. Malformed Unicode identifiers are rejected by strict UTF-8 encoding so that replacing damaged characters cannot create the same key. Colons and other name characters no longer depend on file-system
+the same upper-cased form. Malformed Unicode identifiers are rejected by strict UTF-8 encoding so that replacing damaged
+characters cannot create the same key. Colons and other name characters no longer depend on file-system
 rules. Writes go through a unique temporary file plus atomic replacement.
 
 Legacy JSON files are discovered by persisted `Id`, checking the old Windows
-or Unix file name as well as the former `skill-<SHA-256>.json`. A single found copy is moved by atomic rename in the same directory,
+or Unix file name as well as the former `skill-<SHA-256>.json`. A single found copy is moved by atomic rename in the
+same directory,
 byte-for-byte, then the content change is applied. If the change fails, the previous
 content is preserved; the name may already be canonical. Deleting by a different case removes the same
 logical skill and leaves no stale copy behind for recovery on the next start.
@@ -413,6 +525,8 @@ shared physical storage behind different instances must provide its own committe
 `ListSkills` and `GetSkill` return content and version from a single record snapshot. In the no-persistence
 mode, versions are kept within the live catalog, including across
 coordinator replacement; separate catalogs do not share this data. Deletion clears both the record and its metadata.
+`ScopedSkillAuthoring` with a `NullSkillStore` keeps one session store per store instance, shared by every role and
+call of that scope.
 History recording follows the main commit and publication inside the same store lock, so
 another coordinator cannot write the next revision before the previous one. If only
 history is unavailable, the change is already in effect: `manage_skills` returns `success: true`, `committed: true`,
@@ -442,7 +556,8 @@ lock on WebGL fails explicitly without blocking the thread.
 ### Registration and execution
 
 1. `WithSkill()` stores the `SkillSet` — tools are **not** added to the model's tool list
-2. `ApplyToPolicy()` appends the static skill catalog to the stable system prompt prefix and registers `read_skill` + `call_skill_tool`
+2. `ApplyToPolicy()` appends the static skill catalog to the stable system prompt prefix and registers `read_skill` +
+   `call_skill_tool`
 3. Model sees the catalog (skill names + descriptions), calls `read_skill(name)` to load instructions + tool schemas
 4. Model calls `call_skill_tool(tool_name, arguments_json)` to execute tools through the proxy; a
    missing required argument or a type-mismatched one is refused before the tool is bound, and the
@@ -453,35 +568,39 @@ lock on WebGL fails explicitly without blocking the thread.
 
 ### API
 
-| Member | Description |
-|--------|-------------|
-| `Name` | Skill name |
-| `Description` | Short description (catalog) |
-| `Instructions` | Full instructions (on-demand) |
-| `Tools` | Tools in this skill |
-| `ToolNames` | `string[]` of tool names |
-| `MergeToolNames(params SkillSet[])` | Merge names from multiple skills |
-| `FromFile(name, desc, path, tools)` | Create from file |
-| `FromFiles(name, desc, paths, tools)` | Create from several files, joined under `## name` headings |
-| `FromTextContent(name, desc, text, tools)` | Create from text |
+| Member                                         | Description                                                      |
+|------------------------------------------------|------------------------------------------------------------------|
+| `Name`                                         | Skill name                                                       |
+| `Description`                                  | Short description (catalog)                                      |
+| `Instructions`                                 | Full instructions (on-demand)                                    |
+| `Tools`                                        | Tools in this skill                                              |
+| `ToolNames`                                    | `string[]` of tool names                                         |
+| `MergeToolNames(params SkillSet[])`            | Merge names from multiple skills                                 |
+| `FromFile(name, desc, path, tools)`            | Create from file                                                 |
+| `FromFiles(name, desc, paths, tools)`          | Create from several files, joined under `## name` headings       |
+| `FromTextContent(name, desc, text, tools)`     | Create from text                                                 |
 | `FromTextParts(name, desc, namedParts, tools)` | Create from several named parts, joined under `## name` headings |
-| `JoinInstructionParts(namedParts)` | Join named parts under `## name` headings |
-| `IJsonInvocableLlmTool` | Optional direct JSON invocation contract for skill proxy tools |
+| `JoinInstructionParts(namedParts)`             | Join named parts under `## name` headings                        |
+| `IJsonInvocableLlmTool`                        | Optional direct JSON invocation contract for skill proxy tools   |
 
 ### Best practices — when to use skills vs direct tools
 
 **Use `WithSkill()` when:**
-- The agent has **many tools** it doesn't always need (e.g. 5 skills × 4 tools = 20 tools, but any single request uses 2–4)
+
+- The agent has **many tools** it doesn't always need (e.g. 5 skills × 4 tools = 20 tools, but any single request uses
+  2–4)
 - Tools require **detailed instructions** (complex protocols, multi-step workflows, secret parameters)
 - You want to **reduce context window usage** — only 2 meta-tools are sent regardless of total tool count
 - Different game scenarios activate **different tool subsets** (crafting vs combat vs trading)
 
 **Use `WithTool()` directly when:**
+
 - The agent has **few tools** (1–3) that it always needs
 - The tool is simple enough that its description is self-sufficient
 - You need **minimum latency** — direct tools skip the read_skill → call_skill_tool round-trip
 
 **Mixing both:**
+
 ```csharp
 AgentConfig agent = new AgentBuilder("GameMaster")
     .WithTool(memoryTool)            // always needed → direct
@@ -493,21 +612,26 @@ AgentConfig agent = new AgentBuilder("GameMaster")
 
 ### Context optimization tips
 
-| Technique | Savings | How |
-|-----------|---------|-----|
-| **Skills for rarely-used tools** | ~50-100 tokens per hidden tool | Move tools into skills, model loads only what it needs |
-| **Short tool descriptions** | ~10-20 tokens per tool | Use concise descriptions: "List recipes" not "Returns a list of all available crafting recipes in JSON format" |
-| **File-based instructions** | 0 tokens until read | `SkillSet.FromFile()` — instructions load only when `read_skill` is called |
-| **Skill grouping** | Fewer read_skill calls | Group related tools into one skill (e.g. all crafting tools together) |
+| Technique                        | Savings                        | How                                                                                                            |
+|----------------------------------|--------------------------------|----------------------------------------------------------------------------------------------------------------|
+| **Skills for rarely-used tools** | ~50-100 tokens per hidden tool | Move tools into skills, model loads only what it needs                                                         |
+| **Short tool descriptions**      | ~10-20 tokens per tool         | Use concise descriptions: "List recipes" not "Returns a list of all available crafting recipes in JSON format" |
+| **File-based instructions**      | 0 tokens until read            | `SkillSet.FromFile()` — instructions load only when `read_skill` is called                                     |
+| **Skill grouping**               | Fewer read_skill calls         | Group related tools into one skill (e.g. all crafting tools together)                                          |
 
 **Token math example:**
+
 - 10 skills × 5 tools = 50 tools
 - Without skills: ~50 tools × ~80 tokens/tool = **~4,000 tokens** per request
 - With skills: 2 meta-tools × ~80 tokens + catalog ~200 tokens = **~360 tokens** per request
 - **Saving: ~91%** of tool-related context
 
-This is arithmetic on the assumed sizes above, not a measurement; real tool definitions and catalogs
-vary, so count your own with the provider-reported token usage before relying on the figure.
+This is arithmetic on the assumed sizes above, not a measurement. The measured table for the tools,
+skills and prompts this package ships is [PROMPT_TOKEN_COSTS.md](PROMPT_TOKEN_COSTS.md): the three bundled
+skills cost about 366 tokens per request behind the two meta-tools against about 14,126 inlined (counted
+with the repository's fallback counter, about 0.25 tokens per Latin character, so an estimate of the
+provider's count). Real tool definitions and catalogs vary, so count your own with the provider-reported
+token usage before relying on a figure.
 
 ### How the proxy works (for advanced users)
 
@@ -568,6 +692,7 @@ Assets → Create → CoreAI → CoreAI Settings
 ```
 
 In the Inspector, choose **LLM Backend**:
+
 - **Auto** — picks LLMUnity or HTTP API automatically
 - **LlmUnity** — local GGUF model
 - **OpenAiHttp** — HTTP API (LM Studio, OpenAI, Qwen)
@@ -597,8 +722,12 @@ merchant.AskWithCallback("Show me your swords");
 merchant.AskWithCallback("Show me your swords", (response) => Debug.Log(response));
 ```
 
-> 💡 Both use the global `CoreAIAgent.Orchestrator` — it auto-initializes at scene start with `CoreAILifetimeScope`. `AskWithCallback` is for callback-style call sites (UI buttons, UnityEvents); the old `Ask(...)` is an `[Obsolete]` alias of it.
-> The callback is marshaled to the caller's `SynchronizationContext` when one exists (for example, the Unity main thread); when called from a thread without a `SynchronizationContext`, the callback may run on a background thread and must not touch `UnityEngine` APIs.
+> 💡 Both use the global `CoreAIAgent.Orchestrator` — it auto-initializes at scene start with `CoreAILifetimeScope`.
+> `AskWithCallback` is for callback-style call sites (UI buttons, UnityEvents); the old `Ask(...)` is an `[Obsolete]`
+> alias of it.
+> The callback is marshaled to the caller's `SynchronizationContext` when one exists (for example, the Unity main
+> thread); when called from a thread without a `SynchronizationContext`, the callback may run on a background thread and
+> must not touch `UnityEngine` APIs.
 
 **🔴 Advanced — full control:**
 
@@ -641,7 +770,9 @@ Debug.Log(result.ReasoningContent);
 > 🛡️ **Built-in spam protection (call cancellation):**
 > Both methods (`AskWithCallback` and `AskAsync`) pass the actor's session id as `CancellationScope`, and the
 > queued orchestrator scopes cancellation per (session, role).
-> That means **if you call `merchant.AskWithCallback()` again while the first request is still generating, the old request is stopped and reported as `Cancelled`** and the new one runs. This saves CPU and tokens on double-clicks or message spam to the same NPC.
+> That means **if you call `merchant.AskWithCallback()` again while the first request is still generating, the old
+> request is stopped and reported as `Cancelled`** and the new one runs. This saves CPU and tokens on double-clicks or
+> message spam to the same NPC.
 > A stopped request is never retried or sent to a fallback backend, and a fault it reports while stopping is
 > not presented as a provider error. A request whose *own* caller token was cancelled is `Cancelled` in every
 > layer whatever the transport reports; only a deadline that fires while the caller is still waiting is a
@@ -687,7 +818,8 @@ AgentConfig storyteller = new AgentBuilder("Storyteller")
     .WithMode(AgentMode.ChatOnly)
     .Build();
 
-storyteller.ApplyToPolicy(CoreAIAgent.Policy);
+// Build() registers the role when CoreAI is already running; Ask* registers it otherwise.
+// Call ApplyToPolicy only for a custom AgentMemoryPolicy.
 
 // Fire-and-forget with callback (logs the response):
 storyteller.AskWithCallback("Tell me a story", (s) => Debug.Log(s));
@@ -724,7 +856,10 @@ analyzer.ApplyToPolicy(policy);
 
 ### Recipe 5: Game Master (generates game mechanics on the fly)
 
-Combining `AgentBuilder` and `LuaLlmTool` lets agents **write and change game rules at runtime.** If your game keeps some logic in a global `LuaCsSecureEnvironment` (e.g. damage calculation, spawn odds, or item prices), you can expose that environment to a Game Master agent. `LuaLlmTool` and the sandbox ship in `com.neoxider.coreaimods`; `MySharedLuaExecutor` stands for your own `LuaTool.ILuaExecutor` over that sandbox.
+Combining `AgentBuilder` and `LuaLlmTool` lets agents **write and change game rules at runtime.** If your game keeps
+some logic in a global `LuaCsSecureEnvironment` (e.g. damage calculation, spawn odds, or item prices), you can expose
+that environment to a Game Master agent. `LuaLlmTool` and the sandbox ship in `com.neoxider.coreaimods`;
+`MySharedLuaExecutor` stands for your own `LuaTool.ILuaExecutor` over that sandbox.
 
 ```csharp
 // 1. You have a shared Lua sandbox the game uses for damage
@@ -770,9 +905,13 @@ AgentConfig storyteller = new AgentBuilder("Storyteller")
 ```
 
 **Behavior:**
-- ❌ Does not call tools
+
+- ❌ Sends no tools only with `.WithModeEnforcement()`. Without it, tools, skills or tool profiles you added are
+  still offered to the model in this release, and `Build()` reports `ChatOnlyModeOffersTools`; a ChatOnly agent
+  with no tools added has none to call either way.
 - ✅ Replies with text
-- ✅ Remembers chat history (if enabled)
+- ✅ Remembers chat history when `WithChatHistory()` is configured; a memory store alone does not add
+  tool results to the context because an enforced ChatOnly agent makes no tool calls.
 
 ---
 
@@ -793,12 +932,15 @@ AgentConfig merchant = new AgentBuilder("Merchant")
 ```
 
 **Behavior:**
+
 - ✅ Calls tools when needed
 - ✅ Replies with text based on tool output
 - ✅ Remembers memory and chat history
-- ✅ By default uses a streaming override for stable tool calling in stream (single-cycle), unless you set `WithStreaming(...)` explicitly
+- ✅ By default uses a streaming override for stable tool calling in stream (single-cycle), unless you set
+  `WithStreaming(...)` explicitly
 
 **Example workflow:**
+
 ```
 Player: "What do you have?"
   ↓
@@ -826,10 +968,12 @@ AgentConfig analyzer = new AgentBuilder("BackgroundAnalyzer")
 ```
 
 **Behavior:**
+
 - ✅ Calls tools
 - ❌ Does not reply with text (or minimal reply)
 - ✅ Suited for automated tasks
-- ✅ By default uses a streaming override for tool calling in the streaming pipeline, unless you set `WithStreaming(...)` explicitly
+- ✅ By default uses a streaming override for tool calling in the streaming pipeline, unless you set `WithStreaming(...)`
+  explicitly
 
 ---
 
@@ -866,11 +1010,13 @@ partition. These APIs preserve principal identity and grants; the host owns auth
 > redaction and retention policy.
 
 **Use for:**
+
 - What the player bought
 - Which quests were completed
 - Important world facts
 
 **Control:**
+
 ```csharp
 // The model manages memory via tool calls
 {"name": "memory", "arguments": {"action": "write", "content": "Player bought Iron Sword"}}
@@ -879,6 +1025,7 @@ partition. These APIs preserve principal identity and grants; the host owns auth
 ```
 
 **Enable:**
+
 ```csharp
 AgentConfig agent = new AgentBuilder("Merchant")
     .WithMemory()  // Default: Append
@@ -890,17 +1037,21 @@ AgentConfig agent = new AgentBuilder("Merchant")
 
 ### ChatHistory — conversation history
 
-**What it is:** Full dialogue context for a role. The framework **automatically** appends user and assistant turns to `IAgentMemoryStore` (same abstraction as MemoryTool). The stored history is sent with every request, the same way for every backend; LLMUnity is reached through its local HTTP endpoint like any other API.
+**What it is:** Full dialogue context for a role. The framework **automatically** appends user and assistant turns to
+`IAgentMemoryStore` (same abstraction as MemoryTool). The stored history is sent with every request, the same way for
+every backend; LLMUnity is reached through its local HTTP endpoint like any other API.
 
 Assistant history is built only from visible `LlmCompletionResult.Content` / accumulated
 `LlmStreamChunk.Text`. Reasoning fields must not be copied into history, even when visible content is empty.
 
 **Use for:**
+
 - Remember what the player asked five minutes ago
 - Context for follow-up replies
 - Continuity across multiple `RunTaskAsync` calls in one session
 
 **Enable:**
+
 ```csharp
 AgentConfig agent = new AgentBuilder("Storyteller")
     .WithChatHistory()  // In-memory for this process; not written to disk unless you opt in (see below)
@@ -914,6 +1065,7 @@ AgentConfig agentPersistent = new AgentBuilder("Teacher")
 ```
 
 **How it works:**
+
 ```
 Request 1: "Tell me about the forest"
   → Saved in ChatHistory (IAgentMemoryStore)
@@ -923,7 +1075,10 @@ Request 2: "What was the forest about?"
   → The agent remembers the prior exchange
 ```
 
-**Authoritative docs (Unity integration):** see package **[MemorySystem.md](../../CoreAiUnity/Docs/MemorySystem.md)** (architecture) and **[README_CHAT.md](../../CoreAiUnity/Runtime/Source/Features/Chat/README_CHAT.md)** (UI restore, `Load Persisted Chat On Startup`). For custom backends (PlayerPrefs, cloud), see **[MEMORY_STORE_CUSTOM_BACKENDS.md](../../CoreAiUnity/Docs/MEMORY_STORE_CUSTOM_BACKENDS.md)**.
+**Authoritative docs (Unity integration):** see package **[MemorySystem.md](../../CoreAiUnity/Docs/MemorySystem.md)**
+(architecture) and **[README_CHAT.md](../../CoreAiUnity/Runtime/Source/Features/Chat/README_CHAT.md)** (UI restore,
+`Load Persisted Chat On Startup`). For custom backends (PlayerPrefs, cloud), see
+**[MEMORY_STORE_CUSTOM_BACKENDS.md](../../CoreAiUnity/Docs/MEMORY_STORE_CUSTOM_BACKENDS.md)**.
 
 File-backed memory, conversation and summary names use `key-v2-<full SHA-256>` stems for every logical
 storage key. Case-only role differences and former sanitized-name aliases remain separate on Windows.
@@ -957,8 +1112,8 @@ until the snapshot is explicitly discarded. Disposal rejects later commits and p
 `RecentMessages` and the other projection properties. If a commit was already admitted, disposal
 requests cleanup after it settles; await that commit for its actual effect/confirmation result.
 The built-in orchestrator owns this disposal around context preparation and commit.
-Compaction payload limits include framing, the prior summary and closing instructions; a budget too
-small for framing and one dialogue line is rejected before an auxiliary request is sent.
+The summarizing request of a compaction repeats the conversation's own prefix and ends with the compaction
+instruction; the summary is cut once to its budget when written (see `Assets/CoreAiUnity/Docs/MemorySystem.md`).
 
 ---
 
@@ -971,22 +1126,26 @@ AgentConfig merchant = new AgentBuilder("Merchant")
     .Build();
 ```
 
-| | Memory (MemoryTool) | ChatHistory |
-|--|---------------------|-------------|
-| **Backed by** | `IAgentMemoryStore` — default Unity: `FileAgentMemoryStore`, field `memory` of the role's `<stem>.json` | Same store — the role's `<stem>.history.jsonl`, one JSON line per message |
-| **Across app restarts** | Yes, when using the default file store (or any persistent `IAgentMemoryStore`) | Yes for built-in **`PlainChat`** / **`SmartChat`** by default; for custom roles use **`WithChatHistory(..., persistBetweenSessions: true)`** (and UI loads history if you use `CoreAiChatPanel`; see README_CHAT) |
-| **Control** | Model via `memory` tool call | Automatic append of user/assistant messages |
-| **Use for** | Facts, purchases, quests | Conversation context |
+|                         | Memory (MemoryTool)                                                                                     | ChatHistory                                                                                                                                                                                                       |
+|-------------------------|---------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Backed by**           | `IAgentMemoryStore` — default Unity: `FileAgentMemoryStore`, field `memory` of the role's `<stem>.json` | Same store — the role's `<stem>.history.jsonl`, one JSON line per message                                                                                                                                         |
+| **Across app restarts** | Yes, when using the default file store (or any persistent `IAgentMemoryStore`)                          | Yes for built-in **`PlainChat`** / **`SmartChat`** and the **Agent**'s chat session by default; for custom roles use **`WithChatHistory(..., persistBetweenSessions: true)`** (and UI loads history if you use `CoreAiChatPanel`; see README_CHAT) |
+| **Control**             | Model via `memory` tool call                                                                            | Automatic append of user/assistant messages                                                                                                                                                                       |
+| **Use for**             | Facts, purchases, quests                                                                                | Conversation context                                                                                                                                                                                              |
 
 ---
 
 ## Quick Actions and Events (no classes)
 
-**Recommendation:** start with **`WithAction`** whenever the tool maps to a concrete C# callback — **MEAI** infers the JSON schema from the delegate. Use **`WithEventTool`** when you want loose coupling via **`CoreAiEvents`**. Reserve a custom **`ILlmTool`** class ([next section](#building-a-custom-tool-via-classes)) for advanced control (custom schemas, portability, or non-delegate wiring).
+**Recommendation:** start with **`WithAction`** whenever the tool maps to a concrete C# callback — **MEAI** infers the
+JSON schema from the delegate. Use **`WithEventTool`** when you want loose coupling via **`CoreAiEvents`**. Reserve a
+custom **`ILlmTool`** class ([next section](#building-a-custom-tool-via-classes)) for advanced control (custom schemas,
+portability, or non-delegate wiring).
 
 ### 1. WithAction (recommended for direct C# tools)
 
-Passes any C# `Delegate` (`Action` or `Func`) into the agent pipeline. **Microsoft.Extensions.AI** builds the tool schema from the delegate parameters — no handwritten JSON Schema for normal cases.
+Passes any C# `Delegate` (`Action` or `Func`) into the agent pipeline. **Microsoft.Extensions.AI** builds the tool
+schema from the delegate parameters — no handwritten JSON Schema for normal cases.
 
 ```csharp
 AgentConfig agent = new AgentBuilder("Helper")
@@ -1009,6 +1168,7 @@ Unity compiles C# 9: when a parameter is `System.Delegate`, wrap the lambda in a
 Lets the agent raise a global `CoreAiEvents` event that any `MonoBehaviour` can subscribe to.
 
 **Agent setup (one line):**
+
 ```csharp
 AgentConfig agent = new AgentBuilder("Storyteller")
     .WithEventTool("trigger_scare", "Use this to scare the player suddenly") // No payload
@@ -1017,6 +1177,7 @@ AgentConfig agent = new AgentBuilder("Storyteller")
 ```
 
 **Any script in the game:**
+
 ```csharp
 void Start()
 {
@@ -1036,13 +1197,19 @@ void Start()
 > 💡 **How does the model know when to call Action/Event?**
 > No special system prompt for triggers is generated — everything goes through standard **tool calling**.
 > For the model to call your tool reliably, do two things:
-> 1. **Give a clear `description` for the tool.** The model reads it and understands intent (e.g. *"Use this ONLY IF player is dying"*).
-> 2. **Spell out rules in the agent's `WithSystemPrompt`.** If you add at least one Action or Event, it is **strongly recommended** to add instructions on when to use that tool. For example:
+> 1. **Give a clear `description` for the tool.** The model reads it and understands intent (e.g. *"Use this ONLY IF
+>    player is dying"*).
+> 2. **Spell out rules in the agent's `WithSystemPrompt`.** If you add at least one Action or Event, it is **strongly
+>    recommended** to add instructions on when to use that tool. For example:
+>
 >    `.WithSystemPrompt("You are a guard. If the player admits to a crime, you MUST call the 'alarm' tool immediately.")`
 
 > ❓ **What's the difference between WithAction and WithEventTool?**
-> - **`WithAction`** — wires a specific C# delegate. The agent invokes your method directly (e.g. `new Action(() => player.Heal())`). Good for direct actions with a clear outcome.
-> - **`WithEventTool`** — only publishes on the `CoreAiEvents` bus via `CoreAiEvents.Publish()`. The agent does not know who handles it. Useful for decoupling: the agent fires `trigger_scare` while handlers live on audio, VFX spawners, etc.
+> - **`WithAction`** — wires a specific C# delegate. The agent invokes your method directly (e.g.
+>   `new Action(() => player.Heal())`). Good for direct actions with a clear outcome.
+> - **`WithEventTool`** — only publishes on the `CoreAiEvents` bus via `CoreAiEvents.Publish()`. The agent does not know
+>   who handles it. Useful for decoupling: the agent fires `trigger_scare` while handlers live on audio, VFX spawners,
+>   etc.
 
 ---
 
@@ -1104,7 +1271,8 @@ AgentConfig agent = new AgentBuilder("MyAgent")
 > 💡 **Tool design for token savings:**
 > - Use **clear names** (`spawn_quiz`, `get_inventory`) — the model should grasp intent immediately.
 > - Keep **short descriptions** (one line) — `Description` is sent on every request.
-> - Use **short parameter keys** (`q`, `opts`, `correct` instead of `question_text`, `answer_options`, `correct_answer_indexes`) — can save 30–50% tokens per call.
+> - Use **short parameter keys** (`q`, `opts`, `correct` instead of `question_text`, `answer_options`,
+>   `correct_answer_indexes`) — can save 30–50% tokens per call.
 > - Prefer **indices over strings** (`"correct": [1]` instead of `"correct": ["full answer text"]`).
 > - Set **defaults in code** so the model does not fill rarely used fields.
 >
@@ -1113,15 +1281,19 @@ AgentConfig agent = new AgentBuilder("MyAgent")
 ### Generation temperature, output tokens, and duplicate tool calls
 
 #### Duplicate tool calls
-By default CoreAI **disallows** calling the same tool with identical arguments repeatedly in a row (`AllowDuplicateToolCalls = false`). This protects small local models (2B, 4B) from infinite loops. For stronger models (API or 30B+ local), duplicates can be useful — for example a watchdog agent that polls a status tool until it returns "ready", or an animation agent that legitimately re-fires the same `play_animation` call.
+
+By default CoreAI **disallows** calling the same tool with identical arguments repeatedly in a row
+(`AllowDuplicateToolCalls = false`). This protects small local models (2B, 4B) from infinite loops. For stronger models
+(API or 30B+ local), duplicates can be useful — for example a watchdog agent that polls a status tool until it returns
+"ready", or an animation agent that legitimately re-fires the same `play_animation` call.
 
 There are **three** layers, evaluated from broadest to narrowest:
 
-| Layer | Where | Default | Effect |
-|------|------|------|------|
-| Global | `CoreAISettings.AllowDuplicateToolCalls` | `false` (reject) | Baseline for every agent that does not override |
-| Per-role | `AgentBuilder.WithAllowDuplicateToolCalls(bool)` | unset → falls back to global | Wins over the global setting |
-| Per-tool | `ILlmTool.AllowDuplicates` | `false` | If `true`, that *specific* tool is exempt from the echo check — regardless of the role/global setting, and regardless of whether its name is one of the built-in mutating ones. Built-ins that set it: `game_state`, `manage_skills`, `read_skill`, `wait`, and `get_mod_logs` (Mods package) |
+| Layer    | Where                                            | Default                      | Effect                                                                                                                                                                                                                                                                                        |
+|----------|--------------------------------------------------|------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Global   | `CoreAISettings.AllowDuplicateToolCalls`         | `false` (reject)             | Baseline for every agent that does not override                                                                                                                                                                                                                                               |
+| Per-role | `AgentBuilder.WithAllowDuplicateToolCalls(bool)` | unset → falls back to global | Wins over the global setting                                                                                                                                                                                                                                                                  |
+| Per-tool | `ILlmTool.AllowDuplicates`                       | `false`                      | If `true`, that *specific* tool is exempt from the echo check — regardless of the role/global setting, and regardless of whether its name is one of the built-in mutating ones. Built-ins that set it: `game_state`, `manage_skills`, `read_skill`, `wait`, and `get_mod_logs` (Mods package) |
 
 Examples:
 
@@ -1133,12 +1305,16 @@ AgentConfig watchdog = new AgentBuilder("Watchdog")
 
 // Small model that occasionally loops — keep the guard on for this agent
 // even if the global default is true.
-AgentConfig planner = new AgentBuilder("Programmer")
+AgentConfig planner = new AgentBuilder("Agent")
     .WithAllowDuplicateToolCalls(false)
     .Build();
 ```
 
-Suppression is per **call**, not per turn, and only against calls that **succeeded in an earlier turn of the same request**. Identical calls emitted together in ONE turn all execute, and a call that failed stays repeatable with the same arguments.
+Suppression is per **call**, not per turn, and only against calls that **succeeded in an earlier turn of the same
+request**. Identical calls emitted together in ONE turn all execute, and a call that failed stays repeatable with the
+same arguments. A read repeated after a successful call that changed state runs again, because its earlier result may be
+stale (`manage_mods get_source` -> `edit` -> the same `get_source`); calls that change state stay suppressed for the
+whole request. See [TOOL_AUTHORING_GUIDE.md](../../CoreAiUnity/Docs/TOOL_AUTHORING_GUIDE.md) (`ILlmToolCallEffects`).
 
 A suppressed call is a **no-op, not an error**. The tool is not executed and the model receives:
 
@@ -1150,21 +1326,34 @@ A suppressed call is a **no-op, not an error**. The tool is not executed and the
 }
 ```
 
-The trace surfaces it as a SUCCESS with `source=duplicate` in the completion's compact tool summary. There is no `[ToolCall]` line for it: that line is emitted per *executed* call, and this one was never executed.
+The trace surfaces it as a SUCCESS with `source=duplicate` in the completion's compact tool summary. There is no
+`[ToolCall]` line for it: that line is emitted per *executed* call, and this one was never executed.
 
 ```
 LLM ◀ … | tools=[memory(ok,0ms,duplicate)]
 ```
 
-Suppressed slots take no part in the consecutive-error counter, so a turn made only of echoes moves the agent neither forward nor toward the max-errors abort. That matters for an ordinary user request: "show me that again" with identical arguments used to be counted as a failed iteration, and three of them in a row ended the turn with an abort message. A model that echoes endlessly is bounded by the roundtrip cap instead.
+Suppressed slots take no part in the consecutive-error counter, so a turn made only of echoes moves the agent neither
+forward nor toward the max-errors abort. That matters for an ordinary user request: "show me that again" with identical
+arguments used to be counted as a failed iteration, and three of them in a row ended the turn with an abort message. A
+model that echoes endlessly is bounded by the roundtrip cap instead.
 
-If you see this line repeatedly, that's the signal to either (a) flip `WithAllowDuplicateToolCalls(true)` for that agent, (b) mark the specific tool with `AllowDuplicates = true`, or (c) tighten the system prompt to stop the model retrying.
+If you see this line repeatedly, that's the signal to either (a) flip `WithAllowDuplicateToolCalls(true)` for that
+agent, (b) mark the specific tool with `AllowDuplicates = true`, or (c) tighten the system prompt to stop the model
+retrying.
 
-> 💡 *Note: `AllowDuplicates = true` wins everywhere, including for the built-in mutating names (`memory`, `manage_mods`, `manage_skills`, `world_command`, `component_command`, `execute_lua`, `call_skill_tool`) — the flag is the author's decision and nothing overrides it silently. It is not set on `world_command` or `execute_lua`: re-running the same spawn or the same chunk would duplicate the effect, so both keep the default `false` on purpose.*
+> 💡 *Note: `AllowDuplicates = true` wins everywhere, including for the built-in mutating names (`memory`, `manage_mods`,
+> `manage_skills`, `world_command`, `component_command`, `execute_lua`, `call_skill_tool`) — the flag is the author's
+> decision and nothing overrides it silently. It is not set on `world_command` or `execute_lua`: re-running the same
+> spawn
+> or the same chunk would duplicate the effect, so both keep the default `false` on purpose.*
 
 #### Forced tool choice (`ForcedToolMode`)
 
-Per call you can override how the model picks tools via `AiTaskRequest.ForcedToolMode` (`LlmToolChoiceMode` enum): `Auto` (default — model decides), `RequireAny` (must emit some tool call), `RequireSpecific` (must call the tool named in `AiTaskRequest.RequiredToolName`), or `None` (answer without tools). These map onto Microsoft.Extensions.AI `ChatToolMode`.
+Per call you can override how the model picks tools via `AiTaskRequest.ForcedToolMode` (`LlmToolChoiceMode` enum):
+`Auto` (default — model decides), `RequireAny` (must emit some tool call), `RequireSpecific` (must call the tool named
+in `AiTaskRequest.RequiredToolName`), or `None` (answer without tools). These map onto Microsoft.Extensions.AI
+`ChatToolMode`.
 
 > 💡 **Local servers:** CoreAI sends `RequireSpecific` as `tool_choice: "required"` over a tool list narrowed to
 > the named tool (the full list returns after the first tool call), so local **llama.cpp** / **LM Studio**
@@ -1181,17 +1370,17 @@ when the global override is off. A null endpoint value inherits. Direct client c
 `LlmCompletionRequest.TemperatureOverride`; the legacy `Temperature` / `SendTemperature` pair remains supported.
 With no resolved typed value, the provider uses its default or an explicit `ExtraBodyJson.temperature`.
 
-| Value | Behavior | When to use |
-|----------|-----------|-------------------|
-| `0.0` | Fully deterministic | Strict JSON, code, math |
-| `0.1` | Minimal variance | Tool calling, crafting (the global setting's default value) |
-| `0.3` | Light variance | NPC dialogue, analytics |
-| `0.7` | Creative | Storyteller, content generation |
-| `1.0+` | Maximum randomness | Rarely, creative tasks only |
+| Value  | Behavior            | When to use                                                 |
+|--------|---------------------|-------------------------------------------------------------|
+| `0.0`  | Fully deterministic | Strict JSON, code, math                                     |
+| `0.1`  | Minimal variance    | Tool calling, crafting (the global setting's default value) |
+| `0.3`  | Light variance      | NPC dialogue, analytics                                     |
+| `0.7`  | Creative            | Storyteller, content generation                             |
+| `1.0+` | Maximum randomness  | Rarely, creative tasks only                                 |
 
 ```csharp
 // Low temperature (strict JSON)
-AgentConfig mechanic = new AgentBuilder("CoreMechanic")
+AgentConfig mechanic = new AgentBuilder("Crafting")
     .WithSystemPrompt("Calculate crafting stats. Output JSON only.")
     .WithTemperature(0.0f)  // Always deterministic
     .Build();
@@ -1210,11 +1399,13 @@ AgentConfig creator = new AgentBuilder("Creator")
     .Build();
 ```
 
-> 💡 **Tip:** for tool calling use `0.0–0.2`. Higher temperature makes the model more likely to “improvise” instead of following the format.
+> 💡 **Tip:** for tool calling use `0.0–0.2`. Higher temperature makes the model more likely to “improvise” instead of
+> following the format.
 
 #### Per-agent output token budget
 
-Use `WithMaxOutputTokens(int? tokens)` when a role needs a stable response length without setting `AiTaskRequest.MaxOutputTokens` on every call.
+Use `WithMaxOutputTokens(int? tokens)` when a role needs a stable response length without setting
+`AiTaskRequest.MaxOutputTokens` on every call.
 
 ```csharp
 AgentConfig shortNpc = new AgentBuilder("Guard")
@@ -1228,7 +1419,13 @@ AgentConfig planner = new AgentBuilder("QuestPlanner")
     .Build();
 ```
 
-Priority through the orchestrator is: `AiTaskRequest.MaxOutputTokens` (per-call) → `AgentBuilder.WithMaxOutputTokens` (per-agent) → selected profile's `MaxOutputTokens` / endpoint override → `ICoreAISettings.MaxTokens` (global; on `CoreAISettingsAsset` it is non-zero only when the max-tokens override is enabled) → provider default. Direct `LlmCompletionRequest.MaxOutputTokens` wins when you call an `ILlmClient` yourself. Null inherits; an explicit zero stops inheritance and omits the cap. An endpoint's positive `MaxTokens` enables its cap; `OverrideMaxTokens = true` with zero explicitly removes inherited caps. The OpenAI reasoning dialect writes a positive cap as `max_completion_tokens`; other dialects use `max_tokens`.
+Priority through the orchestrator is: `AiTaskRequest.MaxOutputTokens` (per-call) → `AgentBuilder.WithMaxOutputTokens`
+(per-agent) → selected profile's `MaxOutputTokens` / endpoint override → `ICoreAISettings.MaxTokens` (global; on
+`CoreAISettingsAsset` it is non-zero only when the max-tokens override is enabled) → provider default. Direct
+`LlmCompletionRequest.MaxOutputTokens` wins when you call an `ILlmClient` yourself. Null inherits; an explicit zero
+stops inheritance and omits the cap. An endpoint's positive `MaxTokens` enables its cap; `OverrideMaxTokens = true` with
+zero explicitly removes inherited caps. The OpenAI reasoning dialect writes a positive cap as `max_completion_tokens`;
+other dialects use `max_tokens`.
 
 #### Reasoning and sampling
 
@@ -1266,7 +1463,9 @@ they write a value for that request. MEAI callers can also select `ChatOptions.R
 
 #### Per-agent tool-call roundtrip cap
 
-One **roundtrip** = one LLM call + one tool-execution batch. The cap stops runaway tool-calling loops. Use `WithMaxToolCallRoundtrips(int? roundtrips)` to tune it per role: `null` inherits the global default (20), `0` means **unlimited** (no cap), and a positive value caps the loop.
+One **roundtrip** = one LLM call + one tool-execution batch. The cap stops runaway tool-calling loops. Use
+`WithMaxToolCallRoundtrips(int? roundtrips)` to tune it per role: `null` inherits the global default (20), `0` means
+**unlimited** (no cap), and a positive value caps the loop.
 
 ```csharp
 AgentConfig quietNpc = new AgentBuilder("Guard")
@@ -1280,13 +1479,19 @@ AgentConfig builder = new AgentBuilder("WorldBuilder")
     .Build();
 ```
 
-Priority mirrors the token budget: `AiTaskRequest.MaxToolCallRoundtrips` (per-call) → `AgentBuilder.WithMaxToolCallRoundtrips` (per-agent) → per-role policy (`AgentMemoryPolicy`) → `ICoreAISettings.MaxToolCallRoundtrips` (global, default 20; on Unity, set the asset field or call `CoreAISettingsAsset.SetMaxToolCallRoundtrips`). The built-in **Programmer**, **Creator** and **Builder** roles set the per-role step to `0` (unlimited) because they routinely need many tool rounds per turn. When the cap is hit, the agent stops and logs a warning that names the role, the cap, its source, and how to raise or disable it.
+Priority mirrors the token budget: `AiTaskRequest.MaxToolCallRoundtrips` (per-call) →
+`AgentBuilder.WithMaxToolCallRoundtrips` (per-agent) → per-role policy (`AgentMemoryPolicy`) →
+`ICoreAISettings.MaxToolCallRoundtrips` (global, default 20; on Unity, set the asset field or call
+`CoreAISettingsAsset.SetMaxToolCallRoundtrips`). The built-in **Agent** role (and the example **Creator** role, once
+registered) set the per-role step to `0` (unlimited) because they routinely need many tool rounds per turn. When the cap is hit, the agent
+stops and logs a warning that names the role, the cap, its source, and how to raise or disable it.
 
 For free-build or visual agents that may emit 24+ spawns in one turn, set `.WithMaxToolCallRoundtrips(0)`.
 
 **Step 3: The model calls the tool when needed**
 
 When the model decides your tool is needed, it returns:
+
 ```json
 {"name": "my_tool_name", "arguments": {}}
 ```
@@ -1327,6 +1532,37 @@ public sealed class WeatherLlmTool : LlmToolBase, IAIFunctionLlmTool
     }
 }
 ```
+
+### Player questions with `ask_user`
+
+Hub and the in-world chats supply `ask_user` on player turns that allow tools. The model can send one
+to four questions with a header up to 24 characters, question text, and two to four unique option labels.
+Each option can include a description. A question can set `multiSelect` to allow multiple choices.
+Typed chat text answers the first unanswered question in display order. The card rejects text over
+2,000 characters and keeps the question open. It also checks the serialized reply against the active
+request's remaining context budget before accepting it. The continuation budget accounts for
+sibling tool results, including the prompt that accompanies a lifted image. The check uses the
+provider's reported input usage when it exceeds the local estimate. Escape or Dismiss returns
+`{"declined":true,"answers":[...]}` with any answers already given. The same turn continues when the
+batch closes. A cancelled turn closes its question too. Request idle timers pause while a question
+is open. An explicit host deadline and Stop remain effective.
+
+For a custom chat, own an `IAskUserSession` per player surface and call
+`AskUserTool.Attach(request: request, session: questions)` before sending each `AiTaskRequest`.
+Subscribe to `Opened`, `Changed`, `Answered`, `Cancelled` and `Closed`, and read `Current` if the UI
+attaches mid-turn. The session emits one terminal event before `Closed`. Render
+`AskUserBatch.Questions` and read answers with `GetAnswer`. Pass the displayed batch and a zero-based
+question index to `TrySelect`, or use `TrySubmitText` and `TryDecline`. Route typed answers before
+starting a turn or processing commands. While a batch is open, keep rejected input in the composer
+and show `AskUserBatch.SubmissionError` in the card. Marshal serialized events to the UI thread as
+needed. `ChatAgentTurn.Post` and Lua `turn:Post` return false on rejection while a card is open.
+Keep the rejected line in the composer and use the card's error. Unsubscribe when the UI shuts down.
+
+Set `IAskUserSession.Enabled` to change tool availability from the next turn. Use
+`CoreAiChatPanel.Questions` for the built-in panel, `IChatOverlayQuestionView.Questions` for a desktop or
+game overlay, or `ChatAgentTurns.Questions` for the external in-world chat. Lua uses
+`turn.QuestionChanged`, `turn.Question`, `turn:SelectQuestionOptions(id, index, labels)` with a one-based
+index, `turn:AnswerQuestionText(text)` and `turn:DeclineQuestion(id)`.
 
 ### Tool with parameters
 
@@ -1460,106 +1696,211 @@ async Task AskMerchant(string playerMessage)
 
 ### AgentBuilder
 
-| Method | Description | Example |
-|-------|----------|--------|
-| `WithSystemPrompt(string)` | Replace the builder-level Layer 3 prompt fragment | `.WithSystemPrompt("You are...")` |
-| `AppendSystemPrompt(string)` | Append to the builder-level Layer 3 prompt fragment | `.AppendSystemPrompt("Use short examples.")` |
-| `WithSystemPrompt(string, SystemPromptWriteMode)` | Replace or append explicitly | `.WithSystemPrompt("Extra rules", SystemPromptWriteMode.Append)` |
-| `WithPerRequestSystemPrompt()` | Declare that every call supplies `AiTaskRequest.SystemPrompt`; suppresses only `MissingSystemPrompt` validation | `.WithPerRequestSystemPrompt()` |
-| `WithTool(ILlmTool)` | Add a tool | `.WithTool(new InventoryLlmTool(...))` |
-| `WithTools(IEnumerable<ILlmTool>)` | Add multiple tools | `.WithTools(tools)` |
-| `WithAction(string, string, Delegate)` | ADD tool from C# delegate | `.WithAction("heal", "desc", new Action(() => Heal()))` |
-| `WithEventTool(string, string, bool)` | ADD tool that publishes an event | `.WithEventTool("alarm", "desc")` |
-| `WithSkill(SkillSet)` / `WithSkills(params SkillSet[])` | Register skills (on-demand via `read_skill` / `call_skill_tool`) | `.WithSkill(crafting)` |
-| `WithSkillAuthoring(store, versionStore, requireKnownTools)` | Add `manage_skills` so the agent authors its own skills | `.WithSkillAuthoring(skillStore)` |
-| `WithAsyncMarshaler(ILlmAsyncMarshaler)` | Host callback marshaler for async skill hydration | `.WithAsyncMarshaler(hostMarshaler)` |
-| `WithMemory(MemoryToolAction)` | Enable memory | `.WithMemory()` or `.WithMemory(MemoryToolAction.Write)` |
-| `WithWaitTool(maxSeconds, asyncMarshaler)` | Add the `wait` tool | `.WithWaitTool(10)` |
-| `WithChatHistory(contextWindowTokens, persistBetweenSessions, maxChatHistoryMessages)` | Enable chat history (on by default) | `.WithChatHistory()` |
-| `WithoutChatHistory()` | Disable chat history | `.WithoutChatHistory()` |
-| `WithLlmProfile(string)` | Select the routing profile for this agent | `.WithLlmProfile("profile-id")` |
-| `WithTemperature(float)` | Per-agent temperature (always sent) | `.WithTemperature(0.0f)` |
-| `WithReasoning(LlmReasoningEffort, int? budgetTokens)` | Per-agent reasoning effort and optional budget | `.WithReasoning(LlmReasoningEffort.High, 8192)` |
-| `WithSampling(LlmSamplingOptions)` | Per-agent nucleus sampling, seed, stop sequences, and penalties | `.WithSampling(new LlmSamplingOptions { TopP = 0.9f })` |
-| `WithMaxOutputTokens(int?)` | Override response token budget | `.WithMaxOutputTokens(256)` |
-| `WithMaxToolCallRoundtrips(int?)` | Override tool-call roundtrip budget (`0` = unlimited) | `.WithMaxToolCallRoundtrips(0)` |
-| `WithToolResultMemoryPolicy(ToolResultMemoryPolicy)` | How tool results are kept in chat history | `.WithToolResultMemoryPolicy(ToolResultMemoryPolicy.ErrorsOnly)` |
-| `WithCompactionTriggerRatio(float?)` | Per-agent history compaction trigger | `.WithCompactionTriggerRatio(0.7f)` |
-| `WithLlmContextCompaction(bool)` | Allow LLM-assisted history folding (global gate still applies) | `.WithLlmContextCompaction(false)` |
-| `WithStreaming(bool)` | Per-agent streaming preference | `.WithStreaming(false)` |
-| `WithOverrideUniversalPrefix(bool)` | Skip the global universal prompt prefix | `.WithOverrideUniversalPrefix()` |
-| `WithMode(AgentMode)` | Set mode | `.WithMode(AgentMode.ToolsAndChat)` |
-| `WithAllowDuplicateToolCalls(bool)` | Allow repeated identical tool calls | `.WithAllowDuplicateToolCalls(true)` |
-| `Build()` | Build `AgentConfig` and apply it to `CoreAIAgent.Policy` when one exists | `.Build()` |
-| `BuildAsync(CancellationToken)` | Same, hydrating persisted skills asynchronously | `await builder.BuildAsync(ct)` |
-| `BuildDetached()` | Build `AgentConfig` without touching any policy | `.BuildDetached()` |
+| Method                                                                                 | Description                                                                                                     | Example                                                          |
+|----------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------|
+| `WithSystemPrompt(string)`                                                             | Replace the builder-level Layer 3 prompt fragment                                                               | `.WithSystemPrompt("You are...")`                                |
+| `AppendSystemPrompt(string)`                                                           | Append to the builder-level Layer 3 prompt fragment                                                             | `.AppendSystemPrompt("Use short examples.")`                     |
+| `WithSystemPrompt(string, SystemPromptWriteMode)`                                      | Replace or append explicitly                                                                                    | `.WithSystemPrompt("Extra rules", SystemPromptWriteMode.Append)` |
+| `WithPerRequestSystemPrompt()`                                                         | Declare that every call supplies `AiTaskRequest.SystemPrompt`; suppresses only `MissingSystemPrompt` validation | `.WithPerRequestSystemPrompt()`                                  |
+| `WithTool(ILlmTool)`                                                                   | Add a tool                                                                                                      | `.WithTool(new InventoryLlmTool(...))`                           |
+| `WithTools(IEnumerable<ILlmTool>)`                                                     | Add multiple tools                                                                                              | `.WithTools(tools)`                                              |
+| `WithAction(string, string, Delegate)`                                                 | ADD tool from C# delegate                                                                                       | `.WithAction("heal", "desc", new Action(() => Heal()))`          |
+| `WithEventTool(string, string, bool)`                                                  | ADD tool that publishes an event                                                                                | `.WithEventTool("alarm", "desc")`                                |
+| `WithSkill(SkillSet)` / `WithSkills(params SkillSet[])`                                | Register skills (on-demand via `read_skill` / `call_skill_tool`)                                                | `.WithSkill(crafting)`                                           |
+| `WithSkillAuthoring(store, versionStore, requireKnownTools)`                           | Add `manage_skills` so the agent authors its own skills                                                         | `.WithSkillAuthoring(skillStore)`                                |
+| `WithAsyncMarshaler(ILlmAsyncMarshaler)`                                               | Host callback marshaler for async skill hydration                                                               | `.WithAsyncMarshaler(hostMarshaler)`                             |
+| `WithMemory(MemoryToolAction)`                                                         | Enable memory                                                                                                   | `.WithMemory()` or `.WithMemory(MemoryToolAction.Write)`         |
+| `WithWaitTool(maxSeconds, asyncMarshaler)`                                             | Add the `wait` tool                                                                                             | `.WithWaitTool(10)`                                              |
+| `WithChatHistory(contextWindowTokens, persistBetweenSessions, maxChatHistoryMessages)` | Enable chat history (on by default)                                                                             | `.WithChatHistory()`                                             |
+| `WithoutChatHistory()`                                                                 | Disable chat history                                                                                            | `.WithoutChatHistory()`                                          |
+| `WithLlmProfile(string)`                                                               | Select the routing profile for this agent                                                                       | `.WithLlmProfile("profile-id")`                                  |
+| `WithTemperature(float)`                                                               | Per-agent temperature (always sent)                                                                             | `.WithTemperature(0.0f)`                                         |
+| `WithReasoning(LlmReasoningEffort, int? budgetTokens)`                                 | Per-agent reasoning effort and optional budget                                                                  | `.WithReasoning(LlmReasoningEffort.High, 8192)`                  |
+| `WithSampling(LlmSamplingOptions)`                                                     | Per-agent nucleus sampling, seed, stop sequences, and penalties                                                 | `.WithSampling(new LlmSamplingOptions { TopP = 0.9f })`          |
+| `WithMaxOutputTokens(int?)`                                                            | Override response token budget                                                                                  | `.WithMaxOutputTokens(256)`                                      |
+| `WithMaxToolCallRoundtrips(int?)`                                                      | Override tool-call roundtrip budget (`0` = unlimited)                                                           | `.WithMaxToolCallRoundtrips(0)`                                  |
+| `WithToolResultMemoryPolicy(ToolResultMemoryPolicy)`                                   | How tool results are kept in chat history                                                                       | `.WithToolResultMemoryPolicy(ToolResultMemoryPolicy.ErrorsOnly)` |
+| `WithCompactionTriggerRatio(float?)`                                                   | Per-agent compaction threshold: share of the context window (also the tool loop's)                              | `.WithCompactionTriggerRatio(0.7f)`                              |
+| `WithLlmContextCompaction(bool)`                                                       | Whether the agent compacts automatically at the threshold (`false`: the fallback window; `/compact` still works) | `.WithLlmContextCompaction(false)`                               |
+| `WithStreaming(bool)`                                                                  | Per-agent streaming preference                                                                                  | `.WithStreaming(false)`                                          |
+| `WithOverrideUniversalPrefix(bool)`                                                    | Skip the global universal prompt prefix                                                                         | `.WithOverrideUniversalPrefix()`                                 |
+| `WithMode(AgentMode)`                                                                  | Set mode                                                                                                        | `.WithMode(AgentMode.ToolsAndChat)`                              |
+| `WithAllowDuplicateToolCalls(bool)`                                                    | Allow repeated identical tool calls                                                                             | `.WithAllowDuplicateToolCalls(true)`                             |
+| `Build()`                                                                              | Build `AgentConfig` and apply it to `CoreAIAgent.Policy` when one exists                                        | `.Build()`                                                       |
+| `BuildAsync(CancellationToken)`                                                        | Same, hydrating persisted skills asynchronously                                                                 | `await builder.BuildAsync(ct)`                                   |
+| `BuildDetached()`                                                                      | Build `AgentConfig` without touching any policy                                                                 | `.BuildDetached()`                                               |
 
 ### AgentConfig
 
-| Property | Type | Description |
-|----------|-----|----------|
-| `RoleId` | string | Unique agent ID |
-| `SystemPrompt` | string | Builder-level prompt fragment (Layer 3); the universal prefix and the role's base prompt are added when the request is composed |
-| `Tools` | IReadOnlyList<ILlmTool> | Tool list |
-| `Mode` | AgentMode | Operating mode |
-| `Temperature` | float? | Per-agent temperature; null = no per-agent value |
-| `Reasoning` | LlmReasoningOptions? | Per-agent reasoning defaults; null = inherit |
-| `Sampling` | LlmSamplingOptions | Per-agent sampling defaults; null fields inherit |
-| `MaxOutputTokens` | int? | Per-agent response token cap; null = fallback |
-| `MaxToolCallRoundtrips` | int? | Per-agent tool-call roundtrip cap; null = fallback, 0 = unlimited |
+| Property                | Type                    | Description                                                                                                                     |
+|-------------------------|-------------------------|---------------------------------------------------------------------------------------------------------------------------------|
+| `RoleId`                | string                  | Unique agent ID                                                                                                                 |
+| `SystemPrompt`          | string                  | Builder-level prompt fragment (Layer 3); the universal prefix and the role's base prompt are added when the request is composed |
+| `Tools`                 | IReadOnlyList<ILlmTool> | Tool list                                                                                                                       |
+| `Mode`                  | AgentMode               | Operating mode                                                                                                                  |
+| `Temperature`           | float?                  | Per-agent temperature; null = no per-agent value                                                                                |
+| `Reasoning`             | LlmReasoningOptions?    | Per-agent reasoning defaults; null = inherit                                                                                    |
+| `Sampling`              | LlmSamplingOptions      | Per-agent sampling defaults; null fields inherit                                                                                |
+| `MaxOutputTokens`       | int?                    | Per-agent response token cap; null = fallback                                                                                   |
+| `MaxToolCallRoundtrips` | int?                    | Per-agent tool-call roundtrip cap; null = fallback, 0 = unlimited                                                               |
 
-| Method | Description | Example |
-|-------|----------|--------|
-| `ApplyToPolicy(policy)` | Register agent in policy | `merchant.ApplyToPolicy(CoreAIAgent.Policy)` |
+| Method                              | Description                                               | Example                                           |
+|-------------------------------------|-----------------------------------------------------------|---------------------------------------------------|
+| `ApplyToPolicy(policy)`             | Register agent in policy                                  | `merchant.ApplyToPolicy(CoreAIAgent.Policy)`      |
 | `AskWithCallback(message, onDone?)` | 🟢 Fire-and-forget convenience, optional `Action<string>` | `merchant.AskWithCallback("Hi", (s) => print(s))` |
-| `AskAsync(message)` | 🟡 Async (returns `Task<string>`) | `await merchant.AskAsync("Hi")` |
-| `AskAsync(orch, message)` | 🔴 Async with explicit orchestrator | `await merchant.AskAsync(orch, "Hi")` |
+| `AskAsync(message)`                 | 🟡 Async (returns `Task<string>`)                         | `await merchant.AskAsync("Hi")`                   |
+| `AskAsync(orch, message)`           | 🔴 Async with explicit orchestrator                       | `await merchant.AskAsync(orch, "Hi")`             |
 
-> 💡 The primary idiom is awaitable `AskAsync`; `AskWithCallback` exists for callback-style call sites (UnityEvents, legacy code). The old `Ask(message, onDone?)` still compiles but is `[Obsolete]`.
-> The callback is marshaled to the caller's `SynchronizationContext` when one exists (for example, the Unity main thread); when called from a thread without a `SynchronizationContext`, the callback may run on a background thread and must not touch `UnityEngine` APIs.
+> 💡 The primary idiom is awaitable `AskAsync`; `AskWithCallback` exists for callback-style call sites (UnityEvents,
+> legacy code). The old `Ask(message, onDone?)` still compiles but is `[Obsolete]`.
+> The callback is marshaled to the caller's `SynchronizationContext` when one exists (for example, the Unity main
+> thread); when called from a thread without a `SynchronizationContext`, the callback may run on a background thread and
+> must not touch `UnityEngine` APIs.
 
 ### RoleId (typed role identifiers)
 
-Roles are plain strings under the hood, but instead of magic literals use the `RoleId` struct or `BuiltInAgentRoleIds` constants. `RoleId` converts implicitly to/from `string`, so it works everywhere a role string is expected:
+Roles are plain strings under the hood, but instead of magic literals use the `RoleId` struct or `BuiltInAgentRoleIds`
+constants. `RoleId` converts implicitly to/from `string`, so it works everywhere a role string is expected:
 
 ```csharp
-AgentConfig merchant = new AgentBuilder(RoleId.Merchant) /* ... */ .Build();          // built-in role
-AgentConfig custom   = new AgentBuilder(new RoleId("Blacksmith")) /* ... */ .Build(); // custom role
+AgentConfig npc    = new AgentBuilder(RoleId.AiNpc) /* ... */ .Build();               // built-in role
+AgentConfig custom = new AgentBuilder(new RoleId("Blacksmith")) /* ... */ .Build(); // custom role
 await CoreAi.AskAsync("Hi", roleId: RoleId.SmartChat);
 ```
 
-Built-in statics: `RoleId.Creator`, `RoleId.Builder`, `RoleId.Analyzer`, `RoleId.Programmer`, `RoleId.AiNpc`, `RoleId.CoreMechanic`, `RoleId.PlainChat`, `RoleId.SmartChat`, `RoleId.Merchant` (declared on `RoleId` and backed by `BuiltInAgentRoleIds`). `roleId.IsBuiltIn` tells whether the id matches a built-in role.
+Built-in statics: `RoleId.Agent` (the universal agent), `RoleId.Analyzer`, `RoleId.AiNpc`, `RoleId.PlainChat` and
+`RoleId.SmartChat` (declared on `RoleId` and backed by `BuiltInAgentRoleIds`). Every other role is a game's own: a
+`new RoleId("Merchant")` or a string. The example Creator's id is `ExampleAgentRoleIds.Creator` (see
+[Example roles](#example-roles-how-an-agent-is-defined)). `roleId.IsBuiltIn` tells whether the id matches a built-in
+role.
+
+A request must name a role something defines. A role counts as defined when the policy configures it in any way
+(`AgentMemoryPolicy.IsRoleConfigured`: a definition, an `AgentBuilder` registration, tools, a mode), when a prompt
+provider (manifest, Resources, built-in) has a prompt for it, or when the request carries its own `SystemPrompt`. Any
+other id fails loudly: the orchestrator returns `Ok = false`, `LlmErrorCode.InvalidRequest`, and
+"Unknown agent role 'X': nothing registers it. Register it before sending: new AgentBuilder("X").WithSystemPrompt(...).Build().ApplyToPolicy(policy),
+policy.ApplyRoleDefinition(new RoleDefinition("X")) or an AgentRoleDefinitionAsset. Built-in roles: Agent, Analyzer,
+AINpc, PlainChat, SmartChat." An id that differs from a known one only in case gets "Role ids are case-sensitive: did
+you mean 'Agent'?". `new RoleDefinition("X")` with no fields registers a role that runs with the defaults. A request
+without a role id is the Agent's.
+
+### Tool mode of a role
+
+One agent covers what used to be separate roles by narrowing its tools, from code or data, applied from its next
+request (the request's own tools included):
+
+| `AgentToolMode` | Tools | Replaces |
+|---|---|---|
+| `Full` (default) | every tool of the role | - |
+| `ReadOnly` | only tools that change nothing: no tool that declares `IsMutating`, none of `AgentToolModes.MutatingToolNames` (memory, Lua, mods, skills authoring, world commands, world save and load), no control that starts sub-agent work; camera, logs and skill reading stay | the Analyzer role |
+| `NoTools` | none; the request carries no tool definitions | the PlainChat role |
+
+```csharp
+policy.SetToolMode(BuiltInAgentRoleIds.Agent, AgentToolMode.ReadOnly);   // from the next turn
+policy.SetReadOnlyModeTool("inspect_quests", true);                           // a host tool that changes nothing
+policy.SetToolModePromptNote(AgentToolMode.ReadOnly, "Look, explain, do not change anything.");
+new RoleDefinition("Observer") { ToolMode = AgentToolMode.ReadOnly };          // or as startup data
+```
+
+Each mode other than `Full` adds one line after the system prompt (`AgentToolModes.DefaultReadOnlyPromptNote`,
+`DefaultNoToolsPromptNote`); an empty note sends none. The role definition asset has the same **Tool Mode** field.
+
+### Example roles: how an agent is defined
+
+CoreAI's own agent is the one universal agent (Agent). The example pack shows how an agent is defined with the public
+API and holds one role, the Creator (a session designer over the native `world_command` tool; the Roguelite Arena
+plans its waves with it). Nothing registers it by default. A game that uses it registers it once:
+
+```csharp
+ExampleAgentRoles.Apply(policy);                                      // every example role: the Creator
+ExampleAgentRoles.ApplyIfMissing(policy, ExampleAgentRoleIds.Creator); // keeps a Creator the game defined itself
+```
+
+The example is a plain `RoleDefinition` (`ExampleAgentRoles.CreateCreator`: unlimited roundtrips, the
+`world-builder` tool profile) plus a prompt in `ExampleAgentRolePrompts`, which the default prompt provider answers
+by id, so an `AgentPromptsManifest` or `Resources/AgentPrompts/System` override keeps winning. Its response check
+(`CreatorResponsePolicy`) stays registered by id.
+
+Migration from the former built-in roles: `Assets/CoreAI/CHANGELOG.md`, Unreleased, **Breaking** lists every
+removed id and its replacement. None has an alias and stored data under an old id is not read. To keep an agent
+under an old name, copy the Agent under it:
+`policy.ApplyRoleDefinition(BuiltInRoleDefinitions.CreateAs(BuiltInAgentRoleIds.Agent, "OldName"));`.
+
+A request that names a role nothing defines fails with the "Unknown agent role" error above, so a project that missed
+a step learns it on the first request.
 
 ### CoreAI (static facade)
 
-| Property | Type | Description |
-|----------|-----|----------|
+| Property                   | Type                    | Description                     |
+|----------------------------|-------------------------|---------------------------------|
 | `CoreAIAgent.Orchestrator` | IAiOrchestrationService | Global orchestrator (auto-init) |
-| `CoreAIAgent.Policy` | AgentMemoryPolicy | Global policy (auto-init) |
+| `CoreAIAgent.Policy`       | AgentMemoryPolicy       | Global policy (auto-init)       |
+| `CoreAi.Agent` (Unity)     | CoreAiAgent             | The player's agent ([CoreAi.Agent](#coreaiagent-the-players-agent-from-code)) |
 
 ### AgentMode
 
-| Value | Description |
-|----------|----------|
-| `ToolsOnly` | Tools only (no text) |
+| Value          | Description            |
+|----------------|------------------------|
+| `ToolsOnly`    | Tools only (no text)   |
 | `ToolsAndChat` | Tools + text (default) |
-| `ChatOnly` | Text only (no tools) |
+| `ChatOnly`     | Text only (no tools)   |
 
 ### MemoryToolAction
 
-| Value | Description |
-|----------|----------|
-| `Write` | Replace memory entirely |
-| `Append` | Append to existing memory |
-| `Clear` | Clear memory |
-| `StrReplace` | Replace exact text in memory |
-| `Insert` | Insert text by line/anchor/end |
-| `Delete` | Delete exact text from memory |
-| `Rename` | Rename a leading section/key label |
+| Value        | Description                        |
+|--------------|------------------------------------|
+| `Write`      | Replace memory entirely            |
+| `Append`     | Append to existing memory          |
+| `Clear`      | Clear memory                       |
+| `StrReplace` | Replace exact text in memory       |
+| `Insert`     | Insert text by line/anchor/end     |
+| `Delete`     | Delete exact text from memory      |
+| `Rename`     | Rename a leading section/key label |
 
-The runtime `memory` tool also accepts `action = "read"` to return the current durable memory document without mutating it.
+The runtime `memory` tool also accepts `action = "read"` to return the current durable memory document without mutating
+it.
 
 ---
+
+## Delegation and world context
+
+A Plan-style `delegate_task` or Team-style `agent_start` gives the copy a fresh user message containing the
+task and any context from the lead. In a world with change history, the first step also gets the eight
+latest changes. Before building next to another agent's work, use `world_history` to read the details by ID.
+An auto-continued step can also read fresh history through the tool. Pass the place and object names in
+the brief, or point the copy to the relevant change ID.
+
+A hand-off row links to the change and shows whether it was undone. Its edit box summarizes the edit
+in studs. `target.path_segments` identifies the selected instance and `target.origin` distinguishes
+mod and unknown writes. `target.creation_origin` identifies creation inside a runtime mod scope.
+Other creation has unknown origin, even when the entry identifies the agent that started the tool.
+`target.box_studs` covers that object's sampled parts within the entry. Check `path_origin` and
+`box_origin` when attributing the sampled path and geometry. `target.edit_box_studs` is the entry's edit box when no Model extent was sampled. Verify that
+the target is live before building. Details show more of a clipped path when it was retained.
+[World history tool](LLM_TOOLS.md#shared-world-changes-world_history)
+
+In Plan style, `delegate_task` returns `world_changes` from the exact copy run, including failed and
+stopped runs. Each row keeps the entry's origin. A running receipt with `observed_writes: false` still awaits an observed edit. Read that ID
+again for later work. `expired: true` means the receipt remembers the ID after its detail left the ring.
+The receipt keeps up to 32 changes. `world_changes_omitted` gives the count outside that limit or
+evicted from shared receipt storage. `world_changes_capture_limited` signals a recorder capacity limit.
+On failure and when edits are missing, `world_changes_note` tells the lead how to follow up.
+The host's tool result budget can cut the returned receipt. To find the omitted or cut tail, use
+`world_history` filtered by the copy's `agent_key`, also in Team style. Read the edits before changing
+the brief or finishing the work directly.
+
+The plan task has a receipt reference even when a cancellation stops the tool response. Completed
+plans and pending hand-offs share space for 128 receipts, 512 rows and 65,536 UTF-16 characters.
+Older payloads are evicted first. The next lead turn in the same world can receive IDs from up to
+four interrupted runs with up to eight IDs each.
+The host can supply an `ISubAgentWorldHistory` to the orchestration registry. CoreAIMods binds history
+to the world generation admitted for the turn. When a world is loaded anew, previously issued history readers
+and plan receipts report that the earlier history is gone, even if the new world uses the same ID.
+A turn admitted before a history route exists stays without history. A new turn can use the route
+or standalone provider configured for it. A host wrapper that represents a specific admitted world forwards
+the provider's `WorldHistoryNotice`. Stored receipts and status snapshots keep the lifetime check without
+owning the provider.
+
 
 ## Architecture
 
@@ -1646,36 +1987,37 @@ CoreAISettings.EnableMeaiDebugLogging = true; // MEAI debug logging
 CoreAISettings.LlmRequestTimeoutSeconds = 600; // Chat/orchestrator idle timeout (CoreAISettingsAsset default 0, disabled)
 
 // Resilience settings:
-CoreAISettings.MaxToolResultChars = 4000;     // Truncate large tool results (default 8000)
 CoreAISettings.DefaultToolTimeoutMs = 15000;  // Per-tool timeout in ms (default 30000)
 CoreAISettings.MaxResponseChars = 50000;      // Max response chars (default 0 = disabled)
 CoreAISettingsAsset settings = CoreAISettingsAsset.Instance;
+settings.ToolResultWarnChars = 32_000;
 settings.SetMaxToolCallRoundtrips(30); // WHY: Global tool-call cap; 0 = unlimited.
 ```
 
 ### 🛡️ Resilience & Safety
 
-Production agents face three classes of risk: tool result overflow, tool hangs, and model runaway. CoreAI has built-in protections for all three:
+Production agents face three classes of risk: tool result overflow, tool hangs, and model runaway. CoreAI has built-in
+protections for all three:
 
-| Setting | Default | What it does |
-|---------|---------|-------------|
-| `MaxToolResultChars` | **8000** (~2000 tokens) | Soft-truncates tool results with `...[truncated: N chars total -> M shown]`. Prevents a single tool from overflowing the context window. |
-| `DefaultToolTimeoutMs` | **30000** (30s) | Per-tool execution timeout. If a tool body hangs (e.g. HTTP to dead server), the call is cancelled and the model receives an error. A single tool can opt out of this value with `ILlmTool.ToolTimeoutMsOverride` (`null` = use this setting, `<= 0` = no deadline) — that is the lever for a tool that waits for a human, so raising this global one is not. |
-| `MaxResponseChars` | **0** (disabled) | Hard cap on total model response text. Set to e.g. `50000` for production NPC chat to prevent runaway generation. |
-| `MaxToolCallRoundtrips` | **20** | Maximum tool-call roundtrips per request. One roundtrip is one LLM call plus one tool-execution batch. Prevents infinite tool-calling loops. `0` = unlimited. Overridable per agent (`WithMaxToolCallRoundtrips`) and per call (`AiTaskRequest.MaxToolCallRoundtrips`); built-in Programmer/Creator/Builder roles default to unlimited. |
-| `MaxToolCallHistoryMessages` | **20** | Max tool call messages retained in the MEAI list during a single request's tool-calling loop. Prevents unbounded context growth. 0 = no limit. |
-| `MaxParallelToolCalls` | **4** | How many tool calls of one turn may run at once; `1` = strictly sequential. Mutating calls are always serialized against each other. |
+| Setting                      | Default                 | What it does                                                                                                                                                                                                                                                                                                                                                  |
+|------------------------------|-------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `ToolResultWarnChars`        | **32,000** | Reports the size above this threshold. JSON objects carry `result_size_note`. |
+| `MaxToolResultChars`         | **0**      | Optional hard cap in characters. A cut carries a notice. Skill reads are exempt. |
+| `DefaultToolTimeoutMs`       | **30000** (30s)         | Per-tool execution timeout. If a tool body hangs (e.g. HTTP to dead server), the call is cancelled and the model receives an error. A single tool can opt out of this value with `ILlmTool.ToolTimeoutMsOverride` (`null` = use this setting, `<= 0` = no deadline) — that is the lever for a tool that waits for a human, so raising this global one is not. |
+| `MaxResponseChars`           | **0** (disabled)        | Hard cap on total model response text. Set to e.g. `50000` for production NPC chat to prevent runaway generation.                                                                                                                                                                                                                                             |
+| `MaxToolCallRoundtrips`      | **20**                  | Maximum tool-call roundtrips per request. One roundtrip is one LLM call plus one tool-execution batch. Prevents infinite tool-calling loops. `0` = unlimited. Overridable per agent (`WithMaxToolCallRoundtrips`) and per call (`AiTaskRequest.MaxToolCallRoundtrips`); the built-in Agent role and the example Creator role default to unlimited.  |
+| `MaxParallelToolCalls`       | **4**                   | How many tool calls of one turn may run at once; `1` = strictly sequential. Mutating calls are always serialized against each other.                                                                                                                                                                                                                          |
 
-**All of these** are configurable via:
-- `CoreAISettings.X = value` (static C# override)
-- `CoreAISettingsAsset` in Unity Inspector (under 🛡️ **Resilience & Safety**)
-- `ICoreAISettings` interface (DI / custom settings)
+Set `ToolResultWarnChars` and `MaxToolResultChars` on the live `CoreAISettingsAsset` or
+`CoreAISettingsOptions` instance the client uses. These two static `CoreAISettings` properties are read-only.
+See the settings reference for the runtime API and saved asset migration.
+[CoreAI settings](../../CoreAiUnity/Docs/COREAI_SETTINGS.md)
 
 **Examples:**
 
 ```csharp
 // High-volume game: tools may return huge inventories
-CoreAISettings.MaxToolResultChars = 4000; // ~1000 tokens max per tool result
+CoreAISettingsAsset.Instance.ToolResultWarnChars = 64_000;
 
 // Aggressive timeout for realtime NPCs
 CoreAISettings.DefaultToolTimeoutMs = 5000; // 5 seconds
@@ -1710,7 +2052,9 @@ This helps small models (e.g. Qwen3.5-2B) that sometimes call a tool wrongly.
 
 ### 🔄 Dual-Backend with Auto-Fallback
 
-Configure a secondary HTTP backend in Inspector (**Fallback Backend (secondary)** section). When the primary backend fails with a transient error, the request is retried on the secondary. Cancellation, permanent refusals (out of credit, bad credentials, malformed request) and a failed request that already executed a tool call stay on the primary:
+Configure a secondary HTTP backend in Inspector (**Fallback Backend (secondary)** section). When the primary backend
+fails with a transient error, the request is retried on the secondary. Cancellation, permanent refusals (out of credit,
+bad credentials, malformed request) and a failed request that already executed a tool call stay on the primary:
 
 ```
 Primary: http://127.0.0.1:1234/v1 (local Qwen3.5-4B)
@@ -1740,6 +2084,7 @@ coreAiSettings.ConfigureFallbackBackend(true, "https://api.openai.com/v1", "gpt-
 ```
 
 **Use cases:**
+
 - Local model for fast/free, cloud for complex queries when local fails
 - Free tier + paid fallback
 - A/B model testing
@@ -1748,13 +2093,13 @@ coreAiSettings.ConfigureFallbackBackend(true, "https://api.openai.com/v1", "gpt-
 
 ## Recommended models
 
-| Model | Size | Tool calling | When to use |
-|--------|--------|--------------|-------------------|
-| **Qwen3.5-4B** | 4B | ✅ Strong | **Recommended** for local runs |
+| Model                     | Size   | Tool calling | When to use                           |
+|---------------------------|--------|--------------|---------------------------------------|
+| **Qwen3.5-4B**            | 4B     | ✅ Strong    | **Recommended** for local runs        |
 | **Qwen3.5-35B (MoE) API** | 35B/3A | ✅ Excellent | **Ideal** via API — fast and accurate |
-| **Gemma 4 26B** | 26B | ✅ Excellent | Great via LM Studio / HTTP API |
-| Qwen3.5-2B | 2B | ⚠️ Works | Works but can err on multi-step |
-| Qwen3.5-0.8B | 0.8B | ⚠️ Basic | Most tests pass; multi-step is harder |
+| **Gemma 4 26B**           | 26B    | ✅ Excellent | Great via LM Studio / HTTP API        |
+| Qwen3.5-2B                | 2B     | ⚠️ Works     | Works but can err on multi-step       |
+| Qwen3.5-0.8B              | 0.8B   | ⚠️ Basic     | Most tests pass; multi-step is harder |
 
 > 🏆 **Qwen3.5-4B passes ALL PlayMode tests.** Recommended minimum for production.
 > 💡 MoE models activate only part of the parameters (3B) — fast like 4B, accurate like 35B.
@@ -1764,20 +2109,29 @@ coreAiSettings.ConfigureFallbackBackend(true, "https://api.openai.com/v1", "gpt-
 ## Troubleshooting
 
 ### Agent does not call tools
+
 - Ensure `Mode` is `AgentMode.ToolsAndChat` or `ToolsOnly`
 - Confirm tools are passed via `.WithTool()`
 - Check the system prompt — the model must know about the tools
 
 ### Memory does not persist
+
 - Ensure `.WithMemory()` is called
 - Verify the model calls the memory tool: `{"name": "memory", ...}`
 - Enable logging: `GameLogFilter.SetFeatureEnabled(GameLogFeature.Llm, true)`
 
 ### Chat history does not work
+
 - Ensure `.WithChatHistory()` is called on the role
-- History is sent with each request for every backend; if it is empty, confirm the role has chat history enabled (`WithChatHistory()` is the default; `WithoutChatHistory()` turns it off)
-- For **persistence after closing the game**, built-in **`PlainChat`** / **`SmartChat`** persist chat by default. For custom roles, use `.WithChatHistory(persistBetweenSessions: true)` and a persistent `IAgentMemoryStore` (default: `FileAgentMemoryStore`). Chat is **not** written to disk when `persistBetweenSessions` is false — only in-memory for that process
-- UI restore: see **[README_CHAT.md](../../CoreAiUnity/Runtime/Source/Features/Chat/README_CHAT.md)** (`Load Persisted Chat On Startup`, role policy)
+- History is sent with each request for every backend; if it is empty, confirm the role has chat history enabled
+  (`WithChatHistory()` is the default; `WithoutChatHistory()` turns it off)
+- For **persistence after closing the game**, built-in **`PlainChat`** / **`SmartChat`** persist chat by default, and
+  so does the **Agent**'s chat session (its chat-source turns, `RoleDefinition.PersistChatSession`;
+  `policy.SetChatSessionPersisted(roleId, false)` turns it off). For custom roles, use `.WithChatHistory(persistBetweenSessions: true)` and a persistent `IAgentMemoryStore` (default:
+  `FileAgentMemoryStore`). Chat is **not** written to disk when `persistBetweenSessions` is false — only in-memory for
+  that process
+- UI restore: see **[README_CHAT.md](../../CoreAiUnity/Runtime/Source/Features/Chat/README_CHAT.md)**
+  (`Load Persisted Chat On Startup`, role policy)
 
 ---
 

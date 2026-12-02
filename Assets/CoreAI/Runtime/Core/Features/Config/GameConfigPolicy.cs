@@ -48,24 +48,16 @@ namespace CoreAI.Config
         {
             RoleConfigAccess access = new();
             if (readKeys == null)
-            {
                 access.CanReadAll = true;
-            }
             else
-            {
-                access.ReadKeys = new HashSet<string>(readKeys);
-            }
+                access.ReadKeys = new HashSet<string>(collection: readKeys);
 
             if (writeKeys == null)
-            {
                 access.CanWriteAll = true;
-            }
             else
-            {
-                access.WriteKeys = new HashSet<string>(writeKeys);
-            }
+                access.WriteKeys = new HashSet<string>(collection: writeKeys);
 
-            _roleAccess[roleId] = access;
+            _roleAccess[key: roleId] = access;
         }
 
         /// <summary>
@@ -73,7 +65,7 @@ namespace CoreAI.Config
         /// </summary>
         public void GrantFullAccess(string roleId)
         {
-            _roleAccess[roleId] = new RoleConfigAccess
+            _roleAccess[key: roleId] = new RoleConfigAccess
             {
                 CanReadAll = true,
                 CanWriteAll = true
@@ -85,7 +77,7 @@ namespace CoreAI.Config
         /// </summary>
         public void RevokeAccess(string roleId)
         {
-            _roleAccess[roleId] = new RoleConfigAccess
+            _roleAccess[key: roleId] = new RoleConfigAccess
             {
                 CanReadAll = false,
                 CanWriteAll = false
@@ -97,12 +89,9 @@ namespace CoreAI.Config
         /// </summary>
         public string[] GetAllowedKeys(string roleId)
         {
-            if (_roleAccess.TryGetValue(roleId, out RoleConfigAccess access))
+            if (_roleAccess.TryGetValue(key: roleId, value: out RoleConfigAccess access))
             {
-                if (access.CanWriteAll)
-                {
-                    return _allKnownKeys;
-                }
+                if (access.CanWriteAll) return _allKnownKeys;
 
                 return access.WriteKeys.ToArray();
             }
@@ -113,10 +102,8 @@ namespace CoreAI.Config
         /// <summary>Returns keys the role may read, expanding read-all access to the known key set.</summary>
         public string[] GetReadableKeys(string roleId)
         {
-            if (_roleAccess.TryGetValue(roleId, out RoleConfigAccess access))
-            {
+            if (_roleAccess.TryGetValue(key: roleId, value: out RoleConfigAccess access))
                 return access.CanReadAll ? _allKnownKeys : access.ReadKeys.ToArray();
-            }
 
             return Array.Empty<string>();
         }
@@ -126,12 +113,9 @@ namespace CoreAI.Config
         /// </summary>
         public bool CanRead(string roleId, string key)
         {
-            if (!_roleAccess.TryGetValue(roleId, out RoleConfigAccess access))
-            {
-                return false;
-            }
+            if (!_roleAccess.TryGetValue(key: roleId, value: out RoleConfigAccess access)) return false;
 
-            return access.CanReadAll || access.ReadKeys.Contains(key);
+            return access.CanReadAll || access.ReadKeys.Contains(item: key);
         }
 
         /// <summary>
@@ -139,12 +123,9 @@ namespace CoreAI.Config
         /// </summary>
         public bool CanWrite(string roleId, string key)
         {
-            if (!_roleAccess.TryGetValue(roleId, out RoleConfigAccess access))
-            {
-                return false;
-            }
+            if (!_roleAccess.TryGetValue(key: roleId, value: out RoleConfigAccess access)) return false;
 
-            return access.CanWriteAll || access.WriteKeys.Contains(key);
+            return access.CanWriteAll || access.WriteKeys.Contains(item: key);
         }
 
         /// <summary>
@@ -162,7 +143,7 @@ namespace CoreAI.Config
         /// </summary>
         public GameConfigLlmTool CreateLlmTool(IGameConfigStore store, string roleId)
         {
-            return new GameConfigLlmTool(store, this, roleId);
+            return new GameConfigLlmTool(store: store, policy: this, roleId: roleId);
         }
     }
 }

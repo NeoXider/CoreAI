@@ -6,6 +6,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.AgentMemory;
 using CoreAI.Ai;
+using CoreAI.Logging;
 using Microsoft.Extensions.AI;
 using NUnit.Framework;
 
@@ -20,26 +21,27 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void RequestClone_PreservesReasoningTemperatureAndSampling()
         {
-            LlmSamplingOptions sampling = new LlmSamplingOptions { TopP = 0.75f, Seed = 42 };
-            AiTaskRequest request = new AiTaskRequest
+            LlmSamplingOptions sampling = new() { TopP = 0.75f, Seed = 42 };
+            AiTaskRequest request = new()
             {
                 Temperature = 0.1f,
-                Reasoning = new LlmReasoningOptions(LlmReasoningEffort.High, 4096),
+                Reasoning = new LlmReasoningOptions(effort: LlmReasoningEffort.High, budgetTokens: 4096),
                 Sampling = sampling
             };
 
-            AiTaskRequest clone = request.CloneForRole("copied-role");
+            AiTaskRequest clone = request.CloneForRole(roleId: "copied-role");
 
-            Assert.That(clone.Temperature, Is.EqualTo(0.1f));
-            Assert.That(clone.Reasoning.Value.Effort, Is.EqualTo(LlmReasoningEffort.High));
-            Assert.That(clone.Reasoning.Value.BudgetTokens, Is.EqualTo(4096));
-            Assert.That(clone.Sampling, Is.SameAs(sampling));
+            Assert.That(actual: clone.Temperature, expression: Is.EqualTo(expected: 0.1f));
+            Assert.That(actual: clone.Reasoning.Value.Effort,
+                expression: Is.EqualTo(expected: LlmReasoningEffort.High));
+            Assert.That(actual: clone.Reasoning.Value.BudgetTokens, expression: Is.EqualTo(expected: 4096));
+            Assert.That(actual: clone.Sampling, expression: Is.SameAs(expected: sampling));
         }
 
         [Test]
         public void Build_ReasoningAndSamplingReachPublishedRoleAndSurviveRoleReconfiguration()
         {
-            LlmSamplingOptions sampling = new LlmSamplingOptions
+            LlmSamplingOptions sampling = new()
             {
                 TopP = 0.8f,
                 Seed = 23,
@@ -47,38 +49,40 @@ namespace CoreAI.Tests.EditMode
                 FrequencyPenalty = 0.3f,
                 PresencePenalty = 0.2f
             };
-            AgentMemoryPolicy policy = new AgentMemoryPolicy();
-            AgentConfig config = new AgentBuilder("RequestSettingsAgent")
-                .WithSystemPrompt("Configure request settings.")
-                .WithReasoning(LlmReasoningEffort.Low, 2048)
-                .WithSampling(sampling)
+            AgentMemoryPolicy policy = new();
+            AgentConfig config = new AgentBuilder(roleId: "RequestSettingsAgent")
+                .WithSystemPrompt(prompt: "Configure request settings.")
+                .WithReasoning(effort: LlmReasoningEffort.Low, budgetTokens: 2048)
+                .WithSampling(sampling: sampling)
                 .BuildDetached();
 
-            config.ApplyToPolicy(policy);
-            policy.ConfigureRole("RequestSettingsAgent", useMemoryTool: false);
-            AgentMemoryPolicy.RoleMemoryConfig role = policy.GetRoleConfig("RequestSettingsAgent");
+            config.ApplyToPolicy(policy: policy);
+            policy.ConfigureRole(roleId: "RequestSettingsAgent", useMemoryTool: false);
+            AgentMemoryPolicy.RoleMemoryConfig role = policy.GetRoleConfig(roleId: "RequestSettingsAgent");
 
-            Assert.That(config.Reasoning.Value.Effort, Is.EqualTo(LlmReasoningEffort.Low));
-            Assert.That(role.Reasoning.Value.Effort, Is.EqualTo(LlmReasoningEffort.Low));
-            Assert.That(role.Reasoning.Value.BudgetTokens, Is.EqualTo(2048));
-            Assert.That(role.Sampling, Is.SameAs(sampling));
+            Assert.That(actual: config.Reasoning.Value.Effort,
+                expression: Is.EqualTo(expected: LlmReasoningEffort.Low));
+            Assert.That(actual: role.Reasoning.Value.Effort, expression: Is.EqualTo(expected: LlmReasoningEffort.Low));
+            Assert.That(actual: role.Reasoning.Value.BudgetTokens, expression: Is.EqualTo(expected: 2048));
+            Assert.That(actual: role.Sampling, expression: Is.SameAs(expected: sampling));
         }
 
         [Test]
         public void Policy_RequestSettingsCanBeClearedWithoutChangingTemperature()
         {
-            AgentMemoryPolicy policy = new AgentMemoryPolicy();
-            policy.SetTemperature("MutableRequestSettingsAgent", 0.4f);
-            policy.SetReasoning("MutableRequestSettingsAgent", new LlmReasoningOptions(LlmReasoningEffort.None));
-            policy.SetSampling("MutableRequestSettingsAgent", new LlmSamplingOptions { TopP = 0.5f });
-            policy.SetReasoning("MutableRequestSettingsAgent", null);
-            policy.SetSampling("MutableRequestSettingsAgent", null);
+            AgentMemoryPolicy policy = new();
+            policy.SetTemperature(roleId: "MutableRequestSettingsAgent", temperature: 0.4f);
+            policy.SetReasoning(roleId: "MutableRequestSettingsAgent",
+                reasoning: new LlmReasoningOptions(effort: LlmReasoningEffort.None));
+            policy.SetSampling(roleId: "MutableRequestSettingsAgent", sampling: new LlmSamplingOptions { TopP = 0.5f });
+            policy.SetReasoning(roleId: "MutableRequestSettingsAgent", reasoning: null);
+            policy.SetSampling(roleId: "MutableRequestSettingsAgent", sampling: null);
 
-            AgentMemoryPolicy.RoleMemoryConfig role = policy.GetRoleConfig("MutableRequestSettingsAgent");
+            AgentMemoryPolicy.RoleMemoryConfig role = policy.GetRoleConfig(roleId: "MutableRequestSettingsAgent");
 
-            Assert.That(role.Reasoning, Is.Null);
-            Assert.That(role.Sampling, Is.Null);
-            Assert.That(role.Temperature, Is.EqualTo(0.4f));
+            Assert.That(actual: role.Reasoning, expression: Is.Null);
+            Assert.That(actual: role.Sampling, expression: Is.Null);
+            Assert.That(actual: role.Temperature, expression: Is.EqualTo(expected: 0.4f));
         }
 
         private SynchronizationContext _previousSynchronizationContext;
@@ -93,13 +97,13 @@ namespace CoreAI.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         private string _savedUniversalPrefix;
@@ -123,32 +127,32 @@ namespace CoreAI.Tests.EditMode
         public void Build_AppliesToPolicyByDefault_WhenPolicyIsRegistered()
         {
             AgentMemoryPolicy policy = new();
-            CoreAIAgent.Initialize(null, policy, null);
+            CoreAIAgent.Initialize(orchestrator: null, policy: policy, memoryStore: null);
 
-            AgentConfig config = new AgentBuilder("PolicyAwareAgent")
-                .WithSystemPrompt("You are a test agent.")
+            AgentConfig config = new AgentBuilder(roleId: "PolicyAwareAgent")
+                .WithSystemPrompt(prompt: "You are a test agent.")
                 .WithMemory()
                 .Build();
 
-            Assert.IsTrue(policy.HasRole("PolicyAwareAgent"),
-                "Build() should register role config on CoreAIAgent.Policy when it exists.");
-            Assert.AreEqual(1, policy.GetToolsForRole("PolicyAwareAgent").Count);
-            Assert.AreEqual("memory", config.Tools[0].Name);
+            Assert.IsTrue(condition: policy.HasRole(roleId: "PolicyAwareAgent"),
+                message: "Build() should register role config on CoreAIAgent.Policy when it exists.");
+            Assert.AreEqual(expected: 1, actual: policy.GetToolsForRole(roleId: "PolicyAwareAgent").Count);
+            Assert.AreEqual(expected: "memory", actual: config.Tools[index: 0].Name);
         }
 
         [Test]
         public void BuildDetached_DoesNotMutateGlobalPolicy()
         {
             AgentMemoryPolicy policy = new();
-            CoreAIAgent.Initialize(null, policy, null);
+            CoreAIAgent.Initialize(orchestrator: null, policy: policy, memoryStore: null);
 
-            _ = new AgentBuilder("DetachedAgent")
-                .WithSystemPrompt("You are a test agent.")
+            _ = new AgentBuilder(roleId: "DetachedAgent")
+                .WithSystemPrompt(prompt: "You are a test agent.")
                 .WithMemory()
                 .BuildDetached();
 
-            Assert.IsFalse(policy.HasRole("DetachedAgent"),
-                "BuildDetached() should not add role config to CoreAIAgent.Policy.");
+            Assert.IsFalse(condition: policy.HasRole(roleId: "DetachedAgent"),
+                message: "BuildDetached() should not add role config to CoreAIAgent.Policy.");
         }
 
         [Test]
@@ -158,160 +162,161 @@ namespace CoreAI.Tests.EditMode
             // Ask registers it into the global policy. It still fails when CoreAI itself was never
             // initialized (no policy), with a message that points at the missing lifetime scope.
             CoreAIAgent.Reset();
-            AgentConfig config = new AgentBuilder("UnregisteredAgent")
-                .WithSystemPrompt("You are unregistered.")
+            AgentConfig config = new AgentBuilder(roleId: "UnregisteredAgent")
+                .WithSystemPrompt(prompt: "You are unregistered.")
                 .BuildDetached();
 
             InvalidOperationException ex = null;
             try
             {
-                await config.AskAsync("Hello");
+                await config.AskAsync(message: "Hello");
             }
             catch (InvalidOperationException e)
             {
                 ex = e;
             }
 
-            Assert.NotNull(ex, "expected InvalidOperationException");
-            StringAssert.Contains("Initialize CoreAI", ex.Message);
+            Assert.NotNull(anObject: ex, message: "expected InvalidOperationException");
+            StringAssert.Contains(expected: "Initialize CoreAI", actual: ex.Message);
         }
 
         [Test]
         public void AskWithCallback_DoesNotThrow_AndLegacyAskIsObsolete()
         {
             CoreAIAgent.Reset();
-            AgentConfig config = new AgentBuilder("CallbackAgent")
-                .WithSystemPrompt("You are a callback agent.")
+            AgentConfig config = new AgentBuilder(roleId: "CallbackAgent")
+                .WithSystemPrompt(prompt: "You are a callback agent.")
                 .BuildDetached();
 
             // Fire-and-forget convenience must never throw into the caller; failures are logged.
             // Silence the logger so the expected "not initialized" error does not trip Unity's
             // log assertions in EditMode.
-            Logging.ILog savedLog = Logging.Log.Instance;
-            Logging.Log.Instance = Logging.NullLog.Instance;
+            ILog savedLog = Log.Instance;
+            Log.Instance = NullLog.Instance;
             try
             {
-                Assert.DoesNotThrow(() => config.AskWithCallback("Hello", _ => { }));
+                Assert.DoesNotThrow(() => config.AskWithCallback(message: "Hello", _ => { }));
             }
             finally
             {
-                Logging.Log.Instance = savedLog;
+                Log.Instance = savedLog;
             }
 
-            MethodInfo askMethod = typeof(AgentConfigExtensions).GetMethod(nameof(AgentConfigExtensions.Ask));
-            Assert.IsNotNull(askMethod);
-            Assert.IsTrue(askMethod.IsDefined(typeof(ObsoleteAttribute), false),
+            MethodInfo askMethod = typeof(AgentConfigExtensions).GetMethod(name: nameof(AgentConfigExtensions.Ask));
+            Assert.IsNotNull(anObject: askMethod);
+            Assert.IsTrue(condition: askMethod.IsDefined(attributeType: typeof(ObsoleteAttribute), inherit: false),
+                message:
                 "Ask(callback) is a legacy alias and must carry [Obsolete] pointing to AskAsync/AskWithCallback.");
         }
 
         [Test]
         public void Builder_CreatesBasicAgent_WithDefaults()
         {
-            AgentConfig config = new AgentBuilder("TestAgent")
-                .WithSystemPrompt("You are a test agent.")
+            AgentConfig config = new AgentBuilder(roleId: "TestAgent")
+                .WithSystemPrompt(prompt: "You are a test agent.")
                 .Build();
 
-            Assert.AreEqual("TestAgent", config.RoleId);
-            Assert.AreEqual("You are a test agent.", config.SystemPrompt);
-            Assert.AreEqual(0, config.Tools.Count);
-            Assert.AreEqual(AgentMode.ToolsAndChat, config.Mode);
-            Assert.IsTrue(config.UseLlmContextCompaction,
-                "Smart compaction should default on for AgentBuilder agents.");
+            Assert.AreEqual(expected: "TestAgent", actual: config.RoleId);
+            Assert.AreEqual(expected: "You are a test agent.", actual: config.SystemPrompt);
+            Assert.AreEqual(expected: 0, actual: config.Tools.Count);
+            Assert.AreEqual(expected: AgentMode.ToolsAndChat, actual: config.Mode);
+            Assert.IsTrue(condition: config.UseLlmContextCompaction,
+                message: "Smart compaction should default on for AgentBuilder agents.");
         }
 
         [Test]
         public void Builder_WithLlmContextCompaction_OverridesDefault()
         {
-            AgentConfig config = new AgentBuilder("NoSmart")
-                .WithSystemPrompt("x")
-                .WithLlmContextCompaction(false)
+            AgentConfig config = new AgentBuilder(roleId: "NoSmart")
+                .WithSystemPrompt(prompt: "x")
+                .WithLlmContextCompaction(enabled: false)
                 .Build();
-            Assert.IsFalse(config.UseLlmContextCompaction);
+            Assert.IsFalse(condition: config.UseLlmContextCompaction);
         }
 
         [Test]
         public void Builder_AddsTools_Correctly()
         {
-            AgentConfig config = new AgentBuilder("ToolAgent")
-                .WithSystemPrompt("You use tools.")
-                .WithTool(new MemoryLlmTool())
+            AgentConfig config = new AgentBuilder(roleId: "ToolAgent")
+                .WithSystemPrompt(prompt: "You use tools.")
+                .WithTool(tool: new MemoryLlmTool())
                 .Build();
 
-            Assert.AreEqual(1, config.Tools.Count);
-            Assert.AreEqual("memory", config.Tools[0].Name);
+            Assert.AreEqual(expected: 1, actual: config.Tools.Count);
+            Assert.AreEqual(expected: "memory", actual: config.Tools[index: 0].Name);
         }
 
         [Test]
         public void Builder_AddsMultipleTools_Correctly()
         {
-            AgentConfig config = new AgentBuilder("MultiToolAgent")
-                .WithSystemPrompt("You use many tools.")
-                .WithTool(new MemoryLlmTool())
-                .WithTool(new MemoryLlmTool())
-                .WithTool(new MemoryLlmTool())
+            AgentConfig config = new AgentBuilder(roleId: "MultiToolAgent")
+                .WithSystemPrompt(prompt: "You use many tools.")
+                .WithTool(tool: new MemoryLlmTool())
+                .WithTool(tool: new MemoryLlmTool())
+                .WithTool(tool: new MemoryLlmTool())
                 .Build();
 
-            Assert.AreEqual(3, config.Tools.Count);
+            Assert.AreEqual(expected: 3, actual: config.Tools.Count);
         }
 
         [Test]
         public void Builder_WithMemory_AddsMemoryTool()
         {
-            AgentConfig config = new AgentBuilder("MemoryAgent")
-                .WithSystemPrompt("You remember things.")
+            AgentConfig config = new AgentBuilder(roleId: "MemoryAgent")
+                .WithSystemPrompt(prompt: "You remember things.")
                 .WithMemory()
                 .Build();
 
-            Assert.AreEqual(1, config.Tools.Count);
-            Assert.AreEqual("memory", config.Tools[0].Name);
+            Assert.AreEqual(expected: 1, actual: config.Tools.Count);
+            Assert.AreEqual(expected: "memory", actual: config.Tools[index: 0].Name);
         }
 
         [Test]
         public void Builder_WithWaitTool_AddsWaitTool()
         {
-            AgentConfig config = new AgentBuilder("WaitAgent")
-                .WithSystemPrompt("You can wait for external state.")
-                .WithWaitTool(5d)
+            AgentConfig config = new AgentBuilder(roleId: "WaitAgent")
+                .WithSystemPrompt(prompt: "You can wait for external state.")
+                .WithWaitTool(maxSeconds: 5d)
                 .Build();
 
-            Assert.AreEqual(1, config.Tools.Count);
-            Assert.AreEqual("wait", config.Tools[0].Name);
-            Assert.IsTrue(config.Tools[0].AllowDuplicates);
+            Assert.AreEqual(expected: 1, actual: config.Tools.Count);
+            Assert.AreEqual(expected: "wait", actual: config.Tools[index: 0].Name);
+            Assert.IsTrue(condition: config.Tools[index: 0].AllowDuplicates);
         }
 
         [Test]
         public void Builder_WithMode_SetsCorrectMode()
         {
-            AgentConfig toolsOnly = new AgentBuilder("ToolsOnly")
-                .WithMode(AgentMode.ToolsOnly)
+            AgentConfig toolsOnly = new AgentBuilder(roleId: "ToolsOnly")
+                .WithMode(mode: AgentMode.ToolsOnly)
                 .Build();
 
-            AgentConfig toolsAndChat = new AgentBuilder("ToolsAndChat")
-                .WithMode(AgentMode.ToolsAndChat)
+            AgentConfig toolsAndChat = new AgentBuilder(roleId: "ToolsAndChat")
+                .WithMode(mode: AgentMode.ToolsAndChat)
                 .Build();
 
-            AgentConfig chatOnly = new AgentBuilder("ChatOnly")
-                .WithMode(AgentMode.ChatOnly)
+            AgentConfig chatOnly = new AgentBuilder(roleId: "ChatOnly")
+                .WithMode(mode: AgentMode.ChatOnly)
                 .Build();
 
-            Assert.AreEqual(AgentMode.ToolsOnly, toolsOnly.Mode);
-            Assert.AreEqual(AgentMode.ToolsAndChat, toolsAndChat.Mode);
-            Assert.AreEqual(AgentMode.ChatOnly, chatOnly.Mode);
+            Assert.AreEqual(expected: AgentMode.ToolsOnly, actual: toolsOnly.Mode);
+            Assert.AreEqual(expected: AgentMode.ToolsAndChat, actual: toolsAndChat.Mode);
+            Assert.AreEqual(expected: AgentMode.ChatOnly, actual: chatOnly.Mode);
         }
 
         [Test]
         public void Builder_FullConfiguration_AllFieldsSet()
         {
-            AgentConfig config = new AgentBuilder("FullAgent")
-                .WithSystemPrompt("You are a full configured agent.")
-                .WithMemory(MemoryToolAction.Append)
-                .WithMode(AgentMode.ToolsAndChat)
+            AgentConfig config = new AgentBuilder(roleId: "FullAgent")
+                .WithSystemPrompt(prompt: "You are a full configured agent.")
+                .WithMemory(defaultAction: MemoryToolAction.Append)
+                .WithMode(mode: AgentMode.ToolsAndChat)
                 .Build();
 
-            Assert.AreEqual("FullAgent", config.RoleId);
-            Assert.AreEqual("You are a full configured agent.", config.SystemPrompt);
-            Assert.AreEqual(1, config.Tools.Count);
-            Assert.AreEqual(AgentMode.ToolsAndChat, config.Mode);
+            Assert.AreEqual(expected: "FullAgent", actual: config.RoleId);
+            Assert.AreEqual(expected: "You are a full configured agent.", actual: config.SystemPrompt);
+            Assert.AreEqual(expected: 1, actual: config.Tools.Count);
+            Assert.AreEqual(expected: AgentMode.ToolsAndChat, actual: config.Mode);
         }
 
         [Test]
@@ -319,99 +324,102 @@ namespace CoreAI.Tests.EditMode
         {
             AgentMemoryPolicy policy = new();
 
-            AgentConfig config = new AgentBuilder("PolicyAgent")
-                .WithSystemPrompt("Test")
+            AgentConfig config = new AgentBuilder(roleId: "PolicyAgent")
+                .WithSystemPrompt(prompt: "Test")
                 .WithMemory()
                 .Build();
 
-            config.ApplyToPolicy(policy);
+            config.ApplyToPolicy(policy: policy);
 
-            IReadOnlyList<ILlmTool> tools = policy.GetToolsForRole("PolicyAgent");
-            Assert.Greater(tools.Count, 0, "Should have tools after ApplyToPolicy");
+            IReadOnlyList<ILlmTool> tools = policy.GetToolsForRole(roleId: "PolicyAgent");
+            Assert.Greater(arg1: tools.Count, arg2: 0, message: "Should have tools after ApplyToPolicy");
         }
 
         [Test]
         public void Builder_ChainCalls_ReturnsSameBuilder()
         {
-            AgentBuilder builder = new("ChainAgent");
+            AgentBuilder builder = new(roleId: "ChainAgent");
 
-            AgentBuilder result1 = builder.WithSystemPrompt("Test");
+            AgentBuilder result1 = builder.WithSystemPrompt(prompt: "Test");
             AgentBuilder result2 = builder.WithMemory();
-            AgentBuilder result3 = builder.WithMode(AgentMode.ChatOnly);
+            AgentBuilder result3 = builder.WithMode(mode: AgentMode.ChatOnly);
 
-            Assert.AreSame(builder, result1);
-            Assert.AreSame(builder, result2);
-            Assert.AreSame(builder, result3);
+            Assert.AreSame(expected: builder, actual: result1);
+            Assert.AreSame(expected: builder, actual: result2);
+            Assert.AreSame(expected: builder, actual: result3);
         }
 
         [Test]
         public void Builder_WithLlmProfile_TrimsAndStoresProfile()
         {
-            AgentConfig config = new AgentBuilder("RoutedAgent")
-                .WithLlmProfile("  local-magic  ")
+            AgentConfig config = new AgentBuilder(roleId: "RoutedAgent")
+                .WithLlmProfile(profileId: "  local-magic  ")
                 .BuildDetached();
 
-            Assert.AreEqual("local-magic", config.LlmProfileId);
+            Assert.AreEqual(expected: "local-magic", actual: config.LlmProfileId);
         }
 
         [Test]
         public void ApplyToPolicy_ToolsAndChat_DefaultsStreamingOverrideToTrue()
         {
             AgentMemoryPolicy policy = new();
-            AgentConfig config = new AgentBuilder("ChatWithToolsRole")
-                .WithMode(AgentMode.ToolsAndChat)
+            AgentConfig config = new AgentBuilder(roleId: "ChatWithToolsRole")
+                .WithMode(mode: AgentMode.ToolsAndChat)
                 .Build();
 
-            config.ApplyToPolicy(policy);
+            config.ApplyToPolicy(policy: policy);
 
-            Assert.IsTrue(policy.TryGetStreamingOverride("ChatWithToolsRole", out bool enabled));
-            Assert.IsTrue(enabled);
+            Assert.IsTrue(
+                condition: policy.TryGetStreamingOverride(roleId: "ChatWithToolsRole", enabled: out bool enabled));
+            Assert.IsTrue(condition: enabled);
         }
 
         [Test]
         public void ApplyToPolicy_ChatOnly_LeavesStreamingOnGlobalFallback()
         {
             AgentMemoryPolicy policy = new();
-            AgentConfig config = new AgentBuilder("ChatOnlyRole")
-                .WithMode(AgentMode.ChatOnly)
+            AgentConfig config = new AgentBuilder(roleId: "ChatOnlyRole")
+                .WithMode(mode: AgentMode.ChatOnly)
                 .Build();
 
-            config.ApplyToPolicy(policy);
+            config.ApplyToPolicy(policy: policy);
 
-            Assert.IsFalse(policy.TryGetStreamingOverride("ChatOnlyRole", out _));
+            Assert.IsFalse(condition: policy.TryGetStreamingOverride(roleId: "ChatOnlyRole", enabled: out _));
         }
 
         [Test]
         public void ApplyToPolicy_ExplicitWithStreamingFalse_WinsOverModeDefault()
         {
             AgentMemoryPolicy policy = new();
-            AgentConfig config = new AgentBuilder("ExplicitOffRole")
-                .WithMode(AgentMode.ToolsAndChat)
-                .WithStreaming(false)
+            AgentConfig config = new AgentBuilder(roleId: "ExplicitOffRole")
+                .WithMode(mode: AgentMode.ToolsAndChat)
+                .WithStreaming(enabled: false)
                 .Build();
 
-            config.ApplyToPolicy(policy);
+            config.ApplyToPolicy(policy: policy);
 
-            Assert.IsTrue(policy.TryGetStreamingOverride("ExplicitOffRole", out bool enabled));
-            Assert.IsFalse(enabled);
+            Assert.IsTrue(
+                condition: policy.TryGetStreamingOverride(roleId: "ExplicitOffRole", enabled: out bool enabled));
+            Assert.IsFalse(condition: enabled);
         }
 
         [Test]
         public void ValidateOnBuild_CustomRole_WithoutSystemPrompt_ReportsMissingPrompt()
         {
-            AgentBuilder builder = new("CustomNpc")
+            AgentBuilder builder = new(roleId: "CustomNpc")
             {
                 SuppressBuildWarnings = true
             };
             IReadOnlyList<AgentBuilderIssue> issues = builder.ValidateOnBuild();
 
-            Assert.That(issues.Any(i => i.Code == AgentBuilderIssueCode.MissingSystemPrompt), Is.True);
+            Assert.That(actual: issues.Any(i => i.Code == AgentBuilderIssueCode.MissingSystemPrompt),
+                expression: Is.True);
         }
 
         [Test]
         public void ValidateOnBuild_CustomRole_WithPerRequestSystemPrompt_SkipsMissingPrompt()
         {
-            AgentBuilder builder = new("CustomNpc")
+            AgentBuilder builder = new(roleId: "CustomNpc")
             {
                 SuppressBuildWarnings = true
             };
@@ -419,33 +427,105 @@ namespace CoreAI.Tests.EditMode
 
             IReadOnlyList<AgentBuilderIssue> issues = builder.ValidateOnBuild();
 
-            Assert.That(issues.Any(i => i.Code == AgentBuilderIssueCode.MissingSystemPrompt), Is.False);
+            Assert.That(actual: issues.Any(i => i.Code == AgentBuilderIssueCode.MissingSystemPrompt),
+                expression: Is.False);
         }
 
         [Test]
         public void ValidateOnBuild_BuiltInRole_WithoutSystemPrompt_SkipsMissingPrompt()
         {
-            AgentBuilder builder = new(BuiltInAgentRoleIds.Creator)
+            AgentBuilder builder = new(roleId: ExampleAgentRoleIds.Creator)
             {
                 SuppressBuildWarnings = true
             };
             IReadOnlyList<AgentBuilderIssue> issues = builder.ValidateOnBuild();
 
-            Assert.That(issues.Any(i => i.Code == AgentBuilderIssueCode.MissingSystemPrompt), Is.False);
+            Assert.That(actual: issues.Any(i => i.Code == AgentBuilderIssueCode.MissingSystemPrompt),
+                expression: Is.False);
+        }
+
+        [TestCase(arg: "")]
+        [TestCase(arg: "   ")]
+        public void Constructor_RejectsAnEmptyRoleId(string roleId)
+        {
+            Assert.Throws<ArgumentException>(code: () => _ = new AgentBuilder(roleId: roleId));
+        }
+
+        [Test]
+        public void ClearMemory_ClearsLongTermMemoryAndChatHistory()
+        {
+            FieldInfo field = typeof(CoreAIAgent).GetField(name: "_memoryStore",
+                bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
+            IAgentMemoryStore prior = CoreAIAgent.MemoryStore;
+            InMemoryAgentMemoryStore store = new();
+            store.Save(roleId: "ClearMe", state: new AgentMemoryState { Memory = "remembered" });
+            store.AppendChatMessage(roleId: "ClearMe", role: "user", content: "hello");
+            try
+            {
+                field.SetValue(obj: null, value: store);
+
+                new AgentConfig { RoleId = "ClearMe" }.ClearContext();
+
+                Assert.IsFalse(condition: store.TryLoad(roleId: "ClearMe", state: out AgentMemoryState after));
+                Assert.IsEmpty(collection: store.GetChatHistory(roleId: "ClearMe"));
+            }
+            finally
+            {
+                field.SetValue(obj: null, value: prior);
+            }
+        }
+
+        [Test]
+        public void ClearContext_CanClearOnlyOneStore()
+        {
+            FieldInfo field = typeof(CoreAIAgent).GetField(name: "_memoryStore",
+                bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
+            IAgentMemoryStore prior = CoreAIAgent.MemoryStore;
+            InMemoryAgentMemoryStore store = new();
+            store.Save(roleId: "ClearChatOnly", state: new AgentMemoryState { Memory = "remembered" });
+            store.AppendChatMessage(roleId: "ClearChatOnly", role: "user", content: "hello");
+            try
+            {
+                field.SetValue(obj: null, value: store);
+
+                new AgentConfig { RoleId = "ClearChatOnly" }.ClearContext(
+                    clearChatHistory: true, clearLongTermMemory: false);
+
+                Assert.IsTrue(condition: store.TryLoad(roleId: "ClearChatOnly", state: out AgentMemoryState after));
+                Assert.AreEqual(expected: "remembered", actual: after.Memory);
+                Assert.IsEmpty(collection: store.GetChatHistory(roleId: "ClearChatOnly"));
+            }
+            finally
+            {
+                field.SetValue(obj: null, value: prior);
+            }
+        }
+
+        [Test]
+        public void ConfigureChatHistory_EmptyRole_UsesTheFallbackRole()
+        {
+            AgentMemoryPolicy policy = new();
+
+            policy.ConfigureChatHistory(roleId: "  ", enabled: true, tokens: 1234, persist: true);
+
+            AgentMemoryPolicy.RoleMemoryConfig config = policy.GetRoleConfig(roleId: BuiltInAgentRoleIds.Agent);
+            Assert.IsTrue(condition: config.WithChatHistory);
+            Assert.AreEqual(expected: 1234, actual: config.ContextTokens);
         }
 
         [Test]
         public void ValidateOnBuild_ToolsOnlyWithoutTools_ReportsNoTools()
         {
-            AgentBuilder builder = new("Npc")
+            AgentBuilder builder = new(roleId: "Npc")
             {
                 SuppressBuildWarnings = true
             };
-            builder.WithMode(AgentMode.ToolsOnly);
+            builder.WithMode(mode: AgentMode.ToolsOnly);
 
             IReadOnlyList<AgentBuilderIssue> issues = builder.ValidateOnBuild();
 
-            Assert.That(issues.Any(i => i.Code == AgentBuilderIssueCode.NoToolsForToolMode), Is.True);
+            Assert.That(actual: issues.Any(i => i.Code == AgentBuilderIssueCode.NoToolsForToolMode),
+                expression: Is.True);
         }
 
         [Test]
@@ -455,19 +535,20 @@ namespace CoreAI.Tests.EditMode
             {
                 // Ensure static override is deterministic for the test body
                 CoreAISettings.ResetOverrides();
-                CoreAISettings.EnableLlmContextCompaction = false;
+                CoreAISettings.EnableConversationHistorySummarization = false;
 
-                AgentBuilder builder = new("CompactionRole")
+                AgentBuilder builder = new(roleId: "CompactionRole")
                 {
                     SuppressBuildWarnings = true
                 };
-                builder.WithSystemPrompt("x");
-                builder.WithMode(AgentMode.ChatOnly);
-                builder.WithLlmContextCompaction(true);
+                builder.WithSystemPrompt(prompt: "x");
+                builder.WithMode(mode: AgentMode.ChatOnly);
+                builder.WithLlmContextCompaction(enabled: true);
 
                 IReadOnlyList<AgentBuilderIssue> issues = builder.ValidateOnBuild();
 
-                Assert.That(issues.Any(i => i.Code == AgentBuilderIssueCode.CompactionGateDisabled), Is.True);
+                Assert.That(actual: issues.Any(i => i.Code == AgentBuilderIssueCode.CompactionGateDisabled),
+                    expression: Is.True);
             }
             finally
             {
@@ -480,30 +561,31 @@ namespace CoreAI.Tests.EditMode
         {
             GatedAsyncSkillStore store = new();
             store.GateListAsync = true;
-            store.Seed(new SkillRecord("gated-skill", "Gated skill", "Do gated things.",
-                new[] { "memory" }));
+            store.Seed(record: new SkillRecord(id: "gated-skill", description: "Gated skill",
+                instructions: "Do gated things.",
+                toolNames: new[] { "memory" }));
             AgentMemoryPolicy policy = new();
-            AgentConfig config = new AgentBuilder("GatedRole") { SuppressBuildWarnings = true }
+            AgentConfig config = new AgentBuilder(roleId: "GatedRole") { SuppressBuildWarnings = true }
                 .WithMemory()
-                .WithSkillAuthoring(store)
+                .WithSkillAuthoring(store: store)
                 .BuildDetached();
 
-            Task apply = config.ApplyToPolicyAsync(policy);
-            await CompletesPromptly(store.ListEntered);
-            Assert.IsFalse(apply.IsCompleted, "Apply must wait for store hydration.");
-            Assert.IsFalse(policy.HasRole("GatedRole"),
-                "Role must stay unready until asynchronous hydration completes.");
+            Task apply = config.ApplyToPolicyAsync(policy: policy);
+            await CompletesPromptly(operation: store.ListEntered);
+            Assert.IsFalse(condition: apply.IsCompleted, message: "Apply must wait for store hydration.");
+            Assert.IsFalse(condition: policy.HasRole(roleId: "GatedRole"),
+                message: "Role must stay unready until asynchronous hydration completes.");
 
             store.ReleaseList();
             await apply;
 
-            Assert.IsTrue(policy.HasRole("GatedRole"),
-                "Role must be ready after hydration completes.");
-            Assert.IsTrue(HasSkill(policy, "GatedRole", "gated-skill"),
-                "Hydrated store skill must be visible through the policy.");
-            Assert.AreEqual(1, store.ListAsyncCalls, "Hydration must run exactly once.");
-            Assert.AreEqual(0, store.SyncListCalls,
-                "The async apply path must not use synchronous hydration.");
+            Assert.IsTrue(condition: policy.HasRole(roleId: "GatedRole"),
+                message: "Role must be ready after hydration completes.");
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: "GatedRole", skillName: "gated-skill"),
+                message: "Hydrated store skill must be visible through the policy.");
+            Assert.AreEqual(expected: 1, actual: store.ListAsyncCalls, message: "Hydration must run exactly once.");
+            Assert.AreEqual(expected: 0, actual: store.SyncListCalls,
+                message: "The async apply path must not use synchronous hydration.");
         }
 
         [Test]
@@ -511,39 +593,38 @@ namespace CoreAI.Tests.EditMode
         {
             GatedAsyncSkillStore store = new();
             store.GateListAsync = true;
-            store.Seed(new SkillRecord("shared-skill", "Shared skill", "Do shared things.",
-                new[] { "memory" }));
+            store.Seed(record: new SkillRecord(id: "shared-skill", description: "Shared skill",
+                instructions: "Do shared things.",
+                toolNames: new[] { "memory" }));
             AgentMemoryPolicy policy = new();
             StubOrchestrationService orch = new();
-            CoreAIAgent.Initialize(orch, policy, null);
+            CoreAIAgent.Initialize(orchestrator: orch, policy: policy, memoryStore: null);
             try
             {
-                AgentConfig config = new AgentBuilder("SingleHydrateRole") { SuppressBuildWarnings = true }
+                AgentConfig config = new AgentBuilder(roleId: "SingleHydrateRole") { SuppressBuildWarnings = true }
                     .WithMemory()
-                    .WithSkillAuthoring(store)
+                    .WithSkillAuthoring(store: store)
                     .BuildDetached();
 
                 List<Task<string>> asks = new();
                 for (int i = 0; i < 8; i++)
-                {
-                    asks.Add(config.AskAsync(orch, "hello " + i, 0, CancellationToken.None));
-                }
+                    asks.Add(item: config.AskAsync(orchestrator: orch, message: "hello " + i, priority: 0,
+                        cancellationToken: CancellationToken.None));
 
-                await CompletesPromptly(store.ListEntered);
-                Assert.IsFalse(policy.HasRole("SingleHydrateRole"),
-                    "Concurrent first asks must wait for the shared hydration.");
-                Assert.AreEqual(0, orch.Calls, "No orchestration may run before the role is ready.");
+                await CompletesPromptly(operation: store.ListEntered);
+                Assert.IsFalse(condition: policy.HasRole(roleId: "SingleHydrateRole"),
+                    message: "Concurrent first asks must wait for the shared hydration.");
+                Assert.AreEqual(expected: 0, actual: orch.Calls,
+                    message: "No orchestration may run before the role is ready.");
 
                 store.ReleaseList();
-                string[] results = await Task.WhenAll(asks);
+                string[] results = await Task.WhenAll(tasks: asks);
 
-                Assert.AreEqual(8, orch.Calls, "Every waiter must reach orchestration after readiness.");
-                Assert.AreEqual(1, store.ListAsyncCalls,
-                    "Concurrent first asks must share a single hydration.");
-                foreach (string result in results)
-                {
-                    StringAssert.Contains("SingleHydrateRole", result);
-                }
+                Assert.AreEqual(expected: 8, actual: orch.Calls,
+                    message: "Every waiter must reach orchestration after readiness.");
+                Assert.AreEqual(expected: 1, actual: store.ListAsyncCalls,
+                    message: "Concurrent first asks must share a single hydration.");
+                foreach (string result in results) StringAssert.Contains(expected: "SingleHydrateRole", actual: result);
             }
             finally
             {
@@ -555,101 +636,108 @@ namespace CoreAI.Tests.EditMode
         public async Task ApplyToPolicyAsync_FailedReplacement_PreservesPreviousRole()
         {
             GatedAsyncSkillStore good = new();
-            good.Seed(new SkillRecord("v1-skill", "V1 skill", "Do v1 things.",
-                new[] { "memory" }));
+            good.Seed(record: new SkillRecord(id: "v1-skill", description: "V1 skill", instructions: "Do v1 things.",
+                toolNames: new[] { "memory" }));
             AgentMemoryPolicy policy = new();
-            AgentConfig first = new AgentBuilder("ReplaceRole") { SuppressBuildWarnings = true }
-                .WithSystemPrompt("First prompt.")
+            AgentConfig first = new AgentBuilder(roleId: "ReplaceRole") { SuppressBuildWarnings = true }
+                .WithSystemPrompt(prompt: "First prompt.")
                 .WithMemory()
-                .WithSkillAuthoring(good)
+                .WithSkillAuthoring(store: good)
                 .BuildDetached();
-            await first.ApplyToPolicyAsync(policy);
-            int toolsBefore = policy.GetToolsForRole("ReplaceRole").Count;
-            Assert.Greater(toolsBefore, 0, "First apply must publish tools.");
-            Assert.IsTrue(policy.TryGetAdditionalSystemPrompt("ReplaceRole", out string promptBefore));
+            await first.ApplyToPolicyAsync(policy: policy);
+            int toolsBefore = policy.GetToolsForRole(roleId: "ReplaceRole").Count;
+            Assert.Greater(arg1: toolsBefore, arg2: 0, message: "First apply must publish tools.");
+            Assert.IsTrue(
+                condition: policy.TryGetAdditionalSystemPrompt(roleId: "ReplaceRole", prompt: out string promptBefore));
 
-            GatedAsyncSkillStore bad = new(new InvalidOperationException("Simulated hydration failure."));
-            AgentConfig second = new AgentBuilder("ReplaceRole") { SuppressBuildWarnings = true }
-                .WithSystemPrompt("Second prompt.")
+            GatedAsyncSkillStore bad =
+                new(listFailure: new InvalidOperationException(message: "Simulated hydration failure."));
+            AgentConfig second = new AgentBuilder(roleId: "ReplaceRole") { SuppressBuildWarnings = true }
+                .WithSystemPrompt(prompt: "Second prompt.")
                 .WithMemory()
-                .WithSkillAuthoring(bad)
+                .WithSkillAuthoring(store: bad)
                 .BuildDetached();
             Exception fault = null;
             try
             {
-                await second.ApplyToPolicyAsync(policy);
+                await second.ApplyToPolicyAsync(policy: policy);
             }
             catch (Exception ex)
             {
                 fault = ex;
             }
 
-            Assert.NotNull(fault, "Failed hydration must surface instead of publishing a partial role.");
-            Assert.IsTrue(policy.HasRole("ReplaceRole"), "Previous ready role must stay registered.");
-            Assert.AreEqual(toolsBefore, policy.GetToolsForRole("ReplaceRole").Count,
-                "Failed replacement must preserve the previous tool list.");
-            Assert.IsTrue(policy.TryGetAdditionalSystemPrompt("ReplaceRole", out string promptAfter));
-            Assert.AreEqual(promptBefore, promptAfter,
-                "Failed replacement must preserve the previous prompt.");
-            Assert.IsTrue(HasSkill(policy, "ReplaceRole", "v1-skill"),
-                "Failed replacement must preserve the previous skills.");
+            Assert.NotNull(anObject: fault,
+                message: "Failed hydration must surface instead of publishing a partial role.");
+            Assert.IsTrue(condition: policy.HasRole(roleId: "ReplaceRole"),
+                message: "Previous ready role must stay registered.");
+            Assert.AreEqual(expected: toolsBefore, actual: policy.GetToolsForRole(roleId: "ReplaceRole").Count,
+                message: "Failed replacement must preserve the previous tool list.");
+            Assert.IsTrue(
+                condition: policy.TryGetAdditionalSystemPrompt(roleId: "ReplaceRole", prompt: out string promptAfter));
+            Assert.AreEqual(expected: promptBefore, actual: promptAfter,
+                message: "Failed replacement must preserve the previous prompt.");
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: "ReplaceRole", skillName: "v1-skill"),
+                message: "Failed replacement must preserve the previous skills.");
         }
 
         [Test]
         public async Task ApplyToPolicyAsync_CanceledReplacement_PreservesPreviousRoleAndStaysRetryable()
         {
             GatedAsyncSkillStore good = new();
-            good.Seed(new SkillRecord("v1-skill", "V1 skill", "Do v1 things.",
-                new[] { "memory" }));
+            good.Seed(record: new SkillRecord(id: "v1-skill", description: "V1 skill", instructions: "Do v1 things.",
+                toolNames: new[] { "memory" }));
             AgentMemoryPolicy policy = new();
-            AgentConfig first = new AgentBuilder("RetryRole") { SuppressBuildWarnings = true }
+            AgentConfig first = new AgentBuilder(roleId: "RetryRole") { SuppressBuildWarnings = true }
                 .WithMemory()
-                .WithSkillAuthoring(good)
+                .WithSkillAuthoring(store: good)
                 .BuildDetached();
-            await first.ApplyToPolicyAsync(policy);
-            int toolsBefore = policy.GetToolsForRole("RetryRole").Count;
+            await first.ApplyToPolicyAsync(policy: policy);
+            int toolsBefore = policy.GetToolsForRole(roleId: "RetryRole").Count;
 
             GatedAsyncSkillStore gated = new();
             gated.GateListAsync = true;
-            AgentConfig second = new AgentBuilder("RetryRole") { SuppressBuildWarnings = true }
+            AgentConfig second = new AgentBuilder(roleId: "RetryRole") { SuppressBuildWarnings = true }
                 .WithMemory()
-                .WithSkillAuthoring(gated)
+                .WithSkillAuthoring(store: gated)
                 .BuildDetached();
             using (CancellationTokenSource quitter = new())
             {
-                Task apply = second.ApplyToPolicyAsync(policy, quitter.Token);
-                await CompletesPromptly(gated.ListEntered);
+                Task apply = second.ApplyToPolicyAsync(policy: policy, cancellationToken: quitter.Token);
+                await CompletesPromptly(operation: gated.ListEntered);
                 quitter.Cancel();
                 bool canceled = false;
                 try
                 {
-                    await CompletesPromptly(apply);
+                    await CompletesPromptly(operation: apply);
                 }
                 catch (OperationCanceledException)
                 {
                     canceled = true;
                 }
 
-                Assert.IsTrue(canceled, "A canceled replacement must surface cancellation.");
+                Assert.IsTrue(condition: canceled, message: "A canceled replacement must surface cancellation.");
             }
 
-            Assert.IsTrue(policy.HasRole("RetryRole"), "Previous ready role must stay registered.");
-            Assert.AreEqual(toolsBefore, policy.GetToolsForRole("RetryRole").Count,
-                "Canceled replacement must preserve the previous tool list.");
-            Assert.IsTrue(HasSkill(policy, "RetryRole", "v1-skill"),
-                "Canceling hydration must preserve the old catalog, not just an equal tool count.");
+            Assert.IsTrue(condition: policy.HasRole(roleId: "RetryRole"),
+                message: "Previous ready role must stay registered.");
+            Assert.AreEqual(expected: toolsBefore, actual: policy.GetToolsForRole(roleId: "RetryRole").Count,
+                message: "Canceled replacement must preserve the previous tool list.");
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: "RetryRole", skillName: "v1-skill"),
+                message: "Canceling hydration must preserve the old catalog, not just an equal tool count.");
 
             GatedAsyncSkillStore recovery = new();
-            recovery.Seed(new SkillRecord("v2-skill", "V2 skill", "Do v2 things.",
-                new[] { "memory" }));
-            AgentConfig third = new AgentBuilder("RetryRole") { SuppressBuildWarnings = true }
+            recovery.Seed(record: new SkillRecord(id: "v2-skill", description: "V2 skill",
+                instructions: "Do v2 things.",
+                toolNames: new[] { "memory" }));
+            AgentConfig third = new AgentBuilder(roleId: "RetryRole") { SuppressBuildWarnings = true }
                 .WithMemory()
-                .WithSkillAuthoring(recovery)
+                .WithSkillAuthoring(store: recovery)
                 .BuildDetached();
-            await third.ApplyToPolicyAsync(policy);
+            await third.ApplyToPolicyAsync(policy: policy);
 
-            Assert.IsTrue(HasSkill(policy, "RetryRole", "v2-skill"),
-                "A canceled initialization must stay retryable.");
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: "RetryRole", skillName: "v2-skill"),
+                message: "A canceled initialization must stay retryable.");
         }
 
         [Test]
@@ -657,48 +745,54 @@ namespace CoreAI.Tests.EditMode
         {
             GatedAsyncSkillStore store = new();
             store.GateListAsync = true;
-            store.Seed(new SkillRecord("waiter-skill", "Waiter skill", "Do waiter things.",
-                new[] { "memory" }));
+            store.Seed(record: new SkillRecord(id: "waiter-skill", description: "Waiter skill",
+                instructions: "Do waiter things.",
+                toolNames: new[] { "memory" }));
             AgentMemoryPolicy policy = new();
             StubOrchestrationService orch = new();
-            CoreAIAgent.Initialize(orch, policy, null);
+            CoreAIAgent.Initialize(orchestrator: orch, policy: policy, memoryStore: null);
             try
             {
-                AgentConfig config = new AgentBuilder("WaiterRole") { SuppressBuildWarnings = true }
+                AgentConfig config = new AgentBuilder(roleId: "WaiterRole") { SuppressBuildWarnings = true }
                     .WithMemory()
-                    .WithSkillAuthoring(store)
+                    .WithSkillAuthoring(store: store)
                     .BuildDetached();
 
                 Task<string> worker;
                 using (CancellationTokenSource quitter = new())
                 {
-                    Task<string> waiter = config.AskAsync(orch, "waiter", 0, quitter.Token);
-                    worker = config.AskAsync(orch, "worker", 0, CancellationToken.None);
-                    await CompletesPromptly(store.ListEntered);
+                    Task<string> waiter = config.AskAsync(orchestrator: orch, message: "waiter", priority: 0,
+                        cancellationToken: quitter.Token);
+                    worker = config.AskAsync(orchestrator: orch, message: "worker", priority: 0,
+                        cancellationToken: CancellationToken.None);
+                    await CompletesPromptly(operation: store.ListEntered);
                     quitter.Cancel();
                     bool waiterCanceled = false;
                     try
                     {
-                        await CompletesPromptly(waiter);
+                        await CompletesPromptly(operation: waiter);
                     }
                     catch (OperationCanceledException)
                     {
                         waiterCanceled = true;
                     }
 
-                    Assert.IsTrue(waiterCanceled, "Canceling one waiter must cancel only that waiter.");
-                    Assert.AreEqual(0, orch.Calls, "No orchestration may run before the role is ready.");
+                    Assert.IsTrue(condition: waiterCanceled,
+                        message: "Canceling one waiter must cancel only that waiter.");
+                    Assert.AreEqual(expected: 0, actual: orch.Calls,
+                        message: "No orchestration may run before the role is ready.");
                 }
 
                 store.ReleaseList();
                 string result = await worker;
-                StringAssert.Contains("WaiterRole", result);
+                StringAssert.Contains(expected: "WaiterRole", actual: result);
 
                 int reads = store.ListAsyncCalls;
-                string again = await config.AskAsync(orch, "again", 0, CancellationToken.None);
-                StringAssert.Contains("WaiterRole", again);
-                Assert.AreEqual(reads, store.ListAsyncCalls,
-                    "A ready role must reuse the existing registration without rereading storage.");
+                string again = await config.AskAsync(orchestrator: orch, message: "again", priority: 0,
+                    cancellationToken: CancellationToken.None);
+                StringAssert.Contains(expected: "WaiterRole", actual: again);
+                Assert.AreEqual(expected: reads, actual: store.ListAsyncCalls,
+                    message: "A ready role must reuse the existing registration without rereading storage.");
             }
             finally
             {
@@ -710,29 +804,33 @@ namespace CoreAI.Tests.EditMode
         public async Task AskAsync_RepeatedReadyAsk_DoesNotRereadStore()
         {
             GatedAsyncSkillStore store = new();
-            store.Seed(new SkillRecord("ready-skill", "Ready skill", "Do ready things.",
-                new[] { "memory" }));
+            store.Seed(record: new SkillRecord(id: "ready-skill", description: "Ready skill",
+                instructions: "Do ready things.",
+                toolNames: new[] { "memory" }));
             AgentMemoryPolicy policy = new();
             StubOrchestrationService orch = new();
-            CoreAIAgent.Initialize(orch, policy, null);
+            CoreAIAgent.Initialize(orchestrator: orch, policy: policy, memoryStore: null);
             try
             {
-                AgentConfig config = new AgentBuilder("ReadyRole") { SuppressBuildWarnings = true }
+                AgentConfig config = new AgentBuilder(roleId: "ReadyRole") { SuppressBuildWarnings = true }
                     .WithMemory()
-                    .WithSkillAuthoring(store)
+                    .WithSkillAuthoring(store: store)
                     .BuildDetached();
 
-                await config.AskAsync(orch, "first", 0, CancellationToken.None);
-                Assert.AreEqual(1, store.ListAsyncCalls, "First ask hydrates the role once.");
+                await config.AskAsync(orchestrator: orch, message: "first", priority: 0,
+                    cancellationToken: CancellationToken.None);
+                Assert.AreEqual(expected: 1, actual: store.ListAsyncCalls,
+                    message: "First ask hydrates the role once.");
 
-                await config.AskAsync(orch, "second", 0, CancellationToken.None);
-                await config.AskAsync("third");
+                await config.AskAsync(orchestrator: orch, message: "second", priority: 0,
+                    cancellationToken: CancellationToken.None);
+                await config.AskAsync(message: "third");
 
-                Assert.AreEqual(1, store.ListAsyncCalls,
-                    "Repeated ready asks must not reread storage.");
-                Assert.AreEqual(0, store.SyncListCalls,
-                    "Repeated ready asks must not fall back to synchronous hydration.");
-                Assert.AreEqual(3, orch.Calls, "Every ask must still reach orchestration.");
+                Assert.AreEqual(expected: 1, actual: store.ListAsyncCalls,
+                    message: "Repeated ready asks must not reread storage.");
+                Assert.AreEqual(expected: 0, actual: store.SyncListCalls,
+                    message: "Repeated ready asks must not fall back to synchronous hydration.");
+                Assert.AreEqual(expected: 3, actual: orch.Calls, message: "Every ask must still reach orchestration.");
             }
             finally
             {
@@ -744,42 +842,40 @@ namespace CoreAI.Tests.EditMode
         public async Task ApplyToPolicyAsync_SameCatalogObservedByPolicyAndAgent()
         {
             GatedAsyncSkillStore store = new();
-            store.Seed(new SkillRecord("catalog-skill", "Catalog skill", "Do catalog things.",
-                new[] { "memory" }));
+            store.Seed(record: new SkillRecord(id: "catalog-skill", description: "Catalog skill",
+                instructions: "Do catalog things.",
+                toolNames: new[] { "memory" }));
             AgentMemoryPolicy policy = new();
-            AgentConfig config = new AgentBuilder("CatalogRole") { SuppressBuildWarnings = true }
+            AgentConfig config = new AgentBuilder(roleId: "CatalogRole") { SuppressBuildWarnings = true }
                 .WithMemory()
-                .WithSkillAuthoring(store)
+                .WithSkillAuthoring(store: store)
                 .BuildDetached();
-            await config.ApplyToPolicyAsync(policy);
+            await config.ApplyToPolicyAsync(policy: policy);
 
-            Assert.IsTrue(HasSkill(policy, "CatalogRole", "catalog-skill"),
-                "Policy lookup must serve the hydrated skill.");
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: "CatalogRole", skillName: "catalog-skill"),
+                message: "Policy lookup must serve the hydrated skill.");
 
-            policy.AddSkillForRole("CatalogRole",
-                SkillSet.FromTextContent("extra-skill", "Extra skill", "Extra instructions."));
-            Assert.IsTrue(HasSkill(policy, "CatalogRole", "extra-skill"),
-                "Policy lookup must serve skills added after publication.");
+            policy.AddSkillForRole(roleId: "CatalogRole",
+                skill: SkillSet.FromTextContent(name: "extra-skill", description: "Extra skill",
+                    instructionsContent: "Extra instructions."));
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: "CatalogRole", skillName: "extra-skill"),
+                message: "Policy lookup must serve skills added after publication.");
 
             ILlmTool readSkill = null;
-            foreach (ILlmTool tool in policy.GetToolsForRole("CatalogRole"))
-            {
-                if (string.Equals(tool.Name, "read_skill", StringComparison.OrdinalIgnoreCase))
-                {
+            foreach (ILlmTool tool in policy.GetToolsForRole(roleId: "CatalogRole"))
+                if (string.Equals(a: tool.Name, b: "read_skill", comparisonType: StringComparison.OrdinalIgnoreCase))
                     readSkill = tool;
-                }
-            }
 
-            Assert.NotNull(readSkill, "Agent must keep the read_skill proxy after publication.");
+            Assert.NotNull(anObject: readSkill, message: "Agent must keep the read_skill proxy after publication.");
             IAIFunctionLlmTool readable = readSkill as IAIFunctionLlmTool;
-            Assert.NotNull(readable, "read_skill proxy must expose a function binding.");
+            Assert.NotNull(anObject: readable, message: "read_skill proxy must expose a function binding.");
             AIFunction function = readable.CreateAIFunction();
             AIFunctionArguments arguments = new() { { "skill_name", "extra-skill" } };
-            object result = await function.InvokeAsync(arguments, CancellationToken.None);
+            object result = await function.InvokeAsync(arguments: arguments, cancellationToken: CancellationToken.None);
             string json = result?.ToString();
-            Assert.NotNull(json, "read_skill must answer with skill JSON.");
-            StringAssert.Contains("extra-skill", json);
-            StringAssert.Contains("Extra instructions.", json);
+            Assert.NotNull(anObject: json, message: "read_skill must answer with skill JSON.");
+            StringAssert.Contains(expected: "extra-skill", actual: json);
+            StringAssert.Contains(expected: "Extra instructions.", actual: json);
         }
 
         [Test]
@@ -787,19 +883,21 @@ namespace CoreAI.Tests.EditMode
         {
             AgentMemoryPolicy policy = new();
             GatedAsyncSkillStore store = new();
-            AgentConfig config = new AgentBuilder("PreCanceled") { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(store).BuildDetached();
+            AgentConfig config = new AgentBuilder(roleId: "PreCanceled") { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: store).BuildDetached();
             using (CancellationTokenSource canceled = new())
             {
                 canceled.Cancel();
                 Assert.That(async () =>
-                    await config.ApplyToPolicyAsync(policy, canceled.Token), Throws.InstanceOf<OperationCanceledException>());
+                        await config.ApplyToPolicyAsync(policy: policy, cancellationToken: canceled.Token),
+                    expr: Throws.InstanceOf<OperationCanceledException>());
             }
 
-            Assert.IsFalse(policy.HasRole(config.RoleId));
-            Assert.AreEqual(0, store.ListAsyncCalls, "Pre-cancel must not access storage.");
-            await CompletesPromptly(config.ApplyToPolicyAsync(policy));
-            Assert.IsTrue(policy.HasRole(config.RoleId), "Cancellation must not leave an owned gate behind.");
+            Assert.IsFalse(condition: policy.HasRole(roleId: config.RoleId));
+            Assert.AreEqual(expected: 0, actual: store.ListAsyncCalls, message: "Pre-cancel must not access storage.");
+            await CompletesPromptly(operation: config.ApplyToPolicyAsync(policy: policy));
+            Assert.IsTrue(condition: policy.HasRole(roleId: config.RoleId),
+                message: "Cancellation must not leave an owned gate behind.");
         }
 
         [Test]
@@ -807,19 +905,20 @@ namespace CoreAI.Tests.EditMode
         {
             AgentMemoryPolicy policy = new();
             GatedAsyncSkillStore store = new();
-            AgentConfig config = new AgentBuilder("RaceCanceled") { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(store).BuildDetached();
+            AgentConfig config = new AgentBuilder(roleId: "RaceCanceled") { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: store).BuildDetached();
             using (CancellationTokenSource canceled = new())
             {
                 store.OnListEntered = canceled.Cancel;
                 Assert.That(async () =>
-                    await config.ApplyToPolicyAsync(policy, canceled.Token), Throws.InstanceOf<OperationCanceledException>());
+                        await config.ApplyToPolicyAsync(policy: policy, cancellationToken: canceled.Token),
+                    expr: Throws.InstanceOf<OperationCanceledException>());
             }
 
-            Assert.IsFalse(policy.HasRole(config.RoleId));
+            Assert.IsFalse(condition: policy.HasRole(roleId: config.RoleId));
             store.OnListEntered = null;
-            await CompletesPromptly(config.ApplyToPolicyAsync(policy));
-            Assert.IsTrue(policy.HasRole(config.RoleId));
+            await CompletesPromptly(operation: config.ApplyToPolicyAsync(policy: policy));
+            Assert.IsTrue(condition: policy.HasRole(roleId: config.RoleId));
         }
 
         [Test]
@@ -828,26 +927,29 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             GatedAsyncSkillStore blocked = new() { GateListAsync = true };
             GatedAsyncSkillStore last = new();
-            AgentConfig first = new AgentBuilder("OrderedRole") { SuppressBuildWarnings = true }
-                .WithSystemPrompt("First config").WithSkillAuthoring(blocked).BuildDetached();
-            AgentConfig final = new AgentBuilder("OrderedRole") { SuppressBuildWarnings = true }
-                .WithSystemPrompt("Final config").WithSkillAuthoring(last).BuildDetached();
-            Task firstApply = first.ApplyToPolicyAsync(policy);
-            await CompletesPromptly(blocked.ListEntered);
+            AgentConfig first = new AgentBuilder(roleId: "OrderedRole") { SuppressBuildWarnings = true }
+                .WithSystemPrompt(prompt: "First config").WithSkillAuthoring(store: blocked).BuildDetached();
+            AgentConfig final = new AgentBuilder(roleId: "OrderedRole") { SuppressBuildWarnings = true }
+                .WithSystemPrompt(prompt: "Final config").WithSkillAuthoring(store: last).BuildDetached();
+            Task firstApply = first.ApplyToPolicyAsync(policy: policy);
+            await CompletesPromptly(operation: blocked.ListEntered);
             using (CancellationTokenSource canceled = new())
             {
-                Task rejected = final.ApplyToPolicyAsync(policy, canceled.Token);
+                Task rejected = final.ApplyToPolicyAsync(policy: policy, cancellationToken: canceled.Token);
                 canceled.Cancel();
-                Assert.That(async () => await CompletesPromptly(rejected), Throws.InstanceOf<OperationCanceledException>());
-                Task finalApply = final.ApplyToPolicyAsync(policy);
-                Assert.AreEqual(0, last.ListAsyncCalls,
-                    "A canceled waiter must not release another owner's registration.");
+                Assert.That(async () => await CompletesPromptly(operation: rejected),
+                    expr: Throws.InstanceOf<OperationCanceledException>());
+                Task finalApply = final.ApplyToPolicyAsync(policy: policy);
+                Assert.AreEqual(expected: 0, actual: last.ListAsyncCalls,
+                    message: "A canceled waiter must not release another owner's registration.");
                 blocked.ReleaseList();
-                await CompletesPromptly(Task.WhenAll(firstApply, finalApply));
+                await CompletesPromptly(operation: Task.WhenAll(firstApply, finalApply));
             }
 
-            Assert.IsTrue(policy.TryGetAdditionalSystemPrompt(final.RoleId, out string prompt));
-            Assert.AreEqual(final.SystemPrompt, prompt, "Explicit apply must run after the prior owner.");
+            Assert.IsTrue(
+                condition: policy.TryGetAdditionalSystemPrompt(roleId: final.RoleId, prompt: out string prompt));
+            Assert.AreEqual(expected: final.SystemPrompt + "\n" + AgentConfig.SkillAuthoringPromptHint, actual: prompt,
+                message: "Explicit apply must run after the prior owner and include its enabled authoring hint.");
         }
 
         [Test]
@@ -855,36 +957,41 @@ namespace CoreAI.Tests.EditMode
         {
             AgentMemoryPolicy policy = new();
             StubOrchestrationService orchestrator = new();
-            CoreAIAgent.Initialize(orchestrator, policy, null);
-            GatedAsyncSkillStore bad = new(new InvalidOperationException("Expected storage failure"));
-            AgentConfig first = new AgentBuilder("FailedFirst") { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(bad).BuildDetached();
-            Assert.ThrowsAsync<InvalidOperationException>(async () => await first.AskAsync("first"));
-            Assert.IsFalse(policy.HasRole(first.RoleId));
-            AgentConfig retry = new AgentBuilder(first.RoleId) { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(new GatedAsyncSkillStore()).BuildDetached();
-            await CompletesPromptly(retry.AskAsync("retry"));
-            Assert.AreEqual(1, orchestrator.Calls, "Only the successful ready role may reach orchestration.");
+            CoreAIAgent.Initialize(orchestrator: orchestrator, policy: policy, memoryStore: null);
+            GatedAsyncSkillStore bad =
+                new(listFailure: new InvalidOperationException(message: "Expected storage failure"));
+            AgentConfig first = new AgentBuilder(roleId: "FailedFirst") { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: bad).BuildDetached();
+            Assert.ThrowsAsync<InvalidOperationException>(async () => await first.AskAsync(message: "first"));
+            Assert.IsFalse(condition: policy.HasRole(roleId: first.RoleId));
+            AgentConfig retry = new AgentBuilder(roleId: first.RoleId) { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: new GatedAsyncSkillStore()).BuildDetached();
+            await CompletesPromptly(operation: retry.AskAsync(message: "retry"));
+            Assert.AreEqual(expected: 1, actual: orchestrator.Calls,
+                message: "Only the successful ready role may reach orchestration.");
         }
 
         [Test]
         public async Task BuildAsync_HydratesBeforeReturning_AndPreservesRuntimeProvider()
         {
             AgentMemoryPolicy policy = new();
-            CoreAIAgent.Initialize(null, policy, null);
+            CoreAIAgent.Initialize(orchestrator: null, policy: policy, memoryStore: null);
             GatedAsyncSkillStore store = new() { GateListAsync = true };
             ConstantRuntimeProvider provider = new();
-            policy.SetRuntimeContextProvider("BuildAsyncRole", provider);
-            Task<AgentConfig> build = new AgentBuilder("BuildAsyncRole") { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(store).BuildAsync();
-            await CompletesPromptly(store.ListEntered);
-            Assert.IsFalse(build.IsCompleted);
-            Assert.IsFalse(policy.HasRole("BuildAsyncRole"));
+            policy.SetRuntimeContextProvider(roleId: "BuildAsyncRole", provider: provider);
+            Task<AgentConfig> build = new AgentBuilder(roleId: "BuildAsyncRole") { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: store).BuildAsync();
+            await CompletesPromptly(operation: store.ListEntered);
+            Assert.IsFalse(condition: build.IsCompleted);
+            Assert.IsFalse(condition: policy.HasRole(roleId: "BuildAsyncRole"));
             store.ReleaseList();
-            await CompletesPromptly(build);
-            Assert.IsTrue(policy.HasRole("BuildAsyncRole"));
-            Assert.IsTrue(policy.TryGetRuntimeContextProvider("BuildAsyncRole", out IAgentRuntimeContextProvider after));
-            Assert.AreSame(provider, after, "Role publication must preserve unrelated context providers.");
+            await CompletesPromptly(operation: build);
+            Assert.IsTrue(condition: policy.HasRole(roleId: "BuildAsyncRole"));
+            Assert.IsTrue(
+                condition: policy.TryGetRuntimeContextProvider(roleId: "BuildAsyncRole",
+                    provider: out IAgentRuntimeContextProvider after));
+            Assert.AreSame(expected: provider, actual: after,
+                message: "Role publication must preserve unrelated context providers.");
         }
 
         [Test]
@@ -893,22 +1000,22 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             GatedAsyncSkillStore blocked = new() { GateListAsync = true };
             GatedAsyncSkillStore replacement = new();
-            AgentConfig first = new AgentBuilder(" WhitespaceRole ") { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(blocked).BuildDetached();
-            AgentConfig next = new AgentBuilder("WhitespaceRole") { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(replacement).BuildDetached();
-            Task firstApply = first.ApplyToPolicyAsync(policy);
-            await CompletesPromptly(blocked.ListEntered);
-            Task nextApply = next.ApplyToPolicyAsync(policy);
+            AgentConfig first = new AgentBuilder(roleId: " WhitespaceRole ") { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: blocked).BuildDetached();
+            AgentConfig next = new AgentBuilder(roleId: "WhitespaceRole") { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: replacement).BuildDetached();
+            Task firstApply = first.ApplyToPolicyAsync(policy: policy);
+            await CompletesPromptly(operation: blocked.ListEntered);
+            Task nextApply = next.ApplyToPolicyAsync(policy: policy);
             try
             {
-                Assert.AreEqual(0, replacement.ListAsyncCalls,
-                    "Whitespace aliases must not prepare competing generations concurrently.");
+                Assert.AreEqual(expected: 0, actual: replacement.ListAsyncCalls,
+                    message: "Whitespace aliases must not prepare competing generations concurrently.");
             }
             finally
             {
                 blocked.ReleaseList();
-                await CompletesPromptly(Task.WhenAll(firstApply, nextApply));
+                await CompletesPromptly(operation: Task.WhenAll(firstApply, nextApply));
             }
         }
 
@@ -917,28 +1024,28 @@ namespace CoreAI.Tests.EditMode
         {
             AgentMemoryPolicy policy = new();
             StubOrchestrationService orchestrator = new();
-            CoreAIAgent.Initialize(orchestrator, policy, null);
+            CoreAIAgent.Initialize(orchestrator: orchestrator, policy: policy, memoryStore: null);
             GatedAsyncSkillStore upperStore = new() { GateListAsync = true };
             GatedAsyncSkillStore lowerStore = new();
-            AgentConfig upper = new AgentBuilder("CaseRole") { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(upperStore).BuildDetached();
-            AgentConfig lower = new AgentBuilder("caserole") { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(lowerStore).BuildDetached();
-            Task upperAsk = upper.AskAsync("upper");
-            await CompletesPromptly(upperStore.ListEntered);
-            Task lowerAsk = lower.AskAsync("lower");
+            AgentConfig upper = new AgentBuilder(roleId: "CaseRole") { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: upperStore).BuildDetached();
+            AgentConfig lower = new AgentBuilder(roleId: "caserole") { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: lowerStore).BuildDetached();
+            Task upperAsk = upper.AskAsync(message: "upper");
+            await CompletesPromptly(operation: upperStore.ListEntered);
+            Task lowerAsk = lower.AskAsync(message: "lower");
             try
             {
-                await CompletesPromptly(lowerAsk);
-                Assert.IsTrue(policy.HasRole(lower.RoleId),
-                    "Readiness must use the policy's case-sensitive role identity.");
-                Assert.IsFalse(policy.HasRole(upper.RoleId));
-                Assert.AreEqual(1, orchestrator.Calls);
+                await CompletesPromptly(operation: lowerAsk);
+                Assert.IsTrue(condition: policy.HasRole(roleId: lower.RoleId),
+                    message: "Readiness must use the policy's case-sensitive role identity.");
+                Assert.IsFalse(condition: policy.HasRole(roleId: upper.RoleId));
+                Assert.AreEqual(expected: 1, actual: orchestrator.Calls);
             }
             finally
             {
                 upperStore.ReleaseList();
-                await CompletesPromptly(Task.WhenAll(upperAsk, lowerAsk));
+                await CompletesPromptly(operation: Task.WhenAll(upperAsk, lowerAsk));
             }
         }
 
@@ -947,81 +1054,91 @@ namespace CoreAI.Tests.EditMode
         {
             AgentMemoryPolicy policy = new();
             int removedCalls = 0;
-            DelegateLlmTool removed = new("removed_action", "Old phase action",
-                (Action)(() => removedCalls++));
-            SkillSet oldSkill = new("old-phase", "Old phase", "Use the old action.", removed);
-            AgentConfig first = new AgentBuilder("PhaseRole") { SuppressBuildWarnings = true }
-                .WithSkill(oldSkill).BuildDetached();
-            await first.ApplyToPolicyAsync(policy);
-            IResolvedLlmToolCallProvider firstProxy = policy.GetToolsForRole(first.RoleId)
+            DelegateLlmTool removed = new(name: "removed_action", description: "Old phase action",
+                action: (Action)(() => removedCalls++));
+            SkillSet oldSkill = new(name: "old-phase", description: "Old phase", instructions: "Use the old action.",
+                removed);
+            AgentConfig first = new AgentBuilder(roleId: "PhaseRole") { SuppressBuildWarnings = true }
+                .WithSkill(skill: oldSkill).BuildDetached();
+            await first.ApplyToPolicyAsync(policy: policy);
+            IResolvedLlmToolCallProvider firstProxy = policy.GetToolsForRole(roleId: first.RoleId)
                 .OfType<IResolvedLlmToolCallProvider>().Single();
             Dictionary<string, object> arguments = new()
             {
                 { "tool_name", removed.Name }, { "arguments_json", "{}" }
             };
-            Assert.IsTrue(firstProxy.TryResolveInvocation(arguments,
-                out ResolvedLlmToolInvocation before, out string initialError), initialError);
-            await before.InvokeAsync(CancellationToken.None);
-            Assert.AreEqual(1, removedCalls, "The original generation must prove its tool is executable.");
+            Assert.IsTrue(condition: firstProxy.TryResolveInvocation(arguments: arguments,
+                    invocation: out ResolvedLlmToolInvocation before, error: out string initialError),
+                message: initialError);
+            await before.InvokeAsync(cancellationToken: CancellationToken.None);
+            Assert.AreEqual(expected: 1, actual: removedCalls,
+                message: "The original generation must prove its tool is executable.");
 
-            AgentConfig replacement = new AgentBuilder(first.RoleId) { SuppressBuildWarnings = true }
-                .WithSkillAuthoring(new GatedAsyncSkillStore()).BuildDetached();
-            await replacement.ApplyToPolicyAsync(policy);
-            IResolvedLlmToolCallProvider currentProxy = policy.GetToolsForRole(first.RoleId)
+            AgentConfig replacement = new AgentBuilder(roleId: first.RoleId) { SuppressBuildWarnings = true }
+                .WithSkillAuthoring(store: new GatedAsyncSkillStore()).BuildDetached();
+            await replacement.ApplyToPolicyAsync(policy: policy);
+            Assert.IsFalse(condition: policy.GetToolsForRole(roleId: first.RoleId)
+                    .Any(tool => tool.Name == "call_skill_tool"),
+                message: "No skill of the replacement has tools, so call_skill_tool is not offered.");
+            IResolvedLlmToolCallProvider currentProxy = policy.GetToolsForSkillResolution(roleId: first.RoleId)
                 .OfType<IResolvedLlmToolCallProvider>().Single();
-            Assert.IsFalse(currentProxy.TryResolveInvocation(arguments,
-                out ResolvedLlmToolInvocation after, out string rejection),
-                "An explicit replacement must not inherit removed skill permissions.");
-            Assert.IsNull(after);
-            Assert.IsFalse(HasSkill(policy, first.RoleId, oldSkill.Name));
-            Assert.AreEqual(1, removedCalls, "Resolving a removed tool must not enter its body.");
+            Assert.IsFalse(condition: currentProxy.TryResolveInvocation(arguments: arguments,
+                    invocation: out ResolvedLlmToolInvocation after, error: out string rejection),
+                message: "An explicit replacement must not inherit removed skill permissions.");
+            Assert.IsNull(anObject: after);
+            Assert.IsFalse(condition: HasSkill(policy: policy, roleId: first.RoleId, skillName: oldSkill.Name));
+            Assert.AreEqual(expected: 1, actual: removedCalls,
+                message: "Resolving a removed tool must not enter its body.");
         }
 
         [Test]
         public async Task ApplyToPolicyAsync_CaseDistinctRoles_KeepSeparateSkillCatalogs()
         {
             AgentMemoryPolicy policy = new();
-            SkillSet upperSkill = SkillSet.FromTextContent("upper-skill", "Upper skill", "Upper instructions.");
-            SkillSet lowerSkill = SkillSet.FromTextContent("lower-skill", "Lower skill", "Lower instructions.");
-            AgentConfig upper = new AgentBuilder("CatalogCase") { SuppressBuildWarnings = true }
-                .WithSkill(upperSkill).BuildDetached();
-            AgentConfig lower = new AgentBuilder("catalogcase") { SuppressBuildWarnings = true }
-                .WithSkill(lowerSkill).BuildDetached();
-            await upper.ApplyToPolicyAsync(policy);
-            await lower.ApplyToPolicyAsync(policy);
-            policy.AddSkillForRole(upper.RoleId,
-                SkillSet.FromTextContent("added-upper", "Added upper skill", "Additional instructions."));
+            SkillSet upperSkill = SkillSet.FromTextContent(name: "upper-skill", description: "Upper skill",
+                instructionsContent: "Upper instructions.");
+            SkillSet lowerSkill = SkillSet.FromTextContent(name: "lower-skill", description: "Lower skill",
+                instructionsContent: "Lower instructions.");
+            AgentConfig upper = new AgentBuilder(roleId: "CatalogCase") { SuppressBuildWarnings = true }
+                .WithSkill(skill: upperSkill).BuildDetached();
+            AgentConfig lower = new AgentBuilder(roleId: "catalogcase") { SuppressBuildWarnings = true }
+                .WithSkill(skill: lowerSkill).BuildDetached();
+            await upper.ApplyToPolicyAsync(policy: policy);
+            await lower.ApplyToPolicyAsync(policy: policy);
+            policy.AddSkillForRole(roleId: upper.RoleId,
+                skill: SkillSet.FromTextContent(name: "added-upper", description: "Added upper skill",
+                    instructionsContent: "Additional instructions."));
 
-            Assert.IsTrue(HasSkill(policy, upper.RoleId, upperSkill.Name));
-            Assert.IsTrue(HasSkill(policy, upper.RoleId, "added-upper"));
-            Assert.IsFalse(HasSkill(policy, upper.RoleId, lowerSkill.Name));
-            Assert.IsTrue(HasSkill(policy, lower.RoleId, lowerSkill.Name));
-            Assert.IsFalse(HasSkill(policy, lower.RoleId, upperSkill.Name));
-            Assert.IsFalse(HasSkill(policy, lower.RoleId, "added-upper"),
-                "Adding a skill to one case-sensitive role must not change another role's catalog.");
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: upper.RoleId, skillName: upperSkill.Name));
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: upper.RoleId, skillName: "added-upper"));
+            Assert.IsFalse(condition: HasSkill(policy: policy, roleId: upper.RoleId, skillName: lowerSkill.Name));
+            Assert.IsTrue(condition: HasSkill(policy: policy, roleId: lower.RoleId, skillName: lowerSkill.Name));
+            Assert.IsFalse(condition: HasSkill(policy: policy, roleId: lower.RoleId, skillName: upperSkill.Name));
+            Assert.IsFalse(condition: HasSkill(policy: policy, roleId: lower.RoleId, skillName: "added-upper"),
+                message: "Adding a skill to one case-sensitive role must not change another role's catalog.");
         }
 
         private static async Task CompletesPromptly(Task operation)
         {
-            Task completed = await Task.WhenAny(operation, Task.Delay(TimeSpan.FromSeconds(3)));
-            Assert.AreSame(operation, completed, "The operation remained blocked beyond the bounded test deadline.");
+            Task completed = await Task.WhenAny(operation, Task.Delay(delay: TimeSpan.FromSeconds(value: 3)));
+            Assert.AreSame(expected: operation, actual: completed,
+                message: "The operation remained blocked beyond the bounded test deadline.");
             await operation;
         }
 
         private sealed class ConstantRuntimeProvider : IAgentRuntimeContextProvider
         {
-            public string BuildContext(AiTaskRequest request, string roleId, string traceId) => "host context";
+            public string BuildContext(AiTaskRequest request, string roleId, string traceId)
+            {
+                return "host context";
+            }
         }
 
         private static bool HasSkill(AgentMemoryPolicy policy, string roleId, string skillName)
         {
-            foreach (SkillSet skill in policy.GetSkillsForRole(roleId))
-            {
-                if (string.Equals(skill.Name, skillName, StringComparison.OrdinalIgnoreCase))
-                {
+            foreach (SkillSet skill in policy.GetSkillsForRole(roleId: roleId))
+                if (string.Equals(a: skill.Name, b: skillName, comparisonType: StringComparison.OrdinalIgnoreCase))
                     return true;
-                }
-            }
 
             return false;
         }
@@ -1032,8 +1149,8 @@ namespace CoreAI.Tests.EditMode
 
             public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
             {
-                Interlocked.Increment(ref Calls);
-                return Task.FromResult("stub-response:" + task.RoleId);
+                Interlocked.Increment(location: ref Calls);
+                return Task.FromResult(result: "stub-response:" + task.RoleId);
             }
 
             public void CancelTasks(string cancellationScope)
@@ -1044,85 +1161,86 @@ namespace CoreAI.Tests.EditMode
         private sealed class GatedAsyncSkillStore : ISkillStore, IAsyncSkillStore
         {
             private readonly Dictionary<string, SkillRecord> _records =
-                new(StringComparer.OrdinalIgnoreCase);
+                new(comparer: StringComparer.OrdinalIgnoreCase);
+
             private readonly InlineAsyncSkillStoreAdapter _async;
+
             private readonly TaskCompletionSource<bool> _listGate =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
             private readonly Exception _listFailure;
 
             public int ListAsyncCalls;
             public int SyncListCalls;
             public bool GateListAsync;
             public Action OnListEntered;
+
             private readonly TaskCompletionSource<bool> _listEntered =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
             public Task ListEntered => _listEntered.Task;
 
             public GatedAsyncSkillStore(Exception listFailure = null)
             {
                 _listFailure = listFailure;
-                _async = new InlineAsyncSkillStoreAdapter(this);
+                _async = new InlineAsyncSkillStoreAdapter(store: this);
             }
 
             public void Seed(SkillRecord record)
             {
-                _records[record.Id] = record;
+                _records[key: record.Id] = record;
             }
 
             public void ReleaseList()
             {
-                _listGate.TrySetResult(true);
+                _listGate.TrySetResult(result: true);
             }
 
             public void Save(SkillRecord record)
             {
-                _records[record.Id] = record;
+                _records[key: record.Id] = record;
             }
 
             public bool TryLoad(string id, out SkillRecord record)
             {
-                return _records.TryGetValue(id ?? "", out record);
+                return _records.TryGetValue(key: id ?? "", value: out record);
             }
 
             public IReadOnlyList<SkillRecord> List()
             {
-                Interlocked.Increment(ref SyncListCalls);
-                return new List<SkillRecord>(_records.Values);
+                Interlocked.Increment(location: ref SyncListCalls);
+                return new List<SkillRecord>(collection: _records.Values);
             }
 
             public void Delete(string id)
             {
-                _records.Remove(id ?? "");
+                _records.Remove(key: id ?? "");
             }
 
             public Task<SkillRecord> LoadAsync(string id, CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                TryLoad(id, out SkillRecord record);
-                return Task.FromResult(record == null
+                TryLoad(id: id, record: out SkillRecord record);
+                return Task.FromResult(result: record == null
                     ? null
-                    : new SkillRecord(record.Id, record.Description, record.Instructions,
-                        record.ToolNames, record.Version, record.Sections));
+                    : new SkillRecord(id: record.Id, description: record.Description, instructions: record.Instructions,
+                        toolNames: record.ToolNames, version: record.Version, sections: record.Sections));
             }
 
             public async Task<IReadOnlyList<SkillRecord>> ListAsync(
                 CancellationToken cancellationToken = default)
             {
-                Interlocked.Increment(ref ListAsyncCalls);
-                _listEntered.TrySetResult(true);
+                Interlocked.Increment(location: ref ListAsyncCalls);
+                _listEntered.TrySetResult(result: true);
                 OnListEntered?.Invoke();
-                if (_listFailure != null)
-                {
-                    throw _listFailure;
-                }
+                if (_listFailure != null) throw _listFailure;
 
                 if (GateListAsync)
-                {
-                    await AwaitGateAsync(cancellationToken).ConfigureAwait(false);
-                }
+                    await AwaitGateAsync(cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
 
                 cancellationToken.ThrowIfCancellationRequested();
-                return new List<SkillRecord>(_records.Values);
+                return new List<SkillRecord>(collection: _records.Values);
             }
 
             public Task<TResult> MutateAndPublishAsync<TResult>(string id,
@@ -1130,28 +1248,29 @@ namespace CoreAI.Tests.EditMode
                 Func<TResult, CancellationToken, Task> publish, ILlmAsyncMarshaler callbackContext,
                 CancellationToken cancellationToken = default)
             {
-                return _async.MutateAndPublishAsync(id, prepare, publish, callbackContext,
-                    cancellationToken);
+                return _async.MutateAndPublishAsync(id: id, prepare: prepare, publish: publish,
+                    callbackContext: callbackContext,
+                    cancellationToken: cancellationToken);
             }
 
             private async Task AwaitGateAsync(CancellationToken cancellationToken)
             {
                 if (_listGate.Task.IsCompleted)
                 {
-                    await _listGate.Task.ConfigureAwait(false);
+                    await _listGate.Task.ConfigureAwait(continueOnCapturedContext: false);
                     return;
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
                 TaskCompletionSource<bool> canceled =
-                    new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
                 using (cancellationToken.Register(
-                    state => ((TaskCompletionSource<bool>)state).TrySetResult(true),
-                    canceled, false))
+                           state => ((TaskCompletionSource<bool>)state).TrySetResult(result: true),
+                           state: canceled, useSynchronizationContext: false))
                 {
-                    await Task.WhenAny(_listGate.Task, canceled.Task).ConfigureAwait(false);
+                    await Task.WhenAny(_listGate.Task, canceled.Task).ConfigureAwait(continueOnCapturedContext: false);
                     cancellationToken.ThrowIfCancellationRequested();
-                    await _listGate.Task.ConfigureAwait(false);
+                    await _listGate.Task.ConfigureAwait(continueOnCapturedContext: false);
                 }
             }
         }

@@ -54,18 +54,11 @@ namespace CoreAI.Ai
         /// </summary>
         public static bool HasAttachments(IReadOnlyList<AiAttachment> attachments)
         {
-            if (attachments == null)
-            {
-                return false;
-            }
+            if (attachments == null) return false;
 
             for (int i = 0; i < attachments.Count; i++)
-            {
-                if (attachments[i] != null)
-                {
+                if (attachments[index: i] != null)
                     return true;
-                }
-            }
 
             return false;
         }
@@ -77,22 +70,17 @@ namespace CoreAI.Ai
         /// </summary>
         public static int EstimateInlinedTextTokens(IReadOnlyList<AiAttachment> attachments)
         {
-            if (attachments == null)
-            {
-                return 0;
-            }
+            if (attachments == null) return 0;
 
             long bytes = 0;
             for (int i = 0; i < attachments.Count; i++)
             {
-                AiAttachment attachment = attachments[i];
+                AiAttachment attachment = attachments[index: i];
                 if (attachment != null && attachment.HasInlineData && attachment.Category == AiAttachmentCategory.Text)
-                {
                     bytes += attachment.InlineText?.Length ?? attachment.Memory.Length;
-                }
             }
 
-            return (int)Math.Min(int.MaxValue, (bytes + 3) / 4);
+            return (int)Math.Min(val1: int.MaxValue, val2: (bytes + 3) / 4);
         }
 
         /// <summary>
@@ -110,98 +98,82 @@ namespace CoreAI.Ai
         {
             prompt ??= "";
             if (attachments == null || attachments.Count == 0)
-            {
                 // WHY: Preserve the exact legacy shape for the no-attachment case so existing behavior and
                 // the plain-string wire content stay byte-identical.
-                return new MEAI.ChatMessage(MEAI.ChatRole.User, prompt);
-            }
+                return new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: prompt);
 
             int imageCount = 0;
             int textCount = 0;
             long totalInlineBytes = 0;
             for (int i = 0; i < attachments.Count; i++)
             {
-                AiAttachment attachment = attachments[i];
-                if (attachment == null)
-                {
-                    continue;
-                }
+                AiAttachment attachment = attachments[index: i];
+                if (attachment == null) continue;
 
                 string mediaType = attachment.ResolvedMediaType;
-                if (string.IsNullOrWhiteSpace(mediaType))
-                {
+                if (string.IsNullOrWhiteSpace(value: mediaType))
                     throw new ArgumentException(
-                        $"Attachment '{DescribeName(attachment)}' has no MediaType and its extension is not " +
+                        message:
+                        $"Attachment '{DescribeName(attachment: attachment)}' has no MediaType and its extension is not " +
                         "recognized. Set AiAttachment.MediaType explicitly or use a known file extension.");
-                }
 
                 switch (attachment.Category)
                 {
                     case AiAttachmentCategory.Image:
                         if ((!attachment.HasInlineData || attachment.Memory.IsEmpty) && attachment.Uri == null)
-                        {
                             throw new ArgumentException(
-                                $"Image attachment '{DescribeName(attachment)}' has neither inline Data nor a Uri.");
-                        }
+                                message:
+                                $"Image attachment '{DescribeName(attachment: attachment)}' has neither inline Data nor a Uri.");
 
                         imageCount++;
                         break;
 
                     case AiAttachmentCategory.Text:
-                        totalInlineBytes += ValidateTextAttachment(attachment, mediaType, totalInlineBytes);
+                        totalInlineBytes += ValidateTextAttachment(attachment: attachment, mediaType: mediaType,
+                            runningTotalBytes: totalInlineBytes);
                         textCount++;
                         break;
 
                     default:
                         throw new ArgumentException(
-                            $"Attachment '{DescribeName(attachment)}' has unsupported media type '{mediaType}'. " +
+                            message:
+                            $"Attachment '{DescribeName(attachment: attachment)}' has unsupported media type '{mediaType}'. " +
                             "Supported categories: images (" +
-                            string.Join(", ", AiAttachment.SupportedImageMediaTypes) +
+                            string.Join(separator: ", ", values: AiAttachment.SupportedImageMediaTypes) +
                             ") sent to vision-capable models, and text-like files (text/*, " +
-                            string.Join(", ", AiAttachment.SupportedTextMediaTypes) +
+                            string.Join(separator: ", ", values: AiAttachment.SupportedTextMediaTypes) +
                             ") inlined into the prompt. Audio, video, meshes and arbitrary binary are not supported.");
                 }
             }
 
             if (textCount > 0)
-            {
                 // WHY: decoding checks run after every size check, so a turn rejected for size never pays for decoding a large file.
                 for (int i = 0; i < attachments.Count; i++)
                 {
-                    AiAttachment attachment = attachments[i];
+                    AiAttachment attachment = attachments[index: i];
                     if (attachment != null && attachment.Category == AiAttachmentCategory.Text &&
                         attachment.InlineText == null)
-                    {
-                        RequireDecodableText(attachment, attachment.ResolvedMediaType);
-                    }
+                        RequireDecodableText(attachment: attachment, mediaType: attachment.ResolvedMediaType);
                 }
-            }
 
-            string text = textCount == 0 ? prompt : ComposeInlinedText(prompt, attachments);
+            string text = textCount == 0 ? prompt : ComposeInlinedText(prompt: prompt, attachments: attachments);
             if (imageCount == 0)
-            {
                 // WHY: Text-only (prompt + inlined files) stays a plain text message — no multimodal parts —
                 // so text-only providers are unaffected.
-                return new MEAI.ChatMessage(MEAI.ChatRole.User, text);
-            }
+                return new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: text);
 
             bool hasText = text.Length > 0;
-            List<MEAI.AIContent> contents = new(imageCount + (hasText ? 1 : 0));
-            if (hasText)
-            {
-                contents.Add(new MEAI.TextContent(text));
-            }
+            List<MEAI.AIContent> contents = new(capacity: imageCount + (hasText ? 1 : 0));
+            if (hasText) contents.Add(item: new MEAI.TextContent(text: text));
 
             for (int i = 0; i < attachments.Count; i++)
             {
-                AiAttachment attachment = attachments[i];
+                AiAttachment attachment = attachments[index: i];
                 if (attachment != null && attachment.Category == AiAttachmentCategory.Image)
-                {
-                    contents.Add(BuildImageContent(attachment));
-                }
+                    contents.Add(item: BuildImageContent(attachment: attachment));
             }
 
-            return new MEAI.ChatMessage(MEAI.ChatRole.User, contents);
+            return new MEAI.ChatMessage(role: MEAI.ChatRole.User, contents: contents);
         }
 
         /// <summary>
@@ -212,18 +184,17 @@ namespace CoreAI.Ai
         {
             if (attachment.HasInlineData && !attachment.Memory.IsEmpty)
             {
-                MEAI.DataContent content = new(attachment.Memory, attachment.ResolvedMediaType);
-                OwnedImageParts.Add(content, new WireUrl());
+                MEAI.DataContent content = new(data: attachment.Memory, mediaType: attachment.ResolvedMediaType);
+                OwnedImageParts.Add(key: content, value: new WireUrl());
                 return content;
             }
 
             if (attachment.Uri != null)
-            {
-                return new MEAI.UriContent(attachment.Uri, attachment.ResolvedMediaType);
-            }
+                return new MEAI.UriContent(uri: attachment.Uri, mediaType: attachment.ResolvedMediaType);
 
             throw new ArgumentException(
-                $"Image attachment '{DescribeName(attachment)}' has neither inline Data nor a Uri.");
+                message:
+                $"Image attachment '{DescribeName(attachment: attachment)}' has neither inline Data nor a Uri.");
         }
 
         /// <summary>
@@ -234,19 +205,16 @@ namespace CoreAI.Ai
         internal static string GetOrBuildWireUrl(MEAI.DataContent content, string mediaType,
             Func<string, ReadOnlyMemory<byte>, string> build)
         {
-            if (!OwnedImageParts.TryGetValue(content, out WireUrl slot))
-            {
-                return build(mediaType, content.Data);
-            }
+            if (!OwnedImageParts.TryGetValue(key: content, value: out WireUrl slot))
+                return build(arg1: mediaType, arg2: content.Data);
 
             WireUrlValue cached = slot.Value;
-            if (cached != null && string.Equals(cached.MediaType, mediaType, StringComparison.Ordinal))
-            {
+            if (cached != null &&
+                string.Equals(a: cached.MediaType, b: mediaType, comparisonType: StringComparison.Ordinal))
                 return cached.Url;
-            }
 
-            string url = build(mediaType, content.Data);
-            slot.Value = new WireUrlValue(mediaType, url);
+            string url = build(arg1: mediaType, arg2: content.Data);
+            slot.Value = new WireUrlValue(mediaType: mediaType, url: url);
             return url;
         }
 
@@ -254,26 +222,23 @@ namespace CoreAI.Ai
         private static int ValidateTextAttachment(AiAttachment attachment, string mediaType, long runningTotalBytes)
         {
             if (!attachment.HasInlineData)
-            {
                 throw new ArgumentException(
-                    $"Text attachment '{DescribeName(attachment)}' ({mediaType}) requires inline Data; " +
+                    message:
+                    $"Text attachment '{DescribeName(attachment: attachment)}' ({mediaType}) requires inline Data; " +
                     "URI-based text attachments are not supported (CoreAI does not fetch remote text).");
-            }
 
             int byteCount = attachment.InlineByteCount;
             if (byteCount > AiAttachment.MaxInlineTextBytes)
-            {
                 throw new ArgumentException(
-                    $"Text attachment '{DescribeName(attachment)}' is {byteCount} bytes, over the " +
+                    message:
+                    $"Text attachment '{DescribeName(attachment: attachment)}' is {byteCount} bytes, over the " +
                     $"{AiAttachment.MaxInlineTextBytes}-byte per-file inline limit.");
-            }
 
             if (runningTotalBytes + byteCount > AiAttachment.MaxTotalInlineTextBytes)
-            {
                 throw new ArgumentException(
+                    message:
                     $"Inlined text attachments exceed the {AiAttachment.MaxTotalInlineTextBytes}-byte total limit " +
-                    $"at attachment '{DescribeName(attachment)}'.");
-            }
+                    $"at attachment '{DescribeName(attachment: attachment)}'.");
 
             return byteCount;
         }
@@ -286,8 +251,8 @@ namespace CoreAI.Ai
         private static void RequireDecodableText(AiAttachment attachment, string mediaType)
         {
             ReadOnlySpan<byte> data = attachment.Memory.Span;
-            Encoding encoding = attachment.ResolveTextEncoding(data, out int bom);
-            ReadOnlySpan<byte> body = data.Slice(bom);
+            Encoding encoding = attachment.ResolveTextEncoding(data: data, byteOrderMarkLength: out int bom);
+            ReadOnlySpan<byte> body = data.Slice(start: bom);
             Decoder decoder = encoding.GetDecoder();
             Span<char> chunk = stackalloc char[1024];
             long total = 0;
@@ -295,40 +260,33 @@ namespace CoreAI.Ai
             while (true)
             {
                 bool flush = body.IsEmpty;
-                decoder.Convert(body, chunk, flush, out int bytesUsed, out int charsUsed, out bool completed);
-                body = body.Slice(bytesUsed);
+                decoder.Convert(bytes: body, chars: chunk, flush: flush, bytesUsed: out int bytesUsed,
+                    charsUsed: out int charsUsed, completed: out bool completed);
+                body = body.Slice(start: bytesUsed);
                 for (int i = 0; i < charsUsed; i++)
                 {
-                    char c = chunk[i];
+                    char c = chunk[index: i];
                     if (c == '\0')
-                    {
                         throw new ArgumentException(
-                            $"Text attachment '{DescribeName(attachment)}' ({mediaType}) contains NUL characters when " +
+                            message:
+                            $"Text attachment '{DescribeName(attachment: attachment)}' ({mediaType}) contains NUL characters when " +
                             $"decoded as {encoding.WebName}: it is binary data, or UTF-16/UTF-32 text without a " +
                             "byte-order mark. Save it with a BOM, declare the charset (e.g. 'text/plain; charset=utf-16') " +
                             "or attach it as a supported image.");
-                    }
 
-                    if (c == '\uFFFD')
-                    {
-                        replacements++;
-                    }
+                    if (c == '\uFFFD') replacements++;
                 }
 
                 total += charsUsed;
-                if (flush ? completed || charsUsed == 0 : bytesUsed == 0 && charsUsed == 0)
-                {
-                    break;
-                }
+                if (flush ? completed || charsUsed == 0 : bytesUsed == 0 && charsUsed == 0) break;
             }
 
             if (replacements > 0 && replacements * MaxReplacementShare > total)
-            {
                 throw new ArgumentException(
-                    $"Text attachment '{DescribeName(attachment)}' ({mediaType}) is not valid {encoding.WebName} text: " +
+                    message:
+                    $"Text attachment '{DescribeName(attachment: attachment)}' ({mediaType}) is not valid {encoding.WebName} text: " +
                     $"{replacements} of {total} characters cannot be decoded. It is binary data or uses another " +
                     "encoding; declare the charset (e.g. 'text/plain; charset=iso-8859-1') or convert it to UTF-8.");
-            }
         }
 
         /// <summary>
@@ -340,70 +298,57 @@ namespace CoreAI.Ai
             int length = prompt.Length;
             for (int i = 0; i < attachments.Count; i++)
             {
-                AiAttachment attachment = attachments[i];
-                if (attachment == null || attachment.Category != AiAttachmentCategory.Text)
-                {
-                    continue;
-                }
+                AiAttachment attachment = attachments[index: i];
+                if (attachment == null || attachment.Category != AiAttachmentCategory.Text) continue;
 
-                if (length > 0)
-                {
-                    length += BlockSeparator.Length;
-                }
+                if (length > 0) length += BlockSeparator.Length;
 
-                int nameLength = DescribeName(attachment).Length;
+                int nameLength = DescribeName(attachment: attachment).Length;
                 length += FileHeaderStart.Length + nameLength + FileTypeOpen.Length +
-                          attachment.ResolvedMediaType.Length + FileHeaderEnd.Length + DecodedLength(attachment) +
+                          attachment.ResolvedMediaType.Length + FileHeaderEnd.Length +
+                          DecodedLength(attachment: attachment) +
                           FileFooterStart.Length + nameLength + FileFooterEnd.Length;
             }
 
-            return string.Create(length, new Composition(prompt, attachments), static (span, state) =>
-            {
-                int at = Write(span, 0, state.Prompt);
-                for (int i = 0; i < state.Attachments.Count; i++)
+            return string.Create(length: length, state: new Composition(prompt: prompt, attachments: attachments),
+                static (span, state) =>
                 {
-                    AiAttachment attachment = state.Attachments[i];
-                    if (attachment == null || attachment.Category != AiAttachmentCategory.Text)
+                    int at = Write(destination: span, at: 0, value: state.Prompt);
+                    for (int i = 0; i < state.Attachments.Count; i++)
                     {
-                        continue;
-                    }
+                        AiAttachment attachment = state.Attachments[index: i];
+                        if (attachment == null || attachment.Category != AiAttachmentCategory.Text) continue;
 
-                    if (at > 0)
-                    {
-                        at = Write(span, at, BlockSeparator);
-                    }
+                        if (at > 0) at = Write(destination: span, at: at, value: BlockSeparator);
 
-                    string name = DescribeName(attachment);
-                    at = Write(span, at, FileHeaderStart);
-                    at = Write(span, at, name);
-                    at = Write(span, at, FileTypeOpen);
-                    at = Write(span, at, attachment.ResolvedMediaType);
-                    at = Write(span, at, FileHeaderEnd);
-                    at = WriteDecoded(span, at, attachment);
-                    at = Write(span, at, FileFooterStart);
-                    at = Write(span, at, name);
-                    at = Write(span, at, FileFooterEnd);
-                }
-            });
+                        string name = DescribeName(attachment: attachment);
+                        at = Write(destination: span, at: at, value: FileHeaderStart);
+                        at = Write(destination: span, at: at, value: name);
+                        at = Write(destination: span, at: at, value: FileTypeOpen);
+                        at = Write(destination: span, at: at, value: attachment.ResolvedMediaType);
+                        at = Write(destination: span, at: at, value: FileHeaderEnd);
+                        at = WriteDecoded(destination: span, at: at, attachment: attachment);
+                        at = Write(destination: span, at: at, value: FileFooterStart);
+                        at = Write(destination: span, at: at, value: name);
+                        at = Write(destination: span, at: at, value: FileFooterEnd);
+                    }
+                });
         }
 
         private static int Write(Span<char> destination, int at, string value)
         {
-            value.AsSpan().CopyTo(destination.Slice(at));
+            value.AsSpan().CopyTo(destination: destination.Slice(start: at));
             return at + value.Length;
         }
 
         private static int DecodedLength(AiAttachment attachment)
         {
             string text = attachment.InlineText;
-            if (text != null)
-            {
-                return text.Length - (HasStringBom(text) ? 1 : 0);
-            }
+            if (text != null) return text.Length - (HasStringBom(text: text) ? 1 : 0);
 
             ReadOnlySpan<byte> data = attachment.Memory.Span;
-            Encoding encoding = attachment.ResolveTextEncoding(data, out int bom);
-            return encoding.GetCharCount(data.Slice(bom));
+            Encoding encoding = attachment.ResolveTextEncoding(data: data, byteOrderMarkLength: out int bom);
+            return encoding.GetCharCount(bytes: data.Slice(start: bom));
         }
 
         private static int WriteDecoded(Span<char> destination, int at, AiAttachment attachment)
@@ -411,24 +356,24 @@ namespace CoreAI.Ai
             string text = attachment.InlineText;
             if (text != null)
             {
-                ReadOnlySpan<char> body = HasStringBom(text) ? text.AsSpan(1) : text.AsSpan();
-                body.CopyTo(destination.Slice(at));
+                ReadOnlySpan<char> body = HasStringBom(text: text) ? text.AsSpan(start: 1) : text.AsSpan();
+                body.CopyTo(destination: destination.Slice(start: at));
                 return at + body.Length;
             }
 
             ReadOnlySpan<byte> data = attachment.Memory.Span;
-            Encoding encoding = attachment.ResolveTextEncoding(data, out int bom);
-            return at + encoding.GetChars(data.Slice(bom), destination.Slice(at));
+            Encoding encoding = attachment.ResolveTextEncoding(data: data, byteOrderMarkLength: out int bom);
+            return at + encoding.GetChars(bytes: data.Slice(start: bom), chars: destination.Slice(start: at));
         }
 
         private static bool HasStringBom(string text)
         {
-            return text.Length > 0 && text[0] == '﻿';
+            return text.Length > 0 && text[index: 0] == '﻿';
         }
 
         private static string DescribeName(AiAttachment attachment)
         {
-            return string.IsNullOrWhiteSpace(attachment.FileName) ? "(unnamed)" : attachment.FileName.Trim();
+            return string.IsNullOrWhiteSpace(value: attachment.FileName) ? "(unnamed)" : attachment.FileName.Trim();
         }
 
         /// <summary>Per-part cache slot; its value is replaced as a whole, so a racing reader sees a consistent pair.</summary>

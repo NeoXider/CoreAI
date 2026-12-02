@@ -9,12 +9,14 @@
     "UnityEngine.UI",
     "undream.llmunity.Runtime",
     "UniTask",
+    "Unity.Burst",
+    "Unity.Collections",
     "VContainer",
     "Unity.InputSystem"
   ],
   "includePlatforms": [],
   "excludePlatforms": [],
-  "allowUnsafeCode": false,
+  "allowUnsafeCode": true,
   "overrideReferences": true,
   "precompiledReferences": [
     "Newtonsoft.Json.dll",

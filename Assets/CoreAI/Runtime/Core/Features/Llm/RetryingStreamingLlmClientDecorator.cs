@@ -1,18 +1,69 @@
 #if COREAI_LLM
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.Ai;
 
 namespace CoreAI.Infrastructure.Llm
 {
+    /// <summary>Live completion retry policy, snapshotted at the start of each request.</summary>
+    public sealed class LlmTransientRetrySettings
+    {
+        /// <summary>Whether the next request may retry pre-commit transient failures.</summary>
+        public bool Enabled { get; set; } = true;
+
+        /// <summary>Total attempts, including the first. Values below one are treated as one.</summary>
+        public int MaxAttempts { get; set; } = 6;
+
+        /// <summary>Fallback delays in seconds; the last entry repeats if the budget is longer.</summary>
+        public IReadOnlyList<double> BackoffSeconds { get; set; } = new double[] { 1, 3, 7, 15, 30 };
+    }
+
+    /// <summary>Execution-local retry ownership shared with logging and the raw transport.</summary>
+    internal sealed class LlmTransientRetryScope : IDisposable
+    {
+        private static readonly AsyncLocal<LlmTransientRetryScope> CurrentScope = new();
+        private readonly LlmTransientRetryScope _previous;
+        internal static LlmTransientRetryScope Current => CurrentScope.Value;
+        internal double? RetryAfterSeconds;
+        internal readonly LlmProviderRetrySession Session;
+        internal readonly bool IsProviderAttempt;
+
+        internal LlmTransientRetryScope(LlmProviderRetrySession session, bool isProviderAttempt)
+        {
+            Session = session;
+            IsProviderAttempt = isProviderAttempt;
+            _previous = CurrentScope.Value;
+            CurrentScope.Value = this;
+        }
+
+        public void Dispose()
+        {
+            CurrentScope.Value = _previous;
+        }
+    }
+
+    /// <summary>Request-local handoff of one frozen policy to each raw provider request before tool invocation.</summary>
+    internal sealed class LlmProviderRetrySession
+    {
+        internal Func<ILlmClient, RetryingStreamingLlmClientDecorator> CreateOwner;
+        internal LlmCompletionRequest Request;
+        internal bool ProviderRequestHandled;
+        internal bool ParameterRepairUsed;
+        internal int ParameterRepairAttempts;
+        internal int AttemptIndex;
+        internal int MaxAttempts;
+        internal readonly Dictionary<string, object> BodyAdjustments = new();
+    }
+
     /// <summary>
-    /// Adds retry to the STREAMING path of an <see cref="ILlmClient"/>, which the non-streaming
-    /// <see cref="LoggingLlmClientDecorator"/> HTTP-retry loop never covered (streaming was single-shot).
+    /// Owns transient retries for both buffered and streaming completions of an <see cref="ILlmClient"/>.
     /// A stream is retried only <b>before it commits</b> — i.e. before any chunk with visible
-    /// <see cref="LlmStreamChunk.Text"/> or an <see cref="LlmStreamChunk.ExecutedToolCalls"/> entry has been
+    /// <see cref="LlmStreamChunk.Text"/>, reasoning, or an <see cref="LlmStreamChunk.ExecutedToolCalls"/> entry has been
     /// yielded. Once real content is out the door, re-running would duplicate output or re-fire tool side
     /// effects, so post-commit failures propagate unchanged (identical safety model to
     /// <c>FallbackLlmClientDecorator</c>, but retrying the SAME inner client instead of switching backends).
@@ -21,16 +72,34 @@ namespace CoreAI.Infrastructure.Llm
     /// <see cref="LlmStreamChunk.ErrorCode"/> is transient, or a stream that ends without ever committing.
     /// Caller cancellation is never retried, and a fault of any type observed after the caller cancelled
     /// propagates as the cancellation with the fault attached (<see cref="LlmCancellation"/>).
-    /// <see cref="CompleteAsync"/> just delegates — its retry already lives in the outer logging decorator.
+    /// Buffered failures are retryable only when their tool traces show that no tool was invoked.
     /// </para>
     /// </summary>
-    public sealed class RetryingStreamingLlmClientDecorator : ILlmClient, ILlmRequestHeaderScope
+    public sealed class RetryingStreamingLlmClientDecorator : ILlmClient, ILlmRequestHeaderScope,
+        ILlmTransientRetryOwner, ILlmRequestRouteSource
     {
         private readonly ILlmClient _inner;
-        private readonly int _maxRetryAttempts;
         private readonly Func<int, TimeSpan> _retryDelay;
         private readonly Action<string> _log;
         private readonly ILlmAsyncMarshaler _asyncMarshaler;
+        internal bool IsProviderRequestBoundary;
+        private Action _retryScheduled;
+
+        /// <summary>Runtime policy. Changes apply to the next buffered or streaming request.</summary>
+        public LlmTransientRetrySettings Settings { get; }
+
+        /// <summary>Creates the default-on retry owner with configurable, host-scheduled delays.</summary>
+        public RetryingStreamingLlmClientDecorator(
+            ILlmClient inner,
+            LlmTransientRetrySettings settings = null,
+            Action<string> log = null,
+            ILlmAsyncMarshaler asyncMarshaler = null)
+        {
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
+            Settings = settings ?? new LlmTransientRetrySettings();
+            _log = log;
+            _asyncMarshaler = asyncMarshaler ?? PassThroughLlmAsyncMarshaler.Instance;
+        }
 
         /// <param name="inner">The streaming client to protect.</param>
         /// <param name="maxRetryAttempts">
@@ -49,55 +118,156 @@ namespace CoreAI.Infrastructure.Llm
             Action<string> log = null,
             ILlmAsyncMarshaler asyncMarshaler = null)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-            _maxRetryAttempts = maxRetryAttempts < 0 ? 0 : maxRetryAttempts;
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
+            Settings = new LlmTransientRetrySettings
+            {
+                MaxAttempts = maxRetryAttempts >= int.MaxValue
+                    ? int.MaxValue
+                    : Math.Max(val1: 0, val2: maxRetryAttempts) + 1,
+                BackoffSeconds = Array.Empty<double>()
+            };
             _retryDelay = retryDelay;
             _log = log;
             _asyncMarshaler = asyncMarshaler ?? PassThroughLlmAsyncMarshaler.Instance;
         }
 
-        /// <summary>Total number of stream retries performed (diagnostics / tests).</summary>
+        /// <summary>Total number of buffered and streaming retries scheduled (diagnostics / tests).</summary>
         public int RetryCount { get; private set; }
 
         /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
-            _inner.ResolveRequestSettings(request);
+            _inner.ResolveRequestSettings(request: request);
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCalling => _inner.SupportsNativeToolCalling;
 
         /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => _inner.SupportsSubAgentTokenBudget;
+
+        /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId, routingProfileId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
+
+        LlmRoleRouteSnapshot ILlmRequestRouteSource.CaptureRequestRoute(string roleId, string routingProfileId) =>
+            (_inner as ILlmRequestRouteSource)?.CaptureRequestRoute(roleId: roleId, routingProfileId: routingProfileId);
 
         /// <inheritdoc />
         public int? ResolveContextWindowTokensForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner.ResolveContextWindowTokensForRole(agentRoleId, routingProfileId);
+            return _inner.ResolveContextWindowTokensForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
 
         /// <inheritdoc />
         public void SetTools(IReadOnlyList<ILlmTool> tools)
         {
-            _inner.SetTools(tools);
+            _inner.SetTools(tools: tools);
         }
 
         /// <inheritdoc />
-        public Task<LlmCompletionResult> CompleteAsync(
+        public async Task<LlmCompletionResult> CompleteAsync(
             LlmCompletionRequest request,
             CancellationToken cancellationToken = default)
         {
-            return _inner.CompleteAsync(request, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            int maxAttempts = Settings.Enabled ? Math.Max(val1: 1, val2: Settings.MaxAttempts) : 1;
+            double[] backoff = SnapshotBackoff();
+            LlmProviderRetrySession session =
+                CreateProviderSession(request: request, maxAttempts: maxAttempts, backoff: backoff);
+            using IDisposable requestHeaders = LlmRequestHeaderScopes.Begin(client: _inner, request: request);
+            for (int attempt = 0;; attempt++)
+            {
+                session.AttemptIndex = attempt;
+                cancellationToken.ThrowIfCancellationRequested();
+                LlmCompletionResult result = null;
+                Exception failure = null;
+                LlmStreamChunk description = null;
+                double? retryHintSeconds;
+                using (LlmTransientRetryScope retryOwner = new(session: session,
+                           isProviderAttempt: IsProviderRequestBoundary))
+                {
+                    try
+                    {
+                        result = await _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
+                    }
+                    catch (LlmOperationTimeoutException ex) when (!cancellationToken.IsCancellationRequested)
+                    {
+                        failure = ex;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex) when (LlmCancellation.IsCancellation(exception: ex,
+                                                   callerToken: cancellationToken))
+                    {
+                        throw LlmCancellation.WrapAsCancellation(fault: ex, callerToken: cancellationToken,
+                            source: "the buffered completion");
+                    }
+                    catch (Exception ex)
+                    {
+                        failure = ex;
+                    }
+
+                    retryHintSeconds = retryOwner.RetryAfterSeconds;
+                }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (failure != null)
+                {
+                    description = DescribeTransportFailure(ex: failure);
+                }
+                else
+                {
+                    result ??= new LlmCompletionResult
+                    {
+                        Ok = false, Error = "null completion result", ErrorCode = LlmErrorCode.EmptyResponse
+                    };
+                    if (result.Ok || LoggingLlmClientDecorator.HasInvokedToolCalls(traces: result.ExecutedToolCalls))
+                        return result;
+                    description = new LlmStreamChunk
+                    {
+                        IsDone = true, Error = result.Error, ErrorCode = result.ErrorCode,
+                        HttpStatus = result.HttpStatus, RetryAfterSeconds = result.RetryAfterSeconds
+                    };
+                }
+
+                if (session.ProviderRequestHandled || attempt + session.ParameterRepairAttempts >= maxAttempts - 1 ||
+                    IsRetrySuppressed(request: request) ||
+                    failure is LlmClientException { TimeoutKind: LlmTimeoutKind.TotalDeadline } ||
+                    !IsRetryableFailure(chunk: description))
+                {
+                    if (failure != null) ExceptionDispatchInfo.Capture(source: failure).Throw();
+                    return result;
+                }
+
+                CountRetry();
+                TimeSpan delay = ResolveDelay(failure: description, preciseHint: retryHintSeconds, backoff: backoff,
+                    attempt: attempt,
+                    providerErrorBody: result?.ProviderErrorBody ?? (failure as LlmClientException)?.ProviderErrorBody);
+                try
+                {
+                    ReportRetry(request: request, failure: description, delay: delay,
+                        attempt: attempt + session.ParameterRepairAttempts, maxAttempts: maxAttempts);
+                    await WaitForRetryAsync(delay: delay, progress: request?.Progress,
+                        cancellationToken: cancellationToken);
+                }
+                finally
+                {
+                    request?.Progress?.ReportStatus(status: "");
+                }
+            }
         }
 
         /// <inheritdoc />
@@ -107,14 +277,20 @@ namespace CoreAI.Infrastructure.Llm
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using IDisposable requestHeaders = LlmRequestHeaderScopes.Begin(_inner, request);
+            int maxAttempts = Settings.Enabled ? Math.Max(val1: 1, val2: Settings.MaxAttempts) : 1;
+            double[] backoff = SnapshotBackoff();
+            LlmProviderRetrySession session =
+                CreateProviderSession(request: request, maxAttempts: maxAttempts, backoff: backoff);
+            using IDisposable requestHeaders = LlmRequestHeaderScopes.Begin(client: _inner, request: request);
             for (int attempt = 0;; attempt++)
             {
+                session.AttemptIndex = attempt;
                 cancellationToken.ThrowIfCancellationRequested();
                 bool committed = false;
                 bool retryablePreCommitFailure = false;
                 LlmStreamChunk terminalErrorChunk = null;
                 Exception primaryFailure = null;
+                double? retryHintSeconds = null;
 
                 IAsyncEnumerator<LlmStreamChunk> enumerator = null;
                 try
@@ -127,31 +303,50 @@ namespace CoreAI.Infrastructure.Llm
 
                         try
                         {
-                            enumerator ??= _inner.CompleteStreamingAsync(request, cancellationToken)
-                                .GetAsyncEnumerator(cancellationToken);
-                            hasNext = await enumerator.MoveNextAsync();
+                            using LlmTransientRetryScope retryOwner = new(session: session,
+                                isProviderAttempt: IsProviderRequestBoundary);
+                            enumerator ??= _inner
+                                .CompleteStreamingAsync(request: request, cancellationToken: cancellationToken)
+                                .GetAsyncEnumerator(cancellationToken: cancellationToken);
+                            try
+                            {
+                                hasNext = await enumerator.MoveNextAsync();
+                            }
+                            finally
+                            {
+                                retryHintSeconds = retryOwner.RetryAfterSeconds ?? retryHintSeconds;
+                            }
+
                             current = hasNext ? enumerator.Current : null;
+                        }
+                        catch (LlmOperationTimeoutException ex) when (!cancellationToken.IsCancellationRequested)
+                        {
+                            primaryFailure = ex;
+                            transportFailure = new LlmStreamChunk
+                            {
+                                IsDone = true, Error = ex.Message, ErrorCode = LlmErrorCode.Timeout
+                            };
                         }
                         catch (OperationCanceledException ex)
                         {
-                            // WHY: The OCE may carry a token other than the caller's (timeout decorator's
-                            // linked CTS, per-read idle timer). Retrying it would re-open the stream against
-                            // a backend that just timed out, so all cancellation propagates unchanged.
+                            // WHY: Only the typed library timeout is retryable; another owner's cancellation is still a stop.
                             primaryFailure = ex;
                             throw;
                         }
-                        catch (Exception ex) when (LlmCancellation.IsCancellation(ex, cancellationToken))
+                        catch (Exception ex) when (LlmCancellation.IsCancellation(exception: ex,
+                                                       callerToken: cancellationToken))
                         {
                             // WHY: a fault reported after the caller cancelled is the cancellation, not a
                             // pre-commit failure to describe and retry (LlmCancellation); the fault stays
                             // attached for diagnostics and endpoint health.
-                            primaryFailure = LlmCancellation.WrapAsCancellation(ex, cancellationToken, "the stream");
+                            primaryFailure = LlmCancellation.WrapAsCancellation(fault: ex,
+                                callerToken: cancellationToken, source: "the stream");
                             throw primaryFailure;
                         }
                         catch (Exception ex)
                         {
                             primaryFailure = ex;
-                            transportFailure = DescribeTransportFailure(ex);
+                            transportFailure = DescribeTransportFailure(ex: ex);
                         }
 
                         if (transportFailure != null)
@@ -159,7 +354,7 @@ namespace CoreAI.Infrastructure.Llm
                             // WHY: A permanent refusal (payment required, expired auth, malformed request)
                             // answers every replay identically. Retrying it only multiplies the user's wait
                             // by the retry budget, so it is surfaced on the first attempt.
-                            if (!IsRetryableError(transportFailure.ErrorCode))
+                            if (!IsRetryableFailure(chunk: transportFailure))
                             {
                                 yield return transportFailure;
                                 yield break;
@@ -189,7 +384,7 @@ namespace CoreAI.Infrastructure.Llm
                         // orchestrator's definition is "error text OR a non-None code". Matching only on
                         // the text let a code-only failure (Timeout with no message) pass for a benign
                         // hint, so its classification was lost and the turn ended as EmptyResponse.
-                        if (!string.IsNullOrEmpty(current.Error) || current.ErrorCode != LlmErrorCode.None)
+                        if (!string.IsNullOrEmpty(value: current.Error) || current.ErrorCode != LlmErrorCode.None)
                         {
                             terminalErrorChunk = current;
 
@@ -204,7 +399,7 @@ namespace CoreAI.Infrastructure.Llm
                             // ErrorCode = None on a chunk that carries ExecutedToolCalls — label such a
                             // chunk Timeout/BackendUnavailable honestly and spawn_quiz would run a
                             // second time and memory would be written twice.
-                            if (IsRetryableError(current.ErrorCode) && !IsCommittingChunk(current))
+                            if (IsRetryableFailure(chunk: current) && !IsCommittingChunk(chunk: current))
                             {
                                 retryablePreCommitFailure = true;
                                 break;
@@ -214,7 +409,7 @@ namespace CoreAI.Infrastructure.Llm
                             yield break;
                         }
 
-                        if (IsCommittingChunk(current))
+                        if (IsCommittingChunk(chunk: current))
                         {
                             yield return current;
                             committed = true;
@@ -246,17 +441,19 @@ namespace CoreAI.Infrastructure.Llm
                             LlmStreamChunk current;
                             try
                             {
+                                using LlmTransientRetryScope retryOwner = new(session: session,
+                                    isProviderAttempt: IsProviderRequestBoundary);
                                 hasNext = await enumerator.MoveNextAsync();
                                 current = hasNext ? enumerator.Current : null;
                             }
                             catch (Exception ex) when (
                                 ex is not OperationCanceledException &&
-                                LlmCancellation.IsCancellation(ex, cancellationToken))
+                                LlmCancellation.IsCancellation(exception: ex, callerToken: cancellationToken))
                             {
                                 // WHY: post-commit failures propagate, but a fault the caller's cancel caused
                                 // propagates AS the cancellation (LlmCancellation), with the fault attached.
                                 primaryFailure = LlmCancellation.WrapAsCancellation(
-                                    ex, cancellationToken, "the committed stream");
+                                    fault: ex, callerToken: cancellationToken, source: "the committed stream");
                                 throw primaryFailure;
                             }
                             catch (Exception ex)
@@ -266,7 +463,8 @@ namespace CoreAI.Infrastructure.Llm
                             }
 
                             if (!hasNext) break;
-                            if (current != null && (!string.IsNullOrEmpty(current.Error) || current.ErrorCode != LlmErrorCode.None))
+                            if (current != null && (!string.IsNullOrEmpty(value: current.Error) ||
+                                                    current.ErrorCode != LlmErrorCode.None))
                                 terminalErrorChunk = current;
                             yield return current;
                         }
@@ -277,7 +475,6 @@ namespace CoreAI.Infrastructure.Llm
                 finally
                 {
                     if (enumerator != null)
-                    {
                         try
                         {
                             await enumerator.DisposeAsync();
@@ -286,26 +483,27 @@ namespace CoreAI.Infrastructure.Llm
                         {
                             // WHY: Cleanup must not replace cancellation, provider classification, or the terminal error chunk.
                             if (primaryFailure != null)
-                                primaryFailure.Data[ClientLimitedLlmClientDecorator.StreamDisposeExceptionDataKey] = cleanupFailure;
+                                primaryFailure.Data
+                                        [key: ClientLimitedLlmClientDecorator.StreamDisposeExceptionDataKey] =
+                                    cleanupFailure;
                             try
                             {
-                                _log?.Invoke($"[StreamRetry] secondary stream disposal failure: {cleanupFailure.Message}");
+                                _log?.Invoke(
+                                    obj: $"[StreamRetry] secondary stream disposal failure: {cleanupFailure.Message}");
                             }
                             catch (Exception)
                             {
                                 // WHY: An optional diagnostic sink cannot replace the request's primary failure either.
                             }
                         }
-                    }
                 }
 
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!retryablePreCommitFailure)
-                {
-                    yield break;
-                }
+                if (!retryablePreCommitFailure) yield break;
 
-                if (attempt >= _maxRetryAttempts || request?.ProviderResponseState?.RetrySuppressed == true)
+                if (session.ProviderRequestHandled || attempt + session.ParameterRepairAttempts >= maxAttempts - 1 ||
+                    IsRetrySuppressed(request: request) ||
+                    primaryFailure is LlmClientException { TimeoutKind: LlmTimeoutKind.TotalDeadline })
                 {
                     yield return terminalErrorChunk ?? new LlmStreamChunk
                     {
@@ -316,34 +514,34 @@ namespace CoreAI.Infrastructure.Llm
                     yield break;
                 }
 
-                RetryCount++;
-                _log?.Invoke(
-                    $"[StreamRetry] pre-commit failure ({terminalErrorChunk?.ErrorCode}), retry {attempt + 1}/{_maxRetryAttempts}");
-
-                if (_retryDelay != null)
+                CountRetry();
+                TimeSpan delay = ResolveDelay(failure: terminalErrorChunk, preciseHint: retryHintSeconds,
+                    backoff: backoff, attempt: attempt);
+                try
                 {
-                    TimeSpan delay = _retryDelay(attempt);
-                    if (delay > TimeSpan.Zero)
-                    {
-                        double totalMilliseconds = delay.TotalMilliseconds;
-                        int delayMilliseconds = totalMilliseconds >= int.MaxValue
-                            ? int.MaxValue
-                            : Math.Max(1, (int)Math.Ceiling(totalMilliseconds));
-                        await _asyncMarshaler.DelayAsync(
-                            delayMilliseconds, cancellationToken);
-                    }
+                    ReportRetry(request: request, failure: terminalErrorChunk, delay: delay,
+                        attempt: attempt + session.ParameterRepairAttempts,
+                        maxAttempts: maxAttempts);
+                    yield return new LlmStreamChunk { GenerationInProgress = true };
+                    await WaitForRetryAsync(delay: delay, progress: request?.Progress,
+                        cancellationToken: cancellationToken);
+                }
+                finally
+                {
+                    request?.Progress?.ReportStatus(status: "");
                 }
             }
         }
 
         IDisposable ILlmRequestHeaderScope.BeginRequestHeaders(LlmCompletionRequest request)
         {
-            return LlmRequestHeaderScopes.Begin(_inner, request);
+            return LlmRequestHeaderScopes.Begin(client: _inner, request: request);
         }
 
         private static bool IsCommittingChunk(LlmStreamChunk chunk)
         {
-            return !string.IsNullOrEmpty(chunk.Text) ||
+            return !string.IsNullOrEmpty(value: chunk.Text) ||
+                   !string.IsNullOrEmpty(value: chunk.ReasoningText) ||
                    (chunk.ExecutedToolCalls != null && chunk.ExecutedToolCalls.Count > 0);
         }
 
@@ -364,10 +562,128 @@ namespace CoreAI.Infrastructure.Llm
             {
                 IsDone = true,
                 Error = ex.Message,
-                ErrorCode = typed?.ErrorCode ?? LlmErrorCode.ProviderError,
+                ErrorCode = typed?.ErrorCode ?? (ex is TimeoutException or LlmOperationTimeoutException
+                    ? LlmErrorCode.Timeout
+                    : LlmErrorCode.ProviderError),
                 HttpStatus = typed?.HttpStatus,
-                RetryAfterSeconds = typed?.RetryAfterSeconds
+                RetryAfterSeconds = typed?.RetryAfterSeconds,
+                ProviderErrorBody = typed?.ProviderErrorBody ?? ""
             };
+        }
+
+        private double[] SnapshotBackoff()
+        {
+            IReadOnlyList<double> configuredBackoff = Settings.BackoffSeconds;
+            double[] backoff = new double[configuredBackoff?.Count ?? 0];
+            for (int i = 0; i < backoff.Length; i++) backoff[i] = configuredBackoff[index: i];
+            return backoff;
+        }
+
+        private void CountRetry()
+        {
+            RetryCount++;
+            _retryScheduled?.Invoke();
+        }
+
+        private LlmProviderRetrySession CreateProviderSession(LlmCompletionRequest request, int maxAttempts,
+            double[] backoff)
+        {
+            return new LlmProviderRetrySession
+            {
+                Request = request,
+                MaxAttempts = maxAttempts,
+                CreateOwner = inner => new RetryingStreamingLlmClientDecorator(inner: inner,
+                    maxRetryAttempts: maxAttempts - 1,
+                    retryDelay: _retryDelay ?? (index => ConfiguredDelay(backoff: backoff, attempt: index)), log: _log,
+                    asyncMarshaler: _asyncMarshaler)
+                {
+                    IsProviderRequestBoundary = true,
+                    _retryScheduled = CountRetry
+                }
+            };
+        }
+
+        private static bool IsRetrySuppressed(LlmCompletionRequest request)
+        {
+            LlmProviderResponseState state = request?.ProviderResponseState;
+            return state?.TimeoutKind == LlmTimeoutKind.TotalDeadline || state?.RetrySuppressed == true;
+        }
+
+        private TimeSpan ResolveDelay(LlmStreamChunk failure, double? preciseHint, double[] backoff, int attempt,
+            string providerErrorBody = null)
+        {
+            double? bodyHint = MeaiOpenAiChatClient.TryParseRetryWindowSecondsFromBody(errorBody: failure?.Error) ??
+                               MeaiOpenAiChatClient.TryParseRetryWindowSecondsFromBody(errorBody: providerErrorBody);
+            double? reportedHint = failure?.RetryAfterSeconds;
+            // WHY: A legacy adapter may round the body hint, but a distinct Retry-After value must still win.
+            double? hint = preciseHint ?? (bodyHint.HasValue && reportedHint == Math.Ceiling(a: bodyHint.Value)
+                ? bodyHint
+                : reportedHint ?? bodyHint);
+            return hint.HasValue && hint.Value >= 0 && !double.IsInfinity(d: hint.Value)
+                ? TimeSpan.FromSeconds(value: Math.Min(val1: hint.Value + 0.25d, val2: int.MaxValue / 1000d))
+                : _retryDelay != null
+                    ? _retryDelay(arg: attempt)
+                    : ConfiguredDelay(backoff: backoff, attempt: attempt);
+        }
+
+        private void ReportRetry(LlmCompletionRequest request, LlmStreamChunk failure, TimeSpan delay, int attempt,
+            int maxAttempts)
+        {
+            string reason = failure?.ErrorCode == LlmErrorCode.RateLimited || failure?.HttpStatus == 429
+                ? "Rate limited"
+                : "Temporary failure";
+            string status = string.Format(provider: CultureInfo.InvariantCulture,
+                format: "{0} - retrying in {1:0.###} s (attempt {2}/{3})", reason, delay.TotalSeconds, attempt + 2,
+                maxAttempts);
+            request?.Progress?.ReportStatus(status: status);
+            _log?.Invoke(obj: "[LlmRetry] " + status);
+        }
+
+        /// <summary>Longest single wait of a retry backoff; a longer one reports progress between slices.</summary>
+        internal const int RetryHeartbeatMilliseconds = 30000;
+
+        /// <summary>
+        /// Waits out a retry backoff on the host's delay. WHY slices: a backoff is a healthy wait, not a stall, but a
+        /// provider's Retry-After can exceed the idle windows that watch the request (the request timeout, a
+        /// sub-agent step's stall window); a progress report every <see cref="RetryHeartbeatMilliseconds"/> keeps
+        /// them from cutting it. A backoff up to that length is one wait, exactly as before.
+        /// </summary>
+        private async Task WaitForRetryAsync(TimeSpan delay, LlmRequestProgress progress,
+            CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (delay <= TimeSpan.Zero) return;
+            double totalMilliseconds = delay.TotalMilliseconds;
+            long remaining = totalMilliseconds >= long.MaxValue
+                ? long.MaxValue
+                : Math.Max(val1: 1L, val2: (long)Math.Ceiling(a: totalMilliseconds));
+            while (remaining > 0)
+            {
+                int slice = (int)Math.Min(val1: remaining, val2: RetryHeartbeatMilliseconds);
+                await _asyncMarshaler.DelayAsync(milliseconds: slice, cancellationToken: cancellationToken);
+                remaining -= slice;
+                if (remaining > 0) progress?.Report();
+            }
+        }
+
+        private static bool IsRetryableFailure(LlmStreamChunk chunk)
+        {
+            if (chunk.ErrorCode != LlmErrorCode.None && !IsRetryableError(code: chunk.ErrorCode)) return false;
+            if (chunk.HttpStatus.HasValue)
+            {
+                int status = chunk.HttpStatus.Value;
+                if (status >= 400 && status < 500 && status != 408 && status != 429) return false;
+                if (status == 408 || status == 429 || (status >= 500 && status <= 599)) return true;
+            }
+
+            return IsRetryableError(code: chunk.ErrorCode);
+        }
+
+        private static TimeSpan ConfiguredDelay(double[] backoff, int attempt)
+        {
+            double seconds = backoff.Length == 0 ? 0 : backoff[Math.Min(val1: attempt, val2: backoff.Length - 1)];
+            if (double.IsNaN(d: seconds) || seconds < 0) seconds = 0;
+            return TimeSpan.FromSeconds(value: Math.Min(val1: seconds, val2: int.MaxValue / 1000d));
         }
 
         /// <summary>

@@ -1,204 +1,416 @@
 <!DOCTYPE html>
-<html lang="en-us">
-  <head>
-    <meta charset="utf-8">
-    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Unity Web Player | {{{ PRODUCT_NAME }}}</title>
-    <link rel="shortcut icon" href="TemplateData/favicon.ico">
-    <link rel="stylesheet" href="TemplateData/style.css">
+<html lang="en" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="google" content="notranslate">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#0b0e14">
+<title>{{{ PRODUCT_NAME }}}</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111722'/%3E%3Cpath d='M21.6 10.4a8 8 0 1 0 0 11.2' fill='none' stroke='%235cc8ff' stroke-width='3.4' stroke-linecap='round'/%3E%3Ccircle cx='23' cy='16' r='2.4' fill='%238c6cff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="TemplateData/style.css">
 #if SHOW_DIAGNOSTICS
-    <link rel="stylesheet" href="<<<TemplateData/diagnostics.css>>>">
-    <script src="<<<TemplateData/diagnostics.js>>>"></script>
+<link rel="stylesheet" href="<<<TemplateData/diagnostics.css>>>">
+<script src="<<<TemplateData/diagnostics.js>>>"></script>
 #endif
 #if DEVELOPMENT_PLAYER
-  <script src="<<<TemplateData/profiler.js>>>"></script>
+<script src="<<<TemplateData/profiler.js>>>"></script>
 #endif
-  </head>
-  <body>
-    <div id="unity-container" class="unity-desktop">
-      <canvas id="unity-canvas" width={{{ WIDTH }}} height={{{ HEIGHT }}} tabindex="-1"></canvas>
-      <div id="unity-loading-bar">
-        <div id="unity-logo"></div>
-        <div id="unity-progress-bar-empty">
-          <div id="unity-progress-bar-full"></div>
-        </div>
-      </div>
-      <div id="unity-warning"> </div>
-      <div id="unity-footer">
-        <div id="unity-logo-title-footer"></div>
-        <div id="unity-fullscreen-button"></div>
-#if SHOW_DIAGNOSTICS
-        <img id="diagnostics-icon" src="TemplateData/webmemd-icon.png">
-#endif
-        <div id="unity-build-title">{{{ PRODUCT_NAME }}}</div>
-      </div>
+</head>
+<body>
+<div id="coreai-app" class="coreai-is-loading">
+<canvas id="unity-canvas" tabindex="-1" aria-label="Game" aria-keyshortcuts="F8" aria-describedby="coreai-keyboard-help"></canvas>
+<span id="coreai-keyboard-help" hidden>Press F8 to move focus between the game and page controls. Release pointer lock first.</span>
+<div id="coreai-loading" class="coreai-loading">
+  <div class="coreai-loading__panel">
+    <svg class="coreai-loading__mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M21.6 10.4a8 8 0 1 0 0 11.2"/><circle cx="23" cy="16" r="2.4"/></svg>
+    <h1 id="coreai-title" class="coreai-loading__title"></h1>
+    <div id="coreai-version" class="coreai-loading__version"></div>
+    <div id="coreai-bar" class="coreai-bar" role="progressbar" aria-label="Loading" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="coreai-fill" class="coreai-bar__fill"></div></div>
+    <div class="coreai-loading__row"><span id="coreai-stage" role="status">Loading</span><span id="coreai-percent">0%</span></div>
+    <p id="coreai-hint" class="coreai-loading__hint" hidden></p>
+    <p id="coreai-stall" class="coreai-loading__hint" hidden><span id="coreai-stall-text"></span> <button id="coreai-stall-reload" class="coreai-button" type="button">Reload</button></p>
+  </div>
+</div>
+<div id="coreai-toolbar" class="coreai-toolbar" hidden>
+  <button id="coreai-fullscreen" class="coreai-tool" type="button" title="Fullscreen" aria-label="Fullscreen" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+</div>
+<div id="coreai-toasts" class="coreai-toasts" aria-live="polite"></div>
+<div id="coreai-error" class="coreai-error" role="alertdialog" aria-labelledby="coreai-error-title" hidden>
+  <div class="coreai-error__card">
+    <h2 id="coreai-error-title" class="coreai-error__title"></h2>
+    <pre id="coreai-error-text" class="coreai-error__text"></pre>
+    <p id="coreai-error-hint" class="coreai-error__hint" hidden></p>
+    <div class="coreai-error__actions">
+      <button id="coreai-error-dismiss" class="coreai-button coreai-button--quiet" type="button" hidden>Continue</button>
+      <button id="coreai-error-reload" class="coreai-button" type="button">Reload</button>
     </div>
-    <script>
-      var canvas = document.querySelector("#unity-canvas");
+  </div>
+</div>
+</div>
+<script>
+(function () {
+"use strict";
+const settings = {
+  title: {{{ typeof COREAI_LOADING_TITLE == "undefined" ? '""' : JSON.stringify(String(COREAI_LOADING_TITLE)) }}},
+  background: {{{ typeof COREAI_LOADING_BACKGROUND == "undefined" ? '""' : JSON.stringify(String(COREAI_LOADING_BACKGROUND)) }}},
+  maxDpr: {{{ typeof COREAI_MAX_DPR == "undefined" ? '""' : JSON.stringify(String(COREAI_MAX_DPR)) }}},
+  fullscreenButton: {{{ typeof COREAI_FULLSCREEN_BUTTON == "undefined" ? '""' : JSON.stringify(String(COREAI_FULLSCREEN_BUTTON)) }}},
+  pageColor: {{{ JSON.stringify(BACKGROUND_COLOR) }}},
+};
+const DEFAULT_MAX_DPR = 2;
+const STALL_MS = 45000;
+const FILE_HINT = "This page was opened from a file. A Unity web build needs a web server: start CoreAI's " +
+  "tools/webgl-launcher next to index.html, or any server that sends Content-Encoding for .gz and .br files.";
 
-      // Shows a temporary message banner/ribbon for a few seconds, or
-      // a permanent error message on top of the canvas if type=='error'.
-      // If type=='warning', a yellow highlight color is used.
-      // Modify or remove this function to customize the visually presented
-      // way that non-critical warnings and error messages are presented to the
-      // user.
-      function unityShowBanner(msg, type) {
-        var warningBanner = document.querySelector("#unity-warning");
-        function updateBannerVisibility() {
-          warningBanner.style.display = warningBanner.children.length ? 'block' : 'none';
-        }
-        var div = document.createElement('div');
-        div.innerHTML = msg;
-        warningBanner.appendChild(div);
-        if (type == 'error') div.style = 'background: red; padding: 10px;';
-        else {
-          if (type == 'warning') div.style = 'background: yellow; padding: 10px;';
-          setTimeout(function() {
-            warningBanner.removeChild(div);
-            updateBannerVisibility();
-          }, 5000);
-        }
-        updateBannerVisibility();
-      }
+const $ = (id) => document.getElementById("coreai-" + id);
+const app = $("app"), loading = $("loading"), stall = $("stall"), toolbar = $("toolbar");
+const fullscreenButton = $("fullscreen"), errorPanel = $("error");
+const canvas = document.getElementById("unity-canvas");
 
-      var buildUrl = "Build";
-      var loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
-      var config = {
-        arguments: [],
-        dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
-        frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
-#if USE_THREADS
-        workerUrl: buildUrl + "/{{{ WORKER_FILENAME }}}",
+let phase = "loading", lastProgress = -1, lastProgressAt = Date.now(), errorShown = false, quietErrors = false;
+let shaderLoaderStage = 0, readyRevision = 0, stallTimer;
+let fullscreenWanted = !/^(0|false|off|no|hide|hidden)$/i.test(settings.fullscreenButton.trim());
+let maxDpr = parseDpr(urlParameter("maxDpr")) || parseDpr(settings.maxDpr) || DEFAULT_MAX_DPR;
+
+const page = window.coreaiPage = {
+  instance: null,
+  get maxDevicePixelRatio() { return maxDpr; },
+  setMaxDevicePixelRatio(value) {
+    const parsed = parseDpr(value);
+    if (parsed) { maxDpr = parsed; applyDpr(); }
+    return !!parsed;
+  },
+  setFullscreenButtonVisible(visible) { fullscreenWanted = !!visible; updateToolbar(); },
+  setShaderLoaderProgress,
+};
+
+const buildUrl = "Build";
+const loaderUrl = buildUrl + "/{{{ LOADER_FILENAME }}}";
+const config = {
+  arguments: [],
+#if PROGRESSIVE_ASSET_LOADING
+  primaryDataUrls: {{{ JSON.stringify(PRIMARY_DATA_FILES) }}},
+  secondaryDataUrls: {{{ JSON.stringify(SECONDARY_DATA_FILES) }}},
+#else
+  dataUrl: buildUrl + "/{{{ DATA_FILENAME }}}",
 #endif
+  frameworkUrl: buildUrl + "/{{{ FRAMEWORK_FILENAME }}}",
 #if USE_WASM
-        codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
+  codeUrl: buildUrl + "/{{{ CODE_FILENAME }}}",
 #endif
 #if SYMBOLS_FILENAME
-        symbolsUrl: buildUrl + "/{{{ SYMBOLS_FILENAME }}}",
+  symbolsUrl: buildUrl + "/{{{ SYMBOLS_FILENAME }}}",
 #endif
-        streamingAssetsUrl: "StreamingAssets",
-        companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
-        productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
-        productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
-        showBanner: unityShowBanner,
-        // errorHandler: function(err, url, line) {
-        //    alert("error " + err + " occurred at line " + line);
-        //    // Return 'true' if you handled this error and don't want Unity
-        //    // to process it further, 'false' otherwise.
-        //    return true;
-        // },
-      };
+  streamingAssetsUrl: "StreamingAssets",
+  fullscreenElementID: "coreai-app",
+  companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+  productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+  productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}},
+  showBanner: showBanner,
+  errorHandler: onRuntimeError,
+};
+// WHY: REQUIRED BY CoreAI, do not comment out. It is the only channel that persists persistentDataPath (agent
+// memory, skills, mods, worlds) to IndexedDB; CoreAIWebGlPersistentDataSyncBuildGuard fails the build without it.
+config.autoSyncPersistentDataPath = true;
 
-      // By default, Unity keeps WebGL canvas render target size matched with
-      // the DOM size of the canvas element (scaled by window.devicePixelRatio)
-      // Set this to false if you want to decouple this synchronization from
-      // happening inside the engine, and you would instead like to size up
-      // the canvas DOM size and WebGL render target sizes yourself.
-      // config.matchWebGLToCanvasSize = false;
-
-      // REQUIRED BY CoreAI - do not comment this out.
-      // It makes the engine persist every write under Application.persistentDataPath to IndexedDB by
-      // itself. CoreAI's agent memory, skills, Lua mods, Lua version history and world packages all
-      // live there, and this is now the ONLY channel that persists them: the manual
-      // JS_FileSystem_Sync() path is deprecated in Unity 6.3 and its FS.syncfs callback never fires,
-      // so CoreAI no longer drives it. Without this line the data lives in the tab's in-memory
-      // filesystem and dies with the tab; CoreAI detects that and reports a visible error instead of
-      // claiming a durability it does not have.
-      config.autoSyncPersistentDataPath = true;
-
-      if (/iPhone|iPad|iPod|Android/i.test(navigator.userAgent)) {
-        // Mobile device style: fill the whole browser client area with the game canvas:
-
-        var meta = document.createElement('meta');
-        meta.name = 'viewport';
-        meta.content = 'width=device-width, height=device-height, initial-scale=1.0, user-scalable=no, shrink-to-fit=yes';
-        document.getElementsByTagName('head')[0].appendChild(meta);
-        document.querySelector("#unity-container").className = "unity-mobile";
-        canvas.className = "unity-mobile";
-
-        // To lower canvas resolution on mobile devices to gain some
-        // performance, uncomment the following line:
-        // config.devicePixelRatio = 1;
-
-#if SHOW_DIAGNOSTICS
-        // position the diagnostics icon in the corner on the canvas
-        let diagnostics_icon = document.getElementById("diagnostics-icon");
-        diagnostics_icon.style.position = "fixed";
-        diagnostics_icon.style.bottom = "10px";
-        diagnostics_icon.style.right = "0px";
-        canvas.after(diagnostics_icon);
-#endif
-
-      } else {
-        // Desktop style: Render the game canvas in a window that can be maximized to fullscreen:
-        canvas.style.width = "{{{ WIDTH }}}px";
-        canvas.style.height = "{{{ HEIGHT }}}px";
-      }
-
+$("title").textContent = settings.title.trim() || config.productName || "Loading";
+if (config.productVersion) $("version").textContent = "v" + config.productVersion;
+if (settings.pageColor) {
+  document.documentElement.style.setProperty("--coreai-page", settings.pageColor);
+  document.querySelector("meta[name='theme-color']").setAttribute("content", settings.pageColor);
+}
 #if BACKGROUND_FILENAME
-      canvas.style.background = "url('" + buildUrl + "/{{{ BACKGROUND_FILENAME.replace(/'/g, '%27') }}}') center / cover";
+loading.style.background = "url('" + buildUrl + "/{{{ BACKGROUND_FILENAME.replace(/'/g, '%27') }}}') center / cover";
 #endif
-      document.querySelector("#unity-loading-bar").style.display = "block";
+if (settings.background.trim()) loading.style.background = settings.background.trim();
+if (location.protocol === "file:") showHint(FILE_HINT);
 
-      var script = document.createElement("script");
-      script.src = loaderUrl;
-      script.onload = () => {
-        createUnityInstance(canvas, config, (progress) => {
-          document.querySelector("#unity-progress-bar-full").style.width = 100 * progress + "%";
-              }).then((unityInstance) => {
-                document.querySelector("#unity-loading-bar").style.display = "none";
+function urlParameter(name) {
+  try { return new URLSearchParams(location.search).get(name); } catch (error) { return null; }
+}
+
+function parseDpr(value) {
+  const number = parseFloat(value);
+  return isFinite(number) && number >= 0.5 && number <= 8 ? number : 0;
+}
+
+// WHY: DPR 3 fills nine pixels per CSS pixel; the cap bounds that and follows zoom and monitor changes.
+function applyDpr() {
+  const value = Math.min(window.devicePixelRatio || 1, maxDpr);
+  config.devicePixelRatio = value;
+  if (page.instance && page.instance.Module) page.instance.Module.devicePixelRatio = value;
+}
+
+let dprQuery = null;
+function watchDpr() {
+  if (dprQuery && dprQuery.removeEventListener) dprQuery.removeEventListener("change", watchDpr);
+  applyDpr();
+  if (!window.matchMedia) return;
+  dprQuery = matchMedia("(resolution: " + (window.devicePixelRatio || 1) + "dppx)");
+  if (dprQuery.addEventListener) dprQuery.addEventListener("change", watchDpr);
+}
+
+function focusCanvas() {
+  if (document.activeElement !== canvas) canvas.focus({ preventScroll: true });
+}
+
+function plain(value) {
+  return String(value).replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "")
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, "\"").replace(/&amp;/g, "&");
+}
+
+function showHint(text) {
+  $("hint").textContent = text;
+  $("hint").hidden = false;
+}
+
+function toast(text, kind, sticky) {
+  const node = document.createElement("div");
+  node.className = "coreai-toast coreai-toast--" + kind;
+  node.textContent = text;
+  $("toasts").appendChild(node);
+  if (!sticky) setTimeout(() => node.remove(), 8000);
+  return node;
+}
+
+function hintFor(message) {
+  if (location.protocol === "file:") return FILE_HINT;
+  if (/out of memory|\bOOM\b|enlarge memory|allocate memory|array buffer length|typed array length/i.test(message))
+    return "The browser ran out of memory. Close other tabs and reload.";
+  if (/Content-Encoding|compressed|Unable to parse/i.test(message))
+    return "The server must send Content-Encoding: gzip for .gz files and br for .br files, or build with " +
+      "Decompression Fallback (Player Settings, Publishing Settings).";
+  if (/WebGL 2|support WebGL/i.test(message))
+    return "This game needs WebGL 2: turn on hardware acceleration, update the browser or try another one.";
+  return /WebAssembly/i.test(message) ? "This game needs a browser with current WebAssembly support." : "";
+}
+
+function showError(heading, message, fatal) {
+  if (phase === "failed") return;
+  const text = plain(message || "Unknown error.");
+  console.error("[CoreAI page] " + heading + ": " + text);
+  if (fatal) { phase = "failed"; app.classList.remove("coreai-is-busy"); }
+  if (!fatal && (errorShown || quietErrors)) return;
+  errorShown = true;
+  $("error-title").textContent = heading;
+  $("error-text").textContent = text;
+  const hint = hintFor(text);
+  $("error-hint").textContent = hint;
+  $("error-hint").hidden = !hint;
+  $("error-dismiss").hidden = !!fatal;
+  errorPanel.hidden = false;
+  // WHY: only a dead page takes the focus, so a typing player cannot hit Reload by accident.
+  if (fatal) $("error-reload").focus();
+}
+
+function showBanner(message, type) {
+  if (type !== "error") toast(plain(message), type === "warning" ? "warning" : "info");
+  else if (phase === "loading") showError("The game could not load", message, true);
+  else showError("The game reported an error", message, false);
+}
+
+// WHY: returning true keeps Unity from stopping the page with alert().
+function onRuntimeError(message) {
+  const text = String(message || "");
+  if (/fullscreen error|pointer ?lock|exited the lock|ResizeObserver loop/i.test(text))
+    console.warn("[CoreAI page] Ignored: " + text);
+  else showError("The game hit an error", text, false);
+  return true;
+}
+
+function onProgress(value) {
+  if (phase !== "loading" || shaderLoaderStage) return;
+  const stage = value >= 1 ? "Starting" : value >= 0.9 ? "Preparing the engine" :
+    value > 0 ? "Downloading" : "Loading";
+  showProgress(value * 0.6, stage);
+  app.classList.toggle("coreai-is-busy", value >= 0.9);
+}
+
+function showProgress(progress, stage) {
+  const value = Math.max(0, Math.min(1, Number(progress) || 0));
+  if (value !== lastProgress) { lastProgress = value; lastProgressAt = Date.now(); stall.hidden = true; }
+  const shown = Math.floor(value * 100);
+  $("fill").style.transform = "scaleX(" + value + ")";
+  $("bar").setAttribute("aria-valuenow", String(shown));
+  $("percent").textContent = shown + "%";
+  $("stage").textContent = stage;
+}
+
+function setShaderLoaderProgress(stage, progress, text) {
+  if (phase === "failed") return;
+  if (!stage) {
+    shaderLoaderStage = 0;
+    finishLoading();
+    return;
+  }
+  if (phase === "ready") {
+    if (stage > 2) return; // WHY: holds never re-open it
+    phase = "loading";
+    loading.hidden = false;
+    loading.classList.remove("coreai-loading--done");
+    app.classList.add("coreai-is-loading");
+    updateToolbar();
+    stallTimer = setInterval(checkStall, 3000);
+  }
+  if (shaderLoaderStage !== stage) lastProgress = -1;
+  app.classList.add("coreai-is-busy");
+  shaderLoaderStage = stage;
+  showProgress(progress, text || "Opening game");
+}
+
+function checkStall() {
+  if (phase !== "loading") { clearInterval(stallTimer); return; }
+  if (!stall.hidden || Date.now() - lastProgressAt < STALL_MS) return;
+  $("stall-text").textContent = shaderLoaderStage || lastProgress >= 0.54
+    ? "Still starting. A slow device can take longer; reload if it stays here."
+    : "No data for " + STALL_MS / 1000 + " s. Check the connection or reload.";
+  stall.hidden = false;
+}
+stallTimer = setInterval(checkStall, 3000);
+
+function onReady(instance) {
+  if (phase !== "loading") return;
+  page.instance = instance;
+  applyDpr();
 #if SHOW_DIAGNOSTICS
-                document.getElementById("diagnostics-icon").onclick = () => {
-                  unityDiagnostics.openDiagnosticsDiv(unityInstance.GetMetricsInfo);
-                };
+  const diagnostics = document.createElement("button");
+  diagnostics.className = "coreai-tool coreai-tool--text";
+  diagnostics.textContent = "Diagnostics";
+  diagnostics.onclick = () => unityDiagnostics.openDiagnosticsDiv(instance.GetMetricsInfo);
+  toolbar.insertBefore(diagnostics, fullscreenButton);
 #endif
-                document.querySelector("#unity-fullscreen-button").onclick = () => {
-                  unityInstance.SetFullscreen(1);
-                };
-
 #if DEVELOPMENT_PLAYER
-                var profile = unityProfiler.createButton(unityInstance);
-                profile.style.marginLeft = '5px';
-                document.querySelector("#unity-build-title").appendChild(profile);
-
-                // Unloading web content from DOM so that browser GC can run can be tricky to get right.
-                // This code snippet shows how to correctly implement a Unity content Unload mechanism to a web page.
-
-                // Unloading Unity content enables a web page to reclaim the memory used by Unity, e.g. for
-                // the purpose of later loading another Unity content instance on the _same_ web page.
-
-                // When using this functionality, take caution to carefully make sure to clear all JavaScript code,
-                // DOM element and event handler references to the old content you may have retained, or
-                // otherwise the browser's garbage collector will be unable to reclaim the old page.
-
-                // N.b. Unity content does _not_ need to be manually unloaded when the user is navigating away from
-                // the current page to another web page. The browser will take care to clear memory of old visited
-                // pages automatically. This functionality is only needed if you want to switch between loading
-                // multiple Unity builds on a single web page.
-                var quit = document.createElement("button");
-                quit.style = "margin-left: 5px; background-color: lightgray; border: none; padding: 5px; cursor: pointer";
-                quit.innerHTML = "Unload";
-                document.querySelector("#unity-build-title").appendChild(quit);
-                quit.onclick = () => {
-                  // Quit Unity application execution
-                  unityInstance.Quit().then(() => {
-                    unityProfiler.shutDown();
-                    // Remove DOM elements from the page so GC can run
-                    document.querySelector("#unity-container").remove();
-                    canvas = null;
-                    // Remover script elements from the page so GC can run
-                    script.remove();
-                    script = null;
-                  });
-                };
+  toolbar.insertBefore(unityProfiler.createButton(instance), fullscreenButton);
 #endif
-              }).catch((message) => {
-                alert(message);
-              });
-            };
+  finishLoading();
+}
 
-      document.body.appendChild(script);
+function finishLoading() {
+  if (phase !== "loading" || !page.instance || shaderLoaderStage) return;
+  const revision = ++readyRevision;
+  // WHY: the promise resolves before the first frame is presented.
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (phase !== "loading" || shaderLoaderStage || revision !== readyRevision) return;
+    phase = "ready";
+    clearInterval(stallTimer);
+    canvas.tabIndex = 0;
+    showProgress(1, "Ready");
+    app.classList.remove("coreai-is-loading", "coreai-is-busy");
+    loading.classList.add("coreai-loading--done");
+    setTimeout(() => { if (revision === readyRevision && phase === "ready") loading.hidden = true; }, 450);
+    updateToolbar();
+    focusCanvas();
+    if (!document.hasFocus()) {
+      const note = toast("Click the game to use the keyboard.", "info", true);
+      addEventListener("focus", () => note.remove(), { once: true });
+    }
+  }));
+}
 
-    </script>
-  </body>
+function updateToolbar() {
+  const fullscreen = document.fullscreenElement || document.webkitFullscreenElement;
+  const supported = document.fullscreenEnabled || document.webkitFullscreenEnabled;
+  fullscreenButton.hidden = !fullscreenWanted || !supported || !!fullscreen;
+  toolbar.hidden = phase !== "ready" || !!document.pointerLockElement || !toolbar.querySelector("button:not([hidden])");
+}
+
+fullscreenButton.addEventListener("click", () => {
+  const refused = (error) => console.warn("[CoreAI page] Fullscreen refused: " + error);
+  try {
+    if (app.requestFullscreen) app.requestFullscreen({ navigationUI: "hide" }).catch(refused);
+    else if (app.webkitRequestFullscreen) app.webkitRequestFullscreen();
+  } catch (error) {
+    refused(error);
+  }
+  focusCanvas();
+});
+for (const name of ["fullscreenchange", "webkitfullscreenchange", "pointerlockchange"])
+  document.addEventListener(name, updateToolbar);
+
+// WHY: Unity drops requestPointerLock()'s promise; a refusal (background tab, quick Esc) was an unhandled
+// rejection that stopped the player. The game still decides when to lock.
+const nativePointerLock = Element.prototype.requestPointerLock;
+if (nativePointerLock) {
+  Element.prototype.requestPointerLock = function () {
+    const result = nativePointerLock.apply(this, arguments);
+    if (result && typeof result.then === "function")
+      result.then(null, (error) => console.warn("[CoreAI page] Pointer lock refused: " + error));
+    return result;
+  };
+}
+
+// WHY: keys that scroll the (host) page or move focus off the canvas; Ctrl, Alt and Meta combos and F5, F11
+// and F12 stay the browser's.
+const blockedKeys = new Set(["Tab", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown",
+  "Home", "End", "F1", "F3", "F6", "F7", "F10"]);
+const modified = (event) => event.ctrlKey || event.altKey || event.metaKey;
+canvas.addEventListener("keydown", (event) => {
+  if (!modified(event) && event.key === "F8" && !toolbar.hidden) {
+    const control = toolbar.querySelector("button:not([hidden])");
+    if (control) {
+      event.preventDefault();
+      event.stopPropagation();
+      control.focus();
+      return;
+    }
+  }
+  if (event.key === "Tab" && toolbar.hidden && !document.pointerLockElement) return;
+  if (event.key === "Alt" || (!modified(event) && blockedKeys.has(event.key))) event.preventDefault();
+});
+toolbar.addEventListener("keydown", (event) => {
+  if (event.key !== "F8" || modified(event)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  focusCanvas();
+});
+canvas.addEventListener("keyup", (event) => {
+  if (event.key === "Alt") event.preventDefault();
+});
+// WHY: Space scrolling and Firefox quick find (/ ') act on keypress; cancelling keydown would drop typed text.
+canvas.addEventListener("keypress", (event) => {
+  if (!modified(event) && (event.key === " " || event.key === "/" || event.key === "'")) event.preventDefault();
+});
+canvas.addEventListener("wheel", (event) => {
+  if (!event.ctrlKey) event.preventDefault();
+}, { passive: false });
+canvas.addEventListener("pointerdown", focusCanvas);
+app.addEventListener("contextmenu", (event) => {
+  if (!errorPanel.contains(event.target)) event.preventDefault();
+});
+app.addEventListener("dragstart", (event) => event.preventDefault());
+addEventListener("focus", () => {
+  if (phase === "ready" && (!document.activeElement || document.activeElement === document.body)) focusCanvas();
+});
+addEventListener("resize", applyDpr);
+addEventListener("orientationchange", () => {
+  applyDpr();
+  if (scrollX || scrollY) scrollTo(0, 0);
+});
+$("error-reload").onclick = $("stall-reload").onclick = () => location.reload();
+$("error-dismiss").onclick = () => {
+  if (phase === "failed") return;
+  errorPanel.hidden = true;
+  errorShown = false;
+  quietErrors = true;
+  focusCanvas();
+};
+
+watchDpr();
+onProgress(0);
+const script = document.createElement("script");
+script.src = loaderUrl;
+script.onload = async () => {
+  try {
+    onReady(await createUnityInstance(canvas, config, onProgress));
+  } catch (message) {
+    showError("The game could not start", message, true);
+  }
+};
+script.onerror = () => showError("The game could not load",
+  "Could not download " + loaderUrl + ". The Build folder must sit next to index.html.", true);
+document.body.appendChild(script);
+})();
+</script>
+</body>
 </html>

@@ -15,207 +15,206 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void Scope_AutoDiscoversInactiveChildModule()
         {
-            GameObject root = new("CoreAI Scope");
-            GameObject child = new("Lua Module");
+            GameObject root = new(name: "CoreAI Scope");
+            GameObject child = new(name: "Lua Module");
             try
             {
-                root.SetActive(false);
-                child.transform.SetParent(root.transform, false);
+                root.SetActive(value: false);
+                child.transform.SetParent(parent: root.transform, worldPositionStays: false);
                 CoreAiLuaWorldModule module = child.AddComponent<CoreAiLuaWorldModule>();
                 CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
 
-                Assert.AreSame(module, scope.LuaWorldModule);
+                Assert.AreSame(expected: module, actual: scope.LuaWorldModule);
             }
             finally
             {
-                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(obj: root);
             }
         }
 
         [Test]
         public void LegacySerializedNames_AreLoadedAndCopiedToModule()
         {
-            GameObject root = new("CoreAI Scope");
+            GameObject root = new(name: "CoreAI Scope");
             CoreAiPrefabRegistryAsset registry = ScriptableObject.CreateInstance<CoreAiPrefabRegistryAsset>();
             try
             {
-                root.SetActive(false);
+                root.SetActive(value: false);
                 CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
-                SetLegacy(scope, "worldPrefabRegistry", registry);
-                SetLegacy(scope, "legacyLuaAllowedScenes", new[] { "Arena", "Hub" });
-                SetLegacy(scope, "legacyEnableFullLuaAccess", true);
-                SetLegacy(scope, "legacyEnableFullLuaPrivateAccess", true);
+                SetLegacy(scope: scope, fieldName: "worldPrefabRegistry", value: registry);
+                SetLegacy(scope: scope, fieldName: "legacyLuaAllowedScenes", value: new[] { "Arena", "Hub" });
+                SetLegacy(scope: scope, fieldName: "legacyEnableFullLuaAccess", value: true);
+                SetLegacy(scope: scope, fieldName: "legacyEnableFullLuaPrivateAccess", value: true);
 
-                GameObject child = new("Lua Module");
-                child.transform.SetParent(root.transform, false);
+                GameObject child = new(name: "Lua Module");
+                child.transform.SetParent(parent: root.transform, worldPositionStays: false);
                 CoreAiLuaWorldModule module = child.AddComponent<CoreAiLuaWorldModule>();
-                scope.CopyLegacyLuaWorldConfigurationTo(module);
+                scope.CopyLegacyLuaWorldConfigurationTo(module: module);
 
-                Assert.AreSame(registry, module.WorldPrefabRegistry);
-                CollectionAssert.AreEqual(new[] { "Arena", "Hub" }, module.AllowedScenes);
+                Assert.AreSame(expected: registry, actual: module.WorldPrefabRegistry);
+                CollectionAssert.AreEqual(expected: new[] { "Arena", "Hub" }, actual: module.AllowedScenes);
                 // WHY: migration must still carry the deprecated values over so old scenes lose no data;
                 // reading them is what this test checks, not a use of a grant.
 #pragma warning disable CS0618
-                Assert.IsTrue(module.FullAccessEnabled);
-                Assert.IsTrue(module.FullPrivateAccessEnabled);
+                Assert.IsTrue(condition: module.FullAccessEnabled);
+                Assert.IsTrue(condition: module.FullPrivateAccessEnabled);
 #pragma warning restore CS0618
 
-                AssertFormerName("worldPrefabRegistry", "legacyWorldPrefabRegistry");
-                AssertFormerName("legacyLuaAllowedScenes", "luaAllowedScenes");
-                AssertFormerName("legacyEnableFullLuaAccess", "enableFullLuaAccess");
-                AssertFormerName("legacyEnableFullLuaPrivateAccess", "enableFullLuaPrivateAccess");
+                AssertFormerName(fieldName: "worldPrefabRegistry", oldName: "legacyWorldPrefabRegistry");
+                AssertFormerName(fieldName: "legacyLuaAllowedScenes", oldName: "luaAllowedScenes");
+                AssertFormerName(fieldName: "legacyEnableFullLuaAccess", oldName: "enableFullLuaAccess");
+                AssertFormerName(fieldName: "legacyEnableFullLuaPrivateAccess", oldName: "enableFullLuaPrivateAccess");
             }
             finally
             {
-                Object.DestroyImmediate(root);
-                Object.DestroyImmediate(registry);
+                Object.DestroyImmediate(obj: root);
+                Object.DestroyImmediate(obj: registry);
             }
         }
 
         [Test]
         public void Scope_ModuleTakesPrecedenceOverLegacyFullAccess()
         {
-            GameObject root = new("CoreAI Scope");
+            GameObject root = new(name: "CoreAI Scope");
             try
             {
-                root.SetActive(false);
+                root.SetActive(value: false);
                 CoreAILifetimeScope scope = root.AddComponent<CoreAILifetimeScope>();
-                SetLegacy(scope, "legacyEnableFullLuaAccess", true);
-                GameObject child = new("Lua Module");
-                child.transform.SetParent(root.transform, false);
+                SetLegacy(scope: scope, fieldName: "legacyEnableFullLuaAccess", value: true);
+                GameObject child = new(name: "Lua Module");
+                child.transform.SetParent(parent: root.transform, worldPositionStays: false);
                 CoreAiLuaWorldModule module = child.AddComponent<CoreAiLuaWorldModule>();
-                scope.SetLuaWorldModuleForMigration(module);
+                scope.SetLuaWorldModuleForMigration(module: module);
 
                 // WHY: pins the value the deprecated accessor still returns to callers that have not migrated.
 #pragma warning disable CS0618
-                Assert.IsFalse(scope.FullLuaAccessEnabled);
+                Assert.IsFalse(condition: scope.FullLuaAccessEnabled);
 #pragma warning restore CS0618
             }
             finally
             {
-                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(obj: root);
             }
         }
 
         [Test]
         public void RootScope_NoLongerExposesFlatLuaFieldsInInspector()
         {
-            FieldInfo[] fields = typeof(CoreAILifetimeScope).GetFields(BindingFlags.Instance | BindingFlags.NonPublic);
+            FieldInfo[] fields =
+                typeof(CoreAILifetimeScope).GetFields(bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
             foreach (FieldInfo field in fields)
             {
-                if (!field.Name.StartsWith("legacy", System.StringComparison.Ordinal))
-                {
-                    continue;
-                }
+                if (!field.Name.StartsWith(value: "legacy", comparisonType: System.StringComparison.Ordinal)) continue;
 
-                Assert.IsNotNull(field.GetCustomAttribute<HideInInspector>(), field.Name);
+                Assert.IsNotNull(anObject: field.GetCustomAttribute<HideInInspector>(), message: field.Name);
             }
 
-            Assert.IsNotNull(typeof(CoreAILifetimeScope).GetField(
-                "luaWorldModule",
-                BindingFlags.Instance | BindingFlags.NonPublic));
+            Assert.IsNotNull(anObject: typeof(CoreAILifetimeScope).GetField(
+                name: "luaWorldModule",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic));
         }
 
-        [TestCase("Assets/CoreAI.Demos/WorldCommands/WorldCommandsDemo.unity", false)]
-        [TestCase("Assets/CoreAI.Demos/LuaMods/LuaModsDemo.unity", false)]
-        [TestCase("Assets/CoreAI.Demos/LiveMechanicsMods/WaveAutoBattlerModsDemo.unity", true)]
-        [TestCase("Assets/CoreAI.Demos/LiveMechanicsMods/LiveMechanicsModsChatDemo.unity", true)]
-        [TestCase("Assets/CoreAI.Demos/LiveMechanics/LiveMechanicsDemo.unity", false)]
-        [TestCase("Assets/CoreAI.Demos/ModdableUnits/ModdableUnitsDemo.unity", false)]
-        [TestCase("Assets/CoreAI.Demos/MiniRpg/MiniRpgModsDemo.unity", true)]
-        [TestCase("Assets/CoreAI.Demos/FullAccess/FullAccessDemo.unity", true)]
-        [TestCase("Assets/CoreAI.Demos/Hub/CoreAiHubDemo.unity", true)]
-        [TestCase("Assets/CoreAI.Demos/Skills/SkillsDemo.unity", false)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/WorldCommands/WorldCommandsDemo.unity", arg2: false)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/LuaMods/LuaModsDemo.unity", arg2: false)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/LiveMechanicsMods/WaveAutoBattlerModsDemo.unity", arg2: true)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/LiveMechanicsMods/LiveMechanicsModsChatDemo.unity", arg2: true)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/LiveMechanics/LiveMechanicsDemo.unity", arg2: false)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/ModdableUnits/ModdableUnitsDemo.unity", arg2: false)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/MiniRpg/MiniRpgModsDemo.unity", arg2: true)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/FullAccess/FullAccessDemo.unity", arg2: true)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/Hub/CoreAiHubDemo.unity", arg2: true)]
+        [TestCase(arg1: "Assets/CoreAI.Demos/Skills/SkillsDemo.unity", arg2: false)]
         public void MigratedDemo_OwnsLuaConfigurationInChildModule(string scenePath, bool fullAccess)
         {
-            Scene scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+            Scene scene = EditorSceneManager.OpenScene(scenePath: scenePath, mode: OpenSceneMode.Additive);
             try
             {
                 CoreAILifetimeScope scope = null;
                 foreach (GameObject root in scene.GetRootGameObjects())
                 {
-                    scope = root.GetComponentInChildren<CoreAILifetimeScope>(true);
-                    if (scope != null)
-                    {
-                        break;
-                    }
+                    scope = root.GetComponentInChildren<CoreAILifetimeScope>(includeInactive: true);
+                    if (scope != null) break;
                 }
 
-                Assert.IsNotNull(scope, scenePath);
+                Assert.IsNotNull(anObject: scope, message: scenePath);
                 CoreAiLuaWorldModule module = scope.LuaWorldModule;
-                Assert.IsNotNull(module, scenePath);
-                Assert.AreEqual(scope.transform, module.transform.parent, scenePath);
-                Assert.IsNotNull(module.WorldPrefabRegistry, scenePath);
+                Assert.IsNotNull(anObject: module, message: scenePath);
+                Assert.AreEqual(expected: scope.transform, actual: module.transform.parent, message: scenePath);
+                Assert.IsNotNull(anObject: module.WorldPrefabRegistry, message: scenePath);
 
                 // WHY: only the mods scope grants the Full tier, so that is the flag a demo must set.
-                CoreAiModsLifetimeScope modsScope = FindModsScope(scene);
+                CoreAiModsLifetimeScope modsScope = FindModsScope(scene: scene);
                 if (fullAccess)
                 {
-                    Assert.IsNotNull(modsScope, scenePath + " must contain a CoreAiModsLifetimeScope to grant Full.");
-                    Assert.IsTrue(modsScope.FullLuaAccessEnabled, scenePath);
+                    Assert.IsNotNull(anObject: modsScope,
+                        message: scenePath + " must contain a CoreAiModsLifetimeScope to grant Full.");
+                    Assert.IsTrue(condition: modsScope.FullLuaAccessEnabled, message: scenePath);
                 }
                 else
                 {
-                    Assert.IsFalse(modsScope != null && modsScope.FullLuaAccessEnabled, scenePath);
+                    Assert.IsFalse(condition: modsScope != null && modsScope.FullLuaAccessEnabled, message: scenePath);
                 }
             }
             finally
             {
-                EditorSceneManager.CloseScene(scene, true);
+                EditorSceneManager.CloseScene(scene: scene, removeScene: true);
             }
         }
 
-        [TestCase("enableFullAccess")]
-        [TestCase("enableFullPrivateAccess")]
+        [TestCase(arg: "enableFullAccess")]
+        [TestCase(arg: "enableFullPrivateAccess")]
         public void Module_LegacyFullFlags_StaySerializedButHidden(string fieldName)
         {
             FieldInfo field = typeof(CoreAiLuaWorldModule).GetField(
-                fieldName,
-                BindingFlags.Instance | BindingFlags.NonPublic);
+                name: fieldName,
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
 
-            Assert.IsNotNull(field, fieldName);
-            Assert.IsNotNull(field.GetCustomAttribute<SerializeField>(),
-                fieldName + " must stay serialized so existing scenes keep their data.");
-            Assert.IsNotNull(field.GetCustomAttribute<HideInInspector>(),
-                fieldName + " grants nothing and must not be offered in the inspector.");
+            Assert.IsNotNull(anObject: field, message: fieldName);
+            Assert.IsNotNull(anObject: field.GetCustomAttribute<SerializeField>(),
+                message: fieldName + " must stay serialized so existing scenes keep their data.");
+            Assert.IsNotNull(anObject: field.GetCustomAttribute<HideInInspector>(),
+                message: fieldName + " grants nothing and must not be offered in the inspector.");
         }
 
-        [TestCase(typeof(CoreAiLuaWorldModule), "FullAccessEnabled")]
-        [TestCase(typeof(CoreAiLuaWorldModule), "FullPrivateAccessEnabled")]
-        [TestCase(typeof(CoreAILifetimeScope), "FullLuaAccessEnabled")]
+        [TestCase(arg1: typeof(CoreAiLuaWorldModule), arg2: "FullAccessEnabled")]
+        [TestCase(arg1: typeof(CoreAiLuaWorldModule), arg2: "FullPrivateAccessEnabled")]
+        [TestCase(arg1: typeof(CoreAILifetimeScope), arg2: "FullLuaAccessEnabled")]
         public void LegacyFullAccessors_AreObsoleteWarningsPointingAtModsScope(System.Type type, string propertyName)
         {
-            PropertyInfo property = type.GetProperty(propertyName, BindingFlags.Instance | BindingFlags.Public);
-            Assert.IsNotNull(property, propertyName);
+            PropertyInfo property = type.GetProperty(name: propertyName,
+                bindingAttr: BindingFlags.Instance | BindingFlags.Public);
+            Assert.IsNotNull(anObject: property, message: propertyName);
 
             System.ObsoleteAttribute obsolete = property.GetCustomAttribute<System.ObsoleteAttribute>();
-            Assert.IsNotNull(obsolete, propertyName + " never grants Full and must be marked obsolete.");
-            Assert.IsFalse(obsolete.IsError, propertyName + " must stay a warning so existing callers compile.");
-            StringAssert.Contains("CoreAiModsLifetimeScope", obsolete.Message, propertyName);
+            Assert.IsNotNull(anObject: obsolete,
+                message: propertyName + " never grants Full and must be marked obsolete.");
+            Assert.IsFalse(condition: obsolete.IsError,
+                message: propertyName + " must stay a warning so existing callers compile.");
+            StringAssert.Contains(expected: "CoreAiModsLifetimeScope", actual: obsolete.Message, message: propertyName);
         }
 
         [Test]
         public void ModsScope_FullLuaAccessors_ReadTheSerializedGrant()
         {
-            GameObject root = new("CoreAI Mods Scope");
+            GameObject root = new(name: "CoreAI Mods Scope");
             try
             {
-                root.SetActive(false);
+                root.SetActive(value: false);
                 CoreAiModsLifetimeScope modsScope = root.AddComponent<CoreAiModsLifetimeScope>();
-                Assert.IsFalse(modsScope.FullLuaAccessEnabled);
-                Assert.IsFalse(modsScope.FullLuaPrivateAccessEnabled);
+                Assert.IsFalse(condition: modsScope.FullLuaAccessEnabled);
+                Assert.IsFalse(condition: modsScope.FullLuaPrivateAccessEnabled);
 
-                UnityEditor.SerializedObject serialized = new(modsScope);
-                serialized.FindProperty("enableFullLuaAccess").boolValue = true;
-                serialized.FindProperty("enableFullLuaPrivateAccess").boolValue = true;
+                UnityEditor.SerializedObject serialized = new(obj: modsScope);
+                serialized.FindProperty(propertyPath: "enableFullLuaAccess").boolValue = true;
+                serialized.FindProperty(propertyPath: "enableFullLuaPrivateAccess").boolValue = true;
                 serialized.ApplyModifiedPropertiesWithoutUndo();
 
-                Assert.IsTrue(modsScope.FullLuaAccessEnabled);
-                Assert.IsTrue(modsScope.FullLuaPrivateAccessEnabled);
+                Assert.IsTrue(condition: modsScope.FullLuaAccessEnabled);
+                Assert.IsTrue(condition: modsScope.FullLuaPrivateAccessEnabled);
             }
             finally
             {
-                Object.DestroyImmediate(root);
+                Object.DestroyImmediate(obj: root);
             }
         }
 
@@ -223,11 +222,9 @@ namespace CoreAI.Tests.EditMode
         {
             foreach (GameObject root in scene.GetRootGameObjects())
             {
-                CoreAiModsLifetimeScope modsScope = root.GetComponentInChildren<CoreAiModsLifetimeScope>(true);
-                if (modsScope != null)
-                {
-                    return modsScope;
-                }
+                CoreAiModsLifetimeScope modsScope =
+                    root.GetComponentInChildren<CoreAiModsLifetimeScope>(includeInactive: true);
+                if (modsScope != null) return modsScope;
             }
 
             return null;
@@ -236,21 +233,21 @@ namespace CoreAI.Tests.EditMode
         private static void SetLegacy(CoreAILifetimeScope scope, string fieldName, object value)
         {
             FieldInfo field = typeof(CoreAILifetimeScope).GetField(
-                fieldName,
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, fieldName);
-            field.SetValue(scope, value);
+                name: fieldName,
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: fieldName);
+            field.SetValue(obj: scope, value: value);
         }
 
         private static void AssertFormerName(string fieldName, string oldName)
         {
             FieldInfo field = typeof(CoreAILifetimeScope).GetField(
-                fieldName,
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, fieldName);
+                name: fieldName,
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: fieldName);
             FormerlySerializedAsAttribute attribute = field.GetCustomAttribute<FormerlySerializedAsAttribute>();
-            Assert.IsNotNull(attribute, fieldName);
-            Assert.AreEqual(oldName, attribute.oldName);
+            Assert.IsNotNull(anObject: attribute, message: fieldName);
+            Assert.AreEqual(expected: oldName, actual: attribute.oldName);
         }
     }
 }

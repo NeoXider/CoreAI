@@ -20,15 +20,9 @@ namespace CoreAI.Infrastructure.Prompts
 
         public IEnumerable<AgentPromptEntryDefinition> EnumerateEntries()
         {
-            foreach (AgentPromptEntryDefinition entry in RoleOverrides)
-            {
-                yield return entry;
-            }
+            foreach (AgentPromptEntryDefinition entry in RoleOverrides) yield return entry;
 
-            foreach (AgentPromptEntryDefinition entry in CustomAgents)
-            {
-                yield return entry;
-            }
+            foreach (AgentPromptEntryDefinition entry in CustomAgents) yield return entry;
         }
     }
 }

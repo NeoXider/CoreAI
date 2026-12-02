@@ -17,9 +17,8 @@ namespace CoreAI.Ai
         {
             _policies = new Dictionary<string, IRoleStructuredResponsePolicy>
             {
-                { BuiltInAgentRoleIds.Programmer, new ProgrammerResponsePolicy() },
-                { BuiltInAgentRoleIds.CoreMechanic, new CoreMechanicResponsePolicy() },
-                { BuiltInAgentRoleIds.Creator, new CreatorResponsePolicy() },
+                { BuiltInAgentRoleIds.Agent, new AgentResponsePolicy() },
+                { ExampleAgentRoleIds.Creator, new CreatorResponsePolicy() },
                 { BuiltInAgentRoleIds.Analyzer, new AnalyzerResponsePolicy() },
                 { BuiltInAgentRoleIds.AiNpc, new AINpcResponsePolicy() },
                 { BuiltInAgentRoleIds.PlainChat, new PlayerChatResponsePolicy() },
@@ -31,30 +30,23 @@ namespace CoreAI.Ai
         /// <inheritdoc />
         public bool ShouldValidate(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return _fallback.ShouldValidate(roleId);
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return _fallback.ShouldValidate(roleId: roleId);
 
-            return _policies.TryGetValue(roleId, out IRoleStructuredResponsePolicy policy)
-                ? policy.ShouldValidate(roleId)
-                : _fallback.ShouldValidate(roleId);
+            return _policies.TryGetValue(key: roleId, value: out IRoleStructuredResponsePolicy policy)
+                ? policy.ShouldValidate(roleId: roleId)
+                : _fallback.ShouldValidate(roleId: roleId);
         }
 
         /// <inheritdoc />
         public bool TryValidate(string roleId, string rawContent, out string failureReason)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return _fallback.TryValidate(roleId, rawContent, out failureReason);
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId))
+                return _fallback.TryValidate(roleId: roleId, rawContent: rawContent, failureReason: out failureReason);
 
-            if (_policies.TryGetValue(roleId, out IRoleStructuredResponsePolicy policy))
-            {
-                return policy.TryValidate(roleId, rawContent, out failureReason);
-            }
+            if (_policies.TryGetValue(key: roleId, value: out IRoleStructuredResponsePolicy policy))
+                return policy.TryValidate(roleId: roleId, rawContent: rawContent, failureReason: out failureReason);
 
-            return _fallback.TryValidate(roleId, rawContent, out failureReason);
+            return _fallback.TryValidate(roleId: roleId, rawContent: rawContent, failureReason: out failureReason);
         }
 
         /// <summary>
@@ -62,7 +54,9 @@ namespace CoreAI.Ai
         /// </summary>
         public IRoleStructuredResponsePolicy GetPolicy(string roleId)
         {
-            return _policies.TryGetValue(roleId, out IRoleStructuredResponsePolicy policy) ? policy : _fallback;
+            return _policies.TryGetValue(key: roleId, value: out IRoleStructuredResponsePolicy policy)
+                ? policy
+                : _fallback;
         }
 
         /// <summary>
@@ -70,7 +64,7 @@ namespace CoreAI.Ai
         /// </summary>
         public void RegisterPolicy(string roleId, IRoleStructuredResponsePolicy policy)
         {
-            _policies[roleId] = policy;
+            _policies[key: roleId] = policy;
         }
     }
 }

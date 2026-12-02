@@ -24,35 +24,23 @@ namespace CoreAI.Infrastructure.Logging
                 case GameLogLevel.Debug:
                 case GameLogLevel.Info:
                     if (context != null)
-                    {
-                        Debug.Log(Format(message), context);
-                    }
+                        Debug.Log(message: Format(message: message), context: context);
                     else
-                    {
-                        Debug.Log(Format(message));
-                    }
+                        Debug.Log(message: Format(message: message));
 
                     break;
                 case GameLogLevel.Warning:
                     if (context != null)
-                    {
-                        Debug.LogWarning(Format(message), context);
-                    }
+                        Debug.LogWarning(message: Format(message: message), context: context);
                     else
-                    {
-                        Debug.LogWarning(Format(message));
-                    }
+                        Debug.LogWarning(message: Format(message: message));
 
                     break;
                 case GameLogLevel.Error:
                     if (context != null)
-                    {
-                        Debug.LogError(Format(message), context);
-                    }
+                        Debug.LogError(message: Format(message: message), context: context);
                     else
-                    {
-                        Debug.LogError(Format(message));
-                    }
+                        Debug.LogError(message: Format(message: message));
 
                     break;
             }
@@ -62,9 +50,7 @@ namespace CoreAI.Infrastructure.Logging
         {
             if (_settings is IGameLogFormattingSettings formattingSettings &&
                 !formattingSettings.IncludeCoreAiPrefix)
-            {
                 return message;
-            }
 
             return Prefix + message;
         }

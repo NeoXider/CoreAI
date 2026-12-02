@@ -48,22 +48,24 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void TryGetPersistedChatHistory_NoStore_ReturnsFalse()
         {
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"), memoryStore: null);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"), memoryStore: null);
 
-            bool ok = service.TryGetPersistedChatHistory("SmartChat", out ChatMessage[] msgs, 0);
+            bool ok = service.TryGetPersistedChatHistory(roleId: "SmartChat", messages: out ChatMessage[] msgs,
+                maxMessages: 0);
 
-            Assert.IsFalse(ok);
-            Assert.IsNotNull(msgs);
-            Assert.AreEqual(0, msgs.Length);
+            Assert.IsFalse(condition: ok);
+            Assert.IsNotNull(anObject: msgs);
+            Assert.AreEqual(expected: 0, actual: msgs.Length);
         }
 
         [Test]
         public void TryGetPersistedChatHistory_EmptyHistory_ReturnsFalse()
         {
             ListBackedChatHistoryStore store = new();
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"), memoryStore: store);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"), memoryStore: store);
 
-            Assert.IsFalse(service.TryGetPersistedChatHistory("SmartChat", out ChatMessage[] msgs, 0));
+            Assert.IsFalse(condition: service.TryGetPersistedChatHistory(roleId: "SmartChat",
+                messages: out ChatMessage[] msgs, maxMessages: 0));
         }
 
         [Test]
@@ -72,16 +74,16 @@ namespace CoreAI.Tests.EditMode
             ListBackedChatHistoryStore store = new();
             const string role = "SmartChat";
             for (int i = 0; i < 5; i++)
-            {
-                store.AppendChatMessage(role, i % 2 == 0 ? "user" : "assistant", $"m{i}", false);
-            }
+                store.AppendChatMessage(roleId: role, role: i % 2 == 0 ? "user" : "assistant", content: $"m{i}",
+                    persistToDisk: false);
 
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"), memoryStore: store);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"), memoryStore: store);
 
-            Assert.IsTrue(service.TryGetPersistedChatHistory(role, out ChatMessage[] msgs, 2));
-            Assert.AreEqual(2, msgs.Length);
-            Assert.AreEqual("m3", msgs[0].Content);
-            Assert.AreEqual("m4", msgs[1].Content);
+            Assert.IsTrue(condition: service.TryGetPersistedChatHistory(roleId: role, messages: out ChatMessage[] msgs,
+                maxMessages: 2));
+            Assert.AreEqual(expected: 2, actual: msgs.Length);
+            Assert.AreEqual(expected: "m3", actual: msgs[0].Content);
+            Assert.AreEqual(expected: "m4", actual: msgs[1].Content);
         }
 
         [Test]
@@ -91,18 +93,19 @@ namespace CoreAI.Tests.EditMode
             const string role = "SmartChat";
             string userComposer =
                 "{\"telemetry\":{},\"hint\":\"stored user line\",\"ai_task_source\":\"Chat\"}";
-            store.AppendChatMessage(role, "user", userComposer, false);
-            store.AppendChatMessage(role, "assistant", "visible reply", false);
+            store.AppendChatMessage(roleId: role, role: "user", content: userComposer, persistToDisk: false);
+            store.AppendChatMessage(roleId: role, role: "assistant", content: "visible reply", persistToDisk: false);
 
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"), memoryStore: store);
-            Assert.IsTrue(service.TryGetPersistedChatHistory(role, out ChatMessage[] msgs, 0));
-            Assert.AreEqual(2, msgs.Length);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"), memoryStore: store);
+            Assert.IsTrue(condition: service.TryGetPersistedChatHistory(roleId: role, messages: out ChatMessage[] msgs,
+                maxMessages: 0));
+            Assert.AreEqual(expected: 2, actual: msgs.Length);
 
-            string userLine = CoreAiChatPanel.FormatPersistedMessageForUi(msgs[0].Content, true);
-            string assistantLine = CoreAiChatPanel.FormatPersistedMessageForUi(msgs[1].Content, false);
+            string userLine = CoreAiChatPanel.FormatPersistedMessageForUi(content: msgs[0].Content, isUser: true);
+            string assistantLine = CoreAiChatPanel.FormatPersistedMessageForUi(content: msgs[1].Content, isUser: false);
 
-            Assert.AreEqual("stored user line", userLine);
-            Assert.AreEqual("visible reply", assistantLine);
+            Assert.AreEqual(expected: "stored user line", actual: userLine);
+            Assert.AreEqual(expected: "visible reply", actual: assistantLine);
         }
 
         // ===================== IsStreamingEnabled — fallbacks =====================
@@ -110,27 +113,27 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void IsStreamingEnabled_NoPolicyNoSettings_FallsBackToStaticDefault()
         {
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"));
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"));
 
             // Default CoreAISettings.EnableStreaming = true
-            Assert.IsTrue(service.IsStreamingEnabled("AnyRole", uiOverride: true));
+            Assert.IsTrue(condition: service.IsStreamingEnabled(roleId: "AnyRole", uiOverride: true));
 
             CoreAISettings.EnableStreaming = false;
-            Assert.IsFalse(service.IsStreamingEnabled("AnyRole", uiOverride: true));
+            Assert.IsFalse(condition: service.IsStreamingEnabled(roleId: "AnyRole", uiOverride: true));
         }
 
         [Test]
         public void IsStreamingEnabled_WithSettingsOnly_UsesSettingsFlag()
         {
             StubSettings settings = new() { EnableStreaming = false };
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"),
-                null,
-                settings);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"),
+                memoryPolicy: null,
+                settings: settings);
 
-            Assert.IsFalse(service.IsStreamingEnabled("AnyRole", uiOverride: true));
+            Assert.IsFalse(condition: service.IsStreamingEnabled(roleId: "AnyRole", uiOverride: true));
 
             settings.EnableStreaming = true;
-            Assert.IsTrue(service.IsStreamingEnabled("AnyRole", uiOverride: true));
+            Assert.IsTrue(condition: service.IsStreamingEnabled(roleId: "AnyRole", uiOverride: true));
         }
 
         [Test]
@@ -138,14 +141,16 @@ namespace CoreAI.Tests.EditMode
         {
             StubSettings settings = new() { EnableStreaming = false };
             AgentMemoryPolicy policy = new();
-            policy.SetStreamingEnabled("FastRole", true);
+            policy.SetStreamingEnabled(roleId: "FastRole", enabled: true);
 
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"),
-                policy,
-                settings);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"),
+                memoryPolicy: policy,
+                settings: settings);
 
-            Assert.IsTrue(service.IsStreamingEnabled("FastRole", uiOverride: true), "per-role override wins");
-            Assert.IsFalse(service.IsStreamingEnabled("OtherRole", uiOverride: true), "other roles → global");
+            Assert.IsTrue(condition: service.IsStreamingEnabled(roleId: "FastRole", uiOverride: true),
+                message: "per-role override wins");
+            Assert.IsFalse(condition: service.IsStreamingEnabled(roleId: "OtherRole", uiOverride: true),
+                message: "other roles → global");
         }
 
         // ===================== IsStreamingEnabled — UI layer =====================
@@ -155,28 +160,28 @@ namespace CoreAI.Tests.EditMode
         {
             StubSettings settings = new() { EnableStreaming = true };
             AgentMemoryPolicy policy = new();
-            policy.SetStreamingEnabled("Role", true);
+            policy.SetStreamingEnabled(roleId: "Role", enabled: true);
 
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"),
-                policy,
-                settings);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"),
+                memoryPolicy: policy,
+                settings: settings);
 
             // The UI layer turned streaming off, so nothing else gets a say.
-            Assert.IsFalse(service.IsStreamingEnabled("Role", uiOverride: false));
+            Assert.IsFalse(condition: service.IsStreamingEnabled(roleId: "Role", uiOverride: false));
         }
 
         [Test]
         public void IsStreamingEnabled_UiOverrideFalse_ForcesOff()
         {
             StubSettings settings = new() { EnableStreaming = true };
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"),
-                null,
-                settings);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"),
+                memoryPolicy: null,
+                settings: settings);
 
             // The bool? overload: false forces off; true and null both mean "decide as usual".
-            Assert.IsFalse(service.IsStreamingEnabled("Role", (bool?)false));
-            Assert.IsTrue(service.IsStreamingEnabled("Role", (bool?)true));
-            Assert.IsTrue(service.IsStreamingEnabled("Role", (bool?)null));
+            Assert.IsFalse(condition: service.IsStreamingEnabled(roleId: "Role", uiOverride: (bool?)false));
+            Assert.IsTrue(condition: service.IsStreamingEnabled(roleId: "Role", uiOverride: (bool?)true));
+            Assert.IsTrue(condition: service.IsStreamingEnabled(roleId: "Role", uiOverride: (bool?)null));
         }
 
         // ===================== SendMessage — happy path =====================
@@ -184,14 +189,14 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task SendMessageAsync_NonStreaming_ReturnsContent()
         {
-            FakeAiOrchestrator orchestrator = new("Hello, world!");
-            CoreAiChatService service = new(orchestrator);
+            FakeAiOrchestrator orchestrator = new(content: "Hello, world!");
+            CoreAiChatService service = new(orchestrator: orchestrator);
 
-            string response = await service.SendMessageAsync("hi", "TestRole");
+            string response = await service.SendMessageAsync(userText: "hi", roleId: "TestRole");
 
-            Assert.AreEqual("Hello, world!", response);
-            Assert.AreEqual(1, orchestrator.CompleteCallCount);
-            Assert.AreEqual(0, orchestrator.StreamingCallCount);
+            Assert.AreEqual(expected: "Hello, world!", actual: response);
+            Assert.AreEqual(expected: 1, actual: orchestrator.CompleteCallCount);
+            Assert.AreEqual(expected: 0, actual: orchestrator.StreamingCallCount);
         }
 
         [Test]
@@ -199,41 +204,37 @@ namespace CoreAI.Tests.EditMode
         {
             // v1.5.1: CoreAiChatService no longer swallows exceptions.
             // Errors propagate to the caller (CoreAiChatPanel), which displays them.
-            FakeAiOrchestrator orchestrator = new(null, "connection refused");
-            CoreAiChatService service = new(orchestrator);
+            FakeAiOrchestrator orchestrator = new(content: null, errorMessage: "connection refused");
+            CoreAiChatService service = new(orchestrator: orchestrator);
 
             Exception ex = null;
             try
             {
-                await service.SendMessageAsync("hi", "TestRole");
+                await service.SendMessageAsync(userText: "hi", roleId: "TestRole");
             }
             catch (Exception e)
             {
                 ex = e;
             }
 
-            Assert.NotNull(ex, "expected Exception");
-            Assert.AreEqual("connection refused", ex.Message);
+            Assert.NotNull(anObject: ex, message: "expected Exception");
+            Assert.AreEqual(expected: "connection refused", actual: ex.Message);
         }
 
         [Test]
         public async Task SendMessageStreamingAsync_YieldsChunks_InOrder()
         {
             FakeAiOrchestrator orchestrator = new(streamChunks: new[] { "Hel", "lo", " world" });
-            CoreAiChatService service = new(orchestrator);
+            CoreAiChatService service = new(orchestrator: orchestrator);
 
             List<string> visible = new();
             await foreach (LlmStreamChunk chunk in
-                           service.SendMessageStreamingAsync("hi", "TestRole"))
-            {
-                if (!string.IsNullOrEmpty(chunk.Text))
-                {
-                    visible.Add(chunk.Text);
-                }
-            }
+                           service.SendMessageStreamingAsync(userText: "hi", roleId: "TestRole"))
+                if (!string.IsNullOrEmpty(value: chunk.Text))
+                    visible.Add(item: chunk.Text);
 
-            CollectionAssert.AreEqual(new[] { "Hel", "lo", " world" }, visible);
-            Assert.AreEqual(1, orchestrator.StreamingCallCount);
+            CollectionAssert.AreEqual(expected: new[] { "Hel", "lo", " world" }, actual: visible);
+            Assert.AreEqual(expected: 1, actual: orchestrator.StreamingCallCount);
         }
 
         // ===================== SendMessageSmartAsync — auto selection =====================
@@ -243,73 +244,67 @@ namespace CoreAI.Tests.EditMode
         {
             FakeAiOrchestrator orchestrator = new(streamChunks: new[] { "A", "B", "C" });
             StubSettings settings = new() { EnableStreaming = true };
-            CoreAiChatService service = new(orchestrator,
-                null,
-                settings);
+            CoreAiChatService service = new(orchestrator: orchestrator,
+                memoryPolicy: null,
+                settings: settings);
 
             List<string> chunks = new();
             string full = await service.SendMessageSmartAsync(
-                "hi", "Role",
+                userText: "hi", roleId: "Role",
                 c =>
                 {
-                    if (!string.IsNullOrEmpty(c.Text))
-                    {
-                        chunks.Add(c.Text);
-                    }
+                    if (!string.IsNullOrEmpty(value: c.Text)) chunks.Add(item: c.Text);
                 });
 
-            Assert.AreEqual("ABC", full);
-            CollectionAssert.AreEqual(new[] { "A", "B", "C" }, chunks);
-            Assert.AreEqual(1, orchestrator.StreamingCallCount);
-            Assert.AreEqual(0, orchestrator.CompleteCallCount);
+            Assert.AreEqual(expected: "ABC", actual: full);
+            CollectionAssert.AreEqual(expected: new[] { "A", "B", "C" }, actual: chunks);
+            Assert.AreEqual(expected: 1, actual: orchestrator.StreamingCallCount);
+            Assert.AreEqual(expected: 0, actual: orchestrator.CompleteCallCount);
         }
 
         [Test]
         public async Task SendSmart_StreamingDisabled_UsesNonStreamingPath()
         {
-            FakeAiOrchestrator orchestrator = new("Full response text");
+            FakeAiOrchestrator orchestrator = new(content: "Full response text");
             StubSettings settings = new() { EnableStreaming = false };
-            CoreAiChatService service = new(orchestrator,
-                null,
-                settings);
+            CoreAiChatService service = new(orchestrator: orchestrator,
+                memoryPolicy: null,
+                settings: settings);
 
             List<string> chunks = new();
             string full = await service.SendMessageSmartAsync(
-                "hi", "Role",
+                userText: "hi", roleId: "Role",
                 c =>
                 {
-                    if (!string.IsNullOrEmpty(c.Text))
-                    {
-                        chunks.Add(c.Text);
-                    }
+                    if (!string.IsNullOrEmpty(value: c.Text)) chunks.Add(item: c.Text);
                 });
 
-            Assert.AreEqual("Full response text", full);
-            Assert.AreEqual(1, orchestrator.CompleteCallCount);
-            Assert.AreEqual(0, orchestrator.StreamingCallCount);
+            Assert.AreEqual(expected: "Full response text", actual: full);
+            Assert.AreEqual(expected: 1, actual: orchestrator.CompleteCallCount);
+            Assert.AreEqual(expected: 0, actual: orchestrator.StreamingCallCount);
 
             // onChunk fires on the non-streaming path too: one chunk carrying the whole text, then the final.
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreEqual("Full response text", chunks[0]);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreEqual(expected: "Full response text", actual: chunks[index: 0]);
         }
 
         [Test]
         public async Task SendSmart_UiOverrideFalse_ForcesNonStreaming()
         {
-            FakeAiOrchestrator orchestrator = new("Non-streaming answer");
+            FakeAiOrchestrator orchestrator = new(content: "Non-streaming answer");
             StubSettings settings = new() { EnableStreaming = true };
-            CoreAiChatService service = new(orchestrator,
-                null,
-                settings);
+            CoreAiChatService service = new(orchestrator: orchestrator,
+                memoryPolicy: null,
+                settings: settings);
 
             string full = await service.SendMessageSmartAsync(
-                "hi", "Role",
-                null,
-                false);
+                userText: "hi", roleId: "Role",
+                onChunk: null,
+                uiStreamingOverride: false);
 
-            Assert.AreEqual("Non-streaming answer", full);
-            Assert.AreEqual(1, orchestrator.CompleteCallCount);
-            Assert.AreEqual(0, orchestrator.StreamingCallCount);
+            Assert.AreEqual(expected: "Non-streaming answer", actual: full);
+            Assert.AreEqual(expected: 1, actual: orchestrator.CompleteCallCount);
+            Assert.AreEqual(expected: 0, actual: orchestrator.StreamingCallCount);
         }
 
         // ===================== Control API =====================
@@ -318,22 +313,60 @@ namespace CoreAI.Tests.EditMode
         public void ClearHistory_ClearsMemoryStore()
         {
             FakeMemoryStore store = new();
-            CoreAiChatService service = new(new FakeAiOrchestrator("ok"), memoryStore: store);
+            CoreAiChatService service = new(orchestrator: new FakeAiOrchestrator(content: "ok"), memoryStore: store);
 
-            service.ClearHistory("Role123");
+            service.ClearHistory(roleId: "Role123");
 
-            Assert.AreEqual("Role123", store.ClearedRole);
+            Assert.AreEqual(expected: "Role123", actual: store.ClearedRole);
         }
 
         [Test]
         public void StopAgent_LegacyOrchestrator_DoesNotInvokeGlobalScopeCancellation()
         {
-            FakeAiOrchestrator orchestrator = new("ok");
-            CoreAiChatService service = new(orchestrator);
+            FakeAiOrchestrator orchestrator = new(content: "ok");
+            CoreAiChatService service = new(orchestrator: orchestrator);
 
-            Assert.DoesNotThrow(() => service.StopAgent("Role"));
-            Assert.IsNull(orchestrator.CancelledScope,
-                "A user stop must not turn an unsupported actor cancellation into global cancellation.");
+            Assert.DoesNotThrow(() => service.StopAgent(roleId: "Role"));
+            Assert.IsNull(anObject: orchestrator.CancelledScope,
+                message: "A user stop must not turn an unsupported actor cancellation into global cancellation.");
+        }
+
+        [Test]
+        public async Task AgentStopCancelsTheChatScopeWhileAnIndependentAskKeepsRunning()
+        {
+            RequestProbeOrchestrator runner = new();
+            using QueuedAiOrchestrator queue = new(inner: runner, options: new AiOrchestrationQueueOptions());
+            CoreAISettingsOptions settings = new();
+            CoreAiChatService service = new(orchestrator: queue, settings: settings);
+            CoreAiAgent agent = new(port: new CoreAiChatServiceAgentPort(chat: () => service, settings: () => settings));
+            using CancellationTokenSource releaseOneShot = new();
+
+            Task<LlmCompletionResult> session = agent.AskResultAsync(message: "in chat");
+            await runner.Started;
+            CancellationToken chatToken = runner.LastCancellationToken;
+            Task<LlmCompletionResult> independent = agent.AskResultAsync(message: "independent",
+                options: new AgentAskOptions { UseSession = false }, cancellationToken: releaseOneShot.Token);
+            Assert.AreEqual(expected: "independent", actual: runner.LastRequest.Hint);
+            CancellationToken independentToken = runner.LastCancellationToken;
+            try
+            {
+                agent.Stop();
+                Assert.IsTrue(condition: chatToken.IsCancellationRequested);
+                Assert.IsFalse(condition: independentToken.IsCancellationRequested);
+                Assert.IsFalse(condition: independent.IsCompleted);
+            }
+            finally
+            {
+                releaseOneShot.Cancel();
+                await FinishCancelled(session);
+                await FinishCancelled(independent);
+            }
+
+            static async Task FinishCancelled(Task task)
+            {
+                try { await task; }
+                catch (OperationCanceledException) { }
+            }
         }
 
         // ===================== v1.5.1 — Timeout + Error Propagation =====================
@@ -346,13 +379,13 @@ namespace CoreAI.Tests.EditMode
             // a different CancellationToken (linked with timeout) than the caller's original.
             TokenCapturingOrchestrator orchestrator = new();
             StubSettings settings = new() { LlmRequestTimeoutSecondsOverride = 30f };
-            CoreAiChatService service = new(orchestrator, settings: settings);
+            CoreAiChatService service = new(orchestrator: orchestrator, settings: settings);
 
-            await service.SendMessageAsync("hi", "TestRole");
+            await service.SendMessageAsync(userText: "hi", roleId: "TestRole");
 
             // The service should have created a linked CTS with CancelAfterSlim
-            Assert.IsTrue(orchestrator.LastCancellationToken.CanBeCanceled,
-                "When timeout > 0, orchestrator should receive a cancellable token");
+            Assert.IsTrue(condition: orchestrator.LastCancellationToken.CanBeCanceled,
+                message: "When timeout > 0, orchestrator should receive a cancellable token");
         }
 
         [Test]
@@ -360,15 +393,15 @@ namespace CoreAI.Tests.EditMode
         {
             // When LlmRequestTimeoutSeconds = 0, no timeout CTS is created
             TokenCapturingOrchestrator orchestrator = new();
-            CoreAiChatService service = new(orchestrator); // no settings = no timeout
+            CoreAiChatService service = new(orchestrator: orchestrator); // no settings = no timeout
 
             using CancellationTokenSource cts = new();
             await service.SendMessageAsync(
-                new AiTaskRequest { RoleId = "Role", Hint = "hi" }, cts.Token);
+                request: new AiTaskRequest { RoleId = "Role", Hint = "hi" }, ct: cts.Token);
 
             // Should pass the caller's token directly (not a linked one)
-            Assert.AreEqual(cts.Token, orchestrator.LastCancellationToken,
-                "Without timeout settings, original token should pass through");
+            Assert.AreEqual(expected: cts.Token, actual: orchestrator.LastCancellationToken,
+                message: "Without timeout settings, original token should pass through");
         }
 
         [Test]
@@ -376,19 +409,19 @@ namespace CoreAI.Tests.EditMode
         {
             // AiOrchestrator may return null on soft failures;
             // CoreAiChatService should convert to "" (not crash)
-            FakeAiOrchestrator orchestrator = new(null);
-            CoreAiChatService service = new(orchestrator);
+            FakeAiOrchestrator orchestrator = new(content: null);
+            CoreAiChatService service = new(orchestrator: orchestrator);
 
-            string response = await service.SendMessageAsync("hi", "TestRole");
-            Assert.AreEqual("", response, "null result from orchestrator → empty string");
+            string response = await service.SendMessageAsync(userText: "hi", roleId: "TestRole");
+            Assert.AreEqual(expected: "", actual: response, message: "null result from orchestrator → empty string");
         }
 
         // ===================== Host deadline, kept apart from the caller token =====================
 
-        [TestCase(true, true)]
-        [TestCase(true, false)]
-        [TestCase(false, true)]
-        [TestCase(false, false)]
+        [TestCase(arg1: true, arg2: true)]
+        [TestCase(arg1: true, arg2: false)]
+        [TestCase(arg1: false, arg2: true)]
+        [TestCase(arg1: false, arg2: false)]
         public async Task HostDeadlineFires_CallerAlive_IsATimeout_AndTheOrchestratorSeesTheCallerAlive(
             bool streaming,
             bool idleDeadlineConfigured)
@@ -399,152 +432,158 @@ namespace CoreAI.Tests.EditMode
             // now takes the deadline separately, joins it with its own idle deadline, and reports it as a timeout.
             RequestProbeOrchestrator orchestrator = new();
             CoreAiChatService service = idleDeadlineConfigured
-                ? new CoreAiChatService(orchestrator,
+                ? new CoreAiChatService(orchestrator: orchestrator,
                     settings: new StubSettings { LlmRequestTimeoutSecondsOverride = 30f })
-                : new CoreAiChatService(orchestrator);
+                : new CoreAiChatService(orchestrator: orchestrator);
             AiTaskRequest request = new() { RoleId = "Role", Hint = "hi" };
             using CancellationTokenSource caller = new();
             using CancellationTokenSource deadline = new();
 
             Task turn = streaming
-                ? DrainAsync(service.SendMessageStreamingAsync(request, caller.Token, deadline.Token))
-                : service.SendMessageAsync(request, caller.Token, deadline.Token);
+                ? DrainAsync(stream: service.SendMessageStreamingAsync(request: request, ct: caller.Token,
+                    deadlineToken: deadline.Token))
+                : service.SendMessageAsync(request: request, ct: caller.Token, deadlineToken: deadline.Token);
             await orchestrator.Started;
             deadline.Cancel();
-            Exception failure = await CaptureFailureAsync(turn);
+            Exception failure = await CaptureFailureAsync(task: turn);
 
-            Assert.IsInstanceOf<LlmOperationTimeoutException>(failure,
-                "A host deadline at a live caller ends the turn exactly like the idle deadline.");
-            Assert.IsTrue(orchestrator.LastCancellationToken.IsCancellationRequested,
-                "The operation token the orchestrator runs on links the host deadline.");
-            Assert.AreEqual(caller.Token, orchestrator.LastRequest.CallerCancellationToken,
-                "CallerCancellationToken is the caller's own token and nothing else.");
-            Assert.IsFalse(orchestrator.LastRequest.CallerCancellationToken.IsCancellationRequested,
-                "Nobody asked to stop: the caller token must stay alive for the orchestrator's attribution.");
-            Assert.IsTrue(orchestrator.LastRequest.DeadlineCancellationToken.IsCancellationRequested,
-                "The host deadline reaches the orchestrator through DeadlineCancellationToken.");
+            Assert.IsInstanceOf<LlmOperationTimeoutException>(actual: failure,
+                message: "A host deadline at a live caller ends the turn exactly like the idle deadline.");
+            Assert.IsTrue(condition: orchestrator.LastCancellationToken.IsCancellationRequested,
+                message: "The operation token the orchestrator runs on links the host deadline.");
+            Assert.AreEqual(expected: caller.Token, actual: orchestrator.LastRequest.CallerCancellationToken,
+                message: "CallerCancellationToken is the caller's own token and nothing else.");
+            Assert.IsFalse(condition: orchestrator.LastRequest.CallerCancellationToken.IsCancellationRequested,
+                message: "Nobody asked to stop: the caller token must stay alive for the orchestrator's attribution.");
+            Assert.IsTrue(condition: orchestrator.LastRequest.DeadlineCancellationToken.IsCancellationRequested,
+                message: "The host deadline reaches the orchestrator through DeadlineCancellationToken.");
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task CallerCancels_WithAHostDeadlineArmed_IsACancellation_NotATimeout(bool streaming)
         {
             RequestProbeOrchestrator orchestrator = new();
-            CoreAiChatService service = new(orchestrator,
+            CoreAiChatService service = new(orchestrator: orchestrator,
                 settings: new StubSettings { LlmRequestTimeoutSecondsOverride = 30f });
             AiTaskRequest request = new() { RoleId = "Role", Hint = "hi" };
             using CancellationTokenSource caller = new();
             using CancellationTokenSource deadline = new();
 
             Task turn = streaming
-                ? DrainAsync(service.SendMessageStreamingAsync(request, caller.Token, deadline.Token))
-                : service.SendMessageAsync(request, caller.Token, deadline.Token);
+                ? DrainAsync(stream: service.SendMessageStreamingAsync(request: request, ct: caller.Token,
+                    deadlineToken: deadline.Token))
+                : service.SendMessageAsync(request: request, ct: caller.Token, deadlineToken: deadline.Token);
             await orchestrator.Started;
             caller.Cancel();
-            Exception failure = await CaptureFailureAsync(turn);
+            Exception failure = await CaptureFailureAsync(task: turn);
 
-            Assert.IsInstanceOf<OperationCanceledException>(failure);
-            Assert.IsNotInstanceOf<LlmOperationTimeoutException>(failure, "The caller stopped the turn.");
-            Assert.IsTrue(orchestrator.LastRequest.CallerCancellationToken.IsCancellationRequested);
-            Assert.IsFalse(orchestrator.LastRequest.DeadlineCancellationToken.IsCancellationRequested,
-                "Neither deadline fired.");
+            Assert.IsInstanceOf<OperationCanceledException>(actual: failure);
+            Assert.IsNotInstanceOf<LlmOperationTimeoutException>(actual: failure,
+                message: "The caller stopped the turn.");
+            Assert.IsTrue(condition: orchestrator.LastRequest.CallerCancellationToken.IsCancellationRequested);
+            Assert.IsFalse(condition: orchestrator.LastRequest.DeadlineCancellationToken.IsCancellationRequested,
+                message: "Neither deadline fired.");
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task CallerCancels_ThenTheHostDeadlineFires_StaysACancellation(bool streaming)
         {
             RequestProbeOrchestrator orchestrator = new();
-            CoreAiChatService service = new(orchestrator,
+            CoreAiChatService service = new(orchestrator: orchestrator,
                 settings: new StubSettings { LlmRequestTimeoutSecondsOverride = 30f });
             AiTaskRequest request = new() { RoleId = "Role", Hint = "hi" };
             using CancellationTokenSource caller = new();
             using CancellationTokenSource deadline = new();
 
             Task turn = streaming
-                ? DrainAsync(service.SendMessageStreamingAsync(request, caller.Token, deadline.Token))
-                : service.SendMessageAsync(request, caller.Token, deadline.Token);
+                ? DrainAsync(stream: service.SendMessageStreamingAsync(request: request, ct: caller.Token,
+                    deadlineToken: deadline.Token))
+                : service.SendMessageAsync(request: request, ct: caller.Token, deadlineToken: deadline.Token);
             await orchestrator.Started;
             caller.Cancel();
             deadline.Cancel();
-            Exception failure = await CaptureFailureAsync(turn);
+            Exception failure = await CaptureFailureAsync(task: turn);
 
-            Assert.IsInstanceOf<OperationCanceledException>(failure);
-            Assert.IsNotInstanceOf<LlmOperationTimeoutException>(failure,
-                "A deadline that fires after the caller's stop does not turn the stop into a timeout.");
+            Assert.IsInstanceOf<OperationCanceledException>(actual: failure);
+            Assert.IsNotInstanceOf<LlmOperationTimeoutException>(actual: failure,
+                message: "A deadline that fires after the caller's stop does not turn the stop into a timeout.");
         }
 
         [Test]
         public async Task LegacyOverload_KeepsTheCallerTokenAndTheIdleDeadlineApart()
         {
             RequestProbeOrchestrator orchestrator = new();
-            CoreAiChatService service = new(orchestrator,
+            CoreAiChatService service = new(orchestrator: orchestrator,
                 settings: new StubSettings { LlmRequestTimeoutSecondsOverride = 30f });
             AiTaskRequest request = new() { RoleId = "Role", Hint = "hi" };
             using CancellationTokenSource caller = new();
 
-            Task turn = service.SendMessageAsync(request, caller.Token);
+            Task turn = service.SendMessageAsync(request: request, ct: caller.Token);
             await orchestrator.Started;
 
-            Assert.AreEqual(caller.Token, orchestrator.LastRequest.CallerCancellationToken);
-            Assert.IsTrue(orchestrator.LastRequest.DeadlineCancellationToken.CanBeCanceled,
-                "With no host deadline the idle deadline alone is the deadline token.");
-            Assert.AreNotEqual(caller.Token, orchestrator.LastRequest.DeadlineCancellationToken);
+            Assert.AreEqual(expected: caller.Token, actual: orchestrator.LastRequest.CallerCancellationToken);
+            Assert.IsTrue(condition: orchestrator.LastRequest.DeadlineCancellationToken.CanBeCanceled,
+                message: "With no host deadline the idle deadline alone is the deadline token.");
+            Assert.AreNotEqual(expected: caller.Token, actual: orchestrator.LastRequest.DeadlineCancellationToken);
 
             caller.Cancel();
-            Assert.IsInstanceOf<OperationCanceledException>(await CaptureFailureAsync(turn));
+            Assert.IsInstanceOf<OperationCanceledException>(actual: await CaptureFailureAsync(task: turn));
         }
 
-        [TestCase(LlmErrorCode.ProviderError)]
-        [TestCase(LlmErrorCode.BackendUnavailable)]
-        [TestCase(LlmErrorCode.AuthExpired)]
-        [TestCase(LlmErrorCode.None)]
+        [TestCase(arg: LlmErrorCode.ProviderError)]
+        [TestCase(arg: LlmErrorCode.BackendUnavailable)]
+        [TestCase(arg: LlmErrorCode.AuthExpired)]
+        [TestCase(arg: LlmErrorCode.None)]
         public async Task Streaming_ErrorChunkAfterCallerCancel_EndsAsTheCancellation(LlmErrorCode code)
         {
             // WHY: only a Timeout chunk after the stop used to become the cancellation; any other error chunk
             // reached the panel as a provider error, while the same fault thrown was the stop.
             using CancellationTokenSource caller = new();
-            CancelThenErrorChunkOrchestrator orchestrator = new(caller.Cancel, new LlmStreamChunk
-            {
-                IsDone = true, Error = "HTTP 503 from the provider", ErrorCode = code
-            });
-            CoreAiChatService service = new(orchestrator);
+            CancelThenErrorChunkOrchestrator orchestrator = new(cancelCaller: caller.Cancel,
+                terminal: new LlmStreamChunk
+                {
+                    IsDone = true, Error = "HTTP 503 from the provider", ErrorCode = code
+                });
+            CoreAiChatService service = new(orchestrator: orchestrator);
             List<LlmStreamChunk> seen = new();
 
-            Exception failure = await CaptureFailureAsync(CollectAsync(
-                service.SendMessageStreamingAsync(new AiTaskRequest { RoleId = "Role", Hint = "hi" }, caller.Token),
-                seen));
+            Exception failure = await CaptureFailureAsync(task: CollectAsync(
+                stream: service.SendMessageStreamingAsync(request: new AiTaskRequest { RoleId = "Role", Hint = "hi" },
+                    ct: caller.Token),
+                into: seen));
 
-            Assert.IsInstanceOf<OperationCanceledException>(failure);
-            Assert.IsNotInstanceOf<LlmOperationTimeoutException>(failure, "The caller stopped the turn.");
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, failure.Message, "The text follows the code.");
-            Assert.IsFalse(seen.Any(chunk => !string.IsNullOrEmpty(chunk.Error)),
-                "The error chunk must not reach the consumer as a provider error.");
+            Assert.IsInstanceOf<OperationCanceledException>(actual: failure);
+            Assert.IsNotInstanceOf<LlmOperationTimeoutException>(actual: failure,
+                message: "The caller stopped the turn.");
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: failure.Message,
+                message: "The text follows the code.");
+            Assert.IsFalse(condition: seen.Any(chunk => !string.IsNullOrEmpty(value: chunk.Error)),
+                message: "The error chunk must not reach the consumer as a provider error.");
         }
 
         [Test]
         public async Task Streaming_ErrorChunkWithLiveCaller_IsPassedThrough()
         {
-            CancelThenErrorChunkOrchestrator orchestrator = new(() => { }, new LlmStreamChunk
+            CancelThenErrorChunkOrchestrator orchestrator = new(() => { }, terminal: new LlmStreamChunk
             {
                 IsDone = true, Error = "HTTP 503", ErrorCode = LlmErrorCode.BackendUnavailable
             });
-            CoreAiChatService service = new(orchestrator);
+            CoreAiChatService service = new(orchestrator: orchestrator);
             List<LlmStreamChunk> seen = new();
 
             await CollectAsync(
-                service.SendMessageStreamingAsync(new AiTaskRequest { RoleId = "Role", Hint = "hi" }), seen);
+                stream: service.SendMessageStreamingAsync(request: new AiTaskRequest { RoleId = "Role", Hint = "hi" }),
+                into: seen);
 
-            Assert.AreEqual(LlmErrorCode.BackendUnavailable, seen.Last().ErrorCode);
-            Assert.AreEqual("HTTP 503", seen.Last().Error);
+            Assert.AreEqual(expected: LlmErrorCode.BackendUnavailable, actual: seen.Last().ErrorCode);
+            Assert.AreEqual(expected: "HTTP 503", actual: seen.Last().Error);
         }
 
         private static async Task CollectAsync(IAsyncEnumerable<LlmStreamChunk> stream, List<LlmStreamChunk> into)
         {
-            await foreach (LlmStreamChunk chunk in stream)
-            {
-                into.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in stream) into.Add(item: chunk);
         }
 
         private static async Task DrainAsync(IAsyncEnumerable<LlmStreamChunk> stream)
@@ -565,7 +604,7 @@ namespace CoreAI.Tests.EditMode
                 return ex;
             }
 
-            Assert.Fail("Expected the turn to fail.");
+            Assert.Fail(message: "Expected the turn to fail.");
             return null;
         }
 
@@ -575,7 +614,7 @@ namespace CoreAI.Tests.EditMode
         /// because the timer never runs — use <see cref="UnityTest"/> and yield frames.
         /// </summary>
         [UnityTest]
-        [Timeout(20000)]
+        [Timeout(timeout: 20000)]
         public IEnumerator SendMessageAsync_TimeoutWhenOrchestratorBlocks_ThrowsLlmOperationTimeoutException()
         {
             float previousTimeScale = Time.timeScale;
@@ -584,30 +623,28 @@ namespace CoreAI.Tests.EditMode
             {
                 BlockUntilCancelledOrchestrator orchestrator = new();
                 StubSettings settings = new() { LlmRequestTimeoutSecondsOverride = 0.2f };
-                CoreAiChatService service = new(orchestrator, settings: settings);
+                CoreAiChatService service = new(orchestrator: orchestrator, settings: settings);
 
-                Task task = service.SendMessageAsync("hi", "TestRole");
+                Task task = service.SendMessageAsync(userText: "hi", roleId: "TestRole");
 
                 float deadline = Time.realtimeSinceStartup + 15f;
-                while (!task.IsCompleted && Time.realtimeSinceStartup < deadline)
-                {
-                    yield return null;
-                }
+                while (!task.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
 
-                Assert.IsTrue(task.IsCompleted,
-                    "SendMessageAsync should complete in real time while the game is paused.");
+                Assert.IsTrue(condition: task.IsCompleted,
+                    message: "SendMessageAsync should complete in real time while the game is paused.");
                 try
                 {
                     task.GetAwaiter().GetResult();
-                    Assert.Fail("Expected LlmOperationTimeoutException after timeout.");
+                    Assert.Fail(message: "Expected LlmOperationTimeoutException after timeout.");
                 }
                 catch (LlmOperationTimeoutException ex)
                 {
-                    Assert.That(ex.Message, Does.Contain("timed out"));
+                    Assert.That(actual: ex.Message, expression: Does.Contain(expected: "timed out"));
                 }
                 catch (Exception ex)
                 {
-                    Assert.Fail($"Expected LlmOperationTimeoutException, got {ex.GetType().Name}: {ex.Message}");
+                    Assert.Fail(
+                        message: $"Expected LlmOperationTimeoutException, got {ex.GetType().Name}: {ex.Message}");
                 }
             }
             finally
@@ -624,7 +661,7 @@ namespace CoreAI.Tests.EditMode
         /// chunk must re-arm the deadline, so only a real stall (no chunk for the full window) should time out.
         /// </summary>
         [UnityTest]
-        [Timeout(20000)]
+        [Timeout(timeout: 20000)]
         public IEnumerator SendMessageStreamingAsync_SteadyChunksExceedingTotalWindow_DoesNotTimeOut()
         {
             // WHY a virtual clock: the idle window is measured on the clock the test advances, not on wall
@@ -633,19 +670,19 @@ namespace CoreAI.Tests.EditMode
             // three times and each hop waits for an editor tick — and it timed out under load. Do not
             // replace the gates with Task.Delay again.
             string[] chunks = { "a", "b", "c", "d", "e", "f" };
-            TimeSpan window = TimeSpan.FromMilliseconds(300);
-            TimeSpan gap = TimeSpan.FromMilliseconds(80);
-            Assert.Less(gap, window, "shape: no single gap may reach the idle window");
-            Assert.Greater(TimeSpan.FromTicks(gap.Ticks * chunks.Length), window,
-                "shape: the gaps must add up past the idle window, or the whole-turn regression is invisible");
+            TimeSpan window = TimeSpan.FromMilliseconds(value: 300);
+            TimeSpan gap = TimeSpan.FromMilliseconds(value: 80);
+            Assert.Less(arg1: gap, arg2: window, message: "shape: no single gap may reach the idle window");
+            Assert.Greater(arg1: TimeSpan.FromTicks(value: gap.Ticks * chunks.Length), arg2: window,
+                message: "shape: the gaps must add up past the idle window, or the whole-turn regression is invisible");
 
             VirtualIdleClock clock = new();
             CoreAiChatService.IdleTimeoutDeadline.SchedulerOverride = clock.Schedule;
             try
             {
-                GatedChunkOrchestrator orchestrator = new(chunks);
+                GatedChunkOrchestrator orchestrator = new(chunks: chunks);
                 StubSettings settings = new() { LlmRequestTimeoutSecondsOverride = (float)window.TotalSeconds };
-                CoreAiChatService service = new(orchestrator, settings: settings);
+                CoreAiChatService service = new(orchestrator: orchestrator, settings: settings);
 
                 List<string> received = new();
                 Exception failure = null;
@@ -654,13 +691,10 @@ namespace CoreAI.Tests.EditMode
                 {
                     try
                     {
-                        await foreach (LlmStreamChunk chunk in service.SendMessageStreamingAsync("hi", "TestRole"))
-                        {
-                            if (!string.IsNullOrEmpty(chunk.Text))
-                            {
-                                received.Add(chunk.Text);
-                            }
-                        }
+                        await foreach (LlmStreamChunk chunk in service.SendMessageStreamingAsync(userText: "hi",
+                                           roleId: "TestRole"))
+                            if (!string.IsNullOrEmpty(value: chunk.Text))
+                                received.Add(item: chunk.Text);
                     }
                     catch (Exception ex)
                     {
@@ -672,31 +706,29 @@ namespace CoreAI.Tests.EditMode
 
                 for (int i = 0; i < chunks.Length; i++)
                 {
-                    orchestrator.Release(i);
+                    orchestrator.Release(gate: i);
                     float guard = Time.realtimeSinceStartup + HangGuardSeconds;
                     while (received.Count <= i && !drive.IsCompleted && Time.realtimeSinceStartup < guard)
-                    {
                         yield return null;
-                    }
 
-                    Assert.AreEqual(i + 1, received.Count, $"chunk {i} never arrived; failure: {failure}");
-                    Assert.AreEqual(clock.Now + window, clock.PendingDeadline,
-                        $"chunk {i} must re-arm the idle deadline to one full window from now");
-                    clock.Advance(gap);
+                    Assert.AreEqual(expected: i + 1, actual: received.Count,
+                        message: $"chunk {i} never arrived; failure: {failure}");
+                    Assert.AreEqual(expected: clock.Now + window, actual: clock.PendingDeadline,
+                        message: $"chunk {i} must re-arm the idle deadline to one full window from now");
+                    clock.Advance(delta: gap);
                 }
 
-                orchestrator.Release(chunks.Length);
+                orchestrator.Release(gate: chunks.Length);
                 float finalGuard = Time.realtimeSinceStartup + HangGuardSeconds;
-                while (!drive.IsCompleted && Time.realtimeSinceStartup < finalGuard)
-                {
-                    yield return null;
-                }
+                while (!drive.IsCompleted && Time.realtimeSinceStartup < finalGuard) yield return null;
 
-                Assert.IsTrue(drive.IsCompleted, "streaming never finished after the last chunk was released");
-                Assert.IsNull(failure, $"expected no timeout, got: {failure}");
-                CollectionAssert.AreEqual(chunks, received);
-                Assert.Greater(clock.Now, window, "the turn as a whole must have outlived the idle window");
-                Assert.IsNull(clock.PendingDeadline, "a finished turn must leave no deadline armed");
+                Assert.IsTrue(condition: drive.IsCompleted,
+                    message: "streaming never finished after the last chunk was released");
+                Assert.IsNull(anObject: failure, message: $"expected no timeout, got: {failure}");
+                CollectionAssert.AreEqual(expected: chunks, actual: received);
+                Assert.Greater(arg1: clock.Now, arg2: window,
+                    message: "the turn as a whole must have outlived the idle window");
+                Assert.IsNull(anObject: clock.PendingDeadline, message: "a finished turn must leave no deadline armed");
             }
             finally
             {
@@ -709,7 +741,7 @@ namespace CoreAI.Tests.EditMode
         /// not mask a genuinely stuck stream.
         /// </summary>
         [UnityTest]
-        [Timeout(20000)]
+        [Timeout(timeout: 20000)]
         public IEnumerator SendMessageStreamingAsync_StallsAfterFirstChunk_ThrowsLlmOperationTimeoutException()
         {
             float previousTimeScale = Time.timeScale;
@@ -718,7 +750,7 @@ namespace CoreAI.Tests.EditMode
             {
                 StallAfterFirstChunkOrchestrator orchestrator = new();
                 StubSettings settings = new() { LlmRequestTimeoutSecondsOverride = 0.2f };
-                CoreAiChatService service = new(orchestrator, settings: settings);
+                CoreAiChatService service = new(orchestrator: orchestrator, settings: settings);
 
                 Exception failure = null;
 
@@ -726,7 +758,8 @@ namespace CoreAI.Tests.EditMode
                 {
                     try
                     {
-                        await foreach (LlmStreamChunk _ in service.SendMessageStreamingAsync("hi", "TestRole"))
+                        await foreach (LlmStreamChunk _ in service.SendMessageStreamingAsync(userText: "hi",
+                                           roleId: "TestRole"))
                         {
                         }
                     }
@@ -739,13 +772,11 @@ namespace CoreAI.Tests.EditMode
                 Task drive = DriveAsync();
 
                 float deadline = Time.realtimeSinceStartup + 15f;
-                while (!drive.IsCompleted && Time.realtimeSinceStartup < deadline)
-                {
-                    yield return null;
-                }
+                while (!drive.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
 
-                Assert.IsTrue(drive.IsCompleted, "streaming should finish in real time while the game is paused.");
-                Assert.IsInstanceOf<LlmOperationTimeoutException>(failure);
+                Assert.IsTrue(condition: drive.IsCompleted,
+                    message: "streaming should finish in real time while the game is paused.");
+                Assert.IsInstanceOf<LlmOperationTimeoutException>(actual: failure);
             }
             finally
             {
@@ -759,25 +790,26 @@ namespace CoreAI.Tests.EditMode
         /// <see cref="CoreAi.OnToolCallCompleted"/> for the request's RoleId must re-arm the deadline.
         /// </summary>
         [UnityTest]
-        [Timeout(20000)]
+        [Timeout(timeout: 20000)]
         public IEnumerator SendMessageAsync_ToolCallProgressExceedingTotalWindow_DoesNotTimeOut()
         {
             // WHY a virtual clock: same hazard as the streaming test above — the wall-clock version
             // (4 x 100 ms against 250 ms) left about one editor tick of slack per step.
             const int steps = 4;
-            TimeSpan window = TimeSpan.FromMilliseconds(250);
-            TimeSpan stepDuration = TimeSpan.FromMilliseconds(100);
-            Assert.Less(stepDuration, window, "shape: no single step may reach the idle window");
-            Assert.Greater(TimeSpan.FromTicks(stepDuration.Ticks * steps), window,
+            TimeSpan window = TimeSpan.FromMilliseconds(value: 250);
+            TimeSpan stepDuration = TimeSpan.FromMilliseconds(value: 100);
+            Assert.Less(arg1: stepDuration, arg2: window, message: "shape: no single step may reach the idle window");
+            Assert.Greater(arg1: TimeSpan.FromTicks(value: stepDuration.Ticks * steps), arg2: window,
+                message:
                 "shape: the steps must add up past the idle window, or the whole-turn regression is invisible");
 
             VirtualIdleClock clock = new();
             CoreAiChatService.IdleTimeoutDeadline.SchedulerOverride = clock.Schedule;
             try
             {
-                GatedToolCallOrchestrator orchestrator = new(steps);
+                GatedToolCallOrchestrator orchestrator = new(steps: steps);
                 StubSettings settings = new() { LlmRequestTimeoutSecondsOverride = (float)window.TotalSeconds };
-                CoreAiChatService service = new(orchestrator, settings: settings);
+                CoreAiChatService service = new(orchestrator: orchestrator, settings: settings);
 
                 string result = null;
                 Exception failure = null;
@@ -786,7 +818,7 @@ namespace CoreAI.Tests.EditMode
                 {
                     try
                     {
-                        result = await service.SendMessageAsync("hi", "TestRole");
+                        result = await service.SendMessageAsync(userText: "hi", roleId: "TestRole");
                     }
                     catch (Exception ex)
                     {
@@ -800,28 +832,26 @@ namespace CoreAI.Tests.EditMode
                 {
                     float guard = Time.realtimeSinceStartup + HangGuardSeconds;
                     while (orchestrator.StartedSteps <= i && !drive.IsCompleted && Time.realtimeSinceStartup < guard)
-                    {
                         yield return null;
-                    }
 
-                    Assert.AreEqual(i + 1, orchestrator.StartedSteps, $"tool call {i} never started; failure: {failure}");
-                    Assert.AreEqual(clock.Now + window, clock.PendingDeadline,
-                        $"tool call {i} starting must re-arm the idle deadline to one full window from now");
-                    clock.Advance(stepDuration);
-                    orchestrator.Release(i);
+                    Assert.AreEqual(expected: i + 1, actual: orchestrator.StartedSteps,
+                        message: $"tool call {i} never started; failure: {failure}");
+                    Assert.AreEqual(expected: clock.Now + window, actual: clock.PendingDeadline,
+                        message: $"tool call {i} starting must re-arm the idle deadline to one full window from now");
+                    clock.Advance(delta: stepDuration);
+                    orchestrator.Release(step: i);
                 }
 
                 float finalGuard = Time.realtimeSinceStartup + HangGuardSeconds;
-                while (!drive.IsCompleted && Time.realtimeSinceStartup < finalGuard)
-                {
-                    yield return null;
-                }
+                while (!drive.IsCompleted && Time.realtimeSinceStartup < finalGuard) yield return null;
 
-                Assert.IsTrue(drive.IsCompleted, "the turn never finished after the last tool call was released");
-                Assert.IsNull(failure, $"expected no timeout, got: {failure}");
-                Assert.AreEqual("done", result);
-                Assert.Greater(clock.Now, window, "the turn as a whole must have outlived the idle window");
-                Assert.IsNull(clock.PendingDeadline, "a finished turn must leave no deadline armed");
+                Assert.IsTrue(condition: drive.IsCompleted,
+                    message: "the turn never finished after the last tool call was released");
+                Assert.IsNull(anObject: failure, message: $"expected no timeout, got: {failure}");
+                Assert.AreEqual(expected: "done", actual: result);
+                Assert.Greater(arg1: clock.Now, arg2: window,
+                    message: "the turn as a whole must have outlived the idle window");
+                Assert.IsNull(anObject: clock.PendingDeadline, message: "a finished turn must leave no deadline armed");
             }
             finally
             {
@@ -829,88 +859,134 @@ namespace CoreAI.Tests.EditMode
             }
         }
 
-        [TestCase("actor")]
-        [TestCase("trace")]
-        [TestCase("role")]
-        [TestCase("missing-actor")]
-        [TestCase("missing-trace")]
-        [TestCase("missing-role")]
+        [TestCase(arg: "actor")]
+        [TestCase(arg: "trace")]
+        [TestCase(arg: "role")]
+        [TestCase(arg: "missing-actor")]
+        [TestCase(arg: "missing-trace")]
+        [TestCase(arg: "missing-role")]
         public async Task ToolProgress_FromAnotherTurnCannotExtendTheIdleDeadline(string mismatch)
         {
-            TimeSpan window = TimeSpan.FromSeconds(1);
+            TimeSpan window = TimeSpan.FromSeconds(value: 1);
             VirtualIdleClock clock = new();
             CoreAiChatService.IdleTimeoutDeadline.SchedulerOverride = clock.Schedule;
             RequestProbeOrchestrator orchestrator = new();
-            IActorIdentityProvider identity = new LocalActorIdentityProvider("actor-a", "connection-a", "",
-                ActorGrantSet.None, AgentMemoryScope.Empty);
-            CoreAiChatService service = new(orchestrator,
+            IActorIdentityProvider identity = new LocalActorIdentityProvider(actorId: "actor-a",
+                sessionId: "connection-a", worldId: "",
+                grants: ActorGrantSet.None, memoryScope: AgentMemoryScope.Empty);
+            CoreAiChatService service = new(orchestrator: orchestrator,
                 settings: new StubSettings { LlmRequestTimeoutSecondsOverride = 1f },
                 actorIdentityProvider: identity);
             AiTaskRequest request = new() { RoleId = "SharedRole", Hint = "stalled", TraceId = "trace-a" };
             using CancellationTokenSource caller = new();
-            Task<string> turn = service.SendMessageAsync(request, caller.Token);
+            Task<string> turn = service.SendMessageAsync(request: request, ct: caller.Token);
             try
             {
                 await orchestrator.Started;
-                clock.Advance(TimeSpan.FromMilliseconds(500));
+                clock.Advance(delta: TimeSpan.FromMilliseconds(value: 500));
                 string actor = mismatch == "actor" ? "actor-b" : mismatch == "missing-actor" ? "" : "actor-a";
                 string trace = mismatch == "trace" ? "trace-b" : mismatch == "missing-trace" ? "" : "trace-a";
                 string role = mismatch == "role" ? "OtherRole" : mismatch == "missing-role" ? "" : "SharedRole";
-                LlmToolCallInfo info = new(trace, role, "tool-call", "mutate", "{}", actor);
-                CoreAi.NotifyToolCallStarted(new LlmToolCallStarted(info));
-                CoreAi.NotifyToolCallCompleted(new LlmToolCallCompleted(info, "{}", 0d));
-                CoreAi.NotifyToolCallFailed(new LlmToolCallFailed(info, "refused", 0d));
-                Assert.AreEqual(window, clock.PendingDeadline,
-                    "Only this admitted actor, trace and role may count as progress for its idle deadline.");
-                clock.Advance(TimeSpan.FromMilliseconds(500));
-                Assert.IsTrue(orchestrator.LastCancellationToken.IsCancellationRequested);
-                Assert.IsFalse(caller.IsCancellationRequested);
-                Assert.IsInstanceOf<LlmOperationTimeoutException>(await CaptureFailureAsync(turn));
+                LlmToolCallInfo info = new(traceId: trace, roleId: role, callId: "tool-call", toolName: "mutate",
+                    argumentsJson: "{}", actorId: actor);
+                CoreAi.NotifyToolCallStarted(evt: new LlmToolCallStarted(info: info));
+                CoreAi.NotifyToolCallCompleted(evt: new LlmToolCallCompleted(info: info, resultJson: "{}",
+                    durationMs: 0d));
+                CoreAi.NotifyToolCallFailed(evt: new LlmToolCallFailed(info: info, error: "refused", durationMs: 0d));
+                Assert.AreEqual(expected: window, actual: clock.PendingDeadline,
+                    message: "Only this admitted actor, trace and role may count as progress for its idle deadline.");
+                clock.Advance(delta: TimeSpan.FromMilliseconds(value: 500));
+                Assert.IsTrue(condition: orchestrator.LastCancellationToken.IsCancellationRequested);
+                Assert.IsFalse(condition: caller.IsCancellationRequested);
+                Assert.IsInstanceOf<LlmOperationTimeoutException>(actual: await CaptureFailureAsync(task: turn));
             }
             finally
             {
                 caller.Cancel();
-                await CaptureFailureAsync(turn);
+                await CaptureFailureAsync(task: turn);
                 CoreAiChatService.IdleTimeoutDeadline.SchedulerOverride = null;
             }
         }
 
-        [TestCase("started")]
-        [TestCase("completed")]
-        [TestCase("failed")]
+        [TestCase(arg: "started")]
+        [TestCase(arg: "completed")]
+        [TestCase(arg: "failed")]
         public async Task ToolProgress_FromTheAdmittedTurnRearmsTheIdleDeadline(string eventKind)
         {
-            TimeSpan window = TimeSpan.FromSeconds(1);
+            TimeSpan window = TimeSpan.FromSeconds(value: 1);
             VirtualIdleClock clock = new();
             CoreAiChatService.IdleTimeoutDeadline.SchedulerOverride = clock.Schedule;
             RequestProbeOrchestrator orchestrator = new();
-            CoreAiChatService service = new(orchestrator,
+            CoreAiChatService service = new(orchestrator: orchestrator,
                 settings: new StubSettings { LlmRequestTimeoutSecondsOverride = 1f },
-                actorIdentityProvider: new LocalActorIdentityProvider("actor-a", "connection-a", "",
-                    ActorGrantSet.None, AgentMemoryScope.Empty));
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "actor-a", sessionId: "connection-a",
+                    worldId: "",
+                    grants: ActorGrantSet.None, memoryScope: AgentMemoryScope.Empty));
             AiTaskRequest request = new() { RoleId = "SharedRole", Hint = "active", TraceId = " caller-trace " };
             using CancellationTokenSource caller = new();
-            Task<string> turn = service.SendMessageAsync(request, caller.Token);
+            Task<string> turn = service.SendMessageAsync(request: request, ct: caller.Token);
             try
             {
                 await orchestrator.Started;
-                clock.Advance(TimeSpan.FromMilliseconds(500));
-                LlmToolCallInfo info = new("caller-trace", "SharedRole", "tool-call", "mutate", "{}", "actor-a");
-                if (eventKind == "started") CoreAi.NotifyToolCallStarted(new LlmToolCallStarted(info));
-                else if (eventKind == "completed") CoreAi.NotifyToolCallCompleted(new LlmToolCallCompleted(info, "{}", 0d));
-                else CoreAi.NotifyToolCallFailed(new LlmToolCallFailed(info, "refused", 0d));
-                Assert.AreEqual(clock.Now + window, clock.PendingDeadline);
-                Assert.AreEqual(" caller-trace ", request.TraceId, "An explicit caller trace remains unchanged.");
-                clock.Advance(TimeSpan.FromMilliseconds(500));
-                Assert.IsFalse(orchestrator.LastCancellationToken.IsCancellationRequested);
+                clock.Advance(delta: TimeSpan.FromMilliseconds(value: 500));
+                LlmToolCallInfo info = new(traceId: "caller-trace", roleId: "SharedRole", callId: "tool-call",
+                    toolName: "mutate", argumentsJson: "{}", actorId: "actor-a");
+                if (eventKind == "started") CoreAi.NotifyToolCallStarted(evt: new LlmToolCallStarted(info: info));
+                else if (eventKind == "completed")
+                    CoreAi.NotifyToolCallCompleted(evt: new LlmToolCallCompleted(info: info, resultJson: "{}",
+                        durationMs: 0d));
+                else
+                    CoreAi.NotifyToolCallFailed(
+                        evt: new LlmToolCallFailed(info: info, error: "refused", durationMs: 0d));
+                Assert.AreEqual(expected: clock.Now + window, actual: clock.PendingDeadline);
+                Assert.AreEqual(expected: " caller-trace ", actual: request.TraceId,
+                    message: "An explicit caller trace remains unchanged.");
+                clock.Advance(delta: TimeSpan.FromMilliseconds(value: 500));
+                Assert.IsFalse(condition: orchestrator.LastCancellationToken.IsCancellationRequested);
                 caller.Cancel();
-                Assert.IsInstanceOf<OperationCanceledException>(await CaptureFailureAsync(turn));
-                Assert.IsFalse(orchestrator.LastRequest.DeadlineCancellationToken.IsCancellationRequested);
+                Assert.IsInstanceOf<OperationCanceledException>(actual: await CaptureFailureAsync(task: turn));
+                Assert.IsFalse(condition: orchestrator.LastRequest.DeadlineCancellationToken.IsCancellationRequested);
             }
             finally
             {
                 caller.Cancel();
-                await CaptureFailureAsync(turn);
+                await CaptureFailureAsync(task: turn);
+                CoreAiChatService.IdleTimeoutDeadline.SchedulerOverride = null;
+            }
+        }
+
+        [Test]
+        public async Task AskUserPlayerLoopDeadlineRejectsADueCallbackDuringAndAfterSuspension()
+        {
+            LlmRequestProgress progress = new();
+            VirtualIdleClock clock = new();
+            CoreAiChatService.IdleTimeoutDeadline.SchedulerOverride = clock.Schedule;
+            using CancellationTokenSource source = new();
+            using CoreAiChatService.IdleTimeoutDeadline deadline = new(cts: source, timeoutSec: 1f, progress: progress);
+            using IDisposable subscription = progress.Subscribe(listener: deadline.Rearm);
+            using CancellationTokenSource stop = new();
+            AskUserSession session = new();
+            AskUserTool tool = new(session: session, progress: progress);
+            Action dueBeforeQuestion = clock.CaptureLatestCallback();
+            Task<object> answer = tool.InvokeJsonAsync(argumentsJson:
+                "{\"questions\":[{\"header\":\"Mode\",\"question\":\"Which mode?\"," +
+                "\"options\":[{\"label\":\"Solo\"},{\"label\":\"Co-op\"}]}]}", cancellationToken: stop.Token);
+            try
+            {
+                dueBeforeQuestion();
+                Assert.IsFalse(condition: source.IsCancellationRequested);
+                Assert.IsNull(anObject: clock.PendingDeadline);
+                Assert.IsTrue(condition: session.TrySubmitText(batch: session.Current, text: "Solo"));
+                await answer;
+                dueBeforeQuestion();
+                Assert.IsFalse(condition: source.IsCancellationRequested);
+                Assert.AreEqual(expected: clock.Now + TimeSpan.FromSeconds(value: 1), actual: clock.PendingDeadline);
+                clock.Advance(delta: TimeSpan.FromSeconds(value: 1));
+                Assert.IsTrue(condition: source.IsCancellationRequested);
+            }
+            finally
+            {
+                stop.Cancel();
                 CoreAiChatService.IdleTimeoutDeadline.SchedulerOverride = null;
             }
         }
@@ -959,36 +1035,32 @@ namespace CoreAI.Tests.EditMode
 
             public void Clear(string roleId)
             {
-                _history.Remove(roleId);
+                _history.Remove(key: roleId);
             }
 
             public void ClearChatHistory(string roleId)
             {
-                _history.Remove(roleId);
+                _history.Remove(key: roleId);
             }
 
             public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
             {
-                if (!_history.TryGetValue(roleId, out List<ChatMessage> list))
+                if (!_history.TryGetValue(key: roleId, value: out List<ChatMessage> list))
                 {
                     list = new List<ChatMessage>();
-                    _history[roleId] = list;
+                    _history[key: roleId] = list;
                 }
 
-                list.Add(new ChatMessage(role, content));
+                list.Add(item: new ChatMessage(role: role, content: content));
             }
 
             public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
             {
-                if (!_history.TryGetValue(roleId, out List<ChatMessage> list) || list.Count == 0)
-                {
+                if (!_history.TryGetValue(key: roleId, value: out List<ChatMessage> list) || list.Count == 0)
                     return Array.Empty<ChatMessage>();
-                }
 
                 if (maxMessages > 0 && list.Count > maxMessages)
-                {
-                    return list.Skip(list.Count - maxMessages).ToArray();
-                }
+                    return list.Skip(count: list.Count - maxMessages).ToArray();
 
                 return list.ToArray();
             }
@@ -1050,12 +1122,9 @@ namespace CoreAI.Tests.EditMode
             {
                 CompleteCallCount++;
 
-                if (_error != null)
-                {
-                    throw new Exception(_error);
-                }
+                if (_error != null) throw new Exception(message: _error);
 
-                return Task.FromResult(_content ?? "");
+                return Task.FromResult(result: _content ?? "");
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1105,7 +1174,7 @@ namespace CoreAI.Tests.EditMode
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
                 LastCancellationToken = ct;
-                return Task.FromResult("ok");
+                return Task.FromResult(result: "ok");
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1130,7 +1199,7 @@ namespace CoreAI.Tests.EditMode
         private sealed class RequestProbeOrchestrator : IAiOrchestrationService, IAiTaskResultService
         {
             private readonly TaskCompletionSource<bool> _started =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             public Task Started => _started.Task;
             public AiTaskRequest LastRequest { get; private set; }
@@ -1138,8 +1207,8 @@ namespace CoreAI.Tests.EditMode
 
             public async Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                Observe(request, ct);
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                Observe(request: request, ct: ct);
+                await Task.Delay(delay: Timeout.InfiniteTimeSpan, cancellationToken: ct);
                 return "unreachable";
             }
 
@@ -1147,8 +1216,8 @@ namespace CoreAI.Tests.EditMode
                 AiTaskRequest request,
                 CancellationToken ct = default)
             {
-                Observe(request, ct);
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                Observe(request: request, ct: ct);
+                await Task.Delay(delay: Timeout.InfiniteTimeSpan, cancellationToken: ct);
                 return new LlmCompletionResult { Ok = true, Content = "unreachable" };
             }
 
@@ -1157,8 +1226,8 @@ namespace CoreAI.Tests.EditMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken ct = default)
             {
-                Observe(request, ct);
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                Observe(request: request, ct: ct);
+                await Task.Delay(delay: Timeout.InfiniteTimeSpan, cancellationToken: ct);
                 yield return new LlmStreamChunk { Text = "unreachable", IsDone = true };
             }
 
@@ -1170,7 +1239,7 @@ namespace CoreAI.Tests.EditMode
             {
                 LastRequest = request;
                 LastCancellationToken = ct;
-                _started.TrySetResult(true);
+                _started.TrySetResult(result: true);
             }
         }
 
@@ -1215,7 +1284,7 @@ namespace CoreAI.Tests.EditMode
         {
             public async Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                await Task.Delay(delay: Timeout.InfiniteTimeSpan, cancellationToken: ct);
                 return "unreachable";
             }
 
@@ -1224,7 +1293,7 @@ namespace CoreAI.Tests.EditMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken ct = default)
             {
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                await Task.Delay(delay: Timeout.InfiniteTimeSpan, cancellationToken: ct);
                 yield return new LlmStreamChunk { Text = "unreachable", IsDone = true };
             }
 
@@ -1246,6 +1315,11 @@ namespace CoreAI.Tests.EditMode
 
             public TimeSpan Now { get; private set; }
 
+            public Action CaptureLatestCallback()
+            {
+                lock (_gate) return _armed[_armed.Count - 1].Fire;
+            }
+
             /// <summary>Earliest due time among armed, undisposed deadlines; null when nothing is armed.</summary>
             public TimeSpan? PendingDeadline
             {
@@ -1255,24 +1329,20 @@ namespace CoreAI.Tests.EditMode
                     {
                         TimeSpan? earliest = null;
                         foreach (Deadline deadline in _armed)
-                        {
                             if (deadline.Active && (earliest == null || deadline.Due < earliest.Value))
-                            {
                                 earliest = deadline.Due;
-                            }
-                        }
 
                         return earliest;
                     }
                 }
             }
 
-            public IDisposable Schedule(CancellationTokenSource cts, TimeSpan window)
+            public IDisposable Schedule(Action expire, TimeSpan window)
             {
                 lock (_gate)
                 {
-                    Deadline deadline = new(cts, Now + window);
-                    _armed.Add(deadline);
+                    Deadline deadline = new(expire: expire, due: Now + window);
+                    _armed.Add(item: deadline);
                     return deadline;
                 }
             }
@@ -1284,37 +1354,30 @@ namespace CoreAI.Tests.EditMode
                 {
                     Now += delta;
                     foreach (Deadline deadline in _armed)
-                    {
                         if (deadline.Active && deadline.Due <= Now)
-                        {
-                            due.Add(deadline);
-                        }
-                    }
+                            due.Add(item: deadline);
                 }
 
-                foreach (Deadline deadline in due)
-                {
-                    deadline.Fire();
-                }
+                foreach (Deadline deadline in due) deadline.Fire();
             }
 
             private sealed class Deadline : IDisposable
             {
-                private readonly CancellationTokenSource _cts;
+                private readonly Action _expire;
 
                 public TimeSpan Due { get; }
                 public bool Active { get; private set; } = true;
 
-                public Deadline(CancellationTokenSource cts, TimeSpan due)
+                public Deadline(Action expire, TimeSpan due)
                 {
-                    _cts = cts;
+                    _expire = expire;
                     Due = due;
                 }
 
                 public void Fire()
                 {
                     Active = false;
-                    _cts.Cancel();
+                    _expire();
                 }
 
                 public void Dispose()
@@ -1330,8 +1393,9 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         private static async Task WaitForGateAsync(Task gate, CancellationToken ct)
         {
-            TaskCompletionSource<bool> cancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            using (ct.Register(() => cancelled.TrySetCanceled(ct)))
+            TaskCompletionSource<bool> cancelled =
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+            using (ct.Register(() => cancelled.TrySetCanceled(cancellationToken: ct)))
             {
                 Task finished = await Task.WhenAny(gate, cancelled.Task);
                 await finished;
@@ -1342,9 +1406,8 @@ namespace CoreAI.Tests.EditMode
         {
             TaskCompletionSource<bool>[] gates = new TaskCompletionSource<bool>[count];
             for (int i = 0; i < count; i++)
-            {
-                gates[i] = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            }
+                gates[i] = new TaskCompletionSource<bool>(
+                    creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             return gates;
         }
@@ -1361,12 +1424,12 @@ namespace CoreAI.Tests.EditMode
             public GatedChunkOrchestrator(string[] chunks)
             {
                 _chunks = chunks;
-                _gates = CreateGates(chunks.Length + 1);
+                _gates = CreateGates(count: chunks.Length + 1);
             }
 
             public void Release(int gate)
             {
-                _gates[gate].TrySetResult(true);
+                _gates[gate].TrySetResult(result: true);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
@@ -1381,11 +1444,11 @@ namespace CoreAI.Tests.EditMode
             {
                 for (int i = 0; i < _chunks.Length; i++)
                 {
-                    await WaitForGateAsync(_gates[i].Task, ct);
+                    await WaitForGateAsync(gate: _gates[i].Task, ct: ct);
                     yield return new LlmStreamChunk { Text = _chunks[i] };
                 }
 
-                await WaitForGateAsync(_gates[_chunks.Length].Task, ct);
+                await WaitForGateAsync(gate: _gates[_chunks.Length].Task, ct: ct);
                 yield return new LlmStreamChunk { IsDone = true };
             }
 
@@ -1408,7 +1471,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken ct = default)
             {
                 yield return new LlmStreamChunk { Text = "first" };
-                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                await Task.Delay(delay: Timeout.InfiniteTimeSpan, cancellationToken: ct);
                 yield return new LlmStreamChunk { Text = "unreachable", IsDone = true };
             }
 
@@ -1428,7 +1491,7 @@ namespace CoreAI.Tests.EditMode
 
             public GatedToolCallOrchestrator(int steps)
             {
-                _gates = CreateGates(steps);
+                _gates = CreateGates(count: steps);
             }
 
             /// <summary>Number of tool calls whose start event has already been raised.</summary>
@@ -1436,19 +1499,21 @@ namespace CoreAI.Tests.EditMode
 
             public void Release(int step)
             {
-                _gates[step].TrySetResult(true);
+                _gates[step].TrySetResult(result: true);
             }
 
             public async Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
                 for (int i = 0; i < _gates.Length; i++)
                 {
-                    LlmToolCallInfo info = new(request.TraceId, request.RoleId, $"call{i}", $"tool{i}", "{}",
-                        request.ActorContext.Value.ActorId);
-                    CoreAi.NotifyToolCallStarted(new LlmToolCallStarted(info));
+                    LlmToolCallInfo info = new(traceId: request.TraceId, roleId: request.RoleId, callId: $"call{i}",
+                        toolName: $"tool{i}", argumentsJson: "{}",
+                        actorId: request.ActorContext.Value.ActorId);
+                    CoreAi.NotifyToolCallStarted(evt: new LlmToolCallStarted(info: info));
                     StartedSteps = i + 1;
-                    await WaitForGateAsync(_gates[i].Task, ct);
-                    CoreAi.NotifyToolCallCompleted(new LlmToolCallCompleted(info, "{}", 0d));
+                    await WaitForGateAsync(gate: _gates[i].Task, ct: ct);
+                    CoreAi.NotifyToolCallCompleted(evt: new LlmToolCallCompleted(info: info, resultJson: "{}",
+                        durationMs: 0d));
                 }
 
                 return "done";

@@ -16,54 +16,56 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void BuildOpenAiMessageContent_TextOnly_ReturnsPlainString()
         {
-            object content = MeaiOpenAiChatClient.BuildOpenAiMessageContent("hello", null);
-            Assert.AreEqual("hello", content);
+            object content = MeaiOpenAiChatClient.BuildOpenAiMessageContent(text: "hello", contents: null);
+            Assert.AreEqual(expected: "hello", actual: content);
         }
 
         [Test]
         public void BuildOpenAiMessageContent_NonImageContent_StaysPlainString()
         {
-            List<AIContent> contents = new() { new DataContent(new byte[] { 1, 2, 3 }, "text/plain") };
-            object content = MeaiOpenAiChatClient.BuildOpenAiMessageContent("hi", contents);
-            Assert.AreEqual("hi", content);
+            List<AIContent> contents = new() { new DataContent(data: new byte[] { 1, 2, 3 }, mediaType: "text/plain") };
+            object content = MeaiOpenAiChatClient.BuildOpenAiMessageContent(text: "hi", contents: contents);
+            Assert.AreEqual(expected: "hi", actual: content);
         }
 
         [Test]
         public void BuildOpenAiMessageContent_TextPlusImage_ProducesMultimodalParts()
         {
             byte[] jpg = { 0xFF, 0xD8, 0xFF, 0xD9 };
-            List<AIContent> contents = new() { new DataContent(jpg, "image/jpeg") };
+            List<AIContent> contents = new() { new DataContent(data: jpg, mediaType: "image/jpeg") };
 
-            object content = MeaiOpenAiChatClient.BuildOpenAiMessageContent("look at this", contents);
+            object content = MeaiOpenAiChatClient.BuildOpenAiMessageContent(text: "look at this", contents: contents);
 
             List<object> parts = content as List<object>;
-            Assert.IsNotNull(parts, "Image content must produce a multimodal parts array, not a string.");
-            Assert.AreEqual(2, parts.Count);
+            Assert.IsNotNull(anObject: parts,
+                message: "Image content must produce a multimodal parts array, not a string.");
+            Assert.AreEqual(expected: 2, actual: parts.Count);
 
-            Dictionary<string, object> textPart = (Dictionary<string, object>)parts[0];
-            Assert.AreEqual("text", textPart["type"]);
-            Assert.AreEqual("look at this", textPart["text"]);
+            Dictionary<string, object> textPart = (Dictionary<string, object>)parts[index: 0];
+            Assert.AreEqual(expected: "text", actual: textPart[key: "type"]);
+            Assert.AreEqual(expected: "look at this", actual: textPart[key: "text"]);
 
-            Dictionary<string, object> imagePart = (Dictionary<string, object>)parts[1];
-            Assert.AreEqual("image_url", imagePart["type"]);
-            Dictionary<string, object> imageUrl = (Dictionary<string, object>)imagePart["image_url"];
-            StringAssert.StartsWith("data:image/jpeg;base64,", (string)imageUrl["url"]);
+            Dictionary<string, object> imagePart = (Dictionary<string, object>)parts[index: 1];
+            Assert.AreEqual(expected: "image_url", actual: imagePart[key: "type"]);
+            Dictionary<string, object> imageUrl = (Dictionary<string, object>)imagePart[key: "image_url"];
+            StringAssert.StartsWith(expected: "data:image/jpeg;base64,", actual: (string)imageUrl[key: "url"]);
         }
 
         [Test]
         public void BuildOpenAiMessageContent_ImageOnly_OmitsEmptyTextPart()
         {
-            List<AIContent> contents = new() { new DataContent(new byte[] { 0x89, 0x50 }, "image/png") };
+            List<AIContent> contents = new()
+                { new DataContent(data: new byte[] { 0x89, 0x50 }, mediaType: "image/png") };
 
-            object content = MeaiOpenAiChatClient.BuildOpenAiMessageContent("", contents);
+            object content = MeaiOpenAiChatClient.BuildOpenAiMessageContent(text: "", contents: contents);
 
             List<object> parts = content as List<object>;
-            Assert.IsNotNull(parts);
-            Assert.AreEqual(1, parts.Count, "Empty text must not add a text part.");
-            Dictionary<string, object> imagePart = (Dictionary<string, object>)parts[0];
-            Assert.AreEqual("image_url", imagePart["type"]);
-            Dictionary<string, object> imageUrl = (Dictionary<string, object>)imagePart["image_url"];
-            StringAssert.StartsWith("data:image/png;base64,", (string)imageUrl["url"]);
+            Assert.IsNotNull(anObject: parts);
+            Assert.AreEqual(expected: 1, actual: parts.Count, message: "Empty text must not add a text part.");
+            Dictionary<string, object> imagePart = (Dictionary<string, object>)parts[index: 0];
+            Assert.AreEqual(expected: "image_url", actual: imagePart[key: "type"]);
+            Dictionary<string, object> imageUrl = (Dictionary<string, object>)imagePart[key: "image_url"];
+            StringAssert.StartsWith(expected: "data:image/png;base64,", actual: (string)imageUrl[key: "url"]);
         }
     }
 
@@ -74,94 +76,87 @@ namespace CoreAI.Tests.EditMode
     /// </summary>
     public sealed class VisionCapabilityGateEditModeTests
     {
-        [TestCase("gpt-4o", true)]
-        [TestCase("gpt-4o-mini", true)]
-        [TestCase("qwen2-vl-7b", true)]
-        [TestCase("gemini-1.5-pro", true)]
-        [TestCase("claude-sonnet-4", true)]
-        [TestCase("llava-1.6", true)]
-        [TestCase("gpt-3.5-turbo", false)]
-        [TestCase("qwen3-4b", false)]
-        [TestCase("", false)]
-        [TestCase(null, false)]
+        [TestCase(arg1: "gpt-4o", arg2: true)]
+        [TestCase(arg1: "gpt-4o-mini", arg2: true)]
+        [TestCase(arg1: "qwen2-vl-7b", arg2: true)]
+        [TestCase(arg1: "gemini-1.5-pro", arg2: true)]
+        [TestCase(arg1: "claude-sonnet-4", arg2: true)]
+        [TestCase(arg1: "llava-1.6", arg2: true)]
+        [TestCase(arg1: "gpt-3.5-turbo", arg2: false)]
+        [TestCase(arg1: "qwen3-4b", arg2: false)]
+        [TestCase(arg1: "", arg2: false)]
+        [TestCase(arg1: null, arg2: false)]
         public void ModelLooksVisionCapable_MatchesKnownVisionModels(string model, bool expected)
         {
-            Assert.AreEqual(expected, VisionCapability.ModelLooksVisionCapable(model));
+            Assert.AreEqual(expected: expected, actual: VisionCapability.ModelLooksVisionCapable(modelName: model));
         }
 
         [Test]
         public void IsEnabled_OnForcesVision_EvenForTextOnlyModel()
         {
-            Assert.IsTrue(VisionCapability.IsEnabled(VisionSupportMode.On, "gpt-3.5-turbo"));
+            Assert.IsTrue(
+                condition: VisionCapability.IsEnabled(mode: VisionSupportMode.On, modelName: "gpt-3.5-turbo"));
         }
 
         [Test]
         public void IsEnabled_OffDisablesVision_EvenForVisionModel()
         {
-            Assert.IsFalse(VisionCapability.IsEnabled(VisionSupportMode.Off, "gpt-4o"));
+            Assert.IsFalse(condition: VisionCapability.IsEnabled(mode: VisionSupportMode.Off, modelName: "gpt-4o"));
         }
 
         [Test]
-        public void IsEnabled_AutoDefaultsOn_ExceptUtilityModels()
+        public void IsEnabled_AutoWithoutRouteEvidenceIsTextOnly()
         {
-            // Auto is ON by default now, including chat models whose name isn't a known vision marker
-            // (e.g. local qwen builds LM Studio reports as multimodal).
-            Assert.IsTrue(VisionCapability.IsEnabled(VisionSupportMode.Auto, "gpt-4o"));
-            Assert.IsTrue(VisionCapability.IsEnabled(VisionSupportMode.Auto, "gpt-3.5-turbo"));
-            Assert.IsTrue(VisionCapability.IsEnabled(VisionSupportMode.Auto, "qwen3.5-4b-mtp"));
-            Assert.IsTrue(VisionCapability.IsEnabled(VisionSupportMode.Auto, ""));
-
-            // Only obvious non-chat utility models are treated as text-only under Auto.
-            Assert.IsFalse(VisionCapability.IsEnabled(VisionSupportMode.Auto, "text-embedding-3-small"));
-            Assert.IsFalse(VisionCapability.IsEnabled(VisionSupportMode.Auto, "nomic-embed-text-v1.5"));
-            Assert.IsFalse(VisionCapability.IsEnabled(VisionSupportMode.Auto, "whisper-large-v3"));
+            foreach (string model in new[] { "gpt-4o", "gpt-3.5-turbo", "qwen3.5-4b-mtp", "" })
+                Assert.IsFalse(condition: VisionCapability.IsEnabled(mode: VisionSupportMode.Auto, modelName: model));
         }
 
         [Test]
         public void TryParseImageDataUri_ValidPngDataUri_ParsesBytesAndMediaType()
         {
-            string b64 = System.Convert.ToBase64String(new byte[] { 0x89, 0x50, 0x4E, 0x47 });
+            string b64 = System.Convert.ToBase64String(inArray: new byte[] { 0x89, 0x50, 0x4E, 0x47 });
             bool ok = Infrastructure.World.CameraLlmTool.TryParseImageDataUri(
-                "data:image/png;base64," + b64, out DataContent image);
+                dataUri: "data:image/png;base64," + b64, imageContent: out DataContent image);
 
-            Assert.IsTrue(ok);
-            Assert.IsNotNull(image);
-            Assert.AreEqual("image/png", image.MediaType);
+            Assert.IsTrue(condition: ok);
+            Assert.IsNotNull(anObject: image);
+            Assert.AreEqual(expected: "image/png", actual: image.MediaType);
         }
 
-        [TestCase("data:text/plain;base64,aGk=")] // not an image
-        [TestCase("data:image/png;base64,!!notbase64!!")]
-        [TestCase("data:image/png,nodelimiters")] // no ';'
-        [TestCase("plainstring")]
-        [TestCase("")]
+        [TestCase(arg: "data:text/plain;base64,aGk=")] // not an image
+        [TestCase(arg: "data:image/png;base64,!!notbase64!!")]
+        [TestCase(arg: "data:image/png,nodelimiters")] // no ';'
+        [TestCase(arg: "plainstring")]
+        [TestCase(arg: "")]
         public void TryParseImageDataUri_InvalidInputs_ReturnFalse(string dataUri)
         {
-            Assert.IsFalse(Infrastructure.World.CameraLlmTool.TryParseImageDataUri(dataUri, out DataContent image));
-            Assert.IsNull(image);
+            Assert.IsFalse(condition: Infrastructure.World.CameraLlmTool.TryParseImageDataUri(dataUri: dataUri,
+                imageContent: out DataContent image));
+            Assert.IsNull(anObject: image);
         }
 
         [Test]
         public void TryExtractImageContentFromResult_SuccessWithDataUri_ReturnsImage()
         {
-            string b64 = System.Convert.ToBase64String(new byte[] { 1, 2, 3 });
+            string b64 = System.Convert.ToBase64String(inArray: new byte[] { 1, 2, 3 });
             string json = "{\"success\":true,\"dataUri\":\"data:image/jpeg;base64," + b64 + "\"}";
 
             bool ok = Infrastructure.World.CameraLlmTool.TryExtractImageContentFromResult(
-                json, out DataContent image);
+                toolResultJson: json, imageContent: out DataContent image);
 
-            Assert.IsTrue(ok);
-            Assert.AreEqual("image/jpeg", image.MediaType);
+            Assert.IsTrue(condition: ok);
+            Assert.AreEqual(expected: "image/jpeg", actual: image.MediaType);
         }
 
-        [TestCase("{\"success\":false,\"dataUri\":\"data:image/jpeg;base64,AQID\"}")] // failed capture
-        [TestCase("{\"success\":true}")] // missing dataUri
-        [TestCase("not json at all")]
-        [TestCase("")]
+        [TestCase(arg: "{\"success\":false,\"dataUri\":\"data:image/jpeg;base64,AQID\"}")] // failed capture
+        [TestCase(arg: "{\"success\":true}")] // missing dataUri
+        [TestCase(arg: "not json at all")]
+        [TestCase(arg: "")]
         public void TryExtractImageContentFromResult_NonImageOrFailed_ReturnsFalse(string json)
         {
-            Assert.IsFalse(Infrastructure.World.CameraLlmTool.TryExtractImageContentFromResult(
-                json, out DataContent image));
-            Assert.IsNull(image);
+            Assert.IsFalse(condition: Infrastructure.World.CameraLlmTool.TryExtractImageContentFromResult(
+                toolResultJson: json, imageContent: out DataContent image));
+            Assert.IsNull(anObject: image);
         }
     }
 }

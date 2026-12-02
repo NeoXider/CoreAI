@@ -38,7 +38,6 @@ namespace CoreAI.Tests.EditMode
         public void BuilderOverload_MatchesStringOverload_ForEveryBoundaryPosition()
         {
             foreach (string[] fragments in Turns)
-            {
                 for (int boundary = 0; boundary < fragments.Length; boundary++)
                 {
                     string byString = "";
@@ -48,17 +47,18 @@ namespace CoreAI.Tests.EditMode
                     for (int i = 0; i < fragments.Length; i++)
                     {
                         bool startsNewMessage = i == boundary;
-                        byString = StreamedMessageJoiner.Append(byString, fragments[i], startsNewMessage);
+                        byString = StreamedMessageJoiner.Append(accumulated: byString, text: fragments[i],
+                            startsNewMessage: startsNewMessage);
 
                         scratch.Text = fragments[i];
                         scratch.StartsNewMessage = startsNewMessage;
-                        StreamedMessageJoiner.Append(byBuilder, scratch);
+                        StreamedMessageJoiner.Append(accumulated: byBuilder, chunk: scratch);
                     }
 
-                    Assert.AreEqual(byString, byBuilder.ToString(),
-                        $"fragments [{string.Join("|", fragments)}], boundary at {boundary}");
+                    Assert.AreEqual(expected: byString, actual: byBuilder.ToString(),
+                        message:
+                        $"fragments [{string.Join(separator: "|", value: fragments)}], boundary at {boundary}");
                 }
-            }
         }
 
         /// <summary>No boundary anywhere: both accumulators are plain concatenation.</summary>
@@ -73,13 +73,15 @@ namespace CoreAI.Tests.EditMode
 
                 foreach (string fragment in fragments)
                 {
-                    byString = StreamedMessageJoiner.Append(byString, fragment, false);
+                    byString = StreamedMessageJoiner.Append(accumulated: byString, text: fragment,
+                        startsNewMessage: false);
                     scratch.Text = fragment;
                     scratch.StartsNewMessage = false;
-                    StreamedMessageJoiner.Append(byBuilder, scratch);
+                    StreamedMessageJoiner.Append(accumulated: byBuilder, chunk: scratch);
                 }
 
-                Assert.AreEqual(byString, byBuilder.ToString(), string.Join("|", fragments));
+                Assert.AreEqual(expected: byString, actual: byBuilder.ToString(),
+                    message: string.Join(separator: "|", value: fragments));
             }
         }
 
@@ -100,19 +102,19 @@ namespace CoreAI.Tests.EditMode
             {
                 bool startsNewMessage = i == 2;
 
-                scratch.Text = fragments[i];
+                scratch.Text = fragments[index: i];
                 scratch.StartsNewMessage = startsNewMessage;
-                StreamedMessageJoiner.Append(reused, scratch);
+                StreamedMessageJoiner.Append(accumulated: reused, chunk: scratch);
 
-                StreamedMessageJoiner.Append(fresh, new LlmStreamChunk
+                StreamedMessageJoiner.Append(accumulated: fresh, chunk: new LlmStreamChunk
                 {
-                    Text = fragments[i],
+                    Text = fragments[index: i],
                     StartsNewMessage = startsNewMessage
                 });
             }
 
-            Assert.AreEqual(fresh.ToString(), reused.ToString());
-            Assert.AreEqual("onetwo\n\nthreefour", reused.ToString());
+            Assert.AreEqual(expected: fresh.ToString(), actual: reused.ToString());
+            Assert.AreEqual(expected: "onetwo\n\nthreefour", actual: reused.ToString());
         }
     }
 }

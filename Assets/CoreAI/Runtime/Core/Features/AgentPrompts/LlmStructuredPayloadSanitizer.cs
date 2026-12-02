@@ -11,37 +11,21 @@ namespace CoreAI.Ai
         /// <summary>Removes one outer <c>```</c> / <c>```json</c> fence pair (one pass per edge).</summary>
         public static string StripMarkdownCodeFences(string s)
         {
-            if (string.IsNullOrWhiteSpace(s))
-            {
-                return s;
-            }
+            if (string.IsNullOrWhiteSpace(value: s)) return s;
 
             string t = s.Trim();
-            if (!t.StartsWith("```", StringComparison.Ordinal))
-            {
-                return t;
-            }
+            if (!t.StartsWith(value: "```", comparisonType: StringComparison.Ordinal)) return t;
 
-            int afterOpen = t.IndexOf('\n');
-            if (afterOpen < 0)
-            {
-                afterOpen = t.IndexOf('\r');
-            }
+            int afterOpen = t.IndexOf(value: '\n');
+            if (afterOpen < 0) afterOpen = t.IndexOf(value: '\r');
 
             if (afterOpen >= 0)
-            {
-                t = t.Substring(afterOpen + 1).TrimStart('\r', '\n');
-            }
+                t = t.Substring(startIndex: afterOpen + 1).TrimStart('\r', '\n');
             else
-            {
-                t = t.Substring(3).TrimStart();
-            }
+                t = t.Substring(startIndex: 3).TrimStart();
 
-            int close = t.LastIndexOf("```", StringComparison.Ordinal);
-            if (close >= 0)
-            {
-                t = t.Substring(0, close);
-            }
+            int close = t.LastIndexOf(value: "```", comparisonType: StringComparison.Ordinal);
+            if (close >= 0) t = t.Substring(startIndex: 0, length: close);
 
             return t.Trim();
         }
@@ -52,40 +36,31 @@ namespace CoreAI.Ai
         public static bool TryPrepareJsonObject(string raw, out string jsonObject)
         {
             jsonObject = null;
-            if (string.IsNullOrWhiteSpace(raw))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: raw)) return false;
 
             string work = raw.Trim();
-            for (int pass = 0; pass < 6 && work.StartsWith("```", StringComparison.Ordinal); pass++)
-            {
-                work = StripMarkdownCodeFences(work);
-            }
+            for (int pass = 0;
+                 pass < 6 && work.StartsWith(value: "```", comparisonType: StringComparison.Ordinal);
+                 pass++)
+                work = StripMarkdownCodeFences(s: work);
 
-            return TryExtractFirstBalancedJsonObject(work, out jsonObject);
+            return TryExtractFirstBalancedJsonObject(s: work, json: out jsonObject);
         }
 
         private static bool TryExtractFirstBalancedJsonObject(string s, out string json)
         {
             json = null;
-            if (string.IsNullOrEmpty(s))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: s)) return false;
 
-            int start = s.IndexOf('{');
-            if (start < 0)
-            {
-                return false;
-            }
+            int start = s.IndexOf(value: '{');
+            if (start < 0) return false;
 
             int depth = 0;
             bool inString = false;
             bool escape = false;
             for (int i = start; i < s.Length; i++)
             {
-                char c = s[i];
+                char c = s[index: i];
                 if (escape)
                 {
                     escape = false;
@@ -95,13 +70,8 @@ namespace CoreAI.Ai
                 if (inString)
                 {
                     if (c == '\\')
-                    {
                         escape = true;
-                    }
-                    else if (c == '"')
-                    {
-                        inString = false;
-                    }
+                    else if (c == '"') inString = false;
 
                     continue;
                 }
@@ -121,7 +91,7 @@ namespace CoreAI.Ai
                     depth--;
                     if (depth == 0)
                     {
-                        json = s.Substring(start, i - start + 1);
+                        json = s.Substring(startIndex: start, length: i - start + 1);
                         return true;
                     }
                 }

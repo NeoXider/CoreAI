@@ -74,31 +74,22 @@ namespace CoreAI.Ai
         /// <inheritdoc />
         public int CountTokens(string text, string modelName)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return 0;
-            }
+            if (string.IsNullOrEmpty(value: text)) return 0;
 
-            BpeEncoding encoding = BpeEncodingResolver.Resolve(modelName);
-            if (encoding == BpeEncoding.Unknown)
-            {
-                return _fallback.EstimateText(text);
-            }
+            BpeEncoding encoding = BpeEncodingResolver.Resolve(modelName: modelName);
+            if (encoding == BpeEncoding.Unknown) return _fallback.EstimateText(text: text);
 
-            BpeEncoder encoder = GetEncoder(encoding);
-            if (encoder == null)
-            {
-                return _fallback.EstimateText(text);
-            }
+            BpeEncoder encoder = GetEncoder(encoding: encoding);
+            if (encoder == null) return _fallback.EstimateText(text: text);
 
             try
             {
-                return encoder.CountTokens(text);
+                return encoder.CountTokens(text: text);
             }
             catch
             {
                 // Defensive: any unexpected runtime failure still yields a usable count.
-                return _fallback.EstimateText(text);
+                return _fallback.EstimateText(text: text);
             }
         }
 
@@ -106,13 +97,11 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                if (_encoders.TryGetValue(encoding, out BpeEncoder cached))
-                {
+                if (_encoders.TryGetValue(key: encoding, value: out BpeEncoder cached))
                     return cached; // may be null = known-failed load
-                }
 
-                BpeEncoder loaded = LoadEncoder(encoding);
-                _encoders[encoding] = loaded;
+                BpeEncoder loaded = LoadEncoder(encoding: encoding);
+                _encoders[key: encoding] = loaded;
                 return loaded;
             }
         }
@@ -122,13 +111,10 @@ namespace CoreAI.Ai
             Stream stream = null;
             try
             {
-                stream = _ranksProvider.OpenRanks(encoding);
-                if (stream == null)
-                {
-                    return null;
-                }
+                stream = _ranksProvider.OpenRanks(encoding: encoding);
+                if (stream == null) return null;
 
-                return BpeEncoder.TryLoad(encoding, stream, _specialTokens);
+                return BpeEncoder.TryLoad(encoding: encoding, ranksStream: stream, specialTokens: _specialTokens);
             }
             catch
             {

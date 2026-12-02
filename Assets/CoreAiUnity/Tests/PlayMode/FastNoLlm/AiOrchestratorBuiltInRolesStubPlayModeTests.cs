@@ -13,7 +13,7 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator Orchestrator_EachBuiltInRole_PublishesEnvelope_WithStub()
         {
-            yield return AiOrchestratorBuiltInRolesPlayModeHarness.RunEachBuiltInRoleScenario(new StubLlmClient());
+            yield return AiOrchestratorBuiltInRolesPlayModeHarness.RunEachBuiltInRoleScenario(llm: new StubLlmClient());
         }
     }
 }

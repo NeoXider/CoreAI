@@ -38,46 +38,37 @@ namespace CoreAI.Ai
         /// </summary>
         public static string Append(string accumulated, string text, bool startsNewMessage)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return accumulated ?? string.Empty;
-            }
+            if (string.IsNullOrEmpty(value: text)) return accumulated ?? string.Empty;
 
-            if (string.IsNullOrEmpty(accumulated))
-            {
-                return text;
-            }
+            if (string.IsNullOrEmpty(value: accumulated)) return text;
 
             return startsNewMessage
-                ? accumulated + SeparatorFor(accumulated) + text
+                ? accumulated + SeparatorFor(accumulated: accumulated) + text
                 : accumulated + text;
         }
 
         /// <summary>The same contract for a StringBuilder accumulator.</summary>
         public static void Append(StringBuilder accumulated, LlmStreamChunk chunk)
         {
-            if (accumulated == null || chunk == null || string.IsNullOrEmpty(chunk.Text))
-            {
-                return;
-            }
+            if (accumulated == null || chunk == null || string.IsNullOrEmpty(value: chunk.Text)) return;
 
             if (chunk.StartsNewMessage && accumulated.Length > 0)
-            {
                 // Snapshotting the string here is not wasteful: a boundary happens once per tool round,
                 // not per chunk. The cost is one copy of the turn's tail; the gain is that the separation
                 // rule is not duplicated once more for StringBuilder and cannot drift apart.
-                accumulated.Append(SeparatorFor(accumulated.ToString()));
-            }
+                accumulated.Append(value: SeparatorFor(accumulated: accumulated.ToString()));
 
-            accumulated.Append(chunk.Text);
+            accumulated.Append(value: chunk.Text);
         }
 
         /// <summary>
         /// What is still missing for a blank line. Exactly the shortfall is appended: a reply that already
         /// ended with a paragraph break does not get a third blank line.
         /// </summary>
-        private static string SeparatorFor(string accumulated) =>
-            new('\n', SeparatorNewlines - TrailingNewlines(accumulated));
+        private static string SeparatorFor(string accumulated)
+        {
+            return new string(c: '\n', count: SeparatorNewlines - TrailingNewlines(accumulated: accumulated));
+        }
 
         /// <summary>
         /// How many newlines already stand at the tail; spaces, tabs and <c>\r</c> do not break the tail.
@@ -89,22 +80,16 @@ namespace CoreAI.Ai
             int newlines = 0;
             for (int i = accumulated.Length - 1; i >= 0; i--)
             {
-                char symbol = accumulated[i];
+                char symbol = accumulated[index: i];
                 if (symbol == '\n')
                 {
                     newlines++;
-                    if (newlines >= SeparatorNewlines)
-                    {
-                        return newlines;
-                    }
+                    if (newlines >= SeparatorNewlines) return newlines;
 
                     continue;
                 }
 
-                if (symbol == '\r' || symbol == ' ' || symbol == '\t')
-                {
-                    continue;
-                }
+                if (symbol == '\r' || symbol == ' ' || symbol == '\t') continue;
 
                 return newlines;
             }

@@ -11,8 +11,10 @@ namespace CoreAI.Messaging
         public LlmUsageReported(string traceId, string roleId, string routingProfileId,
             LlmExecutionMode executionMode, string model, int? promptTokens, int? completionTokens,
             int? totalTokens, bool streaming, bool success, int? cacheReadTokens, int? cacheWriteTokens)
-            : this(traceId, roleId, routingProfileId, executionMode, model, promptTokens, completionTokens,
-                totalTokens, streaming, success, cacheReadTokens, cacheWriteTokens, null)
+            : this(traceId: traceId, roleId: roleId, routingProfileId: routingProfileId, executionMode: executionMode,
+                model: model, promptTokens: promptTokens, completionTokens: completionTokens,
+                totalTokens: totalTokens, streaming: streaming, success: success, cacheReadTokens: cacheReadTokens,
+                cacheWriteTokens: cacheWriteTokens, reasoningTokens: null)
         {
         }
 

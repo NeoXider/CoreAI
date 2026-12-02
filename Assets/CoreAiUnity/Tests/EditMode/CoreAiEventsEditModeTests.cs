@@ -23,10 +23,10 @@ namespace CoreAI.Tests.EditMode
         {
             bool triggered = false;
 
-            CoreAiEvents.Subscribe("my_event", () => triggered = true);
-            CoreAiEvents.Publish("my_event");
+            CoreAiEvents.Subscribe(eventName: "my_event", () => triggered = true);
+            CoreAiEvents.Publish(eventName: "my_event");
 
-            Assert.IsTrue(triggered);
+            Assert.IsTrue(condition: triggered);
         }
 
         [Test]
@@ -34,10 +34,10 @@ namespace CoreAI.Tests.EditMode
         {
             string receivedPayload = null;
 
-            CoreAiEvents.Subscribe("my_payload_event", (payload) => receivedPayload = payload);
-            CoreAiEvents.Publish("my_payload_event", "Hello World");
+            CoreAiEvents.Subscribe(eventName: "my_payload_event", (payload) => receivedPayload = payload);
+            CoreAiEvents.Publish(eventName: "my_payload_event", payload: "Hello World");
 
-            Assert.AreEqual("Hello World", receivedPayload);
+            Assert.AreEqual(expected: "Hello World", actual: receivedPayload);
         }
 
         [Test]
@@ -46,13 +46,13 @@ namespace CoreAI.Tests.EditMode
             int triggerCount = 0;
             Action handler = () => triggerCount++;
 
-            CoreAiEvents.Subscribe("once_event", handler);
-            CoreAiEvents.Publish("once_event");
+            CoreAiEvents.Subscribe(eventName: "once_event", handler: handler);
+            CoreAiEvents.Publish(eventName: "once_event");
 
-            CoreAiEvents.Unsubscribe("once_event", handler);
-            CoreAiEvents.Publish("once_event");
+            CoreAiEvents.Unsubscribe(eventName: "once_event", handler: handler);
+            CoreAiEvents.Publish(eventName: "once_event");
 
-            Assert.AreEqual(1, triggerCount);
+            Assert.AreEqual(expected: 1, actual: triggerCount);
         }
 
         [Test]
@@ -60,11 +60,13 @@ namespace CoreAI.Tests.EditMode
         {
             bool secondTriggered = false;
 
-            CoreAiEvents.Subscribe("resilient_event", () => throw new InvalidOperationException("stale"));
-            CoreAiEvents.Subscribe("resilient_event", () => secondTriggered = true);
+            CoreAiEvents.Subscribe(eventName: "resilient_event",
+                () => throw new InvalidOperationException(message: "stale"));
+            CoreAiEvents.Subscribe(eventName: "resilient_event", () => secondTriggered = true);
 
-            Assert.DoesNotThrow(() => CoreAiEvents.Publish("resilient_event"));
-            Assert.IsTrue(secondTriggered, "A throwing subscriber must not stop dispatch to the rest.");
+            Assert.DoesNotThrow(() => CoreAiEvents.Publish(eventName: "resilient_event"));
+            Assert.IsTrue(condition: secondTriggered,
+                message: "A throwing subscriber must not stop dispatch to the rest.");
         }
 
         [Test]
@@ -72,27 +74,29 @@ namespace CoreAI.Tests.EditMode
         {
             string received = null;
 
-            CoreAiEvents.Subscribe("resilient_payload", (_) => throw new InvalidOperationException("stale"));
-            CoreAiEvents.Subscribe("resilient_payload", (payload) => received = payload);
+            CoreAiEvents.Subscribe(eventName: "resilient_payload",
+                (_) => throw new InvalidOperationException(message: "stale"));
+            CoreAiEvents.Subscribe(eventName: "resilient_payload", (payload) => received = payload);
 
-            Assert.DoesNotThrow(() => CoreAiEvents.Publish("resilient_payload", "ok"));
-            Assert.AreEqual("ok", received, "A throwing payload subscriber must not stop dispatch to the rest.");
+            Assert.DoesNotThrow(() => CoreAiEvents.Publish(eventName: "resilient_payload", payload: "ok"));
+            Assert.AreEqual(expected: "ok", actual: received,
+                message: "A throwing payload subscriber must not stop dispatch to the rest.");
         }
 
         [Test]
         public void AgentBuilder_WithEventTool_StoresDelegateToolSuccessfully()
         {
-            AgentConfig config = new AgentBuilder("tester")
-                .WithEventTool("test_event", "Triggers a test event")
-                .WithEventTool("test_payload_event", "Triggers with payload", true)
+            AgentConfig config = new AgentBuilder(roleId: "tester")
+                .WithEventTool(name: "test_event", description: "Triggers a test event")
+                .WithEventTool(name: "test_payload_event", description: "Triggers with payload", hasStringPayload: true)
                 .Build();
 
-            Assert.AreEqual(2, config.Tools.Count);
-            Assert.IsInstanceOf<DelegateLlmTool>(config.Tools[0]);
-            Assert.IsInstanceOf<DelegateLlmTool>(config.Tools[1]);
+            Assert.AreEqual(expected: 2, actual: config.Tools.Count);
+            Assert.IsInstanceOf<DelegateLlmTool>(actual: config.Tools[index: 0]);
+            Assert.IsInstanceOf<DelegateLlmTool>(actual: config.Tools[index: 1]);
 
-            Assert.AreEqual("test_event", config.Tools[0].Name);
-            Assert.AreEqual("test_payload_event", config.Tools[1].Name);
+            Assert.AreEqual(expected: "test_event", actual: config.Tools[index: 0].Name);
+            Assert.AreEqual(expected: "test_payload_event", actual: config.Tools[index: 1].Name);
         }
 
         [Test]
@@ -101,18 +105,18 @@ namespace CoreAI.Tests.EditMode
             int value = 0;
             Action<int> addAction = (amount) => value += amount;
 
-            AgentConfig config = new AgentBuilder("action_tester")
-                .WithAction("add_value", "Adds value", addAction)
+            AgentConfig config = new AgentBuilder(roleId: "action_tester")
+                .WithAction(name: "add_value", description: "Adds value", action: addAction)
                 .Build();
 
-            Assert.AreEqual(1, config.Tools.Count);
-            DelegateLlmTool delTool = config.Tools[0] as DelegateLlmTool;
-            Assert.IsNotNull(delTool);
-            Assert.AreEqual("add_value", delTool.Name);
+            Assert.AreEqual(expected: 1, actual: config.Tools.Count);
+            DelegateLlmTool delTool = config.Tools[index: 0] as DelegateLlmTool;
+            Assert.IsNotNull(anObject: delTool);
+            Assert.AreEqual(expected: "add_value", actual: delTool.Name);
 
             // Invoke delegate directly
             delTool.ActionDelegate.DynamicInvoke(5);
-            Assert.AreEqual(5, value);
+            Assert.AreEqual(expected: 5, actual: value);
         }
     }
 }

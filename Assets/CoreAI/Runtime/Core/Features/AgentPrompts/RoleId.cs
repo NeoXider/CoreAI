@@ -4,7 +4,7 @@ namespace CoreAI.Ai
 {
     /// <summary>
     /// Strongly-typed agent role identifier. Replaces inline string literals like
-    /// <c>"SmartChat"</c>/<c>"Merchant"</c>: use the built-in statics (<see cref="SmartChat"/> etc.)
+    /// <c>"SmartChat"</c>/<c>"Agent"</c>: use the built-in statics (<see cref="SmartChat"/> etc.)
     /// or <see cref="RoleId(string)"/> for custom roles. Implicitly convertible to/from
     /// <see cref="string"/>, so it plugs into every existing string-based API
     /// (<c>AgentBuilder</c>, <c>AiTaskRequest.RoleId</c>, <c>CoreAi.AskAsync</c>).
@@ -16,10 +16,8 @@ namespace CoreAI.Ai
         /// <summary>Creates a role id from a non-empty string.</summary>
         public RoleId(string value)
         {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                throw new ArgumentException("Role id must be a non-empty string.", nameof(value));
-            }
+            if (string.IsNullOrWhiteSpace(value: value))
+                throw new ArgumentException(message: "Role id must be a non-empty string.", paramName: nameof(value));
 
             _value = value;
         }
@@ -28,39 +26,25 @@ namespace CoreAI.Ai
         public string Value => _value ?? string.Empty;
 
         /// <summary>True when this id was never assigned (<c>default(RoleId)</c>).</summary>
-        public bool IsEmpty => string.IsNullOrEmpty(_value);
+        public bool IsEmpty => string.IsNullOrEmpty(value: _value);
 
         /// <summary>True when this id matches one of the built-in CoreAI roles.</summary>
-        public bool IsBuiltIn => BuiltInAgentRoleIds.IsBuiltIn(_value);
-
-        // Built-in roles (same string values as BuiltInAgentRoleIds).
-
-        /// <summary>Creator.</summary>
-        public static RoleId Creator => new(BuiltInAgentRoleIds.Creator);
-
-        /// <summary>3D scene builder.</summary>
-        public static RoleId Builder => new(BuiltInAgentRoleIds.Builder);
+        public bool IsBuiltIn => BuiltInAgentRoleIds.IsBuiltIn(roleId: _value);
 
         /// <summary>Analyzer.</summary>
-        public static RoleId Analyzer => new(BuiltInAgentRoleIds.Analyzer);
+        public static RoleId Analyzer => new(value: BuiltInAgentRoleIds.Analyzer);
 
-        /// <summary>Programmer.</summary>
-        public static RoleId Programmer => new(BuiltInAgentRoleIds.Programmer);
+        /// <summary>The universal agent.</summary>
+        public static RoleId Agent => new(value: BuiltInAgentRoleIds.Agent);
 
         /// <summary>Ai npc.</summary>
-        public static RoleId AiNpc => new(BuiltInAgentRoleIds.AiNpc);
-
-        /// <summary>Core gameplay mechanics agent.</summary>
-        public static RoleId CoreMechanic => new(BuiltInAgentRoleIds.CoreMechanic);
+        public static RoleId AiNpc => new(value: BuiltInAgentRoleIds.AiNpc);
 
         /// <summary>Plain chat.</summary>
-        public static RoleId PlainChat => new(BuiltInAgentRoleIds.PlainChat);
+        public static RoleId PlainChat => new(value: BuiltInAgentRoleIds.PlainChat);
 
         /// <summary>Smart chat.</summary>
-        public static RoleId SmartChat => new(BuiltInAgentRoleIds.SmartChat);
-
-        /// <summary>Merchant.</summary>
-        public static RoleId Merchant => new(BuiltInAgentRoleIds.Merchant);
+        public static RoleId SmartChat => new(value: BuiltInAgentRoleIds.SmartChat);
 
         public static implicit operator string(RoleId roleId)
         {
@@ -71,22 +55,22 @@ namespace CoreAI.Ai
         // (IsEmpty == true) and is rejected later by the existing role validation.
         public static implicit operator RoleId(string value)
         {
-            return string.IsNullOrWhiteSpace(value) ? default : new RoleId(value);
+            return string.IsNullOrWhiteSpace(value: value) ? default : new RoleId(value: value);
         }
 
         public bool Equals(RoleId other)
         {
-            return string.Equals(Value, other.Value, StringComparison.Ordinal);
+            return string.Equals(a: Value, b: other.Value, comparisonType: StringComparison.Ordinal);
         }
 
         public override bool Equals(object obj)
         {
-            return obj is RoleId other && Equals(other);
+            return obj is RoleId other && Equals(other: other);
         }
 
         public override int GetHashCode()
         {
-            return StringComparer.Ordinal.GetHashCode(Value);
+            return StringComparer.Ordinal.GetHashCode(obj: Value);
         }
 
         public override string ToString()
@@ -96,12 +80,12 @@ namespace CoreAI.Ai
 
         public static bool operator ==(RoleId left, RoleId right)
         {
-            return left.Equals(right);
+            return left.Equals(other: right);
         }
 
         public static bool operator !=(RoleId left, RoleId right)
         {
-            return !left.Equals(right);
+            return !left.Equals(other: right);
         }
     }
 }

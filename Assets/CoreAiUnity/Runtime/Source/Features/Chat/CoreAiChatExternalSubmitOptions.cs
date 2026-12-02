@@ -22,7 +22,7 @@
         /// then shows one <c>[attachment: name type size]</c> line per file, otherwise it shows the text only. The list
         /// and the bytes are not copied; keep them unchanged until the submit's task completes.
         /// </summary>
-        public System.Collections.Generic.IReadOnlyList<CoreAI.Ai.AiAttachment> Attachments { get; set; }
+        public System.Collections.Generic.IReadOnlyList<Ai.AiAttachment> Attachments { get; set; }
 
         /// <summary>
         /// The host's own deadline for this turn, kept apart from the caller's cancellation token. When it

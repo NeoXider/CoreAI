@@ -25,46 +25,45 @@ namespace CoreAI.Audit
 
         public static void SetPromptHash(string traceId, string promptHash)
         {
-            if (!string.IsNullOrEmpty(traceId))
+            if (!string.IsNullOrEmpty(value: traceId))
             {
-                bool isNew = !PromptHashes.ContainsKey(traceId) && !Models.ContainsKey(traceId);
-                PromptHashes[traceId] = promptHash ?? "";
-                if (isNew)
-                {
-                    Track(traceId);
-                }
+                bool isNew = !PromptHashes.ContainsKey(key: traceId) && !Models.ContainsKey(key: traceId);
+                PromptHashes[key: traceId] = promptHash ?? "";
+                if (isNew) Track(traceId: traceId);
             }
         }
 
         public static string GetPromptHash(string traceId)
         {
-            return !string.IsNullOrEmpty(traceId) && PromptHashes.TryGetValue(traceId, out string hash) ? hash : "";
+            return !string.IsNullOrEmpty(value: traceId) &&
+                   PromptHashes.TryGetValue(key: traceId, value: out string hash)
+                ? hash
+                : "";
         }
 
         public static void SetModel(string traceId, string model)
         {
-            if (!string.IsNullOrEmpty(traceId))
+            if (!string.IsNullOrEmpty(value: traceId))
             {
-                bool isNew = !PromptHashes.ContainsKey(traceId) && !Models.ContainsKey(traceId);
-                Models[traceId] = model ?? "";
-                if (isNew)
-                {
-                    Track(traceId);
-                }
+                bool isNew = !PromptHashes.ContainsKey(key: traceId) && !Models.ContainsKey(key: traceId);
+                Models[key: traceId] = model ?? "";
+                if (isNew) Track(traceId: traceId);
             }
         }
 
         public static string GetModel(string traceId)
         {
-            return !string.IsNullOrEmpty(traceId) && Models.TryGetValue(traceId, out string model) ? model : "";
+            return !string.IsNullOrEmpty(value: traceId) && Models.TryGetValue(key: traceId, value: out string model)
+                ? model
+                : "";
         }
 
         public static void Cleanup(string traceId)
         {
-            if (!string.IsNullOrEmpty(traceId))
+            if (!string.IsNullOrEmpty(value: traceId))
             {
-                PromptHashes.TryRemove(traceId, out _);
-                Models.TryRemove(traceId, out _);
+                PromptHashes.TryRemove(key: traceId, value: out _);
+                Models.TryRemove(key: traceId, value: out _);
             }
         }
 
@@ -75,12 +74,8 @@ namespace CoreAI.Audit
             {
                 int count = PromptHashes.Count;
                 foreach (KeyValuePair<string, string> model in Models)
-                {
-                    if (!PromptHashes.ContainsKey(model.Key))
-                    {
+                    if (!PromptHashes.ContainsKey(key: model.Key))
                         count++;
-                    }
-                }
 
                 return count;
             }
@@ -88,12 +83,13 @@ namespace CoreAI.Audit
 
         private static void Track(string traceId)
         {
-            RegistrationOrder.Enqueue(traceId);
-            while (RegistrationOrder.Count > MaxTrackedTraces && RegistrationOrder.TryDequeue(out string oldest))
+            RegistrationOrder.Enqueue(item: traceId);
+            while (RegistrationOrder.Count > MaxTrackedTraces &&
+                   RegistrationOrder.TryDequeue(result: out string oldest))
             {
                 // A trace already released by Cleanup is a no-op here; the queue entry was its only remnant.
-                PromptHashes.TryRemove(oldest, out _);
-                Models.TryRemove(oldest, out _);
+                PromptHashes.TryRemove(key: oldest, value: out _);
+                Models.TryRemove(key: oldest, value: out _);
             }
         }
     }

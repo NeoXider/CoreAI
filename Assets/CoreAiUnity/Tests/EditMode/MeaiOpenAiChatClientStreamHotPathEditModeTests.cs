@@ -26,76 +26,76 @@ namespace CoreAI.Tests.EditMode
         /// <c>line.Trim().Substring(5).TrimStart()</c> extracted, including the shapes local servers
         /// produce (no space after the colon, stray indentation, upper-case prefix).
         /// </summary>
-        [TestCase("data: {\"a\":1}", "{\"a\":1}")]
-        [TestCase("data:{\"a\":1}", "{\"a\":1}")]
-        [TestCase("   data:   {\"a\":1}   ", "{\"a\":1}")]
-        [TestCase("DATA: [DONE]", "[DONE]")]
-        [TestCase("data:", "")]
-        [TestCase("data:    ", "")]
-        [TestCase("\tdata:\t{\"a\":1}\t", "{\"a\":1}")]
+        [TestCase(arg1: "data: {\"a\":1}", arg2: "{\"a\":1}")]
+        [TestCase(arg1: "data:{\"a\":1}", arg2: "{\"a\":1}")]
+        [TestCase(arg1: "   data:   {\"a\":1}   ", arg2: "{\"a\":1}")]
+        [TestCase(arg1: "DATA: [DONE]", arg2: "[DONE]")]
+        [TestCase(arg1: "data:", arg2: "")]
+        [TestCase(arg1: "data:    ", arg2: "")]
+        [TestCase(arg1: "\tdata:\t{\"a\":1}\t", arg2: "{\"a\":1}")]
         public void SseDataPayload_MatchesTheTrimAndSubstringItReplaced(string line, string expected)
         {
-            Assert.AreEqual(expected, MeaiOpenAiChatClient.SseDataPayloadForTests(line));
+            Assert.AreEqual(expected: expected, actual: MeaiOpenAiChatClient.SseDataPayloadForTests(line: line));
         }
 
-        [TestCase("")]
-        [TestCase("   ")]
-        [TestCase(": keep-alive")]
-        [TestCase("event: message")]
-        [TestCase("dat: {\"a\":1}")]
-        [TestCase("xdata: {\"a\":1}")]
+        [TestCase(arg: "")]
+        [TestCase(arg: "   ")]
+        [TestCase(arg: ": keep-alive")]
+        [TestCase(arg: "event: message")]
+        [TestCase(arg: "dat: {\"a\":1}")]
+        [TestCase(arg: "xdata: {\"a\":1}")]
         public void SseDataPayload_IsNullForEveryNonDataLine(string line)
         {
-            Assert.IsNull(MeaiOpenAiChatClient.SseDataPayloadForTests(line));
+            Assert.IsNull(anObject: MeaiOpenAiChatClient.SseDataPayloadForTests(line: line));
         }
 
-        [TestCase("data: [DONE]", true)]
-        [TestCase("data:[DONE]", true)]
-        [TestCase("  DATA:  [DONE]  ", true)]
-        [TestCase("data: [done]", false)]
-        [TestCase("data: [DONE] extra", false)]
-        [TestCase("data: {\"a\":1}", false)]
-        [TestCase(": keep-alive", false)]
-        [TestCase("", false)]
+        [TestCase(arg1: "data: [DONE]", arg2: true)]
+        [TestCase(arg1: "data:[DONE]", arg2: true)]
+        [TestCase(arg1: "  DATA:  [DONE]  ", arg2: true)]
+        [TestCase(arg1: "data: [done]", arg2: false)]
+        [TestCase(arg1: "data: [DONE] extra", arg2: false)]
+        [TestCase(arg1: "data: {\"a\":1}", arg2: false)]
+        [TestCase(arg1: ": keep-alive", arg2: false)]
+        [TestCase(arg1: "", arg2: false)]
         public void IsSseDoneLine_KeepsItsOrdinalExactMatch(string line, bool expected)
         {
-            Assert.AreEqual(expected, MeaiOpenAiChatClient.IsSseDoneLineForTests(line));
+            Assert.AreEqual(expected: expected, actual: MeaiOpenAiChatClient.IsSseDoneLineForTests(line: line));
         }
 
         /// <summary>
         /// The streaming loop now parses ONE line directly instead of building <c>line + "\n"</c> and
         /// splitting it. Both entry points must see the same delta.
         /// </summary>
-        [TestCase("data: " + TextDelta)]
-        [TestCase("data:" + TextDelta)]
-        [TestCase("   data:   " + TextDelta + "   ")]
+        [TestCase(arg: "data: " + TextDelta)]
+        [TestCase(arg: "data:" + TextDelta)]
+        [TestCase(arg: "   data:   " + TextDelta + "   ")]
         public void ParseSseLine_AgreesWithTheMultiLineParser(string line)
         {
-            MEAI.ChatResponseUpdate single = MeaiOpenAiChatClient.ParseSseLineForTests(line);
+            MEAI.ChatResponseUpdate single = MeaiOpenAiChatClient.ParseSseLineForTests(line: line);
             List<MEAI.ChatResponseUpdate> multi =
-                MeaiOpenAiChatClient.ParseSseUpdatesForTests(line + "\n").ToList();
+                MeaiOpenAiChatClient.ParseSseUpdatesForTests(raw: line + "\n").ToList();
 
-            Assert.IsNotNull(single);
-            Assert.AreEqual(1, multi.Count);
-            Assert.AreEqual(multi[0].Text, single.Text);
-            Assert.AreEqual(multi[0].ModelId, single.ModelId);
+            Assert.IsNotNull(anObject: single);
+            Assert.AreEqual(expected: 1, actual: multi.Count);
+            Assert.AreEqual(expected: multi[index: 0].Text, actual: single.Text);
+            Assert.AreEqual(expected: multi[index: 0].ModelId, actual: single.ModelId);
         }
 
-        [TestCase("data: [DONE]")]
-        [TestCase(": keep-alive")]
-        [TestCase("")]
-        [TestCase("data:")]
+        [TestCase(arg: "data: [DONE]")]
+        [TestCase(arg: ": keep-alive")]
+        [TestCase(arg: "")]
+        [TestCase(arg: "data:")]
         public void ParseSseLine_ReturnsNullWhereTheLoopMustSkip(string line)
         {
-            Assert.IsNull(MeaiOpenAiChatClient.ParseSseLineForTests(line));
+            Assert.IsNull(anObject: MeaiOpenAiChatClient.ParseSseLineForTests(line: line));
         }
 
         [Test]
         public void ParseSseLine_MalformedPayload_RaisesTypedFailure()
         {
             LlmClientException failure = Assert.Throws<LlmClientException>(() =>
-                MeaiOpenAiChatClient.ParseSseLineForTests("data: not json"));
-            Assert.AreEqual(LlmErrorCode.ProviderError, failure.ErrorCode);
+                MeaiOpenAiChatClient.ParseSseLineForTests(line: "data: not json"));
+            Assert.AreEqual(expected: LlmErrorCode.ProviderError, actual: failure.ErrorCode);
         }
 
         // ---- Incremental tool-argument completeness ---------------------------------------------
@@ -127,25 +127,27 @@ namespace CoreAI.Tests.EditMode
         {
             foreach (string payload in ArgumentPayloads)
             {
-                bool expected = MeaiOpenAiChatClient.IsCompleteJsonObjectForTests(payload);
+                bool expected = MeaiOpenAiChatClient.IsCompleteJsonObjectForTests(s: payload);
 
-                Assert.AreEqual(expected,
-                    MeaiOpenAiChatClient.IncrementalArgumentsCompleteForTests(new[] { payload }),
-                    $"whole payload: {payload}");
+                Assert.AreEqual(expected: expected,
+                    actual: MeaiOpenAiChatClient.IncrementalArgumentsCompleteForTests(
+                        argumentFragments: new[] { payload }),
+                    message: $"whole payload: {payload}");
 
                 for (int split = 1; split < payload.Length; split++)
                 {
-                    string[] fragments = { payload.Substring(0, split), payload.Substring(split) };
-                    Assert.AreEqual(expected,
-                        MeaiOpenAiChatClient.IncrementalArgumentsCompleteForTests(fragments),
-                        $"payload '{payload}' split at {split}");
+                    string[] fragments =
+                        { payload.Substring(startIndex: 0, length: split), payload.Substring(startIndex: split) };
+                    Assert.AreEqual(expected: expected,
+                        actual: MeaiOpenAiChatClient.IncrementalArgumentsCompleteForTests(argumentFragments: fragments),
+                        message: $"payload '{payload}' split at {split}");
                 }
 
                 // Character by character: the worst fragmentation a provider can produce.
                 string[] perChar = payload.Select(symbol => symbol.ToString()).ToArray();
-                Assert.AreEqual(expected,
-                    MeaiOpenAiChatClient.IncrementalArgumentsCompleteForTests(perChar),
-                    $"payload '{payload}' one char per delta");
+                Assert.AreEqual(expected: expected,
+                    actual: MeaiOpenAiChatClient.IncrementalArgumentsCompleteForTests(argumentFragments: perChar),
+                    message: $"payload '{payload}' one char per delta");
             }
         }
 
@@ -162,16 +164,15 @@ namespace CoreAI.Tests.EditMode
         {
             List<string> chunks = new()
             {
-                ToolCallDelta(0, "call_a", "build", "{\"items\":[")
+                ToolCallDelta(index: 0, id: "call_a", name: "build", argumentsFragment: "{\"items\":[")
             };
             for (int i = 0; i < 40; i++)
-            {
-                chunks.Add(ToolCallDelta(0, null, null, $"\"item-{i}\","));
-            }
+                chunks.Add(item: ToolCallDelta(index: 0, id: null, name: null, argumentsFragment: $"\"item-{i}\","));
 
-            chunks.Add(ToolCallDelta(0, null, null, "\"last\"]}"));
+            chunks.Add(item: ToolCallDelta(index: 0, id: null, name: null, argumentsFragment: "\"last\"]}"));
 
-            Assert.AreEqual(1, MeaiOpenAiChatClient.ArgumentMaterialisationsForTests(chunks));
+            Assert.AreEqual(expected: 1,
+                actual: MeaiOpenAiChatClient.ArgumentMaterialisationsForTests(dataJsonChunks: chunks));
         }
 
         /// <summary>Two parallel calls: one materialisation each, still independent of line count.</summary>
@@ -180,21 +181,23 @@ namespace CoreAI.Tests.EditMode
         {
             List<string> chunks = new()
             {
-                ToolCallDelta(0, "call_a", "first", "{\"x\":"),
-                ToolCallDelta(1, "call_b", "second", "{\"y\":"),
-                ToolCallDelta(0, null, null, "1}"),
-                ToolCallDelta(1, null, null, "2}")
+                ToolCallDelta(index: 0, id: "call_a", name: "first", argumentsFragment: "{\"x\":"),
+                ToolCallDelta(index: 1, id: "call_b", name: "second", argumentsFragment: "{\"y\":"),
+                ToolCallDelta(index: 0, id: null, name: null, argumentsFragment: "1}"),
+                ToolCallDelta(index: 1, id: null, name: null, argumentsFragment: "2}")
             };
 
-            Assert.AreEqual(2, MeaiOpenAiChatClient.ArgumentMaterialisationsForTests(chunks));
+            Assert.AreEqual(expected: 2,
+                actual: MeaiOpenAiChatClient.ArgumentMaterialisationsForTests(dataJsonChunks: chunks));
         }
 
         /// <summary>A pure-text turn never touches the argument machinery at all.</summary>
         [Test]
         public void TextOnlyStream_MaterialisesNothing()
         {
-            List<string> chunks = Enumerable.Repeat(TextDelta, 50).ToList();
-            Assert.AreEqual(0, MeaiOpenAiChatClient.ArgumentMaterialisationsForTests(chunks));
+            List<string> chunks = Enumerable.Repeat(element: TextDelta, count: 50).ToList();
+            Assert.AreEqual(expected: 0,
+                actual: MeaiOpenAiChatClient.ArgumentMaterialisationsForTests(dataJsonChunks: chunks));
         }
 
         private static string ToolCallDelta(int index, string id, string name, string argumentsFragment)
@@ -202,8 +205,8 @@ namespace CoreAI.Tests.EditMode
             string idField = id == null ? "" : $"\"id\":\"{id}\",";
             string nameField = name == null ? "" : $"\"name\":\"{name}\",";
             string escapedArguments = argumentsFragment
-                .Replace("\\", "\\\\")
-                .Replace("\"", "\\\"");
+                .Replace(oldValue: "\\", newValue: "\\\\")
+                .Replace(oldValue: "\"", newValue: "\\\"");
             return "{\"id\":\"resp_1\",\"model\":\"m\",\"choices\":[{\"delta\":{\"tool_calls\":[{" +
                    $"\"index\":{index},{idField}\"type\":\"function\",\"function\":{{{nameField}" +
                    $"\"arguments\":\"{escapedArguments}\"}}}}]}}}}]}}";

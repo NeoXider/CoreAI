@@ -53,11 +53,11 @@ namespace CoreAI.Ai
 
         public DelegateLlmTool(string name, string description, Delegate action)
         {
-            Name = name ?? throw new ArgumentNullException(nameof(name));
-            Description = description ?? throw new ArgumentNullException(nameof(description));
-            ActionDelegate = action ?? throw new ArgumentNullException(nameof(action));
-            _function = CreateAIFunction(ActionDelegate, Name, Description);
-            _parametersSchema = HasModelVisibleParameters(_function) ? _function.JsonSchema.ToString() : "{}";
+            Name = name ?? throw new ArgumentNullException(paramName: nameof(name));
+            Description = description ?? throw new ArgumentNullException(paramName: nameof(description));
+            ActionDelegate = action ?? throw new ArgumentNullException(paramName: nameof(action));
+            _function = CreateAIFunction(action: ActionDelegate, name: Name, description: Description);
+            _parametersSchema = HasModelVisibleParameters(function: _function) ? _function.JsonSchema.ToString() : "{}";
         }
 
         /// <summary>
@@ -75,7 +75,8 @@ namespace CoreAI.Ai
         {
             AIFunction function = CreateAIFunction();
             return await function
-                .InvokeAsync(SkillSetToolResolver.CreateArguments(argumentsJson ?? "{}"), cancellationToken);
+                .InvokeAsync(arguments: SkillSetToolResolver.CreateArguments(json: argumentsJson ?? "{}"),
+                    cancellationToken: cancellationToken);
         }
 
         private static AIFunction CreateAIFunction(Delegate action, string name, string description)
@@ -88,8 +89,8 @@ namespace CoreAI.Ai
                 // marshaller would serialize it to JSON and lose the images. Every other value is unchanged.
                 MarshalResult = LlmToolImageResult.PreserveResult
             };
-            AIFunction function = AIFunctionFactory.Create(action, options);
-            return new DelegateExceptionBoundaryAIFunction(function);
+            AIFunction function = AIFunctionFactory.Create(method: action, options: options);
+            return new DelegateExceptionBoundaryAIFunction(innerFunction: function);
         }
 
         /// <summary>
@@ -110,7 +111,7 @@ namespace CoreAI.Ai
         private sealed class DelegateExceptionBoundaryAIFunction : DelegatingAIFunction
         {
             public DelegateExceptionBoundaryAIFunction(AIFunction innerFunction)
-                : base(innerFunction)
+                : base(innerFunction: innerFunction)
             {
             }
 
@@ -120,7 +121,7 @@ namespace CoreAI.Ai
             {
                 try
                 {
-                    return await InnerFunction.InvokeAsync(arguments, cancellationToken);
+                    return await InnerFunction.InvokeAsync(arguments: arguments, cancellationToken: cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {
@@ -137,10 +138,10 @@ namespace CoreAI.Ai
 
         private static bool HasModelVisibleParameters(AIFunction function)
         {
-            return function.JsonSchema.TryGetProperty("properties", out System.Text.Json.JsonElement properties) &&
+            return function.JsonSchema.TryGetProperty(propertyName: "properties",
+                       value: out System.Text.Json.JsonElement properties) &&
                    properties.ValueKind == System.Text.Json.JsonValueKind.Object &&
                    properties.EnumerateObject().MoveNext();
         }
-
     }
 }

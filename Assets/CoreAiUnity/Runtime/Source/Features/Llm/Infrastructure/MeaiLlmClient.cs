@@ -8,11 +8,13 @@ using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.AgentMemory;
 using CoreAI.Ai;
+using CoreAI.Ai.SubAgents;
 using CoreAI.Config;
 using CoreAI.Infrastructure.Logging;
 using CoreAI.Infrastructure.Llm.Gateway;
 using CoreAI.Logging;
 using CoreAI.Infrastructure.World;
+using Cysharp.Threading.Tasks;
 #if COREAI_HAS_LLMUNITY && !UNITY_WEBGL
 using LLMUnity;
 #endif
@@ -29,6 +31,7 @@ namespace CoreAI.Infrastructure.Llm
     public sealed class MeaiLlmClient : ILlmClient, IOwnedGatewayClient
     {
         private readonly MEAI.IChatClient _innerClient;
+        private readonly MEAI.IChatClient _budgetedInnerClient;
         private readonly IGameLogger _logger;
         private readonly IAgentMemoryStore? _memoryStore;
         private readonly ICoreAISettings _settings;
@@ -42,14 +45,16 @@ namespace CoreAI.Infrastructure.Llm
         private void ThrowIfOwnedGatewayRetired(CancellationToken cancellationToken)
         {
             if (_ownedGatewayResource != null) cancellationToken.ThrowIfCancellationRequested();
-            if (_ownedGatewayResource != null && Volatile.Read(ref _gatewayResourceDisposed) != 0)
-                throw new LlmClientException("The owned gateway client has retired.", LlmErrorCode.BackendUnavailable);
+            if (_ownedGatewayResource != null && Volatile.Read(location: ref _gatewayResourceDisposed) != 0)
+                throw new LlmClientException(message: "The owned gateway client has retired.",
+                    errorCode: LlmErrorCode.BackendUnavailable);
         }
 
         /// <summary>Creates a client using the original constructor signature and inferred endpoint settings.</summary>
         public MeaiLlmClient(MEAI.IChatClient innerClient, IGameLogger logger, ICoreAISettings settings,
             bool supportsNativeToolCalling, IAgentMemoryStore? memoryStore)
-            : this(innerClient, logger, settings, supportsNativeToolCalling, memoryStore, null)
+            : this(innerClient: innerClient, logger: logger, settings: settings,
+                supportsNativeToolCalling: supportsNativeToolCalling, memoryStore: memoryStore, endpointSettings: null)
         {
         }
 
@@ -60,7 +65,9 @@ namespace CoreAI.Infrastructure.Llm
         public MeaiLlmClient(MEAI.IChatClient innerClient, IGameLogger logger, ICoreAISettings settings,
             bool supportsNativeToolCalling, IAgentMemoryStore? memoryStore = null,
             IOpenAiHttpSettings? endpointSettings = null)
-            : this(innerClient, logger, settings, supportsNativeToolCalling, memoryStore, endpointSettings, null)
+            : this(innerClient: innerClient, logger: logger, settings: settings,
+                supportsNativeToolCalling: supportsNativeToolCalling, memoryStore: memoryStore,
+                endpointSettings: endpointSettings, ownedGatewayResource: null)
         {
         }
 
@@ -69,13 +76,14 @@ namespace CoreAI.Infrastructure.Llm
             bool supportsNativeToolCalling, IAgentMemoryStore? memoryStore,
             IOpenAiHttpSettings? endpointSettings, IDisposable? ownedGatewayResource)
         {
-            if (innerClient == null)
-            {
-                throw new ArgumentNullException(nameof(innerClient));
-            }
-            _innerClient = supportsNativeToolCalling ? innerClient : StripNativeToolChannel(innerClient);
-            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            if (innerClient == null) throw new ArgumentNullException(paramName: nameof(innerClient));
+            _innerClient = supportsNativeToolCalling || (innerClient is MeaiOpenAiChatClient &&
+                (endpointSettings as OpenAiHttpOptions)?.ManagedToolChannel != null)
+                ? innerClient : StripNativeToolChannel(innerClient: innerClient);
+            _budgetedInnerClient = innerClient is MeaiOpenAiChatClient
+                ? _innerClient : new SubAgentBudgetedChatClient(innerClient: _innerClient);
+            _logger = logger ?? throw new ArgumentNullException(paramName: nameof(logger));
+            _settings = settings ?? throw new ArgumentNullException(paramName: nameof(settings));
             _memoryStore = memoryStore;
             _supportsNativeToolCalling = supportsNativeToolCalling;
             _endpointSettings = endpointSettings ?? (innerClient as MeaiOpenAiChatClient)?.RequestSettings;
@@ -88,7 +96,7 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>Disposes explicit gateway ownership while leaving legacy borrowed clients unchanged.</summary>
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _gatewayResourceDisposed, 1) == 0)
+            if (Interlocked.Exchange(location1: ref _gatewayResourceDisposed, value: 1) == 0)
                 _ownedGatewayResource?.Dispose();
         }
 
@@ -102,21 +110,25 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static MEAI.IChatClient StripNativeToolChannel(MEAI.IChatClient innerClient)
         {
-            return new MEAI.ConfigureOptionsChatClient(innerClient, options =>
+            return new MEAI.ConfigureOptionsChatClient(innerClient: innerClient, options =>
             {
                 options.Tools = null;
                 options.ToolMode = null;
                 options.AllowMultipleToolCalls = null;
                 // Raw passthrough copies of the same three fields, for transports that read them from
                 // AdditionalProperties instead of the typed options.
-                options.AdditionalProperties?.Remove("tools");
-                options.AdditionalProperties?.Remove("tool_choice");
-                options.AdditionalProperties?.Remove("parallel_tool_calls");
+                options.AdditionalProperties?.Remove(key: "tools");
+                options.AdditionalProperties?.Remove(key: "tool_choice");
+                options.AdditionalProperties?.Remove(key: "parallel_tool_calls");
             });
         }
 
         /// <inheritdoc />
-        public bool SupportsNativeToolCalling => _supportsNativeToolCalling;
+        public bool SupportsNativeToolCalling => (_endpointSettings as OpenAiHttpOptions)?.SupportsNativeTools(
+            fallback: _supportsNativeToolCalling) ?? _supportsNativeToolCalling;
+
+        /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => true;
 
         /// <summary>
         /// Creates an OpenAI-compatible HTTP-backed MEAI client.
@@ -132,7 +144,8 @@ namespace CoreAI.Infrastructure.Llm
             bool supportsNativeToolCalling,
             IAgentMemoryStore? memoryStore = null)
         {
-            return CreateHttp(openAiSettings, settings, logger, supportsNativeToolCalling, memoryStore, null);
+            return CreateHttp(openAiSettings: openAiSettings, settings: settings, logger: logger,
+                supportsNativeToolCalling: supportsNativeToolCalling, memoryStore: memoryStore, gatewayFactory: null);
         }
 
         /// <summary>Uses the platform transport with an owned scoped factory result; the transport remains borrowed.</summary>
@@ -144,20 +157,11 @@ namespace CoreAI.Infrastructure.Llm
             IAgentMemoryStore? memoryStore,
             Func<IOpenAiHttpSettings, IOpenAiHttpTransport, MEAI.IChatClient>? gatewayFactory)
         {
-            if (openAiSettings == null)
-            {
-                throw new ArgumentNullException(nameof(openAiSettings));
-            }
+            if (openAiSettings == null) throw new ArgumentNullException(paramName: nameof(openAiSettings));
 
-            if (settings == null)
-            {
-                throw new ArgumentNullException(nameof(settings));
-            }
+            if (settings == null) throw new ArgumentNullException(paramName: nameof(settings));
 
-            if (logger == null)
-            {
-                throw new ArgumentNullException(nameof(logger));
-            }
+            if (logger == null) throw new ArgumentNullException(paramName: nameof(logger));
 
             IOpenAiHttpTransport transport;
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -180,10 +184,13 @@ namespace CoreAI.Infrastructure.Llm
             transport = new HttpClientOpenAiTransport();
 #endif
             MEAI.IChatClient innerClient = gatewayFactory != null
-                ? gatewayFactory(openAiSettings, transport)
-                : new MeaiOpenAiChatClient(openAiSettings, transport, supportsNativeToolCalling);
-            return new MeaiLlmClient(innerClient, logger, settings, supportsNativeToolCalling,
-                memoryStore, openAiSettings, gatewayFactory != null ? innerClient : null);
+                ? gatewayFactory(arg1: openAiSettings, arg2: transport)
+                : new MeaiOpenAiChatClient(settings: openAiSettings, transport: transport,
+                    supportsNativeToolCalling: supportsNativeToolCalling);
+            return new MeaiLlmClient(innerClient: innerClient, logger: logger, settings: settings,
+                supportsNativeToolCalling: supportsNativeToolCalling,
+                memoryStore: memoryStore, endpointSettings: openAiSettings,
+                ownedGatewayResource: gatewayFactory != null ? innerClient : null);
         }
 
         /// <summary>
@@ -195,18 +202,13 @@ namespace CoreAI.Infrastructure.Llm
             bool supportsNativeToolCalling,
             IAgentMemoryStore? memoryStore = null)
         {
-            if (settings == null)
-            {
-                throw new ArgumentNullException(nameof(settings));
-            }
+            if (settings == null) throw new ArgumentNullException(paramName: nameof(settings));
 
-            if (logger == null)
-            {
-                throw new ArgumentNullException(nameof(logger));
-            }
+            if (logger == null) throw new ArgumentNullException(paramName: nameof(logger));
 
-            HttpSettingsAdapter adapter = new(settings);
-            return CreateHttp(adapter, settings, logger, supportsNativeToolCalling, memoryStore);
+            HttpSettingsAdapter adapter = new(s: settings);
+            return CreateHttp(openAiSettings: adapter, settings: settings, logger: logger,
+                supportsNativeToolCalling: supportsNativeToolCalling, memoryStore: memoryStore);
         }
 
         /// <inheritdoc />
@@ -218,68 +220,99 @@ namespace CoreAI.Infrastructure.Llm
         public async Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
             CancellationToken cancellationToken = default)
         {
-            ThrowIfOwnedGatewayRetired(cancellationToken);
+            ThrowIfOwnedGatewayRetired(cancellationToken: cancellationToken);
             string roleId = request.AgentRoleId ?? "Unknown";
             using LlmRequestContext.Scope ctxScope = LlmRequestContext.Begin(
-                roleId,
-                request.TraceId,
-                EnsureIdempotencyKey(request),
-                request.ActorId);
-            IReadOnlyList<ILlmTool> invocationTools = request.ForcedToolMode == LlmToolChoiceMode.None
-                ? Array.Empty<ILlmTool>()
-                : BuildInvocationTools(request.Tools, roleId);
-            List<MEAI.AIFunction> aiTools = request.ForcedToolMode == LlmToolChoiceMode.None
-                ? new List<MEAI.AIFunction>() : BuildAIFunctions(invocationTools, roleId);
-            string bindingError = RequiredToolBindingError(request, aiTools);
+                agentRoleId: roleId,
+                traceId: request.TraceId,
+                idempotencyKey: EnsureIdempotencyKey(request: request),
+                actorId: request.ActorId);
+            bool replayingSchema = request.ToolSchemaOverride != null;
+            bool toolsOff = request.EffectiveToolMode == LlmToolChoiceMode.None;
+            // WHY: an opt-in ephemeral turn keeps provider declarations but no binding that could invoke a call;
+            // main's cache-friendly tools-off request still keeps its filtered definitions and bindings.
+            bool declarationsOnly = toolsOff && request.PreserveToolDefinitions && !replayingSchema;
+            bool keepDefinitions = toolsOff && request.KeepToolDefinitions &&
+                                   !declarationsOnly && !replayingSchema;
+            IReadOnlyList<ILlmTool> boundTools =
+                replayingSchema || (toolsOff && !keepDefinitions && !declarationsOnly)
+                    ? Array.Empty<ILlmTool>()
+                    : BuildInvocationTools(tools: request.Tools, roleId: roleId);
+            IReadOnlyList<ILlmTool> invocationTools = declarationsOnly ? Array.Empty<ILlmTool>() : boundTools;
+            List<MEAI.AIFunction> aiTools = replayingSchema
+                ? new List<MEAI.AIFunction>()
+                : BuildAIFunctions(tools: boundTools, roleId: roleId,
+                    requestToolNames: request.RequestToolNames);
+            string bindingError = RequiredToolBindingError(request: request, tools: aiTools);
             if (bindingError != null)
-            {
-                return new LlmCompletionResult { Ok = false, ErrorCode = LlmErrorCode.InvalidRequest, Error = bindingError };
-            }
+                return new LlmCompletionResult
+                    { Ok = false, ErrorCode = LlmErrorCode.InvalidRequest, Error = bindingError };
 
 
             if (_settings.LogMeaiToolCallingSteps)
-            {
-                _logger.LogInfo(GameLogFeature.Llm,
+                _logger.LogInfo(feature: GameLogFeature.Llm,
+                    message:
                     $"MeaiLlmClient: SmartToolCallingChatClient created with {aiTools.Count} tools, max consecutive errors={_settings.MaxToolCallRetries}");
-            }
 
             bool allowDuplicates = request.AllowDuplicateToolCalls ?? _settings.AllowDuplicateToolCalls;
-            bool allowTextShapedToolCalls = InterpretsProseAsToolCalls(request);
-            SmartToolCallingChatClient functionClient = new(_innerClient, Log.Instance, _settings, allowDuplicates,
-                invocationTools, roleId, _settings.MaxToolCallRetries, request.TraceId,
-                MessagePipeToolCallEventPublisher.Instance, CoreAiToolExecutionNotifier.Instance,
-                request.MaxToolCallRoundtrips, request.ActorId, allowTextShapedToolCalls);
+            bool allowTextShapedToolCalls = InterpretsProseAsToolCalls(request: request);
+            SmartToolCallingChatClient functionClient = new(
+                innerClient: request.SubAgentTokenBudget == null ? _innerClient : _budgetedInnerClient, logger: Log.Instance,
+                settings: _settings, allowDuplicateToolCalls: allowDuplicates,
+                tools: invocationTools, roleId: roleId, maxConsecutiveErrors: _settings.MaxToolCallRetries,
+                traceId: request.TraceId,
+                eventPublisher: MessagePipeToolCallEventPublisher.Instance,
+                notifier: CoreAiToolExecutionNotifier.Instance,
+                maxRoundtripsOverride: request.MaxToolCallRoundtrips, actorId: request.ActorId,
+                allowTextShapedToolCalls: allowTextShapedToolCalls)
+            {
+                Inbox = request.Inbox,
+                ModVerification = request.ModVerification,
+                ReviewModErrors = request.ReviewModErrors,
+                ToolJobs = request.ToolJobs,
+                ToolJobOwner = request.ToolJobOwner,
+                ToolCallGate = request.ToolCallGate,
+                ToolCaller = request.AgentMember,
+                LoopCompaction = ToolLoopCompactionOptions.From(request: request, settings: _settings)
+            };
 
-            List<MEAI.ChatMessage> chatMessages = BuildMeaiChatMessages(request);
+            List<MEAI.ChatMessage> chatMessages = BuildMeaiChatMessages(request: request);
 
-            _logger.LogInfo(GameLogFeature.Llm,
-                $"MeaiLlmClient: Initial prompt (system={chatMessages[0].Contents?.Count ?? 0} parts, user={chatMessages[1].Contents?.Count ?? 0} parts)");
+            _logger.LogInfo(feature: GameLogFeature.Llm,
+                message:
+                $"MeaiLlmClient: Initial prompt (system={chatMessages[index: 0].Contents?.Count ?? 0} parts, user={chatMessages[index: 1].Contents?.Count ?? 0} parts)");
 
             if (aiTools.Count > 0)
-            {
                 foreach (MEAI.AIFunction tool in aiTools)
-                {
-                    _logger.LogInfo(GameLogFeature.Llm, $"MeaiLlmClient: Tool: {tool.Name}");
-                }
-            }
+                    _logger.LogInfo(feature: GameLogFeature.Llm, message: $"MeaiLlmClient: Tool: {tool.Name}");
 
-            MEAI.ChatOptions chatOptions = BuildChatOptions(request);
+            MEAI.ChatOptions chatOptions = BuildChatOptions(request: request);
 
-            if (aiTools.Count > 0)
-            {
-                chatOptions.Tools = aiTools.Cast<MEAI.AITool>().ToList();
-            }
-            ApplyForcedToolMode(chatOptions, request, aiTools);
+            if (aiTools.Count > 0) chatOptions.Tools = aiTools.Cast<MEAI.AITool>().ToList();
+            ApplyForcedToolMode(options: chatOptions, request: request, aiTools: aiTools);
+            if (keepDefinitions) SmartToolCallingChatClient.MarkKeepToolDefinitions(options: chatOptions);
 
             MEAI.ChatResponse response;
             try
             {
-                _logger.LogInfo(GameLogFeature.Llm,
+                _logger.LogInfo(feature: GameLogFeature.Llm,
+                    message:
                     $"MeaiLlmClient: Calling GetResponseAsync with {chatMessages.Count} messages, {aiTools.Count} tools");
+                CaptureToolSchema(request, chatOptions, cancellationToken);
                 response = await functionClient
-                    .GetResponseAsync(chatMessages, chatOptions, cancellationToken);
-                _logger.LogInfo(GameLogFeature.Llm,
+                    .GetResponseAsync(chatMessages: chatMessages, options: chatOptions,
+                        cancellationToken: cancellationToken);
+                _logger.LogInfo(feature: GameLogFeature.Llm,
+                    message:
                     $"MeaiLlmClient: GetResponseAsync completed, has {response.Messages?.Count ?? 0} messages in response");
+            }
+            catch (LlmOperationTimeoutException ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                // WHY: A buffered tool turn may have mutated the world before the library timeout; retain its traces for the retry owner.
+                LlmCompletionResult failure =
+                    FromException(ex: ex, executedToolCalls: functionClient.LastExecutedToolCalls);
+                ApplyLastRoundtripPromptTokens(result: failure, lastRoundtripUsage: functionClient.LastRoundtripUsage);
+                return failure;
             }
             catch (OperationCanceledException)
             {
@@ -287,42 +320,42 @@ namespace CoreAI.Infrastructure.Llm
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(GameLogFeature.Llm, $"MeaiLlmClient: {ex.Message}");
-                LlmCompletionResult failure = FromException(ex, functionClient.LastExecutedToolCalls);
-                ApplyLastRoundtripPromptTokens(failure, functionClient.LastRoundtripUsage);
+                _logger.LogWarning(feature: GameLogFeature.Llm, message: $"MeaiLlmClient: {ex.Message}");
+                LlmCompletionResult failure =
+                    FromException(ex: ex, executedToolCalls: functionClient.LastExecutedToolCalls);
+                ApplyLastRoundtripPromptTokens(result: failure, lastRoundtripUsage: functionClient.LastRoundtripUsage);
                 return failure;
             }
 
             if (response.Messages != null)
-            {
                 foreach (MEAI.ChatMessage msg in response.Messages)
                 {
                     string role = msg.Role.ToString();
                     string content = msg.Contents != null
-                        ? string.Join(" | ", msg.Contents.Select(c => c.ToString()))
+                        ? string.Join(separator: " | ", values: msg.Contents.Select(c => c.ToString()))
                         : "(empty)";
-                    _logger.LogInfo(GameLogFeature.Llm,
-                        $"MeaiLlmClient: Response message role={role}, content={content.Substring(0, Math.Min(200, content.Length))}...");
+                    _logger.LogInfo(feature: GameLogFeature.Llm,
+                        message:
+                        $"MeaiLlmClient: Response message role={role}, content={content.Substring(startIndex: 0, length: Math.Min(val1: 200, val2: content.Length))}...");
                 }
-            }
 
             if (_settings?.EnableMeaiDebugLogging == true)
             {
-                _logger.LogInfo(GameLogFeature.Llm, $"MeaiLlmClient: Final response: {response.Text}");
+                _logger.LogInfo(feature: GameLogFeature.Llm,
+                    message: $"MeaiLlmClient: Final response: {response.Text}");
                 if (response.Usage != null)
-                {
-                    _logger.LogInfo(GameLogFeature.Llm,
+                    _logger.LogInfo(feature: GameLogFeature.Llm,
+                        message:
                         $"MeaiLlmClient: Tokens - Input: {response.Usage.InputTokenCount}, Output: {response.Usage.OutputTokenCount}, Total: {response.Usage.TotalTokenCount}");
-                }
             }
 
-            string text = GetFinalAssistantText(response);
+            bool endedByTool = functionClient.LastTurnEndedByTool;
+            // WHY: the loop retains pre-tool narration on its MEAI response, but no assistant message followed the tool.
+            string text = endedByTool ? "" : GetFinalAssistantText(response: response, toolsOff: toolsOff);
+            text = SanitizeAssistantVisibleText(text: text, request: request);
+            string reasoningText = ConcatenateAssistantReasoningText(response: response);
 
-            text = SanitizeAssistantVisibleText(text, request);
-            string reasoningText = ConcatenateAssistantReasoningText(response);
-
-            if (string.IsNullOrEmpty(text) && !functionClient.LastTurnEndedByTool)
-            {
+            if (string.IsNullOrEmpty(value: text) && !endedByTool)
                 // Even though the FINAL assistant text is empty, earlier iterations of this same
                 // non-streaming tool loop may have already executed real tools (e.g. a model that spawns
                 // an object, then goes blank instead of summarizing). Carry those traces out here too -
@@ -335,33 +368,34 @@ namespace CoreAI.Infrastructure.Llm
                     Error = "Empty response from LLM",
                     ErrorCode = LlmErrorCode.EmptyResponse,
                     ReasoningContent = reasoningText,
-                    Model = ResolveModelName(response.ModelId),
+                    Model = ResolveModelName(providerReportedModel: response.ModelId),
                     ExecutedToolCalls = functionClient.LastExecutedToolCalls,
-                    LastRoundtripPromptTokens = ToLastRoundtripPromptTokens(functionClient.LastRoundtripUsage)
+                    LastRoundtripPromptTokens =
+                        ToLastRoundtripPromptTokens(lastRoundtripUsage: functionClient.LastRoundtripUsage)
                 };
-            }
 
             LlmCompletionResult result = new()
             {
                 Ok = true,
                 Content = text,
+                FinalAssistantContent = text,
                 ReasoningContent = reasoningText,
-                Model = ResolveModelName(response.ModelId)
+                Model = ResolveModelName(providerReportedModel: response.ModelId)
             };
             if (response.Usage != null)
             {
                 result.PromptTokens = (int)(response.Usage.InputTokenCount ?? 0);
                 result.CompletionTokens = (int)(response.Usage.OutputTokenCount ?? 0);
                 result.TotalTokens = (int)(response.Usage.TotalTokenCount ?? 0);
-                result.ReasoningTokens = ExtractReasoningTokens(response.Usage.AdditionalCounts);
+                result.ReasoningTokens = ExtractReasoningTokens(counts: response.Usage.AdditionalCounts);
                 (result.CacheReadTokens, result.CacheWriteTokens) =
-                    ExtractCacheTokenCounts(response.Usage.AdditionalCounts);
+                    ExtractCacheTokenCounts(additionalCounts: response.Usage.AdditionalCounts);
                 // WHY: PromptTokens stays the whole-turn CUMULATIVE sum (Prompt + Completion == Total
                 // for cost telemetry); the prompt-size calibration reads the dedicated last-roundtrip
                 // field instead. Zero counts are ignored (zero-emitting providers must not pollute it).
             }
 
-            ApplyLastRoundtripPromptTokens(result, functionClient.LastRoundtripUsage);
+            ApplyLastRoundtripPromptTokens(result: result, lastRoundtripUsage: functionClient.LastRoundtripUsage);
 
             // Carry the tool-call diagnostic out of the smart-tool client so the logging
             // decorator can render the same `tools=[...]` line for stream and non-stream paths.
@@ -376,15 +410,16 @@ namespace CoreAI.Infrastructure.Llm
         /// Per-message <see cref="MEAI.ChatMessage.Text"/> is the native concatenation of that one
         /// message's text contents.
         /// </summary>
-        private static string GetFinalAssistantText(MEAI.ChatResponse response)
+        private static string GetFinalAssistantText(MEAI.ChatResponse response, bool toolsOff)
         {
             for (int index = response.Messages.Count - 1; index >= 0; index--)
             {
-                MEAI.ChatMessage message = response.Messages[index];
+                MEAI.ChatMessage message = response.Messages[index: index];
+                if (message.Role == MEAI.ChatRole.Tool) break;
                 if (message.Role == MEAI.ChatRole.Assistant)
-                {
-                    return message.Text;
-                }
+                    return !toolsOff && message.Contents.Any(content => content is MEAI.FunctionCallContent)
+                        ? ""
+                        : message.Text;
             }
 
             return string.Empty;
@@ -396,8 +431,7 @@ namespace CoreAI.Infrastructure.Llm
         {
             // WHY: A TimeoutException is an internal transport/provider timeout, never a user stop:
             // it must map to Timeout (retry/fallback eligible), not Cancelled or ProviderError.
-            if (ex is TimeoutException)
-            {
+            if (ex is TimeoutException or LlmOperationTimeoutException)
                 return new LlmCompletionResult
                 {
                     Ok = false,
@@ -406,10 +440,8 @@ namespace CoreAI.Infrastructure.Llm
                     Model = ResolveModelName(),
                     ExecutedToolCalls = executedToolCalls ?? Array.Empty<LlmToolCallTrace>()
                 };
-            }
 
             if (ex is LlmClientException llmEx)
-            {
                 return new LlmCompletionResult
                 {
                     Ok = false,
@@ -418,10 +450,10 @@ namespace CoreAI.Infrastructure.Llm
                     HttpStatus = llmEx.HttpStatus,
                     RetryAfterSeconds = llmEx.RetryAfterSeconds,
                     ProviderErrorBody = llmEx.ProviderErrorBody,
+                    IsLocalEndpoint = llmEx.IsLocalEndpoint,
                     Model = ResolveModelName(),
                     ExecutedToolCalls = executedToolCalls ?? Array.Empty<LlmToolCallTrace>()
                 };
-            }
 
             return new LlmCompletionResult
             {
@@ -435,54 +467,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private static List<MEAI.ChatMessage> BuildMeaiChatMessages(LlmCompletionRequest request)
         {
-            List<MEAI.ChatMessage> chatMessages = new()
-            {
-                new MEAI.ChatMessage(MEAI.ChatRole.System, request.SystemPrompt ?? "")
-            };
-
-            if (request.ChatHistory != null && request.ChatHistory.Count > 0)
-            {
-                foreach (MEAI.ChatMessage message in request.ChatHistory)
-                {
-                    chatMessages.Add(NormalizeChatHistoryMessageForProvider(message));
-                }
-
-                // WHY: an image-only turn has a blank payload, so skipping it would silently drop the images, while a list of only nulls must not add an empty user message.
-                if (!string.IsNullOrWhiteSpace(request.UserPayload) ||
-                    AiUserMessageBuilder.HasAttachments(request.Attachments))
-                {
-                    chatMessages.Add(AiUserMessageBuilder.BuildUserMessage(request.UserPayload, request.Attachments));
-                }
-            }
-            else
-            {
-                chatMessages.Add(AiUserMessageBuilder.BuildUserMessage(request.UserPayload ?? "", request.Attachments));
-            }
-
-            return chatMessages;
-        }
-
-        private static MEAI.ChatMessage NormalizeChatHistoryMessageForProvider(MEAI.ChatMessage message)
-        {
-            if (message.Role != MEAI.ChatRole.System)
-            {
-                return message;
-            }
-
-            // ChatMessage.Text is MEAI's own join of the message's TextContent parts and never returns
-            // null, so no null guard is needed on it. Only a system message carrying no text at all
-            // (attachments, tool traces) falls through to stringifying its parts.
-            string text = message.Text;
-            if (text.Length == 0)
-            {
-                text = string.Join(
-                    "\n",
-                    message.Contents
-                        .Select(content => content?.ToString())
-                        .Where(content => !string.IsNullOrWhiteSpace(content)));
-            }
-
-            return new MEAI.ChatMessage(MEAI.ChatRole.User, "System context update:\n" + text);
+            return LlmChatMessageAssembly.Build(request: request);
         }
 
         /// <summary>
@@ -497,10 +482,7 @@ namespace CoreAI.Infrastructure.Llm
         /// <param name="providerReportedModel">Model id taken from the provider response, if any.</param>
         private string ResolveModelName(string providerReportedModel = null)
         {
-            if (!string.IsNullOrWhiteSpace(providerReportedModel))
-            {
-                return providerReportedModel.Trim();
-            }
+            if (!string.IsNullOrWhiteSpace(value: providerReportedModel)) return providerReportedModel.Trim();
 
             return _settings switch
             {
@@ -542,22 +524,23 @@ namespace CoreAI.Infrastructure.Llm
             [System.Runtime.CompilerServices.EnumeratorCancellation]
             CancellationToken cancellationToken = default)
         {
-            ThrowIfOwnedGatewayRetired(cancellationToken);
+            ThrowIfOwnedGatewayRetired(cancellationToken: cancellationToken);
             int maxChars = _settings.MaxResponseChars;
             int keptChars = 0;
             long droppedChars = 0;
-            await foreach (LlmStreamChunk chunk in CompleteStreamingCoreAsync(request, cancellationToken))
+            await foreach (LlmStreamChunk chunk in CompleteStreamingCoreAsync(request: request,
+                               cancellationToken: cancellationToken))
             {
                 string text = chunk.Text ?? "";
                 if (maxChars > 0 && text.Length > 0)
                 {
-                    int kept = droppedChars > 0 ? 0 : Math.Min(text.Length, Math.Max(0, maxChars - keptChars));
-                    if (kept > 0 && keptChars + kept == maxChars && char.IsHighSurrogate(text[kept - 1]))
-                    {
-                        kept--;
-                    }
+                    int kept = droppedChars > 0
+                        ? 0
+                        : Math.Min(val1: text.Length, val2: Math.Max(val1: 0, val2: maxChars - keptChars));
+                    if (kept > 0 && keptChars + kept == maxChars &&
+                        char.IsHighSurrogate(c: text[index: kept - 1])) kept--;
 
-                    chunk.Text = text.Substring(0, kept);
+                    chunk.Text = text.Substring(startIndex: 0, length: kept);
                     keptChars += kept;
                     droppedChars += text.Length - kept;
                 }
@@ -566,15 +549,12 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     string marker = "…[response truncated at " + maxChars + " chars: +" + droppedChars + " chars]";
                     if (chunk.Text.Length > 0)
-                    {
                         chunk.Text += "\n" + marker;
-                    }
                     else
-                    {
                         yield return new LlmStreamChunk { Text = (keptChars > 0 ? "\n" : "") + marker };
-                    }
 
-                    _logger.LogWarning(GameLogFeature.Llm,
+                    _logger.LogWarning(feature: GameLogFeature.Llm,
+                        message:
                         $"MeaiLlmClient: Streaming response text truncated at {maxChars} chars: {keptChars} kept, {droppedChars} dropped.");
                 }
 
@@ -587,41 +567,58 @@ namespace CoreAI.Infrastructure.Llm
             [System.Runtime.CompilerServices.EnumeratorCancellation]
             CancellationToken cancellationToken = default)
         {
+            MEAI.IChatClient provider = request.SubAgentTokenBudget == null ? _innerClient : _budgetedInnerClient;
             string roleId = request.AgentRoleId ?? "Unknown";
             using LlmRequestContext.Scope ctxScope = LlmRequestContext.Begin(
-                roleId,
-                request.TraceId,
-                EnsureIdempotencyKey(request),
-                request.ActorId);
+                agentRoleId: roleId,
+                traceId: request.TraceId,
+                idempotencyKey: EnsureIdempotencyKey(request: request),
+                actorId: request.ActorId);
 
-            List<MEAI.ChatMessage> chatMessages = BuildMeaiChatMessages(request);
+            List<MEAI.ChatMessage> chatMessages = BuildMeaiChatMessages(request: request);
+            // WHY: everything before this index is the request the orchestrator built (system, history, tail, the
+            // turn's own message); the loop appends after it, and only that part is ever compacted.
+            int loopStart = chatMessages.Count;
+            ToolLoopCompactionOptions loopCompaction = ToolLoopCompactionOptions.From(request: request, settings: _settings);
             HashSet<string>? liftedCameraCallIds = null;
 
-            IReadOnlyList<ILlmTool> invocationTools = request.ForcedToolMode == LlmToolChoiceMode.None
-                ? Array.Empty<ILlmTool>()
-                : BuildInvocationTools(request.Tools, roleId);
-            List<MEAI.AIFunction> aiTools = request.ForcedToolMode == LlmToolChoiceMode.None
-                ? new List<MEAI.AIFunction>() : BuildAIFunctions(invocationTools, roleId);
-            string bindingError = RequiredToolBindingError(request, aiTools);
+            bool replayingSchema = request.ToolSchemaOverride != null;
+            bool toolsOff = request.EffectiveToolMode == LlmToolChoiceMode.None;
+            // WHY as in CompleteAsync: an opt-in ephemeral turn keeps declarations but no invocable binding;
+            // main's cache-friendly tools-off request still keeps the conversation's definitions and bindings.
+            bool declarationsOnly = toolsOff && request.PreserveToolDefinitions && !replayingSchema;
+            bool keepDefinitions = toolsOff && request.KeepToolDefinitions &&
+                                   !declarationsOnly && !replayingSchema;
+            IReadOnlyList<ILlmTool> boundTools =
+                replayingSchema || (toolsOff && !keepDefinitions && !declarationsOnly)
+                    ? Array.Empty<ILlmTool>()
+                    : BuildInvocationTools(tools: request.Tools, roleId: roleId);
+            IReadOnlyList<ILlmTool> invocationTools = declarationsOnly ? Array.Empty<ILlmTool>() : boundTools;
+            List<MEAI.AIFunction> aiTools = replayingSchema
+                ? new List<MEAI.AIFunction>()
+                : BuildAIFunctions(tools: boundTools, roleId: roleId,
+                    requestToolNames: request.RequestToolNames);
+            string bindingError = RequiredToolBindingError(request: request, tools: aiTools);
             if (bindingError != null)
             {
-                yield return new LlmStreamChunk { IsDone = true, ErrorCode = LlmErrorCode.InvalidRequest, Error = bindingError };
+                yield return new LlmStreamChunk
+                    { IsDone = true, ErrorCode = LlmErrorCode.InvalidRequest, Error = bindingError };
                 yield break;
             }
 
-            MEAI.ChatOptions chatOptions = BuildChatOptions(request);
+            MEAI.ChatOptions chatOptions = BuildChatOptions(request: request);
 
-            if (aiTools.Count > 0)
-            {
-                chatOptions.Tools = aiTools.Cast<MEAI.AITool>().ToList();
-            }
-            ApplyForcedToolMode(chatOptions, request, aiTools);
+            if (aiTools.Count > 0) chatOptions.Tools = aiTools.Cast<MEAI.AITool>().ToList();
+            ApplyForcedToolMode(options: chatOptions, request: request, aiTools: aiTools);
 
-            _logger.LogInfo(GameLogFeature.Llm,
-                $"MeaiLlmClient: Starting streaming with {chatMessages.Count} messages");
+            _logger.LogInfo(feature: GameLogFeature.Llm,
+                message: $"MeaiLlmClient: Starting streaming with {chatMessages.Count} messages");
 
-            int maxToolIterations = ResolveStreamingMaxToolRoundtrips(request.MaxToolCallRoundtrips, _settings);
+            int maxToolIterations =
+                ResolveStreamingMaxToolRoundtrips(requestMaxToolCallRoundtrips: request.MaxToolCallRoundtrips,
+                    settings: _settings);
             int toolIteration = 0;
+            int overflowRecoveries = 0;
             bool emittedAnyVisibleText = false;
             // One-shot guard for the reasoning-runaway rescue at the terminal path.
             bool emptyResponseNudgeSent = false;
@@ -629,9 +626,9 @@ namespace CoreAI.Infrastructure.Llm
             // The non-streaming path gets that postcondition from SmartToolCallingChatClient; this loop
             // drives the provider directly, so it must enforce the same contract itself or a prose-only
             // answer ends the turn as a clean success while no action happened.
-            bool requiredToolMode = request.ForcedToolMode == LlmToolChoiceMode.RequireAny ||
-                                    request.ForcedToolMode == LlmToolChoiceMode.RequireSpecific;
-            string? requiredToolName = request.ForcedToolMode == LlmToolChoiceMode.RequireSpecific
+            bool requiredToolMode = request.EffectiveToolMode == LlmToolChoiceMode.RequireAny ||
+                                    request.EffectiveToolMode == LlmToolChoiceMode.RequireSpecific;
+            string? requiredToolName = request.EffectiveToolMode == LlmToolChoiceMode.RequireSpecific
                 ? request.RequiredToolName?.Trim()
                 : null;
             int missingRequiredToolResponses = 0;
@@ -660,17 +657,24 @@ namespace CoreAI.Infrastructure.Llm
             }
 
             if (aiTools.Count == 0 && invocationTools.Count > 0)
-            {
-                _logger.LogWarning(GameLogFeature.Llm,
+                _logger.LogWarning(feature: GameLogFeature.Llm,
+                    message:
                     $"MeaiLlmClient: Streaming role='{roleId}' requested {invocationTools.Count} tool(s) but 0 AIFunction(s) were bound. " +
                     "Tool calls will be stripped from output without execution. Verify tool registration.");
-            }
 
             bool allowDuplicates = request.AllowDuplicateToolCalls ?? _settings.AllowDuplicateToolCalls;
-            ToolExecutionPolicy policy = new(Log.Instance, _settings, invocationTools, allowDuplicates,
-                roleId, _settings.MaxToolCallRetries, request.TraceId,
-                MessagePipeToolCallEventPublisher.Instance, CoreAiToolExecutionNotifier.Instance,
-                request.ActorId);
+            ToolExecutionPolicy policy = new(logger: Log.Instance, settings: _settings, originalTools: invocationTools,
+                allowDuplicateToolCalls: allowDuplicates,
+                roleId: roleId, maxConsecutiveErrors: _settings.MaxToolCallRetries, traceId: request.TraceId,
+                eventPublisher: MessagePipeToolCallEventPublisher.Instance,
+                notifier: CoreAiToolExecutionNotifier.Instance,
+                actorId: request.ActorId)
+            {
+                ToolJobs = request.ToolJobs, ToolJobOwner = request.ToolJobOwner, ToolCallGate = request.ToolCallGate,
+                ToolCaller = request.AgentMember, Inbox = request.Inbox,
+                ModVerification = request.ModVerification, ReviewModErrors = request.ReviewModErrors
+            };
+            policy.SetResultContextBudget(compaction: loopCompaction, messages: chatMessages, options: chatOptions);
             // WHY: the policy's registry rather than ILlmTool.Name - the provider is offered a wrapper's
             // functions, so a text-shaped call to one must be recognised, executed and stripped like any other.
             IReadOnlyList<string> declaredToolNames = policy.KnownToolNames;
@@ -686,17 +690,12 @@ namespace CoreAI.Infrastructure.Llm
             // LastRoundtripPromptTokens carries the final prompt size used by calibration.
             MEAI.UsageDetails lastRoundtripUsage = null;
 
-            // Set the moment the final tools-disabled summarization roundtrip starts, so that extra
-            // turn can never run twice (recursion/loop guard for RunFinalNoToolsSummaryTurnAsync).
+            // WHY: a finished summary can only be replaced once if live errors arrive while it runs.
             bool finalSummaryTurnRan = false;
+            bool finalSummaryCorrectionRan = false;
 
-            // When the roundtrip cap or the max-consecutive-errors guard ends the streamed turn, run
-            // EXACTLY ONE more model roundtrip with tools disabled so the consumer gets real prose
-            // about what was accomplished instead of a canned/empty terminal chunk (Claude/Cursor
-            // parity). The extra turn's visible text is buffered, stripped of any text-shaped tool
-            // JSON (nothing may execute here) and only then streamed out; when the roundtrip fails
-            // or yields no prose, the supplied fallback terminal chunk is emitted instead, so legacy
-            // terminal semantics are fully preserved on failure.
+            // WHY: a tools-disabled summary can describe what was accomplished after the roundtrip or error cap.
+            // Its buffered text can be checked against late live errors before it is published.
             async IAsyncEnumerable<LlmStreamChunk> RunFinalNoToolsSummaryTurnAsync(
                 string stopReason,
                 LlmStreamChunk fallbackTerminal,
@@ -705,21 +704,25 @@ namespace CoreAI.Infrastructure.Llm
             {
                 if (finalSummaryTurnRan)
                 {
-                    ApplyStreamingUsageFields(fallbackTerminal, usageSoFar, model);
-                    OverrideTerminalPromptTokensWithLastRoundtrip(fallbackTerminal, lastRoundtripUsage);
+                    ApplyStreamingUsageFields(chunk: fallbackTerminal, usage: usageSoFar, model: model);
+                    OverrideTerminalPromptTokensWithLastRoundtrip(chunk: fallbackTerminal,
+                        lastRoundtripUsage: lastRoundtripUsage);
                     yield return fallbackTerminal;
                     yield break;
                 }
 
                 finalSummaryTurnRan = true;
-                _logger.LogWarning(GameLogFeature.Llm,
+                _logger.LogWarning(feature: GameLogFeature.Llm,
+                    message:
                     $"MeaiLlmClient: {stopReason}; running one final tools-disabled roundtrip so the model can summarize.");
 
-                List<MEAI.ChatMessage> summaryMessages = new(chatMessages)
-                {
-                    new MEAI.ChatMessage(MEAI.ChatRole.User,
-                        ToolLoopFallbackPrompts.ToolBudgetExhaustedFinalTurn)
-                };
+                List<MEAI.ChatMessage> summaryMessages = new(collection: chatMessages);
+                // WHY before the budget prompt: the summary is the turn's last word, so a line the player sent
+                // meanwhile is answered in it instead of being left behind.
+                summaryMessages = SmartToolCallingChatClient.PrepareInboxRequest(inbox: policy.InboxForNextRequest,
+                    messages: summaryMessages, canDelegate: false);
+                summaryMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                    content: ToolLoopFallbackPrompts.ToolBudgetExhaustedFinalTurn));
 
                 // Tools deliberately omitted (not just ToolMode=None): the model physically cannot
                 // emit another native tool call in this extra roundtrip.
@@ -727,26 +730,27 @@ namespace CoreAI.Infrastructure.Llm
                 summaryOptions.Tools = null;
                 summaryOptions.ToolMode = MEAI.ChatToolMode.None;
 
-                ThinkBlockStreamFilter summaryFilter = new();
+                ThinkBlockStreamFilter summaryFilter = new(allowOrphanClose: false);
                 System.Text.StringBuilder summaryVisible = new();
                 MEAI.UsageDetails summaryUsage = usageSoFar;
                 bool summaryFailed = false;
 
                 HashSet<string>? liftedForSummary = null;
-                SmartToolCallingChatClient.LiftCameraImages(summaryMessages, ref liftedForSummary);
+                SmartToolCallingChatClient.LiftCameraImages(messages: summaryMessages,
+                    liftedCallIds: ref liftedForSummary);
+                await policy.TryReadModErrorsAsync(cancellationToken: cancellationToken);
                 IAsyncEnumerable<MEAI.ChatResponseUpdate> summaryStream =
-                    _innerClient.GetStreamingResponseAsync(summaryMessages, summaryOptions, cancellationToken);
+                    provider.GetStreamingResponseAsync(messages: policy.WithModErrorNote(messages: summaryMessages),
+                        options: summaryOptions,
+                        cancellationToken: cancellationToken);
                 await using IAsyncEnumerator<MEAI.ChatResponseUpdate> summaryEnumerator =
-                    summaryStream.GetAsyncEnumerator(cancellationToken);
+                    summaryStream.GetAsyncEnumerator(cancellationToken: cancellationToken);
                 while (true)
                 {
                     MEAI.ChatResponseUpdate summaryUpdate;
                     try
                     {
-                        if (!await summaryEnumerator.MoveNextAsync())
-                        {
-                            break;
-                        }
+                        if (!await summaryEnumerator.MoveNextAsync()) break;
 
                         summaryUpdate = summaryEnumerator.Current;
                         cancellationToken.ThrowIfCancellationRequested();
@@ -759,54 +763,71 @@ namespace CoreAI.Infrastructure.Llm
                     catch (Exception ex)
                     {
                         summaryFailed = true;
-                        _logger.LogWarning(GameLogFeature.Llm,
-                            "MeaiLlmClient: Final tools-disabled summary roundtrip failed " +
-                            $"({ex.GetType().Name}: {ex.Message}); falling back to the terminal chunk.");
+                        if (ex is LlmClientException { ErrorCode: LlmErrorCode.ContextLengthExceeded } overflow &&
+                            policy.RecordToolDelivery(messages: summaryMessages, refused: true))
+                        {
+                            LlmClientException refusal = policy.ClassifyToolResultRefusal(cause: overflow);
+                            fallbackTerminal.Error = refusal.Message;
+                            fallbackTerminal.ErrorCode = refusal.ErrorCode;
+                            fallbackTerminal.HttpStatus = refusal.HttpStatus;
+                            fallbackTerminal.ProviderErrorBody = refusal.ProviderErrorBody;
+                            fallbackTerminal.ExecutedToolCalls = policy.ExecutedTraces.ToArray();
+                        }
+                        _logger.LogWarning(feature: GameLogFeature.Llm,
+                            message: "MeaiLlmClient: Final tools-disabled summary roundtrip failed " +
+                                     $"({ex.GetType().Name}: {ex.Message}); falling back to the terminal chunk.");
                         break;
                     }
 
                     if (summaryUpdate.Contents != null)
-                    {
                         foreach (MEAI.AIContent summaryContent in summaryUpdate.Contents)
-                        {
                             if (summaryContent is MEAI.UsageContent summaryUsageContent &&
                                 summaryUsageContent.Details != null)
                             {
-                                summaryUsage = AccumulateTurnUsage(summaryUsage, summaryUsageContent.Details);
+                                summaryUsage = AccumulateTurnUsage(total: summaryUsage,
+                                    add: summaryUsageContent.Details);
                                 lastRoundtripUsage = summaryUsageContent.Details;
                             }
-                        }
-                    }
 
-                    string summaryRaw = GetStreamingUpdateText(summaryUpdate);
-                    if (!string.IsNullOrEmpty(summaryRaw))
+                    string summaryRaw = GetStreamingUpdateText(update: summaryUpdate);
+                    if (!string.IsNullOrEmpty(value: summaryRaw))
                     {
-                        string summaryChunk = summaryFilter.ProcessChunk(summaryRaw);
-                        if (!string.IsNullOrEmpty(summaryChunk))
-                        {
-                            summaryVisible.Append(summaryChunk);
-                        }
+                        string summaryChunk = summaryFilter.ProcessChunk(chunk: summaryRaw);
+                        if (!string.IsNullOrEmpty(value: summaryChunk)) summaryVisible.Append(value: summaryChunk);
                     }
                 }
 
-                summaryVisible.Append(summaryFilter.Flush());
+                if (!summaryFailed) policy.RecordToolDelivery(messages: summaryMessages, refused: false);
+                summaryVisible.Append(value: summaryFilter.Flush());
+
+                bool modLogChanged = !summaryFailed &&
+                    await policy.TryReadModErrorsAsync(cancellationToken: cancellationToken);
+                if (modLogChanged && !finalSummaryCorrectionRan)
+                {
+                    finalSummaryCorrectionRan = true;
+                    finalSummaryTurnRan = false;
+                    await foreach (LlmStreamChunk corrected in RunFinalNoToolsSummaryTurnAsync(stopReason: stopReason,
+                                       fallbackTerminal: fallbackTerminal, usageSoFar: summaryUsage, model: model))
+                        yield return corrected;
+                    yield break;
+                }
 
                 // WHY: this turn runs with tools disabled, so nothing here can execute — the strip is purely
                 // cosmetic, and cosmetics must not delete a teacher's JSON example. It therefore follows
                 // the same channel rule as everything else: only where a call can be written as prose.
-                string summaryProse = summaryVisible.ToString();
-                if (InterpretsProseAsToolCalls(request))
-                {
-                    summaryProse = StripEmbeddedToolCallJsonForDisplay(summaryProse, declaredToolNames);
-                }
+                string summaryProse = modLogChanged ? policy.UnstableModVerificationReply : summaryVisible.ToString();
+                if (InterpretsProseAsToolCalls(request: request))
+                    summaryProse = StripEmbeddedToolCallJsonForDisplay(assistantText: summaryProse,
+                        knownToolNames: declaredToolNames);
 
                 string summaryText = summaryFailed
                     ? string.Empty
-                    : SanitizeAssistantVisibleText(summaryProse, request);
-                if (string.IsNullOrWhiteSpace(summaryText))
+                    : SanitizeAssistantVisibleText(text: summaryProse, request: request);
+                if (string.IsNullOrWhiteSpace(value: summaryText))
                 {
-                    ApplyStreamingUsageFields(fallbackTerminal, summaryUsage, model);
-                    OverrideTerminalPromptTokensWithLastRoundtrip(fallbackTerminal, lastRoundtripUsage);
+                    ApplyStreamingUsageFields(chunk: fallbackTerminal, usage: summaryUsage, model: model);
+                    OverrideTerminalPromptTokensWithLastRoundtrip(chunk: fallbackTerminal,
+                        lastRoundtripUsage: lastRoundtripUsage);
                     yield return fallbackTerminal;
                     yield break;
                 }
@@ -815,7 +836,7 @@ namespace CoreAI.Infrastructure.Llm
                 // already passed before it.
                 visibleMessageBoundaryPending |= emittedAnyVisibleText;
                 cancellationToken.ThrowIfCancellationRequested();
-                yield return MarkVisibleChunk(new LlmStreamChunk { Text = summaryText });
+                yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = summaryText });
 
                 // The model got to summarize, so the turn ends as a graceful stop: traces still
                 // carry every failure for telemetry, but the consumer sees prose, not a raw error.
@@ -823,10 +844,12 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     IsDone = true,
                     Text = string.Empty,
+                    FinalAssistantContent = summaryText,
                     ExecutedToolCalls = policy.ExecutedTraces.ToList()
                 };
-                ApplyStreamingUsageFields(summaryTerminal, summaryUsage, model);
-                OverrideTerminalPromptTokensWithLastRoundtrip(summaryTerminal, lastRoundtripUsage);
+                ApplyStreamingUsageFields(chunk: summaryTerminal, usage: summaryUsage, model: model);
+                OverrideTerminalPromptTokensWithLastRoundtrip(chunk: summaryTerminal,
+                    lastRoundtripUsage: lastRoundtripUsage);
                 yield return summaryTerminal;
             }
 
@@ -845,10 +868,12 @@ namespace CoreAI.Infrastructure.Llm
                     {
                         // WHY: the tools-disabled summary turn below ends CLEAN whenever it yields prose,
                         // which would report a required-tool turn as success although no call happened.
-                        _logger.LogWarning(GameLogFeature.Llm,
+                        _logger.LogWarning(feature: GameLogFeature.Llm,
+                            message:
                             "MeaiLlmClient: Streaming roundtrip cap reached before the required tool call was emitted; failing the turn.");
                         yield return BuildMissingRequiredToolChunk(
-                            policy, requiredToolName, turnUsage, streamModel, lastRoundtripUsage);
+                            policy: policy, requiredToolName: requiredToolName, turnUsage: turnUsage,
+                            streamModel: streamModel, lastRoundtripUsage: lastRoundtripUsage);
                         yield break;
                     }
 
@@ -869,11 +894,10 @@ namespace CoreAI.Infrastructure.Llm
                             ExecutedToolCalls = executedToolCalls
                         };
                         await foreach (LlmStreamChunk summaryChunk in RunFinalNoToolsSummaryTurnAsync(
+                                           stopReason:
                                            "Streaming tool loop reached the roundtrip cap after successful tool calls",
-                                           capFallback, turnUsage, streamModel))
-                        {
+                                           fallbackTerminal: capFallback, usageSoFar: turnUsage, model: streamModel))
                             yield return summaryChunk;
-                        }
 
                         yield break;
                     }
@@ -881,16 +905,15 @@ namespace CoreAI.Infrastructure.Llm
                     LlmStreamChunk capErrorFallback = new()
                     {
                         IsDone = true,
-                        Error = "tool loop exceeded max iterations",
-                        ErrorCode = LlmErrorCode.ProviderError,
+                        Error = $"The model used {maxToolIterations} tool-call rounds without completing the turn",
+                        ErrorCode = LlmErrorCode.ToolLoopLimit,
                         ExecutedToolCalls = executedToolCalls
                     };
                     await foreach (LlmStreamChunk summaryChunk in RunFinalNoToolsSummaryTurnAsync(
+                                       stopReason:
                                        "Streaming tool loop exceeded the roundtrip cap without a successful tool call",
-                                       capErrorFallback, turnUsage, streamModel))
-                    {
+                                       fallbackTerminal: capErrorFallback, usageSoFar: turnUsage, model: streamModel))
                         yield return summaryChunk;
-                    }
 
                     yield break;
                 }
@@ -902,11 +925,9 @@ namespace CoreAI.Infrastructure.Llm
                 MEAI.ChatOptions iterationOptions = chatOptions;
                 if (anyToolCallEmittedInStream && chatOptions.ToolMode != null &&
                     chatOptions.ToolMode is not MEAI.AutoChatToolMode)
-                {
-                    iterationOptions = CloneOptionsWithAutoToolMode(chatOptions, aiTools);
-                }
+                    iterationOptions = CloneOptionsWithAutoToolMode(source: chatOptions, fullTools: aiTools);
 
-                ThinkBlockStreamFilter thinkFilter = new();
+                ThinkBlockStreamFilter thinkFilter = new(allowOrphanClose: false);
                 // WHY: The filter suppresses inline <think> spans synchronously inside ProcessChunk;
                 // buffering them here lets the iterator re-emit each span as a ReasoningText chunk
                 // right after the call (an iterator cannot yield from inside a callback).
@@ -915,6 +936,9 @@ namespace CoreAI.Infrastructure.Llm
                 List<string> visibleChunks = new();
                 System.Text.StringBuilder iterationVisible = new();
                 System.Text.StringBuilder rawIterationText = new();
+                // WHY per roundtrip: the assistant message rebuilt for the next request of this turn carries the
+                // roundtrip's reasoning (SmartToolCallingChatClient.WithRoundtripReasoning); it never outlives the turn.
+                System.Text.StringBuilder iterationReasoning = new();
                 List<MEAI.FunctionCallContent> nativeToolCalls = new();
                 // Execute-as-you-stream: when the SSE parser surfaces a complete native tool call
                 // mid-stream (see MeaiOpenAiChatClient's DrainCompleted), run it IMMEDIATELY instead
@@ -933,10 +957,11 @@ namespace CoreAI.Infrastructure.Llm
                 bool toolsDeclared = invocationTools.Count > 0;
                 bool unboundToolsRequested = toolsDeclared && aiTools.Count == 0;
                 // WHY: failed local binding does not change the endpoint protocol or authorize parsing prose.
-                bool interpretProseAsToolCalls = toolsDeclared && InterpretsProseAsToolCalls(request);
+                bool interpretProseAsToolCalls = toolsDeclared && InterpretsProseAsToolCalls(request: request);
                 // Hold the prose back exactly when we parse it as calls - there is no other reason to.
                 bool hybridToolJsonHold = interpretProseAsToolCalls;
-                bool streamLiveVisibleText = !hybridToolJsonHold;
+                bool holdForModVerification = policy.HoldReplyForModVerification;
+                bool streamLiveVisibleText = !hybridToolJsonHold && !holdForModVerification;
                 int hybridRawExclusiveEndEmitted = 0;
                 bool emittedHybridHoldTypingHint = false;
                 bool emittedToolProgressTypingHint = false;
@@ -946,17 +971,15 @@ namespace CoreAI.Infrastructure.Llm
                 if (hybridToolJsonHold)
                 {
                     if (unboundToolsRequested)
-                    {
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             "MeaiLlmClient: Unbound-tool streaming - tools are declared but no MEAI AIFunctions are bound for this role. " +
                             "Prose may stream incrementally; output from the opening `{` of a text-shaped tool call is held until the JSON object completes or the turn ends, then stripped if applicable.");
-                    }
                     else
-                    {
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             "MeaiLlmClient: Hybrid tool-json hold (bound tools) - assistant text streams only through the safe prefix; " +
                             "from the opening `{` of a text-shaped tool call, output is held until the JSON object completes or the turn ends, then stripped before user-visible emission.");
-                    }
 
                     yield return new LlmStreamChunk { BufferedStreamingNoToolBinding = true };
                 }
@@ -969,48 +992,43 @@ namespace CoreAI.Infrastructure.Llm
                 // emitted prose and skipped JSON, so downstream suffix reconciliation stays in sync.
                 IEnumerable<LlmStreamChunk> DrainHybridSafeSegments(string full)
                 {
-                    List<HybridProseSegment> segments = GetHybridSafeSegments(full, out int safeEnd, declaredToolNames);
+                    List<HybridProseSegment> segments = GetHybridSafeSegments(text: full,
+                        exclusiveSafeEnd: out int safeEnd, knownToolNames: declaredToolNames);
                     int heldLength = full.Length - safeEnd;
                     if (heldLength > HybridToolJsonHeldTailMaxChars)
                     {
                         hybridToolJsonCandidateOverflow = true;
-                        _logger.LogWarning(GameLogFeature.Llm,
+                        _logger.LogWarning(feature: GameLogFeature.Llm,
+                            message:
                             $"MeaiLlmClient: Held text-shaped tool-call candidate exceeded {HybridToolJsonHeldTailMaxChars} chars; failing closed instead of streaming the raw JSON tail.");
                     }
 
                     foreach (HybridProseSegment segment in segments)
                     {
                         int absoluteStart = segment.Start;
-                        if (absoluteStart + segment.Length <= hybridRawExclusiveEndEmitted)
-                        {
-                            continue; // already consumed in a previous update
-                        }
+                        if (absoluteStart + segment.Length <=
+                            hybridRawExclusiveEndEmitted) continue; // already consumed in a previous update
 
-                        int from = Math.Max(absoluteStart, hybridRawExclusiveEndEmitted);
+                        int from = Math.Max(val1: absoluteStart, val2: hybridRawExclusiveEndEmitted);
                         int len = absoluteStart + segment.Length - from;
-                        if (len <= 0)
-                        {
-                            continue;
-                        }
+                        if (len <= 0) continue;
 
                         if (!segment.IsToolJson)
                         {
-                            string prose = full.Substring(from, len);
+                            string prose = full.Substring(startIndex: from, length: len);
                             streamedVisibleToConsumer = true;
-                            yield return MarkVisibleChunk(new LlmStreamChunk { Text = prose });
+                            yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = prose });
                         }
                         // else: completed tool-call JSON span - hidden (never emitted), only the cursor advances.
                     }
 
-                    if (safeEnd > hybridRawExclusiveEndEmitted)
-                    {
-                        hybridRawExclusiveEndEmitted = safeEnd;
-                    }
+                    if (safeEnd > hybridRawExclusiveEndEmitted) hybridRawExclusiveEndEmitted = safeEnd;
 
                     if (safeEnd < full.Length && !emittedHybridHoldTypingHint)
                     {
                         emittedHybridHoldTypingHint = true;
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             "MeaiLlmClient: Tool-json hold started - emitting only the safe prose; the trailing `{...}` is hidden behind the tool progress indicator until the object closes or the stream ends.");
                         yield return new LlmStreamChunk
                         {
@@ -1029,34 +1047,82 @@ namespace CoreAI.Infrastructure.Llm
                 // chunk-yielding body stays OUTSIDE the catch; the `await using` declaration
                 // disposes the enumerator on every exit path (try/finally is yield-safe).
                 // WHY: lifting right before every streaming request is what lets typed tool images reach the image channel from every append site (a repaired malformed-JSON call loops back here without a lift of its own), since an unlifted typed result would send its text only; lifting is idempotent.
-                SmartToolCallingChatClient.LiftCameraImages(chatMessages, ref liftedCameraCallIds);
-                IAsyncEnumerable<MEAI.ChatResponseUpdate> updateStream =
-                    _innerClient.GetStreamingResponseAsync(chatMessages, iterationOptions, cancellationToken);
-                await using IAsyncEnumerator<MEAI.ChatResponseUpdate> updateEnumerator =
-                    updateStream.GetAsyncEnumerator(cancellationToken);
+                SmartToolCallingChatClient.LiftCameraImages(messages: chatMessages,
+                    liftedCallIds: ref liftedCameraCallIds);
+                // WHY here: the last batch's tool results are in the history by now, so a line the player sent
+                // meanwhile reaches the model right after what the tool returned - the stream and the thinking
+                // that were running when it was sent are never touched.
+                // WHY here, before every roundtrip: between compactions the loop only appends; at the threshold one
+                // summarizing call through the same client replaces the older exchanges (ToolLoopCompaction).
+                bool spentCompactionUsage = false;
+                // WHY: the admitted player reply has room in the next request before adding a compaction prompt.
+                (ToolLoopCompaction.Outcome _, int compactedAway) = await ToolLoopCompaction.CompactIfDueAsync(
+                    messages: chatMessages, loopStart: loopStart,
+                    options: policy.HasPendingPlayerDelivery ? null : loopCompaction, chatOptions: iterationOptions,
+                    summarize: async (summaryRequest, summaryOptions, token) =>
+                    {
+                        MEAI.ChatResponse summary = await policy.TrackCompactionDeliveryAsync(messages: summaryRequest,
+                            send: () => provider.GetResponseAsync(messages: summaryRequest,
+                                options: summaryOptions, cancellationToken: token));
+                        spentCompactionUsage = summary?.Usage != null;
+                        turnUsage = AccumulateTurnUsage(total: turnUsage, add: summary?.Usage);
+                        return summary;
+                    },
+                    log: Log.Instance, roleId: roleId, force: false, cancellationToken: cancellationToken);
+                policy.OnToolHistoryTrimmed(removedMessages: compactedAway);
+                if (spentCompactionUsage)
+                {
+                    LlmStreamChunk compactionUsage = new();
+                    ApplyStreamingUsageFields(chunk: compactionUsage, usage: turnUsage, model: streamModel);
+                    yield return compactionUsage;
+                }
+                List<MEAI.ChatMessage> outgoing = policy.WithModErrorNote(messages:
+                    SmartToolCallingChatClient.PrepareInboxRequest(inbox: policy.InboxForNextRequest, messages: chatMessages));
+                MEAI.ChatOptions continuationOptions = iterationOptions.ToolMode is MEAI.RequiredChatToolMode
+                    ? CloneOptionsWithAutoToolMode(source: chatOptions, fullTools: aiTools)
+                    : iterationOptions;
+                policy.CaptureInteractiveResultContext(messages: outgoing, options: iterationOptions,
+                    continuationOptions: continuationOptions);
+                if (toolIteration == 1)
+                    CaptureToolSchema(request: request, options: iterationOptions,
+                        cancellationToken: cancellationToken);
+                IAsyncEnumerable<MEAI.ChatResponseUpdate> updateStream = provider.GetStreamingResponseAsync(
+                    messages: outgoing, options: iterationOptions, cancellationToken: cancellationToken);
                 string? midStreamFailureMessage = null;
+                LlmErrorCode midStreamFailureCode = LlmErrorCode.None;
+                LlmClientException? midStreamProviderFailure = null;
+                LlmClientException? overflowToRecover = null;
+                bool refusedToolDelivery = false;
+                await using (IAsyncEnumerator<MEAI.ChatResponseUpdate> updateEnumerator =
+                    updateStream.GetAsyncEnumerator(cancellationToken: cancellationToken))
                 while (true)
                 {
                     MEAI.ChatResponseUpdate update;
                     try
                     {
-                        if (!await updateEnumerator.MoveNextAsync())
-                        {
-                            break;
-                        }
+                        if (!await updateEnumerator.MoveNextAsync()) break;
 
                         update = updateEnumerator.Current;
                         cancellationToken.ThrowIfCancellationRequested();
                     }
                     catch (Exception ex)
                     {
-                        if (streamedExecutedCallCount == 0)
+                        if (ex is LlmClientException { ErrorCode: LlmErrorCode.ContextLengthExceeded } overflow)
                         {
+                            refusedToolDelivery = policy.RecordToolDelivery(messages: chatMessages, refused: true);
+                            if (overflowRecoveries < ToolLoopCompaction.MaxOverflowRecoveries &&
+                                chunkCount == 0 && streamedTurn == null)
+                            {
+                                overflowToRecover = overflow;
+                                break;
+                            }
+                        }
+
+                        if (streamedExecutedCallCount == 0 && !refusedToolDelivery)
                             // No tool has mutated the world yet: preserve legacy behavior and let
                             // the exception escape (FallbackLlmClientDecorator relies on
                             // pre-first-chunk failures propagating so it can fall back).
                             throw;
-                        }
 
                         // Tool calls were already handed to the policy mid-stream (with parallel
                         // execution some may still be IN FLIGHT): close the turn so in-flight
@@ -1069,37 +1135,38 @@ namespace CoreAI.Infrastructure.Llm
                         // self-bounds the drain by the per-call tool timeout, so passing None here
                         // still cannot hang finalization on a cancellation-ignoring tool.
                         if (streamedTurn != null)
-                        {
-                            await policy.CompleteStreamedTurnAsync(streamedTurn, CancellationToken.None);
-                        }
+                            await policy.CompleteStreamedTurnAsync(turn: streamedTurn,
+                                cancellationToken: CancellationToken.None, executeDeferred: false);
 
-                        _logger.LogWarning(GameLogFeature.Llm,
+                        _logger.LogWarning(feature: GameLogFeature.Llm,
+                            message:
                             $"MeaiLlmClient: Streaming transport failed after {streamedExecutedCallCount} tool call(s) " +
                             "started mid-stream; finalizing the partial turn instead of abandoning it " +
                             $"({ex.GetType().Name}: {ex.Message}).");
 
                         if (ex is OperationCanceledException)
-                        {
                             // Consumer is gone; turn state is finalized, cancellation propagates as before.
                             throw;
-                        }
 
                         // A partially-applied turn must surface as a graded failure WITH traces,
                         // not as a retryable transport exception a caller might blindly replay.
                         midStreamFailureMessage =
                             $"stream failed after {streamedExecutedCallCount} executed tool call(s): {ex.Message}";
+                        // WHY: the category the transport named (a timeout, a rate limit) must reach the
+                        // consumer: without it a turn the request deadline cut reads as "the assistant is
+                        // unavailable". Replaying is still ruled out by the executed calls this chunk carries.
+                        midStreamProviderFailure = ex as LlmClientException;
+                        midStreamFailureCode = midStreamProviderFailure?.ErrorCode ?? LlmErrorCode.None;
                         break;
                     }
 
                     // WHY: OpenAI-compatible providers repeat the SERVED model on every chunk. Adopting it
                     // means usage/cost telemetry reports what actually answered - a router or a
                     // ServerManagedApi backend routinely picks a model the client never named.
-                    if (!string.IsNullOrWhiteSpace(update.ModelId))
-                    {
-                        streamModel = ResolveModelName(update.ModelId);
-                    }
+                    if (!string.IsNullOrWhiteSpace(value: update.ModelId))
+                        streamModel = ResolveModelName(providerReportedModel: update.ModelId);
 
-                    if (IsGenerationProgressUpdate(update))
+                    if (IsGenerationProgressUpdate(update: update))
                     {
                         // WHY: backend liveness, not content: the model is still generating but said
                         // nothing displayable yet. Surfaced as an additive marker only - no Text, no
@@ -1110,38 +1177,57 @@ namespace CoreAI.Infrastructure.Llm
                         continue;
                     }
 
+                    if (MeaiOpenAiChatClient.TryReadToolCallComposing(update: update,
+                            toolName: out string composingTool,
+                            characters: out int composingCharacters))
+                    {
+                        // WHY with the liveness flag: a consumer that knows only "still generating" keeps
+                        // waiting exactly as before; one that knows the composing fields can say what is
+                        // being written and how much of it there is.
+                        yield return new LlmStreamChunk
+                        {
+                            GenerationInProgress = true,
+                            ComposingToolName = composingTool,
+                            ComposingToolCharacters = composingCharacters
+                        };
+                        continue;
+                    }
+
                     int nativeToolCountBeforeUpdate = nativeToolCalls.Count;
                     if (update.Contents != null)
-                    {
                         foreach (MEAI.AIContent content in update.Contents)
-                        {
                             if (content is MEAI.FunctionCallContent fcc)
                             {
                                 // WHY: An unsolicited provider call cannot override the caller's execution prohibition.
-                                if (request.ForcedToolMode == LlmToolChoiceMode.None) continue;
-                                nativeToolCalls.Add(fcc);
+                                if (request.EffectiveToolMode == LlmToolChoiceMode.None) continue;
+                                nativeToolCalls.Add(item: fcc);
                                 if (aiTools.Count > 0)
                                 {
                                     streamedTurn ??= policy.BeginStreamedTurn();
+                                    int eagerBefore = streamedTurn.EagerCallCount;
                                     await policy.ExecuteStreamedAsync(
-                                        streamedTurn, fcc, chatOptions, cancellationToken);
-                                    streamedExecutedCallCount++;
+                                        turn: streamedTurn, fc: fcc, chatOptions: chatOptions,
+                                        cancellationToken: cancellationToken);
+                                    streamedExecutedCallCount += streamedTurn.EagerCallCount - eagerBefore;
                                 }
                                 else
                                 {
                                     // No AIFunction is bound for this role: the call cannot execute.
                                     // Trace it per-call (the session-start warning alone leaves these
                                     // invisible in ExecutedTraces / diagnostics dashboards).
-                                    policy.RecordSyntheticTrace(fcc.Name ?? "", false, 0d, "unbound-native",
+                                    policy.RecordSyntheticTrace(toolName: fcc.Name ?? "", success: false,
+                                        durationMs: 0d, source: "unbound-native",
+                                        detail:
                                         "Native tool call arrived but no MEAI AIFunction is bound for this role; call not executed.");
                                 }
                             }
                             else if (content is MEAI.TextReasoningContent reasoningContent &&
-                                     !string.IsNullOrEmpty(reasoningContent.Text))
+                                     !string.IsNullOrEmpty(value: reasoningContent.Text))
                             {
                                 // WHY: Provider-side reasoning (delta.reasoning_content) surfaces on a
                                 // dedicated chunk field so the UI can render a collapsible thinking
                                 // section; it never joins Text, keeping the visible answer clean.
+                                iterationReasoning.Append(value: reasoningContent.Text);
                                 yield return new LlmStreamChunk { ReasoningText = reasoningContent.Text };
                             }
                             else if (content is MEAI.UsageContent usageContent && usageContent.Details != null)
@@ -1149,18 +1235,17 @@ namespace CoreAI.Infrastructure.Llm
                                 // Providers report usage once per roundtrip (final SSE chunk with
                                 // stream_options.include_usage); sum across roundtrips so a multi-tool
                                 // turn reports the whole turn, not just the last roundtrip.
-                                turnUsage = AccumulateTurnUsage(turnUsage, usageContent.Details);
+                                turnUsage = AccumulateTurnUsage(total: turnUsage, add: usageContent.Details);
                                 lastRoundtripUsage = usageContent.Details;
+                                policy.ObserveInteractiveInputUsage(usage: usageContent.Details);
                                 // Surface cumulative usage immediately: RoutingLlmClient keeps the last
                                 // usage-bearing chunk and publishes LlmUsageReported even when the turn
                                 // is later cancelled or times out mid-roundtrip, so token diagnostics
                                 // never show zero for a turn that already burned tokens.
                                 LlmStreamChunk usageProgress = new() { Text = string.Empty };
-                                ApplyStreamingUsageFields(usageProgress, turnUsage, streamModel);
+                                ApplyStreamingUsageFields(chunk: usageProgress, usage: turnUsage, model: streamModel);
                                 yield return usageProgress;
                             }
-                        }
-                    }
 
                     if (aiTools.Count > 0 &&
                         nativeToolCalls.Count > nativeToolCountBeforeUpdate &&
@@ -1174,52 +1259,46 @@ namespace CoreAI.Infrastructure.Llm
                         };
                     }
 
-                    string raw = GetStreamingUpdateText(update);
-                    if (string.IsNullOrEmpty(raw))
-                    {
-                        continue;
-                    }
+                    string raw = GetStreamingUpdateText(update: update);
+                    if (string.IsNullOrEmpty(value: raw)) continue;
 
-                    if (!string.IsNullOrEmpty(update.MessageId))
+                    if (!string.IsNullOrEmpty(value: update.MessageId))
                     {
                         if (lastVisibleMessageId != null &&
-                            !string.Equals(lastVisibleMessageId, update.MessageId, StringComparison.Ordinal))
-                        {
+                            !string.Equals(a: lastVisibleMessageId, b: update.MessageId,
+                                comparisonType: StringComparison.Ordinal))
                             visibleMessageBoundaryPending |= emittedAnyVisibleText;
-                        }
 
                         lastVisibleMessageId = update.MessageId;
                     }
 
-                    rawIterationText.Append(raw);
-                    string visible = thinkFilter.ProcessChunk(raw);
+                    rawIterationText.Append(value: raw);
+                    string visible = thinkFilter.ProcessChunk(chunk: raw);
                     if (pendingInlineReasoning.Count > 0)
                     {
                         foreach (string inlineReasoning in pendingInlineReasoning)
                         {
+                            iterationReasoning.Append(value: inlineReasoning);
                             yield return new LlmStreamChunk { ReasoningText = inlineReasoning };
                         }
 
                         pendingInlineReasoning.Clear();
                     }
 
-                    if (string.IsNullOrEmpty(visible))
-                    {
-                        continue;
-                    }
+                    if (string.IsNullOrEmpty(value: visible)) continue;
 
                     chunkCount++;
-                    iterationVisible.Append(visible);
-                    visibleChunks.Add(visible);
+                    iterationVisible.Append(value: visible);
+                    visibleChunks.Add(item: visible);
                     if (streamLiveVisibleText)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        yield return MarkVisibleChunk(new LlmStreamChunk { Text = visible });
+                        yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = visible });
                         streamedVisibleToConsumer = true;
                     }
-                    else if (hybridToolJsonHold)
+                    else if (hybridToolJsonHold && !holdForModVerification)
                     {
-                        foreach (LlmStreamChunk part in DrainHybridSafeSegments(iterationVisible.ToString()))
+                        foreach (LlmStreamChunk part in DrainHybridSafeSegments(full: iterationVisible.ToString()))
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             yield return part;
@@ -1227,8 +1306,41 @@ namespace CoreAI.Infrastructure.Llm
                     }
                 }
 
+                if (overflowToRecover != null)
+                {
+                    overflowRecoveries++;
+                    int reported = AiOrchestrator.TryParseReportedContextTokens(overflowToRecover.Message,
+                        overflowToRecover.ProviderErrorBody);
+                    if (reported > 0)
+                        loopCompaction.ContextWindowTokens = loopCompaction.ContextWindowTokens > 0
+                            ? Math.Min(val1: loopCompaction.ContextWindowTokens, val2: reported)
+                            : reported;
+
+                    (ToolLoopCompaction.Outcome _, int recovered) = await ToolLoopCompaction.CompactIfDueAsync(
+                        messages: chatMessages, loopStart: loopStart, options: loopCompaction,
+                        chatOptions: iterationOptions, summarize: null, log: Log.Instance, roleId: roleId,
+                        force: true, cancellationToken: cancellationToken);
+                    if (recovered > 0)
+                    {
+                        policy.OnToolHistoryTrimmed(removedMessages: recovered);
+                        toolIteration--;
+                        continue;
+                    }
+
+                    if (policy.ExecutedTraces.Count == 0) throw overflowToRecover;
+                    midStreamFailureMessage = overflowToRecover.Message;
+                    midStreamFailureCode = overflowToRecover.ErrorCode;
+                    midStreamProviderFailure = overflowToRecover;
+                }
+
                 if (midStreamFailureMessage != null)
                 {
+                    if (refusedToolDelivery && midStreamProviderFailure != null)
+                    {
+                        midStreamProviderFailure = policy.ClassifyToolResultRefusal(cause: midStreamProviderFailure);
+                        midStreamFailureCode = midStreamProviderFailure.ErrorCode;
+                    }
+
                     // Mirror the max-errors terminal chunk: the consumer gets a graded failure
                     // carrying every executed trace so the partial world mutation is visible and
                     // attributable instead of looking like a retryable transport error.
@@ -1236,14 +1348,21 @@ namespace CoreAI.Infrastructure.Llm
                     {
                         IsDone = true,
                         Error = midStreamFailureMessage,
+                        ErrorCode = midStreamFailureCode,
+                        HttpStatus = midStreamProviderFailure?.HttpStatus,
+                        RetryAfterSeconds = midStreamProviderFailure?.RetryAfterSeconds,
+                        ProviderErrorBody = midStreamProviderFailure?.ProviderErrorBody ?? "",
+                        IsLocalEndpoint = midStreamProviderFailure?.IsLocalEndpoint == true,
                         ExecutedToolCalls = policy.ExecutedTraces.ToList()
                     };
-                    ApplyStreamingUsageFields(streamFailChunk, turnUsage, streamModel);
-                    OverrideTerminalPromptTokensWithLastRoundtrip(streamFailChunk, lastRoundtripUsage);
+                    ApplyStreamingUsageFields(chunk: streamFailChunk, usage: turnUsage, model: streamModel);
+                    OverrideTerminalPromptTokensWithLastRoundtrip(chunk: streamFailChunk,
+                        lastRoundtripUsage: lastRoundtripUsage);
                     yield return streamFailChunk;
                     yield break;
                 }
 
+                policy.RecordToolDelivery(messages: chatMessages, refused: false);
                 cancellationToken.ThrowIfCancellationRequested();
 
                 string tail = thinkFilter.Flush();
@@ -1251,25 +1370,26 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     foreach (string inlineReasoning in pendingInlineReasoning)
                     {
+                        iterationReasoning.Append(value: inlineReasoning);
                         yield return new LlmStreamChunk { ReasoningText = inlineReasoning };
                     }
 
                     pendingInlineReasoning.Clear();
                 }
 
-                if (!string.IsNullOrEmpty(tail))
+                if (!string.IsNullOrEmpty(value: tail))
                 {
-                    iterationVisible.Append(tail);
-                    visibleChunks.Add(tail);
+                    iterationVisible.Append(value: tail);
+                    visibleChunks.Add(item: tail);
                     if (streamLiveVisibleText)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        yield return MarkVisibleChunk(new LlmStreamChunk { Text = tail });
+                        yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = tail });
                         streamedVisibleToConsumer = true;
                     }
-                    else if (hybridToolJsonHold)
+                    else if (hybridToolJsonHold && !holdForModVerification)
                     {
-                        foreach (LlmStreamChunk part in DrainHybridSafeSegments(iterationVisible.ToString()))
+                        foreach (LlmStreamChunk part in DrainHybridSafeSegments(full: iterationVisible.ToString()))
                         {
                             cancellationToken.ThrowIfCancellationRequested();
                             yield return part;
@@ -1281,20 +1401,24 @@ namespace CoreAI.Infrastructure.Llm
                 // WHY: Same channel gate. This only produces a diagnostic, but on a native endpoint the
                 // diagnostic would be a lie: JSON inside <think> there is the model reasoning about an
                 // example, not a call we dropped.
+                // WHY the roundtrip's reasoning too: the transport now splits inline think text off the visible
+                // stream, so a call written inside <think> arrives as reasoning, not as raw text with tags.
                 bool hiddenThinkToolCall = interpretProseAsToolCalls &&
-                                           ContainsCompleteThinkBlockToolCall(rawIterationText.ToString());
-                if (string.IsNullOrWhiteSpace(visibleText) &&
+                                           (ContainsCompleteThinkBlockToolCall(rawText: rawIterationText.ToString()) ||
+                                            ContainsReasoningToolCall(reasoning: iterationReasoning.ToString()));
+                if (string.IsNullOrWhiteSpace(value: visibleText) &&
                     nativeToolCalls.Count == 0 &&
-                    !string.IsNullOrWhiteSpace(pendingFailedToolRetryInstruction) &&
-                    emptyResponsesAfterToolFailure < Math.Max(1, _settings.MaxToolCallRetries))
+                    !string.IsNullOrWhiteSpace(value: pendingFailedToolRetryInstruction) &&
+                    emptyResponsesAfterToolFailure < Math.Max(val1: 1, val2: _settings.MaxToolCallRetries))
                 {
                     emptyResponsesAfterToolFailure++;
-                    chatMessages.Add(new MEAI.ChatMessage(
-                        MEAI.ChatRole.User,
-                        pendingFailedToolRetryInstruction));
-                    _logger.LogWarning(GameLogFeature.Llm,
+                    chatMessages.Add(item: new MEAI.ChatMessage(
+                        role: MEAI.ChatRole.User,
+                        content: pendingFailedToolRetryInstruction));
+                    _logger.LogWarning(feature: GameLogFeature.Llm,
+                        message:
                         "MeaiLlmClient: Streaming model returned an empty response after a failed tool call; " +
-                        $"feeding explicit tool-error retry instruction ({emptyResponsesAfterToolFailure}/{Math.Max(1, _settings.MaxToolCallRetries)}).");
+                        $"feeding explicit tool-error retry instruction ({emptyResponsesAfterToolFailure}/{Math.Max(val1: 1, val2: _settings.MaxToolCallRetries)}).");
                     continue;
                 }
 
@@ -1306,17 +1430,18 @@ namespace CoreAI.Infrastructure.Llm
                 // anyToolCallSucceededInStream so a genuinely disengaged first response (no tool ever
                 // attempted), or a batch that failed entirely, still falls through to the normal
                 // empty-response path below instead of being nudged as if it were progress.
-                if (string.IsNullOrWhiteSpace(visibleText) &&
+                if (string.IsNullOrWhiteSpace(value: visibleText) &&
                     nativeToolCalls.Count == 0 &&
                     anyToolCallSucceededInStream &&
-                    emptyResponsesAfterToolSuccess < Math.Max(1, _settings.MaxToolCallRetries))
+                    emptyResponsesAfterToolSuccess < Math.Max(val1: 1, val2: _settings.MaxToolCallRetries))
                 {
                     emptyResponsesAfterToolSuccess++;
-                    chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.User,
-                        ToolLoopFallbackPrompts.EmptyResponseNudge));
-                    _logger.LogWarning(GameLogFeature.Llm,
+                    chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                        content: ToolLoopFallbackPrompts.EmptyResponseNudge));
+                    _logger.LogWarning(feature: GameLogFeature.Llm,
+                        message:
                         "MeaiLlmClient: Streaming model returned an empty response after a successful tool call; " +
-                        $"nudging to continue ({emptyResponsesAfterToolSuccess}/{Math.Max(1, _settings.MaxToolCallRetries)}).");
+                        $"nudging to continue ({emptyResponsesAfterToolSuccess}/{Math.Max(val1: 1, val2: _settings.MaxToolCallRetries)}).");
                     continue;
                 }
 
@@ -1335,20 +1460,18 @@ namespace CoreAI.Infrastructure.Llm
                     }
 
                     if (_settings.LogMeaiToolCallingSteps)
-                    {
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             $"MeaiLlmClient: Streaming detected {nativeToolCalls.Count} NATIVE tool call(s), executing...");
-                    }
 
                     // Emit any visible text that preceded the tool calls (skip if already streamed token-by-token).
-                    if (!streamedVisibleToConsumer && !string.IsNullOrWhiteSpace(visibleText))
+                    if (!streamedVisibleToConsumer && !string.IsNullOrWhiteSpace(value: visibleText))
                     {
                         string visibleProse = SanitizeAssistantVisibleText(
-                            StripEmbeddedToolCallJsonForDisplay(visibleText, declaredToolNames), request);
-                        if (!string.IsNullOrWhiteSpace(visibleProse))
-                        {
-                            yield return MarkVisibleChunk(new LlmStreamChunk { Text = visibleProse });
-                        }
+                            text: StripEmbeddedToolCallJsonForDisplay(assistantText: visibleText,
+                                knownToolNames: declaredToolNames), request: request);
+                        if (!string.IsNullOrWhiteSpace(value: visibleProse))
+                            yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = visibleProse });
                     }
                     else if (streamedVisibleToConsumer && hybridToolJsonHold &&
                              hybridRawExclusiveEndEmitted < visibleText.Length)
@@ -1356,50 +1479,52 @@ namespace CoreAI.Infrastructure.Llm
                         // The hybrid hold streamed only the safe prefix; whatever prose it was still
                         // holding when the native tool calls arrived must be flushed now or it is
                         // silently dropped for this roundtrip (mirrors the text-extraction path).
-                        string heldSuffix = GetHybridUnemittedSuffix(visibleText, hybridRawExclusiveEndEmitted, declaredToolNames);
-                        if (!string.IsNullOrEmpty(heldSuffix))
+                        string heldSuffix = GetHybridUnemittedSuffix(visibleText: visibleText,
+                            hybridRawExclusiveEndEmitted: hybridRawExclusiveEndEmitted,
+                            knownToolNames: declaredToolNames);
+                        if (!string.IsNullOrEmpty(value: heldSuffix))
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            yield return MarkVisibleChunk(new LlmStreamChunk { Text = heldSuffix });
+                            yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = heldSuffix });
                         }
                     }
 
                     List<MEAI.AIContent> assistantContents = nativeToolCalls.Cast<MEAI.AIContent>().ToList();
-                    if (!string.IsNullOrWhiteSpace(visibleText))
-                    {
-                        assistantContents.Add(new MEAI.TextContent(visibleText));
-                    }
+                    if (!string.IsNullOrWhiteSpace(value: visibleText))
+                        assistantContents.Add(item: new MEAI.TextContent(text: visibleText));
 
-                    chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, assistantContents));
+                    chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        contents: SmartToolCallingChatClient.WithRoundtripReasoning(contents: assistantContents,
+                            reasoning: iterationReasoning.ToString())));
 
                     // Streamed turn: every call was executed or scheduled the moment it arrived —
                     // close the turn (drain any in-flight parallel calls, one consecutive-error
                     // record + echo signature, batch parity) and reuse its arrival-ordered
                     // results. Otherwise fall back to the classic end-of-stream batch.
+                    policy.SetResultBatchAssistantMessages(messages: new[] { chatMessages[^1] });
                     ToolExecutionPolicy.BatchToolCallResult batch = streamedTurn != null
-                        ? await policy.CompleteStreamedTurnAsync(streamedTurn, cancellationToken)
-                        : await policy.ExecuteBatchAsync(nativeToolCalls, chatOptions, cancellationToken);
+                        ? await policy.CompleteStreamedTurnAsync(turn: streamedTurn,
+                            cancellationToken: cancellationToken)
+                        : await policy.ExecuteBatchAsync(toolCalls: nativeToolCalls, chatOptions: chatOptions,
+                            cancellationToken: cancellationToken);
                     if (_settings.LogMeaiToolCallingSteps)
-                    {
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             $"MeaiLlmClient: native tool batch complete (streamed={streamedTurn != null}, anyFailed={batch.AnyFailed}, allFailed={batch.AllFailed}); continuing the turn");
-                    }
-                    chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Tool, batch.Results));
+                    chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Tool, contents: batch.Results));
                     // WHY: Streaming owns its own tool loop, so the native client's image lift never runs.
-                    SmartToolCallingChatClient.LiftCameraImages(chatMessages, ref liftedCameraCallIds);
-                    TrimStreamingToolCallHistory(chatMessages);
-                    if (!batch.AllFailed)
+                    SmartToolCallingChatClient.LiftCameraImages(messages: chatMessages,
+                        liftedCallIds: ref liftedCameraCallIds);
+                    if (!batch.AllFailed) anyToolCallSucceededInStream = true;
+                    yield return new LlmStreamChunk
                     {
-                        anyToolCallSucceededInStream = true;
-                    }
+                        EndsToolBatch = true, ExecutedToolCalls = policy.ExecutedTraces.ToList()
+                    };
 
                     pendingFailedToolRetryInstruction = batch.AllFailed
-                        ? BuildFailedToolRetryInstruction(policy.ExecutedTraces)
+                        ? BuildFailedToolRetryInstruction(traces: policy.ExecutedTraces)
                         : null;
-                    if (!batch.AnyFailed)
-                    {
-                        emptyResponsesAfterToolFailure = 0;
-                    }
+                    if (!batch.AnyFailed) emptyResponsesAfterToolFailure = 0;
 
                     if (policy.IsMaxErrorsReached)
                     {
@@ -1410,22 +1535,22 @@ namespace CoreAI.Infrastructure.Llm
                             ExecutedToolCalls = policy.ExecutedTraces.ToList()
                         };
                         await foreach (LlmStreamChunk summaryChunk in RunFinalNoToolsSummaryTurnAsync(
+                                           stopReason:
                                            "Streaming tool loop hit max consecutive tool errors (native path)",
-                                           errChunk, turnUsage, streamModel))
-                        {
+                                           fallbackTerminal: errChunk, usageSoFar: turnUsage, model: streamModel))
                             yield return summaryChunk;
-                        }
 
                         yield break;
                     }
 
                     if (policy.TurnEndingToolSucceeded)
                     {
-                        _logger.LogInfo(GameLogFeature.Llm,
-                            "MeaiLlmClient: Streaming turn closed by a turn-ending tool (native path); " +
-                            "the tool result is NOT sent back for another roundtrip.");
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message: "MeaiLlmClient: Streaming turn closed by a turn-ending tool (native path); " +
+                                     "the tool result is NOT sent back for another roundtrip.");
                         yield return BuildTurnEndedByToolChunk(
-                            policy, turnUsage, streamModel, lastRoundtripUsage);
+                            policy: policy, turnUsage: turnUsage, streamModel: streamModel,
+                            lastRoundtripUsage: lastRoundtripUsage);
                         yield break;
                     }
 
@@ -1437,37 +1562,39 @@ namespace CoreAI.Infrastructure.Llm
                 // backend successfully bound AIFunctions. This way, a tool that was requested
                 // but couldn't be bound (e.g., MemoryLlmTool with a null store) still has its
                 // Resolve and cache required local values.
-                if (interpretProseAsToolCalls && TryExtractToolCallsFromText(visibleText,
-                        out List<MEAI.FunctionCallContent> toolCalls, out string cleanedText,
-                        declaredToolNames))
+                if (interpretProseAsToolCalls && TryExtractToolCallsFromText(text: visibleText,
+                        toolCalls: out List<MEAI.FunctionCallContent> toolCalls, cleanedText: out string cleanedText,
+                        knownToolNames: declaredToolNames))
                 {
                     if (aiTools.Count == 0)
                     {
                         // Tool was requested but no AIFunction is bound. Strip the JSON, warn,
                         // must not loop forever asking a model that has no tools to call them.
                         foreach (MEAI.FunctionCallContent fc in toolCalls)
-                        {
-                            policy.RecordSyntheticTrace(fc.Name ?? "", false, 0d, "missing");
-                        }
+                            policy.RecordSyntheticTrace(toolName: fc.Name ?? "", success: false, durationMs: 0d,
+                                source: "missing");
 
-                        _logger.LogWarning(GameLogFeature.Llm,
+                        _logger.LogWarning(feature: GameLogFeature.Llm,
+                            message:
                             $"MeaiLlmClient: Streaming saw {toolCalls.Count} text-shaped tool call(s) but no AIFunction is bound for this role. " +
                             "Stripping JSON and emitting cleaned text. Check tool registration / IAgentMemoryStore wiring.");
 
-                        if (!string.IsNullOrWhiteSpace(cleanedText))
+                        if (!string.IsNullOrWhiteSpace(value: cleanedText))
                         {
                             if (!streamedVisibleToConsumer)
                             {
-                                yield return MarkVisibleChunk(new LlmStreamChunk { Text = cleanedText });
+                                yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = cleanedText });
                             }
                             else if (hybridToolJsonHold && hybridRawExclusiveEndEmitted > 0)
                             {
                                 string suffix = GetHybridUnemittedSuffix(
-                                    visibleText, hybridRawExclusiveEndEmitted, declaredToolNames);
-                                if (!string.IsNullOrEmpty(suffix))
+                                    visibleText: visibleText,
+                                    hybridRawExclusiveEndEmitted: hybridRawExclusiveEndEmitted,
+                                    knownToolNames: declaredToolNames);
+                                if (!string.IsNullOrEmpty(value: suffix))
                                 {
                                     cancellationToken.ThrowIfCancellationRequested();
-                                    yield return MarkVisibleChunk(new LlmStreamChunk { Text = suffix });
+                                    yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = suffix });
                                 }
                             }
                         }
@@ -1478,44 +1605,46 @@ namespace CoreAI.Infrastructure.Llm
                             Text = string.Empty,
                             ExecutedToolCalls = policy.ExecutedTraces.ToList()
                         };
-                        ApplyStreamingUsageFields(doneStrip, turnUsage, streamModel);
-                        OverrideTerminalPromptTokensWithLastRoundtrip(doneStrip, lastRoundtripUsage);
+                        ApplyStreamingUsageFields(chunk: doneStrip, usage: turnUsage, model: streamModel);
+                        OverrideTerminalPromptTokensWithLastRoundtrip(chunk: doneStrip,
+                            lastRoundtripUsage: lastRoundtripUsage);
                         yield return doneStrip;
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             $"MeaiLlmClient: Streaming completed (text-only, JSON stripped, length={cleanedText?.Length ?? 0})");
                         yield break;
                     }
 
                     anyToolCallEmittedInStream = true;
                     if (_settings.LogMeaiToolCallingSteps)
-                    {
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             $"MeaiLlmClient: Streaming detected {toolCalls.Count} text-extracted tool call(s), executing...");
-                    }
 
-                    if (!streamedVisibleToConsumer && !string.IsNullOrWhiteSpace(cleanedText))
+                    if (!streamedVisibleToConsumer && !string.IsNullOrWhiteSpace(value: cleanedText))
                     {
-                        yield return MarkVisibleChunk(new LlmStreamChunk { Text = cleanedText });
+                        yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = cleanedText });
                     }
                     else if (streamedVisibleToConsumer && hybridToolJsonHold && hybridRawExclusiveEndEmitted > 0 &&
-                             !string.IsNullOrWhiteSpace(cleanedText))
+                             !string.IsNullOrWhiteSpace(value: cleanedText))
                     {
                         string suffix = GetHybridUnemittedSuffix(
-                            visibleText, hybridRawExclusiveEndEmitted, declaredToolNames);
-                        if (!string.IsNullOrEmpty(suffix))
+                            visibleText: visibleText, hybridRawExclusiveEndEmitted: hybridRawExclusiveEndEmitted,
+                            knownToolNames: declaredToolNames);
+                        if (!string.IsNullOrEmpty(value: suffix))
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            yield return MarkVisibleChunk(new LlmStreamChunk { Text = suffix });
+                            yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = suffix });
                         }
                     }
 
                     List<MEAI.AIContent> assistantContents = toolCalls.Cast<MEAI.AIContent>().ToList();
-                    if (!string.IsNullOrWhiteSpace(cleanedText))
-                    {
-                        assistantContents.Add(new MEAI.TextContent(cleanedText));
-                    }
+                    if (!string.IsNullOrWhiteSpace(value: cleanedText))
+                        assistantContents.Add(item: new MEAI.TextContent(text: cleanedText));
 
-                    chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, assistantContents));
+                    chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        contents: SmartToolCallingChatClient.WithRoundtripReasoning(contents: assistantContents,
+                            reasoning: iterationReasoning.ToString())));
 
                     if (!emittedToolProgressTypingHint)
                     {
@@ -1528,12 +1657,14 @@ namespace CoreAI.Infrastructure.Llm
                     }
 
                     // Execute through shared policy (same as non-streaming)
+                    policy.SetResultBatchAssistantMessages(messages: new[] { chatMessages[^1] });
                     ToolExecutionPolicy.BatchToolCallResult batch =
-                        await policy.ExecuteBatchAsync(toolCalls, chatOptions, cancellationToken);
-                    chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Tool, batch.Results));
+                        await policy.ExecuteBatchAsync(toolCalls: toolCalls, chatOptions: chatOptions,
+                            cancellationToken: cancellationToken);
+                    chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Tool, contents: batch.Results));
                     // WHY: Text-shaped camera calls need the same image feedback as native calls.
-                    SmartToolCallingChatClient.LiftCameraImages(chatMessages, ref liftedCameraCallIds);
-                    TrimStreamingToolCallHistory(chatMessages);
+                    SmartToolCallingChatClient.LiftCameraImages(messages: chatMessages,
+                        liftedCallIds: ref liftedCameraCallIds);
 
                     // WHY: mirror the native path's streamedExecutedCallCount bump for text-extracted tool
                     // calls too — these ran through ExecuteBatchAsync and may have mutated the world, so a
@@ -1541,18 +1672,16 @@ namespace CoreAI.Infrastructure.Llm
                     // failure WITH traces) instead of a bare throw that lets the fallback/retry decorators
                     // replay the original request and double-execute a side-effecting tool.
                     streamedExecutedCallCount += toolCalls.Count;
-                    if (!batch.AllFailed)
+                    if (!batch.AllFailed) anyToolCallSucceededInStream = true;
+                    yield return new LlmStreamChunk
                     {
-                        anyToolCallSucceededInStream = true;
-                    }
+                        EndsToolBatch = true, ExecutedToolCalls = policy.ExecutedTraces.ToList()
+                    };
 
                     pendingFailedToolRetryInstruction = batch.AllFailed
-                        ? BuildFailedToolRetryInstruction(policy.ExecutedTraces)
+                        ? BuildFailedToolRetryInstruction(traces: policy.ExecutedTraces)
                         : null;
-                    if (!batch.AnyFailed)
-                    {
-                        emptyResponsesAfterToolFailure = 0;
-                    }
+                    if (!batch.AnyFailed) emptyResponsesAfterToolFailure = 0;
 
                     if (policy.IsMaxErrorsReached)
                     {
@@ -1563,22 +1692,23 @@ namespace CoreAI.Infrastructure.Llm
                             ExecutedToolCalls = policy.ExecutedTraces.ToList()
                         };
                         await foreach (LlmStreamChunk summaryChunk in RunFinalNoToolsSummaryTurnAsync(
+                                           stopReason:
                                            "Streaming tool loop hit max consecutive tool errors (text-extraction path)",
-                                           errChunk2, turnUsage, streamModel))
-                        {
+                                           fallbackTerminal: errChunk2, usageSoFar: turnUsage, model: streamModel))
                             yield return summaryChunk;
-                        }
 
                         yield break;
                     }
 
                     if (policy.TurnEndingToolSucceeded)
                     {
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             "MeaiLlmClient: Streaming turn closed by a turn-ending tool (text-extraction path); " +
                             "the tool result is NOT sent back for another roundtrip.");
                         yield return BuildTurnEndedByToolChunk(
-                            policy, turnUsage, streamModel, lastRoundtripUsage);
+                            policy: policy, turnUsage: turnUsage, streamModel: streamModel,
+                            lastRoundtripUsage: lastRoundtripUsage);
                         yield break;
                     }
 
@@ -1586,48 +1716,50 @@ namespace CoreAI.Infrastructure.Llm
                 }
 
                 if (hiddenThinkToolCall)
-                {
-                    _logger.LogWarning(GameLogFeature.Llm,
+                    _logger.LogWarning(feature: GameLogFeature.Llm,
+                        message:
                         "MeaiLlmClient: Streaming dropped a complete text-shaped tool call inside a <think> block. " +
                         "The hidden reasoning text was not streamed or executed; move tool-call JSON outside <think>.");
-                }
 
                 // WHY: Same gate, and this one EXECUTES: it repairs a truncated JSON object out of the prose
                 // and runs it as a tool call. On a native endpoint that is an example the tutor did not
                 // finish typing, not a call - the most expensive possible way to be wrong about prose.
                 if (interpretProseAsToolCalls && TryBuildMalformedTextToolCall(
-                        visibleText,
-                        invocationTools,
-                        aiTools,
-                        out MEAI.FunctionCallContent malformedToolCall,
-                        out string malformedCleanedText,
-                        out string malformedReason,
-                        hybridToolJsonCandidateOverflow))
+                        text: visibleText,
+                        requestedTools: invocationTools,
+                        aiTools: aiTools,
+                        toolCall: out MEAI.FunctionCallContent malformedToolCall,
+                        cleanedText: out string malformedCleanedText,
+                        reason: out string malformedReason,
+                        forceMalformed: hybridToolJsonCandidateOverflow))
                 {
-                    _logger.LogWarning(GameLogFeature.Llm,
+                    _logger.LogWarning(feature: GameLogFeature.Llm,
+                        message:
                         $"MeaiLlmClient: Streaming held malformed/truncated text-shaped tool JSON ({malformedReason}); failing closed without emitting it as assistant text.");
 
-                    if (!streamedVisibleToConsumer && !string.IsNullOrWhiteSpace(malformedCleanedText))
+                    if (!streamedVisibleToConsumer && !string.IsNullOrWhiteSpace(value: malformedCleanedText))
                     {
-                        string sanitizedMalformedCleaned = SanitizeAssistantVisibleText(malformedCleanedText, request);
-                        if (!string.IsNullOrWhiteSpace(sanitizedMalformedCleaned))
-                        {
-                            yield return MarkVisibleChunk(new LlmStreamChunk { Text = sanitizedMalformedCleaned });
-                        }
+                        string sanitizedMalformedCleaned =
+                            SanitizeAssistantVisibleText(text: malformedCleanedText, request: request);
+                        if (!string.IsNullOrWhiteSpace(value: sanitizedMalformedCleaned))
+                            yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk
+                                { Text = sanitizedMalformedCleaned });
                     }
 
                     if (aiTools.Count == 0)
                     {
-                        policy.RecordSyntheticTrace(malformedToolCall.Name ?? "", false, 0d, "parse-error",
-                            "Text-shaped tool JSON was malformed/truncated and no AIFunction is bound.");
+                        policy.RecordSyntheticTrace(toolName: malformedToolCall.Name ?? "", success: false,
+                            durationMs: 0d, source: "parse-error",
+                            detail: "Text-shaped tool JSON was malformed/truncated and no AIFunction is bound.");
                         LlmStreamChunk doneParseStrip = new()
                         {
                             IsDone = true,
                             Text = string.Empty,
                             ExecutedToolCalls = policy.ExecutedTraces.ToList()
                         };
-                        ApplyStreamingUsageFields(doneParseStrip, turnUsage, streamModel);
-                        OverrideTerminalPromptTokensWithLastRoundtrip(doneParseStrip, lastRoundtripUsage);
+                        ApplyStreamingUsageFields(chunk: doneParseStrip, usage: turnUsage, model: streamModel);
+                        OverrideTerminalPromptTokensWithLastRoundtrip(chunk: doneParseStrip,
+                            lastRoundtripUsage: lastRoundtripUsage);
                         yield return doneParseStrip;
                         yield break;
                     }
@@ -1644,19 +1776,24 @@ namespace CoreAI.Infrastructure.Llm
                     }
 
                     List<MEAI.FunctionCallContent> malformedCalls = new() { malformedToolCall };
-                    chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Assistant,
-                        malformedCalls.Cast<MEAI.AIContent>().ToList()));
+                    chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        contents: SmartToolCallingChatClient.WithRoundtripReasoning(
+                            contents: malformedCalls.Cast<MEAI.AIContent>().ToList(),
+                            reasoning: iterationReasoning.ToString())));
+                    policy.SetResultBatchAssistantMessages(messages: new[] { chatMessages[^1] });
                     ToolExecutionPolicy.BatchToolCallResult malformedBatch =
-                        await policy.ExecuteBatchAsync(malformedCalls, chatOptions, cancellationToken);
-                    chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Tool, malformedBatch.Results));
-                    TrimStreamingToolCallHistory(chatMessages);
-                    if (!malformedBatch.AllFailed)
+                        await policy.ExecuteBatchAsync(toolCalls: malformedCalls, chatOptions: chatOptions,
+                            cancellationToken: cancellationToken);
+                    chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Tool,
+                        contents: malformedBatch.Results));
+                    if (!malformedBatch.AllFailed) anyToolCallSucceededInStream = true;
+                    yield return new LlmStreamChunk
                     {
-                        anyToolCallSucceededInStream = true;
-                    }
+                        EndsToolBatch = true, ExecutedToolCalls = policy.ExecutedTraces.ToList()
+                    };
 
                     pendingFailedToolRetryInstruction = malformedBatch.AllFailed
-                        ? BuildFailedToolRetryInstruction(policy.ExecutedTraces)
+                        ? BuildFailedToolRetryInstruction(traces: policy.ExecutedTraces)
                         : null;
 
                     if (policy.IsMaxErrorsReached)
@@ -1668,56 +1805,62 @@ namespace CoreAI.Infrastructure.Llm
                             ExecutedToolCalls = policy.ExecutedTraces.ToList()
                         };
                         await foreach (LlmStreamChunk summaryChunk in RunFinalNoToolsSummaryTurnAsync(
+                                           stopReason:
                                            "Streaming tool loop hit max consecutive tool errors (malformed-tool-json path)",
-                                           errChunk3, turnUsage, streamModel))
-                        {
+                                           fallbackTerminal: errChunk3, usageSoFar: turnUsage, model: streamModel))
                             yield return summaryChunk;
-                        }
 
                         yield break;
                     }
 
                     if (policy.TurnEndingToolSucceeded)
                     {
-                        _logger.LogInfo(GameLogFeature.Llm,
+                        _logger.LogInfo(feature: GameLogFeature.Llm,
+                            message:
                             "MeaiLlmClient: Streaming turn closed by a turn-ending tool (malformed-tool-json path); " +
                             "the tool result is NOT sent back for another roundtrip.");
                         yield return BuildTurnEndedByToolChunk(
-                            policy, turnUsage, streamModel, lastRoundtripUsage);
+                            policy: policy, turnUsage: turnUsage, streamModel: streamModel,
+                            lastRoundtripUsage: lastRoundtripUsage);
                         yield break;
                     }
 
                     continue;
                 }
 
+                if (await policy.TryReadModErrorsAsync(cancellationToken: cancellationToken))
+                {
+                    if (policy.RetryModVerification()) continue;
+
+                    visibleText = policy.UnstableModVerificationReply;
+                    visibleChunks.Clear();
+                    visibleChunks.Add(item: visibleText);
+                }
+
                 if (!streamedVisibleToConsumer)
                 {
-                    string sanitizedFull = SanitizeAssistantVisibleText(visibleText, request);
-                    if (!string.Equals(visibleText, sanitizedFull, StringComparison.Ordinal))
+                    string sanitizedFull = SanitizeAssistantVisibleText(text: visibleText, request: request);
+                    if (!string.Equals(a: visibleText, b: sanitizedFull, comparisonType: StringComparison.Ordinal))
                     {
-                        if (!string.IsNullOrEmpty(sanitizedFull))
-                        {
-                            yield return MarkVisibleChunk(new LlmStreamChunk { Text = sanitizedFull });
-                        }
+                        if (!string.IsNullOrEmpty(value: sanitizedFull))
+                            yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = sanitizedFull });
                     }
                     else
                     {
                         foreach (string chunk in visibleChunks)
-                        {
-                            yield return MarkVisibleChunk(new LlmStreamChunk { Text = chunk });
-                        }
+                            yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = chunk });
                     }
                 }
                 else if (hybridToolJsonHold && hybridRawExclusiveEndEmitted < visibleText.Length)
                 {
-                    string rest = visibleText.Substring(hybridRawExclusiveEndEmitted);
-                    if (!string.IsNullOrEmpty(rest))
+                    string rest = visibleText.Substring(startIndex: hybridRawExclusiveEndEmitted);
+                    if (!string.IsNullOrEmpty(value: rest))
                     {
-                        string restSan = SanitizeAssistantVisibleText(rest, request);
-                        if (!string.IsNullOrEmpty(restSan))
+                        string restSan = SanitizeAssistantVisibleText(text: rest, request: request);
+                        if (!string.IsNullOrEmpty(value: restSan))
                         {
                             cancellationToken.ThrowIfCancellationRequested();
-                            yield return MarkVisibleChunk(new LlmStreamChunk { Text = restSan });
+                            yield return MarkVisibleChunk(visibleChunk: new LlmStreamChunk { Text = restSan });
                         }
                     }
                 }
@@ -1728,15 +1871,18 @@ namespace CoreAI.Infrastructure.Llm
                 // hidden thinking and end the roundtrip with zero visible text, zero tool calls and
                 // finish_reason=length - the user would see "Could not get a response". Retry ONCE
                 // with an explicit act-now nudge before surfacing the empty turn.
-                if (request.ForcedToolMode != LlmToolChoiceMode.None && !emittedAnyVisibleText &&
+                if (request.EffectiveToolMode != LlmToolChoiceMode.None && !emittedAnyVisibleText &&
                     nativeToolCalls.Count == 0 &&
-                    string.IsNullOrWhiteSpace(SanitizeAssistantVisibleText(visibleText, request)) &&
+                    string.IsNullOrWhiteSpace(
+                        value: SanitizeAssistantVisibleText(text: visibleText, request: request)) &&
                     !emptyResponseNudgeSent)
                 {
                     emptyResponseNudgeSent = true;
-                    _logger.LogWarning(GameLogFeature.Llm,
+                    _logger.LogWarning(feature: GameLogFeature.Llm,
+                        message:
                         "MeaiLlmClient: roundtrip produced no visible text and no tool calls (likely reasoning runaway consumed the output budget) - retrying once with an act-now nudge.");
-                    chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.User,
+                    chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                        content:
                         "Your previous response was empty - you likely spent the whole token budget on hidden reasoning. " +
                         "Act NOW: reply with the direct tool call or a short plain-text answer. Keep reasoning minimal."));
                     continue;
@@ -1744,33 +1890,55 @@ namespace CoreAI.Infrastructure.Llm
 
                 if (requiredToolMode && !anyToolCallEmittedInStream)
                 {
-                    int maxMissingRequiredToolResponses = Math.Max(1, _settings.MaxToolCallRetries);
+                    int maxMissingRequiredToolResponses = Math.Max(val1: 1, val2: _settings.MaxToolCallRetries);
                     if (missingRequiredToolResponses < maxMissingRequiredToolResponses)
                     {
                         missingRequiredToolResponses++;
                         // WHY: the prose goes back as history so the correction reads in context. It is a
                         // contract violation, never a call: text that looks like a call is not parsed or
                         // executed here, only answered with the same instruction the non-streaming path uses.
-                        if (!string.IsNullOrWhiteSpace(visibleText))
-                        {
-                            chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, visibleText));
-                        }
+                        if (!string.IsNullOrWhiteSpace(value: visibleText))
+                            chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                                contents: SmartToolCallingChatClient.WithRoundtripReasoning(
+                                    contents: new List<MEAI.AIContent> { new MEAI.TextContent(text: visibleText) },
+                                    reasoning: iterationReasoning.ToString())));
 
-                        chatMessages.Add(new MEAI.ChatMessage(MEAI.ChatRole.User,
-                            BuildMissingRequiredToolInstruction(requiredToolName)));
-                        _logger.LogWarning(GameLogFeature.Llm,
-                            "MeaiLlmClient: Streaming roundtrip ended without the required tool call " +
-                            $"(text length={visibleText.Length}); retrying with a contract-violation instruction " +
-                            $"({missingRequiredToolResponses}/{maxMissingRequiredToolResponses}).");
+                        chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.User,
+                            content: BuildMissingRequiredToolInstruction(requiredToolName: requiredToolName)));
+                        _logger.LogWarning(feature: GameLogFeature.Llm,
+                            message: "MeaiLlmClient: Streaming roundtrip ended without the required tool call " +
+                                     $"(text length={visibleText.Length}); retrying with a contract-violation instruction " +
+                                     $"({missingRequiredToolResponses}/{maxMissingRequiredToolResponses}).");
                         continue;
                     }
 
-                    _logger.LogWarning(GameLogFeature.Llm,
+                    _logger.LogWarning(feature: GameLogFeature.Llm,
+                        message:
                         $"MeaiLlmClient: Streaming model never emitted the required tool call after {missingRequiredToolResponses} correction(s); " +
                         "failing the turn instead of reporting success.");
                     yield return BuildMissingRequiredToolChunk(
-                        policy, requiredToolName, turnUsage, streamModel, lastRoundtripUsage);
+                        policy: policy, requiredToolName: requiredToolName, turnUsage: turnUsage,
+                        streamModel: streamModel, lastRoundtripUsage: lastRoundtripUsage);
                     yield break;
+                }
+
+                if (request.Inbox?.HasDeliveryDue == true)
+                {
+                    // WHY one more round: the player wrote while the model was giving this answer. The answer is
+                    // already on screen and stays in the history; the next request carries the line, and its reply
+                    // streams as a new message of the same turn.
+                    string answered = SanitizeAssistantVisibleText(text: visibleText, request: request);
+                    if (!string.IsNullOrWhiteSpace(value: answered))
+                        chatMessages.Add(item: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                            contents: SmartToolCallingChatClient.WithRoundtripReasoning(
+                                contents: new List<MEAI.AIContent> { new MEAI.TextContent(text: answered) },
+                                reasoning: iterationReasoning.ToString())));
+
+                    _logger.LogInfo(feature: GameLogFeature.Llm,
+                        message:
+                        $"MeaiLlmClient: {request.Inbox.PendingCount} line(s) from the player arrived during the answer; " +
+                        "running one more round so the model answers them.");
+                    continue;
                 }
 
                 LlmStreamChunk terminal = new()
@@ -1779,12 +1947,13 @@ namespace CoreAI.Infrastructure.Llm
                     Text = string.Empty,
                     ExecutedToolCalls = policy.ExecutedTraces.ToList()
                 };
-                ApplyStreamingUsageFields(terminal, turnUsage, streamModel);
-                OverrideTerminalPromptTokensWithLastRoundtrip(terminal, lastRoundtripUsage);
+                ApplyStreamingUsageFields(chunk: terminal, usage: turnUsage, model: streamModel);
+                OverrideTerminalPromptTokensWithLastRoundtrip(chunk: terminal, lastRoundtripUsage: lastRoundtripUsage);
                 yield return terminal;
-                string sanitizedForLog = SanitizeAssistantVisibleText(visibleText, request);
+                string sanitizedForLog = SanitizeAssistantVisibleText(text: visibleText, request: request);
                 int emittedLen = sanitizedForLog.Length;
-                _logger.LogInfo(GameLogFeature.Llm,
+                _logger.LogInfo(feature: GameLogFeature.Llm,
+                    message:
                     $"MeaiLlmClient: Streaming completed ({chunkCount} raw deltas, raw length={visibleText.Length}, sanitized length={emittedLen}, streamed live={streamedVisibleToConsumer})");
                 yield break;
             }
@@ -1795,27 +1964,21 @@ namespace CoreAI.Infrastructure.Llm
             LlmToolCallTrace failed = default;
             bool found = false;
             if (traces != null)
-            {
                 for (int i = traces.Count - 1; i >= 0; i--)
-                {
-                    if (!traces[i].Success)
+                    if (!traces[index: i].Success)
                     {
-                        failed = traces[i];
+                        failed = traces[index: i];
                         found = true;
                         break;
                     }
-                }
-            }
 
             if (!found)
-            {
                 return
                     "The previous tool call failed. Inspect the tool error, fix the arguments or code, and retry with a corrected tool call. Do not return an empty response.";
-            }
 
-            string name = string.IsNullOrWhiteSpace(failed.Name) ? "tool" : failed.Name.Trim();
-            string detail = ClipFailedToolDetail(name, failed.Detail);
-            return string.IsNullOrWhiteSpace(detail)
+            string name = string.IsNullOrWhiteSpace(value: failed.Name) ? "tool" : failed.Name.Trim();
+            string detail = ClipFailedToolDetail(toolName: name, detail: failed.Detail);
+            return string.IsNullOrWhiteSpace(value: detail)
                 ? $"The previous `{name}` tool call failed. Fix the arguments or code and retry with a corrected tool call. Do not return an empty response."
                 : $"The previous `{name}` tool call failed with this error: {detail}. Fix the arguments or code and retry with a corrected tool call. Do not return an empty response.";
         }
@@ -1827,14 +1990,13 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static string ClipFailedToolDetail(string toolName, string detail)
         {
-            string clipped = AiOrchestrator.ExtractToolTraceMessage(detail, out int total, out int dropped);
+            string clipped = AiOrchestrator.ExtractToolTraceMessage(detail: detail, originalChars: out int total,
+                droppedChars: out int dropped);
             if (dropped > 0)
-            {
                 Log.Instance.Info(
-                    $"[MeaiLlmClient] Failed tool '{toolName}' detail clipped in the retry instruction: " +
-                    $"{total} chars total -> {total - dropped} kept, {dropped} dropped.",
-                    LogTag.Llm);
-            }
+                    message: $"[MeaiLlmClient] Failed tool '{toolName}' detail clipped in the retry instruction: " +
+                             $"{total} chars total -> {total - dropped} kept, {dropped} dropped.",
+                    tag: LogTag.Llm);
 
             return clipped;
         }
@@ -1847,30 +2009,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static MEAI.UsageDetails AccumulateTurnUsage(MEAI.UsageDetails total, MEAI.UsageDetails add)
         {
-            return LlmUsageAccumulator.Accumulate(total, add);
-        }
-
-        /// <summary>
-        /// Streaming-loop counterpart of the non-streaming history trim: after every tool roundtrip
-        /// appends its assistant tool_calls + tool results to the message list, drop the oldest
-        /// resolved tool exchanges beyond <see cref="ICoreAISettings.MaxToolCallHistoryMessages"/>
-        /// via the shared <see cref="ToolCallHistoryTrimmer"/> (system + original user messages are
-        /// kept; units are removed whole so no tool message is ever orphaned). 0 = unlimited.
-        /// </summary>
-        private void TrimStreamingToolCallHistory(List<MEAI.ChatMessage> chatMessages)
-        {
-            int maxHistoryMessages = _settings.MaxToolCallHistoryMessages;
-            if (maxHistoryMessages <= 0)
-            {
-                return;
-            }
-
-            int removed = ToolCallHistoryTrimmer.Trim(chatMessages, maxHistoryMessages);
-            if (removed > 0 && _settings.LogMeaiToolCallingSteps)
-            {
-                _logger.LogInfo(GameLogFeature.Llm,
-                    $"MeaiLlmClient: Trimmed {removed} old tool call message(s) from the streaming loop, keeping {chatMessages.Count} total.");
-            }
+            return LlmUsageAccumulator.Accumulate(total: total, add: add);
         }
 
         /// <summary>
@@ -1882,12 +2021,9 @@ namespace CoreAI.Infrastructure.Llm
             LlmCompletionResult result,
             MEAI.UsageDetails lastRoundtripUsage)
         {
-            if (result == null)
-            {
-                return;
-            }
+            if (result == null) return;
 
-            result.LastRoundtripPromptTokens = ToLastRoundtripPromptTokens(lastRoundtripUsage);
+            result.LastRoundtripPromptTokens = ToLastRoundtripPromptTokens(lastRoundtripUsage: lastRoundtripUsage);
         }
 
         /// <summary>
@@ -1895,10 +2031,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static int? ToLastRoundtripPromptTokens(MEAI.UsageDetails lastRoundtripUsage)
         {
-            if (!(lastRoundtripUsage?.InputTokenCount > 0))
-            {
-                return null;
-            }
+            if (!(lastRoundtripUsage?.InputTokenCount > 0)) return null;
 
             return (int)lastRoundtripUsage.InputTokenCount.Value;
         }
@@ -1913,12 +2046,9 @@ namespace CoreAI.Infrastructure.Llm
         private static void OverrideTerminalPromptTokensWithLastRoundtrip(
             LlmStreamChunk chunk, MEAI.UsageDetails? lastRoundtripUsage)
         {
-            if (chunk == null || lastRoundtripUsage == null || !(lastRoundtripUsage.InputTokenCount > 0))
-            {
-                return;
-            }
+            if (chunk == null || lastRoundtripUsage == null || !(lastRoundtripUsage.InputTokenCount > 0)) return;
 
-            chunk.LastRoundtripPromptTokens = ClampTokenCount(lastRoundtripUsage.InputTokenCount.Value);
+            chunk.LastRoundtripPromptTokens = ClampTokenCount(value: lastRoundtripUsage.InputTokenCount.Value);
         }
 
         /// <summary>
@@ -1938,10 +2068,11 @@ namespace CoreAI.Infrastructure.Llm
             {
                 IsDone = true,
                 Text = string.Empty,
+                FinalAssistantContent = string.Empty,
                 ExecutedToolCalls = policy.ExecutedTraces.ToList()
             };
-            ApplyStreamingUsageFields(chunk, turnUsage, streamModel);
-            OverrideTerminalPromptTokensWithLastRoundtrip(chunk, lastRoundtripUsage);
+            ApplyStreamingUsageFields(chunk: chunk, usage: turnUsage, model: streamModel);
+            OverrideTerminalPromptTokensWithLastRoundtrip(chunk: chunk, lastRoundtripUsage: lastRoundtripUsage);
             return chunk;
         }
 
@@ -1951,7 +2082,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static string BuildMissingRequiredToolInstruction(string? requiredToolName)
         {
-            string target = string.IsNullOrWhiteSpace(requiredToolName)
+            string target = string.IsNullOrWhiteSpace(value: requiredToolName)
                 ? "one of the available tools"
                 : $"the '{requiredToolName}' tool";
             return "Tool-call contract violation: call " + target +
@@ -1971,7 +2102,7 @@ namespace CoreAI.Infrastructure.Llm
             string streamModel,
             MEAI.UsageDetails? lastRoundtripUsage)
         {
-            string target = string.IsNullOrWhiteSpace(requiredToolName)
+            string target = string.IsNullOrWhiteSpace(value: requiredToolName)
                 ? "a required tool"
                 : $"required tool '{requiredToolName}'";
             LlmStreamChunk chunk = new()
@@ -1982,45 +2113,27 @@ namespace CoreAI.Infrastructure.Llm
                 ErrorCode = LlmErrorCode.EmptyResponse,
                 ExecutedToolCalls = policy.ExecutedTraces.ToList()
             };
-            ApplyStreamingUsageFields(chunk, turnUsage, streamModel);
-            OverrideTerminalPromptTokensWithLastRoundtrip(chunk, lastRoundtripUsage);
+            ApplyStreamingUsageFields(chunk: chunk, usage: turnUsage, model: streamModel);
+            OverrideTerminalPromptTokensWithLastRoundtrip(chunk: chunk, lastRoundtripUsage: lastRoundtripUsage);
             return chunk;
         }
 
         private static int? ExtractReasoningTokens(MEAI.AdditionalPropertiesDictionary<long>? counts)
         {
-            if (counts != null)
-            {
-                foreach (KeyValuePair<string, long> count in counts)
-                {
-                    if (count.Key.Equals("reasoning_tokens", StringComparison.OrdinalIgnoreCase) ||
-                        count.Key.EndsWith(".reasoning_tokens", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return ClampTokenCount(count.Value);
-                    }
-                }
-            }
-
-            return null;
+            return CoreAI.Diagnostics.LlmUsageCountKeys.ReasoningTokens(counts: counts);
         }
 
         private static void ApplyStreamingUsageFields(LlmStreamChunk chunk, MEAI.UsageDetails? usage, string model)
         {
-            if (chunk == null || usage == null)
-            {
-                return;
-            }
+            if (chunk == null || usage == null) return;
 
             chunk.PromptTokens = (int)(usage.InputTokenCount ?? 0);
             chunk.CompletionTokens = (int)(usage.OutputTokenCount ?? 0);
             chunk.TotalTokens = (int)(usage.TotalTokenCount ?? 0);
-            chunk.ReasoningTokens = ExtractReasoningTokens(usage.AdditionalCounts);
+            chunk.ReasoningTokens = ExtractReasoningTokens(counts: usage.AdditionalCounts);
             (chunk.CacheReadTokens, chunk.CacheWriteTokens) =
-                ExtractCacheTokenCounts(usage.AdditionalCounts);
-            if (!string.IsNullOrEmpty(model))
-            {
-                chunk.Model = model;
-            }
+                ExtractCacheTokenCounts(additionalCounts: usage.AdditionalCounts);
+            if (!string.IsNullOrEmpty(value: model)) chunk.Model = model;
         }
 
         /// <summary>
@@ -2045,48 +2158,12 @@ namespace CoreAI.Infrastructure.Llm
         internal static (int CacheReadTokens, int CacheWriteTokens) ExtractCacheTokenCounts(
             MEAI.AdditionalPropertiesDictionary<long>? additionalCounts)
         {
-            if (additionalCounts == null || additionalCounts.Count == 0)
-            {
-                return (0, 0);
-            }
-
-            long cacheRead = 0;
-            long cacheWrite = 0;
-            foreach (KeyValuePair<string, long> count in additionalCounts)
-            {
-                string key = count.Key;
-                if (string.IsNullOrEmpty(key) ||
-                    key.IndexOf("cache", StringComparison.OrdinalIgnoreCase) < 0)
-                {
-                    continue;
-                }
-
-                bool isRead = key.IndexOf("read", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                              key.IndexOf("cached", StringComparison.OrdinalIgnoreCase) >= 0;
-                bool isWrite = key.IndexOf("write", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                               key.IndexOf("creation", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                               key.IndexOf("create", StringComparison.OrdinalIgnoreCase) >= 0;
-
-                if (isRead)
-                {
-                    cacheRead += Math.Max(0, count.Value);
-                }
-
-                if (isWrite)
-                {
-                    cacheWrite += Math.Max(0, count.Value);
-                }
-            }
-
-            return (ClampTokenCount(cacheRead), ClampTokenCount(cacheWrite));
+            return CoreAI.Diagnostics.LlmUsageCountKeys.CacheTokens(counts: additionalCounts);
         }
 
         private static int ClampTokenCount(long value)
         {
-            if (value <= 0)
-            {
-                return 0;
-            }
+            if (value <= 0) return 0;
 
             return value > int.MaxValue ? int.MaxValue : (int)value;
         }
@@ -2105,27 +2182,17 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static string ConcatenateAssistantReasoningText(MEAI.ChatResponse response)
         {
-            if (response?.Messages == null || response.Messages.Count == 0)
-            {
-                return string.Empty;
-            }
+            if (response?.Messages == null || response.Messages.Count == 0) return string.Empty;
 
             System.Text.StringBuilder sb = new();
             foreach (MEAI.ChatMessage message in response.Messages)
             {
-                if (message?.Contents == null)
-                {
-                    continue;
-                }
+                if (message?.Contents == null) continue;
 
                 foreach (MEAI.AIContent content in message.Contents)
-                {
                     if (content is MEAI.TextReasoningContent reasoning &&
-                        !string.IsNullOrEmpty(reasoning.Text))
-                    {
-                        sb.Append(reasoning.Text);
-                    }
-                }
+                        !string.IsNullOrEmpty(value: reasoning.Text))
+                        sb.Append(value: reasoning.Text);
             }
 
             return sb.ToString();
@@ -2140,10 +2207,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static string GetStreamingUpdateText(MEAI.ChatResponseUpdate update)
         {
-            if (update.Role.HasValue && update.Role.Value != MEAI.ChatRole.Assistant)
-            {
-                return string.Empty;
-            }
+            if (update.Role.HasValue && update.Role.Value != MEAI.ChatRole.Assistant) return string.Empty;
 
             return update.Text;
         }
@@ -2155,19 +2219,14 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static bool IsGenerationProgressUpdate(MEAI.ChatResponseUpdate update)
         {
-            if (update?.AdditionalProperties == null)
-            {
-                return false;
-            }
+            if (update?.AdditionalProperties == null) return false;
 
             if (!update.AdditionalProperties.TryGetValue<string>(
-                    MeaiOpenAiChatClient.GenerationProgressMetadataKey, out string marker))
-            {
+                    key: MeaiOpenAiChatClient.GenerationProgressMetadataKey, value: out string marker))
                 return false;
-            }
 
-            return string.Equals(marker?.Trim(), MeaiOpenAiChatClient.GenerationProgressPhaseProcessing,
-                StringComparison.OrdinalIgnoreCase);
+            return string.Equals(a: marker?.Trim(), b: MeaiOpenAiChatClient.GenerationProgressPhaseProcessing,
+                comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
@@ -2178,23 +2237,21 @@ namespace CoreAI.Infrastructure.Llm
         private bool InterpretsProseAsToolCalls(LlmCompletionRequest request)
         {
             return LlmToolChannelPolicy.InterpretsProse(
-                _supportsNativeToolCalling, request?.AllowTextShapedToolCallsOnNativeEndpoint,
-                request?.ForcedToolMode ?? LlmToolChoiceMode.Auto);
+                supportsNativeToolCalling: SupportsNativeToolCalling,
+                explicitNativeFallback: request?.AllowTextShapedToolCallsOnNativeEndpoint,
+                toolMode: request?.EffectiveToolMode ?? LlmToolChoiceMode.Auto);
         }
 
         private string SanitizeAssistantVisibleText(string text, LlmCompletionRequest request)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return text;
-            }
+            if (string.IsNullOrEmpty(value: text)) return text;
 
-            string stripped = LlmResponseSanitizer.StripLeadingSystemPromptEcho(text, request.SystemPrompt);
-            if (!string.Equals(text, stripped, StringComparison.Ordinal))
-            {
-                _logger.LogWarning(GameLogFeature.Llm,
+            string stripped =
+                LlmResponseSanitizer.StripLeadingSystemPromptEcho(content: text, systemPrompt: request.SystemPrompt);
+            if (!string.Equals(a: text, b: stripped, comparisonType: StringComparison.Ordinal))
+                _logger.LogWarning(feature: GameLogFeature.Llm,
+                    message:
                     $"MeaiLlmClient: Removed leading system-prompt echo from assistant text ({text.Length} -> {stripped.Length} chars).");
-            }
 
             return stripped;
         }
@@ -2205,26 +2262,24 @@ namespace CoreAI.Infrastructure.Llm
             return requestMaxToolCallRoundtrips ?? settings.MaxToolCallRoundtrips;
         }
 
+        /// <summary>True when reasoning text (a provider channel or split think text) holds a complete tool-call JSON.</summary>
+        internal static bool ContainsReasoningToolCall(string reasoning)
+        {
+            return !string.IsNullOrWhiteSpace(value: reasoning) &&
+                   FindToolCallJsonSpans(text: StripCodeBlocks(text: reasoning)).Count > 0;
+        }
+
         internal static bool ContainsCompleteThinkBlockToolCall(string rawText)
         {
-            if (string.IsNullOrWhiteSpace(rawText))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: rawText)) return false;
 
-            foreach (Match match in Regex.Matches(rawText, @"<think\b[^>]*>([\s\S]*?)</think>",
-                         RegexOptions.IgnoreCase))
+            foreach (Match match in Regex.Matches(input: rawText, pattern: @"<think\b[^>]*>([\s\S]*?)</think>",
+                         options: RegexOptions.IgnoreCase))
             {
-                string hidden = match.Groups.Count > 1 ? match.Groups[1].Value : string.Empty;
-                if (string.IsNullOrWhiteSpace(hidden))
-                {
-                    continue;
-                }
+                string hidden = match.Groups.Count > 1 ? match.Groups[groupnum: 1].Value : string.Empty;
+                if (string.IsNullOrWhiteSpace(value: hidden)) continue;
 
-                if (FindToolCallJsonSpans(StripCodeBlocks(hidden)).Count > 0)
-                {
-                    return true;
-                }
+                if (FindToolCallJsonSpans(text: StripCodeBlocks(text: hidden)).Count > 0) return true;
             }
 
             return false;
@@ -2242,21 +2297,19 @@ namespace CoreAI.Infrastructure.Llm
             toolCall = null;
             cleanedText = text ?? string.Empty;
             reason = string.Empty;
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: text)) return false;
 
-            string search = StripCodeBlocks(text);
-            int incompleteStart = GetFirstIncompleteBraceStart(search);
+            string search = StripCodeBlocks(text: text);
+            int incompleteStart = GetFirstIncompleteBraceStart(search: search);
             if (incompleteStart >= 0 && incompleteStart < search.Length)
             {
-                string candidate = text.Substring(incompleteStart);
-                if (forceMalformed || LooksLikeJsonObjectPrefix(candidate))
+                string candidate = text.Substring(startIndex: incompleteStart);
+                if (forceMalformed || LooksLikeJsonObjectPrefix(candidate: candidate))
                 {
-                    string name = ResolveMalformedToolName(candidate, requestedTools, aiTools);
-                    toolCall = CreateMalformedToolCall(name, candidate);
-                    cleanedText = text.Substring(0, incompleteStart).TrimEnd();
+                    string name = ResolveMalformedToolName(candidate: candidate, requestedTools: requestedTools,
+                        aiTools: aiTools);
+                    toolCall = CreateMalformedToolCall(name: name, raw: candidate);
+                    cleanedText = text.Substring(startIndex: 0, length: incompleteStart).TrimEnd();
                     reason = forceMalformed
                         ? "candidate-too-large"
                         : "incomplete-json-object";
@@ -2264,28 +2317,20 @@ namespace CoreAI.Infrastructure.Llm
                 }
             }
 
-            foreach (JsonSpan span in FindBalancedObjectSpans(search))
+            foreach (JsonSpan span in FindBalancedObjectSpans(text: search))
             {
-                if (span.Start >= text.Length || span.Start + span.Length > text.Length)
-                {
-                    continue;
-                }
+                if (span.Start >= text.Length || span.Start + span.Length > text.Length) continue;
 
-                string candidate = text.Substring(span.Start, span.Length);
-                if (!LooksLikeToolCallObject(candidate))
-                {
-                    continue;
-                }
+                string candidate = text.Substring(startIndex: span.Start, length: span.Length);
+                if (!LooksLikeToolCallObject(candidate: candidate)) continue;
 
-                if (TryParseToolCallJson(candidate))
-                {
-                    continue;
-                }
+                if (TryParseToolCallJson(candidate: candidate)) continue;
 
-                string name = ResolveMalformedToolName(candidate, requestedTools, aiTools);
-                toolCall = CreateMalformedToolCall(name, candidate);
-                cleanedText = (text.Substring(0, span.Start) +
-                               text.Substring(span.Start + span.Length)).Trim();
+                string name = ResolveMalformedToolName(candidate: candidate, requestedTools: requestedTools,
+                    aiTools: aiTools);
+                toolCall = CreateMalformedToolCall(name: name, raw: candidate);
+                cleanedText = (text.Substring(startIndex: 0, length: span.Start) +
+                               text.Substring(startIndex: span.Start + span.Length)).Trim();
                 reason = "malformed-tool-json";
                 return true;
             }
@@ -2316,7 +2361,8 @@ namespace CoreAI.Infrastructure.Llm
         {
             // WHY: delegates to the hardened portable extractor instead of a local parser so
             // cited schema examples never execute and the guards aren't duplicated.
-            return TryPortableToolExtract(text, out toolCalls, out cleanedText, knownToolNames);
+            return TryPortableToolExtract(text: text, toolCalls: out toolCalls, cleanedText: out cleanedText,
+                knownToolNames: knownToolNames);
         }
 
         /// <summary>
@@ -2331,30 +2377,29 @@ namespace CoreAI.Infrastructure.Llm
         {
             toolCalls = new List<MEAI.FunctionCallContent>();
             cleanedText = text ?? string.Empty;
-            if (!LlmToolCallTextExtractor.TryExtract(text, knownToolNames, out List<LlmToolCallTextExtractor.Match> matches,
-                    out cleanedText))
-            {
+            if (!LlmToolCallTextExtractor.TryExtract(text: text, knownToolNames: knownToolNames,
+                    matches: out List<LlmToolCallTextExtractor.Match> matches,
+                    cleanedText: out cleanedText))
                 return false;
-            }
 
             foreach (LlmToolCallTextExtractor.Match m in matches)
-            {
                 try
                 {
                     Dictionary<string, object?> arguments =
-                        JsonConvert.DeserializeObject<Dictionary<string, object?>>(m.ArgumentsJson)
+                        JsonConvert.DeserializeObject<Dictionary<string, object?>>(value: m.ArgumentsJson,
+                            settings: ToolExecutionPolicy.RawArgumentJsonSettings(name: m.Name))
                         ?? new Dictionary<string, object?>();
 
                     // Normalize JObject/JArray values to strings for MEAI compatibility.
-                    NormalizeJTokenValues(arguments);
+                    NormalizeJTokenValues(arguments: arguments);
 
                     string callId = $"stream_call_{m.Name}_{Guid.NewGuid():N}";
-                    toolCalls.Add(new MEAI.FunctionCallContent(callId, m.Name, arguments));
+                    toolCalls.Add(
+                        item: new MEAI.FunctionCallContent(callId: callId, name: m.Name, arguments: arguments));
                 }
                 catch
                 {
                 }
-            }
 
             return toolCalls.Count > 0;
         }
@@ -2367,24 +2412,21 @@ namespace CoreAI.Infrastructure.Llm
         public static string StripEmbeddedToolCallJsonForDisplay(string assistantText,
             IReadOnlyCollection<string> knownToolNames = null)
         {
-            if (string.IsNullOrWhiteSpace(assistantText))
-            {
-                return assistantText ?? string.Empty;
-            }
+            if (string.IsNullOrWhiteSpace(value: assistantText)) return assistantText ?? string.Empty;
 
-            return TryExtractToolCallsFromText(assistantText, out _, out string cleaned, knownToolNames) ? cleaned : assistantText;
+            return TryExtractToolCallsFromText(text: assistantText, toolCalls: out _, cleanedText: out string cleaned,
+                knownToolNames: knownToolNames)
+                ? cleaned
+                : assistantText;
         }
 
         /// <summary>Removes fenced code blocks (```...```) from text to prevent false positive tool call detection.</summary>
         internal static string StripCodeBlocks(string text)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return text;
-            }
+            if (string.IsNullOrEmpty(value: text)) return text;
 
             // Replace ```...``` blocks with whitespace of the same length to preserve positions
-            return Regex.Replace(text, @"```[\s\S]*?```", m => new string(' ', m.Length));
+            return Regex.Replace(input: text, pattern: @"```[\s\S]*?```", m => new string(c: ' ', count: m.Length));
         }
 
         /// <summary>Checks if a JSON string has the exact tool-call shape (top-level "name" string plus "arguments" object or "arguments_json" string).</summary>
@@ -2393,7 +2435,7 @@ namespace CoreAI.Infrastructure.Llm
             // WHY: Shared with the portable extractor so the hybrid-hold span detection and the
             // execution path agree on what counts as a tool call (substring hits alone treated
             // quoted schema examples as commands).
-            return LlmToolCallTextExtractor.LooksLikeToolCallJson(json);
+            return LlmToolCallTextExtractor.LooksLikeToolCallJson(json: json);
         }
 
         /// <summary>
@@ -2403,23 +2445,15 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static void NormalizeJTokenValues<T>(Dictionary<string, T> arguments)
         {
-            if (arguments == null)
-            {
-                return;
-            }
+            if (arguments == null) return;
 
-            List<string> keys = new(arguments.Keys);
+            List<string> keys = new(collection: arguments.Keys);
             foreach (string key in keys)
             {
-                object val = arguments[key];
+                object val = arguments[key: key];
                 if (val is JObject jo)
-                {
-                    arguments[key] = (T)(object)jo.ToString(Formatting.None);
-                }
-                else if (val is JArray ja)
-                {
-                    arguments[key] = (T)(object)ja.ToString(Formatting.None);
-                }
+                    arguments[key: key] = (T)(object)jo.ToString(formatting: Formatting.None);
+                else if (val is JArray ja) arguments[key: key] = (T)(object)ja.ToString(formatting: Formatting.None);
             }
         }
 
@@ -2430,19 +2464,13 @@ namespace CoreAI.Infrastructure.Llm
         internal static List<JsonSpan> FindToolCallJsonSpans(string text)
         {
             List<JsonSpan> spans = new();
-            if (string.IsNullOrEmpty(text))
-            {
-                return spans;
-            }
+            if (string.IsNullOrEmpty(value: text)) return spans;
 
             int i = 0;
             while (i < text.Length)
             {
-                int braceStart = text.IndexOf('{', i);
-                if (braceStart < 0)
-                {
-                    break;
-                }
+                int braceStart = text.IndexOf(value: '{', startIndex: i);
+                if (braceStart < 0) break;
 
                 // Try to find matching closing brace
                 int depth = 0;
@@ -2452,7 +2480,7 @@ namespace CoreAI.Infrastructure.Llm
 
                 for (; j < text.Length; j++)
                 {
-                    char c = text[j];
+                    char c = text[index: j];
 
                     if (escaped)
                     {
@@ -2472,10 +2500,7 @@ namespace CoreAI.Infrastructure.Llm
                         continue;
                     }
 
-                    if (inString)
-                    {
-                        continue;
-                    }
+                    if (inString) continue;
 
                     if (c == '{')
                     {
@@ -2486,11 +2511,9 @@ namespace CoreAI.Infrastructure.Llm
                         depth--;
                         if (depth == 0)
                         {
-                            string candidate = text.Substring(braceStart, j - braceStart + 1);
-                            if (IsValidToolCallJson(candidate))
-                            {
-                                spans.Add(new JsonSpan { Start = braceStart, Length = j - braceStart + 1 });
-                            }
+                            string candidate = text.Substring(startIndex: braceStart, length: j - braceStart + 1);
+                            if (IsValidToolCallJson(json: candidate))
+                                spans.Add(item: new JsonSpan { Start = braceStart, Length = j - braceStart + 1 });
 
                             break;
                         }
@@ -2506,19 +2529,13 @@ namespace CoreAI.Infrastructure.Llm
         private static List<JsonSpan> FindBalancedObjectSpans(string text)
         {
             List<JsonSpan> spans = new();
-            if (string.IsNullOrEmpty(text))
-            {
-                return spans;
-            }
+            if (string.IsNullOrEmpty(value: text)) return spans;
 
             int i = 0;
             while (i < text.Length)
             {
-                int braceStart = text.IndexOf('{', i);
-                if (braceStart < 0)
-                {
-                    break;
-                }
+                int braceStart = text.IndexOf(value: '{', startIndex: i);
+                if (braceStart < 0) break;
 
                 int depth = 0;
                 bool inString = false;
@@ -2527,7 +2544,7 @@ namespace CoreAI.Infrastructure.Llm
 
                 for (; j < text.Length; j++)
                 {
-                    char c = text[j];
+                    char c = text[index: j];
                     if (escaped)
                     {
                         escaped = false;
@@ -2546,10 +2563,7 @@ namespace CoreAI.Infrastructure.Llm
                         continue;
                     }
 
-                    if (inString)
-                    {
-                        continue;
-                    }
+                    if (inString) continue;
 
                     if (c == '{')
                     {
@@ -2560,7 +2574,7 @@ namespace CoreAI.Infrastructure.Llm
                         depth--;
                         if (depth == 0)
                         {
-                            spans.Add(new JsonSpan { Start = braceStart, Length = j - braceStart + 1 });
+                            spans.Add(item: new JsonSpan { Start = braceStart, Length = j - braceStart + 1 });
                             break;
                         }
                     }
@@ -2574,7 +2588,7 @@ namespace CoreAI.Infrastructure.Llm
 
         /// <summary>Matches a candidate whose first key's value opens ANOTHER container; see <see cref="LooksLikeJsonObjectPrefix"/>.</summary>
         private static readonly Regex NestedContainerPrefixPattern =
-            new(@"^\{\s*""[^""]+""\s*:\s*[\{\[]", RegexOptions.Compiled);
+            new(pattern: @"^\{\s*""[^""]+""\s*:\s*[\{\[]", options: RegexOptions.Compiled);
 
         /// <summary>
         /// WHY: a truncated object is held only while it might still grow into a tool call. Requiring the
@@ -2594,42 +2608,36 @@ namespace CoreAI.Infrastructure.Llm
         private static bool LooksLikeJsonObjectPrefix(string candidate)
         {
             string trimmed = candidate?.TrimStart() ?? string.Empty;
-            if (!trimmed.StartsWith("{", StringComparison.Ordinal))
-            {
-                return false;
-            }
+            if (!trimmed.StartsWith(value: "{", comparisonType: StringComparison.Ordinal)) return false;
 
-            return trimmed.Contains("\"name\"", StringComparison.Ordinal) ||
-                   trimmed.Contains("\"arguments\"", StringComparison.Ordinal) ||
-                   trimmed.Contains("\"arguments_json\"", StringComparison.Ordinal) ||
-                   NestedContainerPrefixPattern.IsMatch(trimmed);
+            return trimmed.Contains(value: "\"name\"", comparisonType: StringComparison.Ordinal) ||
+                   trimmed.Contains(value: "\"arguments\"", comparisonType: StringComparison.Ordinal) ||
+                   trimmed.Contains(value: "\"arguments_json\"", comparisonType: StringComparison.Ordinal) ||
+                   NestedContainerPrefixPattern.IsMatch(input: trimmed);
         }
 
         private static bool LooksLikeToolCallObject(string candidate)
         {
-            return !string.IsNullOrWhiteSpace(candidate) &&
-                   candidate.Contains("\"name\"", StringComparison.Ordinal) &&
-                   (candidate.Contains("\"arguments\"", StringComparison.Ordinal) ||
-                    candidate.Contains("\"arguments_json\"", StringComparison.Ordinal));
+            return !string.IsNullOrWhiteSpace(value: candidate) &&
+                   candidate.Contains(value: "\"name\"", comparisonType: StringComparison.Ordinal) &&
+                   (candidate.Contains(value: "\"arguments\"", comparisonType: StringComparison.Ordinal) ||
+                    candidate.Contains(value: "\"arguments_json\"", comparisonType: StringComparison.Ordinal));
         }
 
         private static bool TryParseToolCallJson(string candidate)
         {
             try
             {
-                JObject json = JObject.Parse(candidate);
-                string functionName = json["name"]?.ToString()?.Trim();
-                JToken argsToken = json["arguments"] ?? json["arguments_json"];
-                if (string.IsNullOrWhiteSpace(functionName) || argsToken == null)
-                {
-                    return false;
-                }
+                JObject json = JObject.Parse(json: candidate);
+                string functionName = json[propertyName: "name"]?.ToString()?.Trim();
+                JToken argsToken = json[propertyName: "arguments"] ?? json[propertyName: "arguments_json"];
+                if (string.IsNullOrWhiteSpace(value: functionName) || argsToken == null) return false;
 
                 string argsStr = argsToken.Type == JTokenType.String
                     ? argsToken.ToString()
-                    : argsToken.ToString(Formatting.None);
+                    : argsToken.ToString(formatting: Formatting.None);
 
-                return JsonConvert.DeserializeObject<Dictionary<string, object?>>(argsStr) != null;
+                return JsonConvert.DeserializeObject<Dictionary<string, object?>>(value: argsStr) != null;
             }
             catch
             {
@@ -2642,20 +2650,15 @@ namespace CoreAI.Infrastructure.Llm
             IReadOnlyList<ILlmTool> requestedTools,
             IReadOnlyList<MEAI.AIFunction> aiTools)
         {
-            Match match = Regex.Match(candidate ?? string.Empty, @"""name""\s*:\s*""([^""]+)""");
-            if (match.Success && !string.IsNullOrWhiteSpace(match.Groups[1].Value))
-            {
-                return match.Groups[1].Value.Trim();
-            }
+            Match match = Regex.Match(input: candidate ?? string.Empty, pattern: @"""name""\s*:\s*""([^""]+)""");
+            if (match.Success && !string.IsNullOrWhiteSpace(value: match.Groups[groupnum: 1].Value))
+                return match.Groups[groupnum: 1].Value.Trim();
 
             string boundName = aiTools?.FirstOrDefault()?.Name;
-            if (!string.IsNullOrWhiteSpace(boundName))
-            {
-                return boundName;
-            }
+            if (!string.IsNullOrWhiteSpace(value: boundName)) return boundName;
 
             string requestedName = requestedTools?.FirstOrDefault()?.Name;
-            return string.IsNullOrWhiteSpace(requestedName)
+            return string.IsNullOrWhiteSpace(value: requestedName)
                 ? "tool_call_parse_error"
                 : requestedName;
         }
@@ -2667,7 +2670,8 @@ namespace CoreAI.Infrastructure.Llm
                 { ToolCallArgumentMarkers.RawArgumentsKey, raw ?? string.Empty },
                 { ToolCallArgumentMarkers.ParseErrorKey, true }
             };
-            return new MEAI.FunctionCallContent($"stream_parse_error_{Guid.NewGuid():N}", name, arguments);
+            return new MEAI.FunctionCallContent(callId: $"stream_parse_error_{Guid.NewGuid():N}", name: name,
+                arguments: arguments);
         }
 
         /// <summary>
@@ -2681,24 +2685,20 @@ namespace CoreAI.Infrastructure.Llm
         internal static string? GetHybridUnemittedSuffix(string visibleText, int hybridRawExclusiveEndEmitted,
             IReadOnlyCollection<string> knownToolNames = null)
         {
-            if (string.IsNullOrEmpty(visibleText) || hybridRawExclusiveEndEmitted >= visibleText.Length)
-            {
+            if (string.IsNullOrEmpty(value: visibleText) || hybridRawExclusiveEndEmitted >= visibleText.Length)
                 return null;
-            }
 
-            int from = Math.Max(0, hybridRawExclusiveEndEmitted);
-            string heldTail = visibleText.Substring(from);
-            if (string.IsNullOrWhiteSpace(heldTail))
-            {
-                return null;
-            }
+            int from = Math.Max(val1: 0, val2: hybridRawExclusiveEndEmitted);
+            string heldTail = visibleText.Substring(startIndex: from);
+            if (string.IsNullOrWhiteSpace(value: heldTail)) return null;
 
             // Strip any tool-call JSON that lived in the held tail so only prose remains.
-            string strippedTail = TryExtractToolCallsFromText(heldTail, out _, out string cleanedTail, knownToolNames)
+            string strippedTail = TryExtractToolCallsFromText(text: heldTail, toolCalls: out _,
+                cleanedText: out string cleanedTail, knownToolNames: knownToolNames)
                 ? cleanedTail
                 : heldTail;
 
-            return string.IsNullOrEmpty(strippedTail) ? null : strippedTail;
+            return string.IsNullOrEmpty(value: strippedTail) ? null : strippedTail;
         }
 
         /// <summary>
@@ -2742,50 +2742,42 @@ namespace CoreAI.Infrastructure.Llm
         {
             List<HybridProseSegment> segments = new();
             exclusiveSafeEnd = 0;
-            if (string.IsNullOrEmpty(text))
-            {
-                return segments;
-            }
+            if (string.IsNullOrEmpty(value: text)) return segments;
 
-            string search = StripCodeBlocks(text);
+            string search = StripCodeBlocks(text: text);
 
             // Hold boundary = start of the first STILL-INCOMPLETE (unclosed) brace that could grow into a
             // tool call. Completed tool-call JSON spans do NOT lower this boundary - they are hidden in
             // place so prose after their closing `}` keeps streaming live.
-            int holdBoundary = GetFirstIncompleteBraceStart(search);
+            int holdBoundary = GetFirstIncompleteBraceStart(search: search);
 
             // Completed text-shaped tool-call JSON spans (to hide) that fall before the hold boundary.
-            LlmToolCallTextExtractor.TryExtract(text, knownToolNames,
-                out List<LlmToolCallTextExtractor.Match> toolSpans, out _);
+            LlmToolCallTextExtractor.TryExtract(text: text, knownToolNames: knownToolNames,
+                matches: out List<LlmToolCallTextExtractor.Match> toolSpans, cleanedText: out _);
 
             // WHY in place: this method runs once per streamed chunk whenever prose is being parsed for
             // tool calls, and OrderBy allocated its iterator, key array and comparer every time just to
             // order a handful of spans. The list is freshly built by TryExtract, so nobody else can
             // observe the reordering, and (Start, Length) is a total order over the non-overlapping
             // spans it produces, so the sequence is the one the stable LINQ sort produced.
-            toolSpans.Sort(ByStartThenLength);
+            toolSpans.Sort(comparison: ByStartThenLength);
 
             int cursor = 0;
             foreach (LlmToolCallTextExtractor.Match span in toolSpans)
             {
-                if (span.Start >= holdBoundary)
-                {
-                    break;
-                }
+                if (span.Start >= holdBoundary) break;
 
                 if (span.Start > cursor)
-                {
-                    segments.Add(new HybridProseSegment(cursor, span.Start - cursor, false));
-                }
+                    segments.Add(item: new HybridProseSegment(start: cursor, length: span.Start - cursor,
+                        isToolJson: false));
 
-                segments.Add(new HybridProseSegment(span.Start, span.Length, true));
+                segments.Add(item: new HybridProseSegment(start: span.Start, length: span.Length, isToolJson: true));
                 cursor = span.Start + span.Length;
             }
 
             if (holdBoundary > cursor)
-            {
-                segments.Add(new HybridProseSegment(cursor, holdBoundary - cursor, false));
-            }
+                segments.Add(item: new HybridProseSegment(start: cursor, length: holdBoundary - cursor,
+                    isToolJson: false));
 
             exclusiveSafeEnd = holdBoundary;
             return segments;
@@ -2797,8 +2789,8 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static readonly Comparison<LlmToolCallTextExtractor.Match> ByStartThenLength =
             (left, right) => left.Start != right.Start
-                ? left.Start.CompareTo(right.Start)
-                : left.Length.CompareTo(right.Length);
+                ? left.Start.CompareTo(value: right.Start)
+                : left.Length.CompareTo(value: right.Length);
 
         /// <summary>
         /// Returns the index of the first still-open (unbalanced) <c>{</c> in <paramref name="search"/> — the
@@ -2808,19 +2800,13 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static int GetFirstIncompleteBraceStart(string search)
         {
-            if (string.IsNullOrEmpty(search))
-            {
-                return 0;
-            }
+            if (string.IsNullOrEmpty(value: search)) return 0;
 
             int i = 0;
             while (i < search.Length)
             {
-                int braceStart = search.IndexOf('{', i);
-                if (braceStart < 0)
-                {
-                    break;
-                }
+                int braceStart = search.IndexOf(value: '{', startIndex: i);
+                if (braceStart < 0) break;
 
                 int depth = 0;
                 bool inString = false;
@@ -2829,7 +2815,7 @@ namespace CoreAI.Infrastructure.Llm
 
                 for (; j < search.Length; j++)
                 {
-                    char c = search[j];
+                    char c = search[index: j];
 
                     if (escaped)
                     {
@@ -2849,10 +2835,7 @@ namespace CoreAI.Infrastructure.Llm
                         continue;
                     }
 
-                    if (inString)
-                    {
-                        continue;
-                    }
+                    if (inString) continue;
 
                     if (c == '{')
                     {
@@ -2861,18 +2844,13 @@ namespace CoreAI.Infrastructure.Llm
                     else if (c == '}')
                     {
                         depth--;
-                        if (depth == 0)
-                        {
-                            break;
-                        }
+                        if (depth == 0) break;
                     }
                 }
 
                 if (depth != 0)
-                {
                     // Unbalanced from braceStart to end of text: hold from here.
                     return braceStart;
-                }
 
                 i = j + 1;
             }
@@ -2887,15 +2865,20 @@ namespace CoreAI.Infrastructure.Llm
             public int Length;
         }
 
-        private static string RequiredToolBindingError(LlmCompletionRequest request, IReadOnlyList<MEAI.AIFunction> tools)
+        private static string RequiredToolBindingError(LlmCompletionRequest request,
+            IReadOnlyList<MEAI.AIFunction> tools)
         {
+            if (request.ToolSchemaOverride != null) return null;
             if (request.ForcedToolMode == LlmToolChoiceMode.RequireAny && !tools.Any(tool => tool != null))
-                return "A tool call is required, but no callable tool is bound for this request. Check tool registration and memory-store wiring.";
-            if (request.ForcedToolMode != LlmToolChoiceMode.RequireSpecific) return null;
+                return
+                    "A tool call is required, but no callable tool is bound for this request. Check tool registration and memory-store wiring.";
+            if (request.ForcedToolMode != LlmToolChoiceMode.RequireSpecific &&
+                !(request.PreserveToolDefinitions && !string.IsNullOrWhiteSpace(request.RequiredToolName)))
+                return null;
             string requiredName = request.RequiredToolName?.Trim();
-            if (string.IsNullOrEmpty(requiredName))
+            if (string.IsNullOrEmpty(value: requiredName))
                 return "RequireSpecific needs a non-empty RequiredToolName.";
-            return tools.Any(tool => tool != null && string.Equals(tool.Name, requiredName, StringComparison.Ordinal))
+            return FindToolFunction(tools: tools, name: requiredName) != null
                 ? null
                 : $"Required tool '{requiredName}' has no callable binding for this request. Check tool registration and memory-store wiring.";
         }
@@ -2914,12 +2897,25 @@ namespace CoreAI.Infrastructure.Llm
         private void ApplyForcedToolMode(MEAI.ChatOptions options, LlmCompletionRequest request,
             IReadOnlyList<MEAI.AIFunction> aiTools)
         {
-            switch (request.ForcedToolMode)
+            switch (request.EffectiveToolMode)
             {
                 case LlmToolChoiceMode.Auto:
                     return;
                 case LlmToolChoiceMode.None:
                     options.ToolMode = MEAI.ChatToolMode.None;
+                    if (request.ToolSchemaOverride is LlmToolSchemaSnapshot snapshot)
+                    {
+                        options.Tools = snapshot.Declarations.Cast<MEAI.AITool>().ToList();
+                    }
+                    else if (request.PreserveToolDefinitions)
+                    {
+                        // WHY: These declarations keep the first request cacheable while making execution
+                        // impossible even if the provider or an inner middleware ignores ToolMode.None.
+                        string name = request.RequiredToolName?.Trim() ?? "";
+                        options.Tools = name.Length > 0
+                            ? new List<MEAI.AITool> { FindToolFunction(aiTools, name)!.AsDeclarationOnly() }
+                            : aiTools.Select(tool => (MEAI.AITool)tool.AsDeclarationOnly()).ToList();
+                    }
                     return;
                 case LlmToolChoiceMode.RequireAny:
                     options.ToolMode = MEAI.ChatToolMode.RequireAny;
@@ -2928,13 +2924,12 @@ namespace CoreAI.Infrastructure.Llm
                     string targetName = request.RequiredToolName?.Trim();
                     MEAI.AIFunction targetTool = null;
                     for (int i = 0; i < aiTools.Count; i++)
-                    {
-                        if (string.Equals(aiTools[i].Name, targetName, StringComparison.Ordinal))
+                        if (string.Equals(a: aiTools[index: i].Name, b: targetName,
+                                comparisonType: StringComparison.Ordinal))
                         {
-                            targetTool = aiTools[i];
+                            targetTool = aiTools[index: i];
                             break;
                         }
-                    }
 
                     // Force the specific tool WITHOUT an OpenAI specific-function tool_choice: local
                     // llama.cpp / LM Studio servers reject {"type":"function","function":{"name":X}} with
@@ -2948,34 +2943,121 @@ namespace CoreAI.Infrastructure.Llm
             }
         }
 
+        /// <summary>Replaces the session credential used by the next HTTP request.</summary>
+        public bool SetApiKey(string key)
+        {
+            if (_endpointSettings is not OpenAiHttpOptions options) return false;
+            string value = key ?? "";
+            if (options.ApiKey == value) return true;
+            options.ApiKey = value;
+            options.RequestCompatibility?.ForgetConfirmedSurface();
+            return true;
+        }
+
+        /// <summary>Updates endpoint reasoning for the next request without reconnecting.</summary>
+        public bool SetThinking(LlmReasoningEffort effort)
+        {
+            if (_endpointSettings is not OpenAiHttpOptions options) return false;
+            options.ReasoningEffort = effort;
+            options.ReasoningMode = LlmReasoningMode.ProviderDefault;
+            return true;
+        }
+
+        /// <summary>Updates the endpoint HTTP API (Chat Completions, Responses or Auto) for the next request.</summary>
+        public bool SetApiSurface(LlmApiSurface surface)
+        {
+            if (_endpointSettings is not OpenAiHttpOptions options) return false;
+            options.ApiSurface = surface;
+            return true;
+        }
+
+        /// <summary>Applies the cache policy on the next Anthropic Messages request.</summary>
+        public bool SetAnthropicPromptCache(AnthropicPromptCache policy)
+        {
+            if (_endpointSettings is not OpenAiHttpOptions options) return false;
+            options.AnthropicPromptCache = policy;
+            return true;
+        }
+
+        private static MEAI.AIFunction? FindToolFunction(IReadOnlyList<MEAI.AIFunction> tools, string? name)
+        {
+            return tools.FirstOrDefault(tool => tool != null &&
+                                                string.Equals(a: tool.Name, b: name,
+                                                    comparisonType: StringComparison.Ordinal));
+        }
+
+        private void CaptureToolSchema(LlmCompletionRequest request, MEAI.ChatOptions options,
+            CancellationToken cancellationToken)
+        {
+            Action<LlmToolSchemaSnapshot>? observer = request.ToolSchemaCaptured;
+            if (observer == null || request.ToolSchemaOverride != null || request.PreserveToolDefinitions)
+                return;
+
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                MEAI.AIFunctionDeclaration[] declarations = _supportsNativeToolCalling
+                    ? options.Tools?.OfType<MEAI.AIFunctionDeclaration>().ToArray() ??
+                      Array.Empty<MEAI.AIFunctionDeclaration>()
+                    : Array.Empty<MEAI.AIFunctionDeclaration>();
+                observer(new LlmToolSchemaSnapshot(declarations: declarations, toolMode: request.ForcedToolMode,
+                    requiredToolName: request.ForcedToolMode == LlmToolChoiceMode.RequireSpecific
+                        ? request.RequiredToolName
+                        : ""));
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(feature: GameLogFeature.Llm,
+                    message:
+                    $"Could not observe provider tool declarations: {exception.GetType().Name}.");
+            }
+        }
+
         /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
             request.EffectiveTemperature = request.TemperatureOverride ??
-                (request.SendTemperature && !request.TemperatureIsFallback ? request.Temperature : (float?)null) ??
-                _endpointSettings?.TemperatureOverride ??
-                (request.SendTemperature ? request.Temperature : _settings.OverrideTemperature ? _settings.Temperature : (float?)null);
-            request.EffectiveMaxOutputTokens = ResolveMaxOutputTokens(request.MaxOutputTokens);
-            LlmReasoningEffort effort = request.Reasoning?.Effort ?? LlmReasoningEffort.Default;
+                                           (request.SendTemperature && !request.TemperatureIsFallback
+                                               ? request.Temperature
+                                               : (float?)null) ??
+                                           _endpointSettings?.TemperatureOverride ??
+                                           (request.SendTemperature ? request.Temperature :
+                                               _settings.OverrideTemperature ? _settings.Temperature : (float?)null);
+            request.EffectiveMaxOutputTokens = ResolveMaxOutputTokens(perRequest: request.MaxOutputTokens);
+            LlmReasoningEffort effort = request.RouteReasoningEffort;
             if (effort == LlmReasoningEffort.Default)
-            {
+                effort = request.Reasoning?.Effort ?? LlmReasoningEffort.Default;
+            if (effort == LlmReasoningEffort.Default)
                 effort = _endpointSettings?.ReasoningEffort ?? LlmReasoningEffort.Default;
-            }
 
             LlmReasoningMode legacyMode = _endpointSettings?.ReasoningMode ?? LlmReasoningMode.ProviderDefault;
             LlmReasoningDialect dialect = _endpointSettings?.ReasoningDialect ?? LlmReasoningDialect.Auto;
-            request.EffectiveReasoningDialect = effort == LlmReasoningEffort.Default && dialect == LlmReasoningDialect.Auto
-                ? LlmReasoningDialect.QwenTemplate
-                : LlmReasoningDialectResolver.Resolve(_endpointSettings?.ApiBaseUrl, dialect, effort, legacyMode);
-            request.EffectiveReasoningEffort = effort == LlmReasoningEffort.Default
-                ? legacyMode == LlmReasoningMode.Disabled ? LlmReasoningEffort.None
-                    : legacyMode == LlmReasoningMode.Enabled ? LlmReasoningEffort.Medium : LlmReasoningEffort.Default
-                : effort;
+            request.EffectiveReasoningDialect = LlmReasoningDialectResolver.IsOpenAiReasoningModel(
+                apiBaseUrl: _endpointSettings?.ApiBaseUrl, model: _endpointSettings?.Model)
+                ? LlmReasoningDialect.OpenAi
+                : LlmReasoningDialectResolver.Resolve(apiBaseUrl: _endpointSettings?.ApiBaseUrl, dialect: dialect,
+                    effort: effort, legacyMode: legacyMode);
+            request.EffectiveReasoningEffort = LlmReasoningDialectResolver.ResolveEffort(effort: effort,
+                legacyMode: legacyMode, inherited: _settings.ReasoningEffort);
+            if (LlmReasoningDialectResolver.RequiresResponsesForTools(apiBaseUrl: _endpointSettings?.ApiBaseUrl,
+                    model: _endpointSettings?.Model) &&
+                request.EffectiveReasoningEffort is LlmReasoningEffort.None or LlmReasoningEffort.Minimal)
+                request.EffectiveReasoningEffort = LlmReasoningEffort.Low;
+            if (LlmReasoningDialectResolver.IsOpenAiNonReasoningModel(apiBaseUrl: _endpointSettings?.ApiBaseUrl,
+                    model: _endpointSettings?.Model))
+                request.EffectiveReasoningEffort = LlmReasoningEffort.None;
+            // WHY: Chat Completions refuses these models' function tools with any effort but none; the Responses
+            // surface takes tools and the requested effort together, so the effort stays when the request goes there.
+            if (SupportsNativeToolCalling && request.Tools?.Count > 0 &&
+                LlmReasoningDialectResolver.RequiresToolReasoningOff(apiBaseUrl: _endpointSettings?.ApiBaseUrl,
+                    model: _endpointSettings?.Model) &&
+                _endpointSettings?.ApiSurface == LlmApiSurface.ChatCompletions)
+                request.EffectiveReasoningEffort = LlmReasoningEffort.None;
         }
 
         private MEAI.ChatOptions BuildChatOptions(LlmCompletionRequest request)
         {
-            ResolveRequestSettings(request);
+            ResolveRequestSettings(request: request);
             request.ProviderResponseState ??= new LlmProviderResponseState();
             MEAI.ChatOptions options = new()
             {
@@ -2983,14 +3065,15 @@ namespace CoreAI.Infrastructure.Llm
                 MaxOutputTokens = request.EffectiveMaxOutputTokens,
                 AdditionalProperties = new MEAI.AdditionalPropertiesDictionary
                 {
-                    ["coreai.max_tokens_resolved"] = true
+                    [key: "coreai.max_tokens_resolved"] = true
                 }
             };
-            if (request.Reasoning.HasValue)
-            {
-                options.AdditionalProperties["coreai.reasoning"] = request.Reasoning.Value;
-            }
-            options.AdditionalProperties[LlmProviderResponseState.MetadataKey] = request.ProviderResponseState;
+            options.AdditionalProperties[key: "coreai.reasoning"] = new LlmReasoningOptions(
+                effort: request.EffectiveReasoningEffort, budgetTokens: request.Reasoning?.BudgetTokens);
+            options.AdditionalProperties[key: LlmProviderResponseState.MetadataKey] = request.ProviderResponseState;
+            if (request.SubAgentTokenBudget != null)
+                options.AdditionalProperties[key: SubAgentProviderBudget.MetadataKey] = request.SubAgentTokenBudget;
+            CoreAI.Diagnostics.AgentRequestJournalScope.Attach(options: options, request: request);
 
             LlmSamplingOptions? sampling = request.Sampling;
             if (sampling != null)
@@ -3012,15 +3095,9 @@ namespace CoreAI.Infrastructure.Llm
         {
             if (perRequest.HasValue)
             {
-                if (perRequest.Value > 0)
-                {
-                    return perRequest.Value;
-                }
+                if (perRequest.Value > 0) return perRequest.Value;
 
-                if (perRequest.Value == 0)
-                {
-                    return null; // explicit "unlimited" — do not fall back to the settings cap
-                }
+                if (perRequest.Value == 0) return null; // explicit "unlimited" — do not fall back to the settings cap
             }
 
             int settingsValue = _endpointSettings?.MaxTokensOverride ?? _settings?.MaxTokens ?? 0;
@@ -3047,31 +3124,42 @@ namespace CoreAI.Infrastructure.Llm
         {
             MEAI.ChatOptions clone = source.Clone();
             clone.ToolMode = MEAI.ChatToolMode.Auto;
-            if (fullTools != null && fullTools.Count > 0)
-            {
-                clone.Tools = fullTools.Cast<MEAI.AITool>().ToList();
-            }
+            if (fullTools != null && fullTools.Count > 0) clone.Tools = fullTools.Cast<MEAI.AITool>().ToList();
 
             return clone;
+        }
+
+        private List<MEAI.AIFunction> BuildRequestToolFunctions(LlmCompletionRequest request, string roleId,
+            out IReadOnlyList<ILlmTool> invocationTools)
+        {
+            if (request.ToolSchemaOverride != null)
+            {
+                invocationTools = Array.Empty<ILlmTool>();
+                return new List<MEAI.AIFunction>();
+            }
+
+            bool disabled = request.EffectiveToolMode == LlmToolChoiceMode.None;
+            IReadOnlyList<ILlmTool> tools = !disabled || request.PreserveToolDefinitions
+                ? BuildInvocationTools(request.Tools, roleId)
+                : Array.Empty<ILlmTool>();
+            invocationTools = disabled ? Array.Empty<ILlmTool>() : tools;
+            return BuildAIFunctions(tools, roleId);
         }
 
         private IReadOnlyList<ILlmTool> BuildInvocationTools(IReadOnlyList<ILlmTool>? tools, string roleId)
         {
             if (tools == null || tools.Count == 0) return Array.Empty<ILlmTool>();
-            if (_memoryStore == null) return new List<ILlmTool>(tools).AsReadOnly();
-            return CallSkillToolLlmTool.BindToolsForRole(tools, _memoryStore, roleId);
+            if (_memoryStore == null) return new List<ILlmTool>(collection: tools).AsReadOnly();
+            return CallSkillToolLlmTool.BindToolsForRole(tools: tools, store: _memoryStore, roleId: roleId);
         }
 
-        internal List<MEAI.AIFunction> BuildAIFunctions(IReadOnlyList<ILlmTool>? tools, string roleId)
+        internal List<MEAI.AIFunction> BuildAIFunctions(IReadOnlyList<ILlmTool>? tools, string roleId,
+            IReadOnlyCollection<string>? requestToolNames = null)
         {
             List<MEAI.AIFunction> result = new();
-            if (tools == null)
-            {
-                return result;
-            }
+            if (tools == null) return result;
 
-            foreach (ILlmTool tool in AiToolOrder.Canonical(tools))
-            {
+            foreach (ILlmTool tool in AiToolOrder.Of(tools: tools, requestToolNames: requestToolNames))
                 try
                 {
                     switch (tool)
@@ -3079,14 +3167,15 @@ namespace CoreAI.Infrastructure.Llm
                         case MemoryLlmTool:
                             if (_memoryStore != null)
                             {
-                                MemoryTool mt = new(_memoryStore, roleId);
-                                result.Add(mt.CreateAIFunction());
+                                MemoryTool mt = new(store: _memoryStore, roleId: roleId);
+                                result.Add(item: mt.CreateAIFunction());
                             }
                             else
                             {
                                 // WHY: a missing store is a binding problem, not permission to interpret prose.
                                 // Required calls fail validation before the provider; optional calls stay unavailable.
-                                _logger.LogWarning(GameLogFeature.Llm,
+                                _logger.LogWarning(feature: GameLogFeature.Llm,
+                                    message:
                                     $"MeaiLlmClient: 'memory' tool requested for role '{roleId}' but IAgentMemoryStore is null. " +
                                     "The memory tool is unavailable and cannot persist changes. " +
                                     "Wire IAgentMemoryStore (CoreServicesInstaller) to enable persistence.");
@@ -3094,30 +3183,48 @@ namespace CoreAI.Infrastructure.Llm
 
                             break;
                         case DelegateLlmTool dt:
-                            result.Add(dt.CreateAIFunction());
+                            result.Add(item: dt.CreateAIFunction());
                             break;
                         case IAIFunctionLlmTool functionTool:
-                            result.Add(functionTool.CreateAIFunction());
+                            result.Add(item: functionTool.CreateAIFunction());
+                            break;
+                        case Vision.CameraLlmTool camera:
+                            result.AddRange(collection: camera.ForRoute(supportsVision: _endpointSettings?.SupportsVision == true,
+                                resolveUnknownVision: _endpointSettings is IDefaultVisionRoute { VisionMode: VisionSupportMode.Auto }
+                                    ? ResolveDefaultCameraVisionAsync : null).CreateAIFunctions());
                             break;
                         case IAIFunctionsLlmTool functionTools:
-                            result.AddRange(functionTools.CreateAIFunctions());
+                            result.AddRange(collection: functionTools.CreateAIFunctions());
                             break;
                         default:
-                            _logger.LogWarning(GameLogFeature.Llm,
+                            _logger.LogWarning(feature: GameLogFeature.Llm,
+                                message:
                                 $"MeaiLlmClient: Tool '{tool.Name}' does not implement a MEAI function binding interface and cannot be exposed to the model.");
                             break;
                     }
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(GameLogFeature.Llm, $"MeaiLlmClient: Tool '{tool.Name}' failed: {ex.Message}");
+                    _logger.LogWarning(feature: GameLogFeature.Llm,
+                        message: $"MeaiLlmClient: Tool '{tool.Name}' failed: {ex.Message}");
                 }
-            }
 
             return result;
         }
 
-        private sealed class HttpSettingsAdapter : IOpenAiHttpSettings
+        private async UniTask<bool> ResolveDefaultCameraVisionAsync(CancellationToken cancellationToken)
+        {
+            if (_endpointSettings is not IDefaultVisionRoute { VisionMode: VisionSupportMode.Auto })
+                return _endpointSettings?.SupportsVision == true;
+            string origin = _endpointSettings.ApiBaseUrl;
+            string model = _endpointSettings.Model;
+            bool? result = await Vision.VisionSelfProbe.ResolveDefaultAsync(client: this, origin: origin,
+                model: model, key: _endpointSettings.ApiKey, timeoutSeconds: 8, cancellationToken: cancellationToken);
+            return origin == _endpointSettings.ApiBaseUrl && model == _endpointSettings.Model &&
+                   _endpointSettings is IDefaultVisionRoute { VisionMode: not VisionSupportMode.Off } && result == true;
+        }
+
+        private sealed class HttpSettingsAdapter : IOpenAiHttpSettings, IDefaultVisionRoute
         {
             private readonly CoreAISettingsAsset _s;
 
@@ -3130,12 +3237,16 @@ namespace CoreAI.Infrastructure.Llm
             public string ApiKey => _s.ApiKey;
             public string AuthorizationHeader => "";
             public string Model => _s.ModelName;
+            public bool SupportsVision => _s.IsVisionEnabled;
+            public VisionSupportMode VisionMode => _s.VisionSupport;
             public LlmExecutionMode ExecutionMode => _s.ExecutionMode;
             public float Temperature => _s.Temperature;
             public float? TemperatureOverride => _s.OverrideTemperature ? _s.Temperature : null;
             public int RequestTimeoutSeconds => _s.EffectiveHttpRequestTimeoutSeconds;
 
-            public int? ResponseWaitTimeoutSeconds => System.Math.Max(0, (int)System.Math.Ceiling(_s.LlmResponseWaitTimeoutSeconds));
+            public int? ResponseWaitTimeoutSeconds =>
+                Math.Max(val1: 0, val2: (int)Math.Ceiling(a: _s.LlmResponseWaitTimeoutSeconds));
+
             public int MaxTokens => _s.MaxTokens;
             public int? MaxTokensOverride => _s.OverrideMaxTokens ? _s.MaxTokens : null;
             public string ExtraBodyJson => _s.ExtraBodyJson;
@@ -3156,15 +3267,10 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static string EnsureIdempotencyKey(LlmCompletionRequest request)
         {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
-            if (string.IsNullOrEmpty(request.IdempotencyKey))
-            {
-                request.IdempotencyKey = Guid.NewGuid().ToString("N");
-            }
+            if (string.IsNullOrEmpty(value: request.IdempotencyKey))
+                request.IdempotencyKey = Guid.NewGuid().ToString(format: "N");
 
             return request.IdempotencyKey;
         }

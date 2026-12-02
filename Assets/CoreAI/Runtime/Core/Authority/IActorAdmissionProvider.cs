@@ -83,13 +83,13 @@ namespace CoreAI.Authority
         /// <summary>Refuses the connection. The reason is for the host's log, not for the client.</summary>
         public static ActorAdmissionResult Reject(string reason)
         {
-            if (string.IsNullOrWhiteSpace(reason))
-            {
+            if (string.IsNullOrWhiteSpace(value: reason))
                 throw new ArgumentException(
-                    "A rejection must say why, or an admission failure is undiagnosable.", nameof(reason));
-            }
+                    message: "A rejection must say why, or an admission failure is undiagnosable.",
+                    paramName: nameof(reason));
 
-            return new ActorAdmissionResult(false, reason, default, 0L, null, null);
+            return new ActorAdmissionResult(admitted: false, reason: reason, context: default, userId: 0L, name: null,
+                displayName: null);
         }
 
         /// <summary>
@@ -103,32 +103,24 @@ namespace CoreAI.Authority
             ActorContext context, long userId, string name, string displayName)
         {
             if (!context.IsTrusted)
-            {
                 throw new ArgumentException(
-                    "An admission context must come from an IActorIdentityProvider; a hand-built value "
-                    + "carries no identity.", nameof(context));
-            }
+                    message: "An admission context must come from an IActorIdentityProvider; a hand-built value "
+                             + "carries no identity.", paramName: nameof(context));
 
             if (context.Grants.IsUnrestricted)
-            {
                 throw new ArgumentException(
-                    "A remote connection can never be admitted with unrestricted grants — that is the "
-                    + "host's own authority.", nameof(context));
-            }
+                    message: "A remote connection can never be admitted with unrestricted grants — that is the "
+                             + "host's own authority.", paramName: nameof(context));
 
             if (userId <= 0L)
-            {
-                throw new ArgumentOutOfRangeException(nameof(userId),
-                    "Player.UserId is positive in Roblox; 0 and negatives are reserved for absent identity.");
-            }
+                throw new ArgumentOutOfRangeException(paramName: nameof(userId),
+                    message: "Player.UserId is positive in Roblox; 0 and negatives are reserved for absent identity.");
 
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                throw new ArgumentException("Player.Name cannot be empty.", nameof(name));
-            }
+            if (string.IsNullOrWhiteSpace(value: name))
+                throw new ArgumentException(message: "Player.Name cannot be empty.", paramName: nameof(name));
 
-            return new ActorAdmissionResult(true, "", context, userId, name,
-                string.IsNullOrWhiteSpace(displayName) ? name : displayName);
+            return new ActorAdmissionResult(admitted: true, reason: "", context: context, userId: userId, name: name,
+                displayName: string.IsNullOrWhiteSpace(value: displayName) ? name : displayName);
         }
     }
 

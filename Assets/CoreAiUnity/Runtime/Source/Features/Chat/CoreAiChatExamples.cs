@@ -31,7 +31,7 @@ namespace CoreAI.Chat
     /// </summary>
     public static class CoreAiChatExamples
     {
-        // WHY: Lua examples use ONLY APIs the Programmer prompt documents (hooks_every / hooks_on('tick'),
+        // WHY: Lua examples use ONLY APIs the Agent prompt documents (hooks_every / hooks_on('tick'),
         // input_key / input_key_down, the Rbx build surface — Instance.new('Part'), Vector3 / Color3,
         // Parent = workspace — and store_set / store_get). The arena example compiles but fails at runtime
         // on purpose, to demo the read-error → fix → reload loop.
@@ -65,10 +65,10 @@ namespace CoreAI.Chat
 
         private static readonly CoreAiChatExample[] Examples =
         {
-            new("tetris", "Tetris mod", TetrisMessage),
-            new("clicker", "Clicker game", ClickerMessage),
-            new("castle", "Build a castle", CastleMessage),
-            new("arena", "Fix the broken arena", ArenaMessage)
+            new(id: "tetris", title: "Tetris mod", message: TetrisMessage),
+            new(id: "clicker", title: "Clicker game", message: ClickerMessage),
+            new(id: "castle", title: "Build a castle", message: CastleMessage),
+            new(id: "arena", title: "Fix the broken arena", message: ArenaMessage)
         };
 
         /// <summary>All built-in example prompts, in display order.</summary>

@@ -23,79 +23,74 @@ namespace CoreAI.Ai
         /// </summary>
         public static int ResolveSummaryTokenBudget(int conversationTokenBudget, int explicitSummaryCap)
         {
-            int share = Math.Max(0, conversationTokenBudget) / SummaryShareDivisor;
-            return explicitSummaryCap > 0 ? Math.Min(explicitSummaryCap, share) : share;
+            int share = Math.Max(val1: 0, val2: conversationTokenBudget) / SummaryShareDivisor;
+            return explicitSummaryCap > 0 ? Math.Min(val1: explicitSummaryCap, val2: share) : share;
         }
 
         /// <inheritdoc />
         public ContextBudget Compute(ContextBudgetRequest request, ITokenEstimator estimator)
         {
             estimator ??= new HeuristicTokenEstimator();
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
-            int maxCtx = Math.Max(256,
-                request.MaxContextTokens <= 0 ? CoreAISettings.DefaultContextWindowTokens : request.MaxContextTokens);
-            int reservedCompletion = ResolveCompletionReserve(maxCtx, request.MaxOutputTokens);
+            int maxCtx = Math.Max(val1: 256,
+                val2: request.MaxContextTokens <= 0
+                    ? CoreAISettings.DefaultContextWindowTokens
+                    : request.MaxContextTokens);
+            int reservedCompletion =
+                ResolveCompletionReserve(maxContext: maxCtx, maxOutputTokens: request.MaxOutputTokens);
 
-            int systemEst = estimator.EstimateText(request.SystemPrompt ?? "");
-            int userEst = estimator.EstimateText(request.UserPayload ?? "") +
-                          Math.Max(0, request.InlinedAttachmentTokens);
-            int toolsEst = EstimateToolsTokens(request.Tools, estimator);
+            int systemEst = estimator.EstimateText(text: request.SystemPrompt ?? "");
+            int userEst = estimator.EstimateText(text: request.UserPayload ?? "") +
+                          Math.Max(val1: 0, val2: request.InlinedAttachmentTokens);
+            int toolsEst = EstimateToolsTokens(tools: request.Tools, estimator: estimator);
             int slack = SlackDefault;
             int fixedTotal = systemEst + userEst + toolsEst + slack;
 
             int usable = maxCtx - reservedCompletion - fixedTotal;
             if (usable < MinHistoryBudget)
             {
-                slack = Math.Max(0, slack + usable - MinHistoryBudget);
+                slack = Math.Max(val1: 0, val2: slack + usable - MinHistoryBudget);
                 fixedTotal = systemEst + userEst + toolsEst + slack;
                 usable = maxCtx - reservedCompletion - fixedTotal;
             }
 
-            int historyBudget = Math.Max(MinHistoryBudget, usable);
+            int historyBudget = Math.Max(val1: MinHistoryBudget, val2: usable);
             if (request.ContextRetryLevel >= 1)
             {
-                double retryFactor = Math.Pow(ContextRetryHistoryFactor, request.ContextRetryLevel);
-                historyBudget = Math.Max(MinHistoryBudget, (int)Math.Round(historyBudget * retryFactor));
+                double retryFactor = Math.Pow(x: ContextRetryHistoryFactor, y: request.ContextRetryLevel);
+                historyBudget = Math.Max(val1: MinHistoryBudget, val2: (int)Math.Round(a: historyBudget * retryFactor));
             }
 
             return new ContextBudget(
-                maxCtx,
-                reservedCompletion,
-                systemEst + userEst + toolsEst,
-                historyBudget,
-                slack);
+                maxContextTokens: maxCtx,
+                reservedForCompletion: reservedCompletion,
+                estimatedFixedPromptTokens: systemEst + userEst + toolsEst,
+                historyTokenBudget: historyBudget,
+                reservedSlackTokens: slack);
         }
 
         private static int ResolveCompletionReserve(int maxContext, int? maxOutputTokens)
         {
             if (maxOutputTokens.HasValue && maxOutputTokens.Value > 0)
-            {
-                return Math.Clamp(maxOutputTokens.Value, MinCompletionReserve, maxContext / 2);
-            }
+                return Math.Clamp(value: maxOutputTokens.Value, min: MinCompletionReserve, max: maxContext / 2);
 
-            int quarter = Math.Max(MinCompletionReserve, maxContext / 4);
-            return Math.Min(quarter, maxContext / 2);
+            int quarter = Math.Max(val1: MinCompletionReserve, val2: maxContext / 4);
+            return Math.Min(val1: quarter, val2: maxContext / 2);
         }
 
         /// <summary>Estimates the expanded callable schemas of an already request-filtered tool list.</summary>
         public static int EstimateToolsTokens(IReadOnlyList<ILlmTool> tools, ITokenEstimator estimator)
         {
-            if (tools == null || tools.Count == 0)
-            {
-                return 0;
-            }
+            if (tools == null || tools.Count == 0) return 0;
 
             int sum = 0;
             estimator ??= new HeuristicTokenEstimator();
-            foreach (SkillToolDescriptor descriptor in SkillSetToolResolver.BuildToolDescriptors(tools))
+            foreach (SkillToolDescriptor descriptor in SkillSetToolResolver.BuildToolDescriptors(tools: tools))
             {
-                sum += estimator.EstimateText(descriptor.Name ?? "");
-                sum += estimator.EstimateText(descriptor.Description ?? "");
-                sum += estimator.EstimateText(descriptor.ParametersSchema ?? "");
+                sum += estimator.EstimateText(text: descriptor.Name ?? "");
+                sum += estimator.EstimateText(text: descriptor.Description ?? "");
+                sum += estimator.EstimateText(text: descriptor.ParametersSchema ?? "");
                 sum += 8;
             }
 

@@ -10,7 +10,10 @@ namespace CoreAI.Ai
     {
         Task<LuaScriptVersionRecord> GetSnapshotAsync(string key, CancellationToken cancellationToken = default);
         Task<IReadOnlyList<string>> GetKnownKeysAsync(CancellationToken cancellationToken = default);
-        Task SeedOriginalAsync(string key, string source, bool overwriteExistingOriginal = false, CancellationToken cancellationToken = default);
+
+        Task SeedOriginalAsync(string key, string source, bool overwriteExistingOriginal = false,
+            CancellationToken cancellationToken = default);
+
         Task RecordSuccessfulExecutionAsync(string key, string source, CancellationToken cancellationToken = default);
     }
 
@@ -19,23 +22,84 @@ namespace CoreAI.Ai
     {
         private readonly ILuaScriptVersionStore _store;
         internal ILuaScriptVersionStore OrderingIdentity => _store;
-        public InlineAsyncLuaScriptVersionStoreAdapter(ILuaScriptVersionStore store) { _store = store is InlineAsyncLuaScriptVersionStoreAdapter adapter ? adapter._store : store ?? throw new ArgumentNullException(nameof(store)); }
-        public bool TryGetSnapshot(string key, out LuaScriptVersionRecord snapshot) => _store.TryGetSnapshot(key, out snapshot);
-        public IReadOnlyList<string> GetKnownKeys() => _store.GetKnownKeys();
-        public void SeedOriginal(string key, string source, bool overwriteExistingOriginal = false) => _store.SeedOriginal(key, source, overwriteExistingOriginal);
-        public void RecordSuccessfulExecution(string key, string source) => _store.RecordSuccessfulExecution(key, source);
-        public void ResetToOriginal(string key) => _store.ResetToOriginal(key);
-        public void ResetToRevision(string key, int revisionIndex) => _store.ResetToRevision(key, revisionIndex);
-        public void ResetAllToOriginal() => _store.ResetAllToOriginal();
-        public string BuildProgrammerPromptSection(string key) => _store.BuildProgrammerPromptSection(key);
+
+        public InlineAsyncLuaScriptVersionStoreAdapter(ILuaScriptVersionStore store)
+        {
+            _store = store is InlineAsyncLuaScriptVersionStoreAdapter adapter
+                ? adapter._store
+                : store ?? throw new ArgumentNullException(paramName: nameof(store));
+        }
+
+        public bool TryGetSnapshot(string key, out LuaScriptVersionRecord snapshot)
+        {
+            return _store.TryGetSnapshot(scriptKey: key, snapshot: out snapshot);
+        }
+
+        public IReadOnlyList<string> GetKnownKeys()
+        {
+            return _store.GetKnownKeys();
+        }
+
+        public void SeedOriginal(string key, string source, bool overwriteExistingOriginal = false)
+        {
+            _store.SeedOriginal(scriptKey: key, originalLuaSource: source,
+                overwriteExistingOriginal: overwriteExistingOriginal);
+        }
+
+        public void RecordSuccessfulExecution(string key, string source)
+        {
+            _store.RecordSuccessfulExecution(scriptKey: key, executedLuaSource: source);
+        }
+
+        public void ResetToOriginal(string key)
+        {
+            _store.ResetToOriginal(scriptKey: key);
+        }
+
+        public void ResetToRevision(string key, int revisionIndex)
+        {
+            _store.ResetToRevision(scriptKey: key, revisionIndex: revisionIndex);
+        }
+
+        public void ResetAllToOriginal()
+        {
+            _store.ResetAllToOriginal();
+        }
+
+        public string BuildAgentPromptSection(string key)
+        {
+            return _store.BuildAgentPromptSection(scriptKey: key);
+        }
+
         public Task<LuaScriptVersionRecord> GetSnapshotAsync(string key, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult(TryGetSnapshot(key, out LuaScriptVersionRecord snapshot) ? snapshot : null); }
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(result: TryGetSnapshot(key: key, snapshot: out LuaScriptVersionRecord snapshot)
+                ? snapshot
+                : null);
+        }
+
         public Task<IReadOnlyList<string>> GetKnownKeysAsync(CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult(GetKnownKeys()); }
-        public Task SeedOriginalAsync(string key, string source, bool overwriteExistingOriginal = false, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); SeedOriginal(key, source, overwriteExistingOriginal); return Task.CompletedTask; }
-        public Task RecordSuccessfulExecutionAsync(string key, string source, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); RecordSuccessfulExecution(key, source); return Task.CompletedTask; }
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(result: GetKnownKeys());
+        }
+
+        public Task SeedOriginalAsync(string key, string source, bool overwriteExistingOriginal = false,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            SeedOriginal(key: key, source: source, overwriteExistingOriginal: overwriteExistingOriginal);
+            return Task.CompletedTask;
+        }
+
+        public Task RecordSuccessfulExecutionAsync(string key, string source,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RecordSuccessfulExecution(key: key, source: source);
+            return Task.CompletedTask;
+        }
     }
 
     /// <summary>
@@ -71,7 +135,7 @@ namespace CoreAI.Ai
         /// <summary>Returns all script keys known to the version store.</summary>
         IReadOnlyList<string> GetKnownKeys();
 
-        /// <summary>Builds the programmer prompt section that describes the current script version.</summary>
-        string BuildProgrammerPromptSection(string scriptKey);
+        /// <summary>Builds the Agent prompt section that describes the current script version.</summary>
+        string BuildAgentPromptSection(string scriptKey);
     }
 }

@@ -24,13 +24,13 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>Wraps <paramref name="inner"/>. Pass <c>null</c> for tests where stub fallback is acceptable.</summary>
         public RefreshOnUnauthorizedDecorator(ILlmClient inner)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
         }
 
         /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
-            _inner.ResolveRequestSettings(request);
+            _inner.ResolveRequestSettings(request: request);
         }
 
         /// <inheritdoc />
@@ -39,7 +39,7 @@ namespace CoreAI.Infrastructure.Llm
         /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
         }
 
         /// <inheritdoc />
@@ -47,11 +47,11 @@ namespace CoreAI.Infrastructure.Llm
             LlmCompletionRequest request,
             CancellationToken cancellationToken = default)
         {
-            using IDisposable requestHeaders = BeginRequestHeaders(request);
+            using IDisposable requestHeaders = BeginRequestHeaders(request: request);
             LlmCompletionResult result;
             try
             {
-                result = await _inner.CompleteAsync(request, cancellationToken);
+                result = await _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
             }
             catch (LlmClientException ex) when (ex.ErrorCode == LlmErrorCode.AuthExpired)
             {
@@ -66,26 +66,21 @@ namespace CoreAI.Infrastructure.Llm
                 };
             }
 
-            if (result == null || result.Ok || result.ErrorCode != LlmErrorCode.AuthExpired)
-            {
-                return result;
-            }
+            if (result == null || result.Ok || result.ErrorCode != LlmErrorCode.AuthExpired) return result;
 
             cancellationToken.ThrowIfCancellationRequested();
-            bool refreshed = await TryRefreshAsync(cancellationToken);
+            bool refreshed = await TryRefreshAsync(cancellationToken: cancellationToken);
             if (!refreshed)
             {
-                PublishExpiredEvent(request);
+                PublishExpiredEvent(request: request);
                 return result;
             }
 
-            if (LoggingLlmClientDecorator.HasInvokedToolCalls(result.ExecutedToolCalls) ||
+            if (LoggingLlmClientDecorator.HasInvokedToolCalls(traces: result.ExecutedToolCalls) ||
                 request?.ProviderResponseState?.RetrySuppressed == true)
-            {
                 return result;
-            }
 
-            return await _inner.CompleteAsync(request, cancellationToken);
+            return await _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
         }
 
         /// <inheritdoc />
@@ -94,11 +89,12 @@ namespace CoreAI.Infrastructure.Llm
             [EnumeratorCancellation]
             CancellationToken cancellationToken = default)
         {
-            using IDisposable requestHeaders = BeginRequestHeaders(request);
+            using IDisposable requestHeaders = BeginRequestHeaders(request: request);
             LlmStreamChunk authFailure = null;
             bool committed = false;
             IAsyncEnumerator<LlmStreamChunk> enumerator =
-                _inner.CompleteStreamingAsync(request, cancellationToken).GetAsyncEnumerator(cancellationToken);
+                _inner.CompleteStreamingAsync(request: request, cancellationToken: cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken: cancellationToken);
 
             try
             {
@@ -124,17 +120,11 @@ namespace CoreAI.Infrastructure.Llm
                         hasNext = false;
                     }
 
-                    if (!hasNext)
-                    {
-                        break;
-                    }
+                    if (!hasNext) break;
 
-                    if (current == null)
-                    {
-                        continue;
-                    }
+                    if (current == null) continue;
 
-                    committed |= !string.IsNullOrEmpty(current.Text) ||
+                    committed |= !string.IsNullOrEmpty(value: current.Text) ||
                                  (current.ExecutedToolCalls != null && current.ExecutedToolCalls.Count > 0);
                     if (current.ErrorCode == LlmErrorCode.AuthExpired)
                     {
@@ -150,41 +140,31 @@ namespace CoreAI.Infrastructure.Llm
                 await enumerator.DisposeAsync();
             }
 
-            if (authFailure == null)
-            {
-                yield break;
-            }
+            if (authFailure == null) yield break;
 
             cancellationToken.ThrowIfCancellationRequested();
-            bool refreshed = await TryRefreshAsync(cancellationToken);
+            bool refreshed = await TryRefreshAsync(cancellationToken: cancellationToken);
             if (!refreshed || committed || request?.ProviderResponseState?.RetrySuppressed == true)
             {
-                if (!refreshed)
-                {
-                    PublishExpiredEvent(request);
-                }
+                if (!refreshed) PublishExpiredEvent(request: request);
 
                 yield return authFailure;
                 yield break;
             }
 
-            await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request, cancellationToken))
-            {
+            await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request: request,
+                               cancellationToken: cancellationToken))
                 yield return chunk;
-            }
         }
 
         private static async Task<bool> TryRefreshAsync(CancellationToken cancellationToken)
         {
             IServerManagedAuthRefresher refresher = ServerManagedAuthorization.Refresher;
-            if (refresher == null)
-            {
-                return false;
-            }
+            if (refresher == null) return false;
 
             try
             {
-                return await refresher.RefreshAsync(cancellationToken);
+                return await refresher.RefreshAsync(cancellationToken: cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -198,12 +178,12 @@ namespace CoreAI.Infrastructure.Llm
 
         private IDisposable BeginRequestHeaders(LlmCompletionRequest request)
         {
-            return LlmRequestHeaderScopes.Begin(_inner, request);
+            return LlmRequestHeaderScopes.Begin(client: _inner, request: request);
         }
 
         IDisposable ILlmRequestHeaderScope.BeginRequestHeaders(LlmCompletionRequest request)
         {
-            return BeginRequestHeaders(request);
+            return BeginRequestHeaders(request: request);
         }
 
         private static void PublishExpiredEvent(LlmCompletionRequest request)
@@ -211,11 +191,11 @@ namespace CoreAI.Infrastructure.Llm
             try
             {
                 IPublisher<LlmAuthExpired> pub = GlobalMessagePipe.GetPublisher<LlmAuthExpired>();
-                pub?.Publish(new LlmAuthExpired(
-                    request?.TraceId ?? "",
-                    request?.AgentRoleId ?? "",
-                    ServerManagedAuthorization.Refresher != null,
-                    false));
+                pub?.Publish(message: new LlmAuthExpired(
+                    traceId: request?.TraceId ?? "",
+                    roleId: request?.AgentRoleId ?? "",
+                    refreshAttempted: ServerManagedAuthorization.Refresher != null,
+                    refreshSucceeded: false));
             }
             catch
             {

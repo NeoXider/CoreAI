@@ -15,7 +15,7 @@ namespace CoreAI.Tests.EditMode
 
         private static WaitLlmTool.WaitResult Deserialize(string json)
         {
-            return JsonConvert.DeserializeObject<WaitLlmTool.WaitResult>(json);
+            return JsonConvert.DeserializeObject<WaitLlmTool.WaitResult>(value: json);
         }
 
         private sealed class RecordingMarshaler : ILlmAsyncMarshaler
@@ -39,103 +39,103 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task WaitLlmTool_ExecuteAsync_ClampsToMaxSeconds()
         {
-            WaitLlmTool tool = new(TinyCapSeconds);
+            WaitLlmTool tool = new(maxSeconds: TinyCapSeconds);
 
-            string json = await tool.ExecuteAsync(10);
-            WaitLlmTool.WaitResult result = Deserialize(json);
+            string json = await tool.ExecuteAsync(seconds: 10);
+            WaitLlmTool.WaitResult result = Deserialize(json: json);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual(TinyCapSeconds, result.WaitedSeconds, 1e-6);
-            Assert.AreEqual(10d, result.RequestedSeconds, 1e-6);
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: TinyCapSeconds, actual: result.WaitedSeconds, delta: 1e-6);
+            Assert.AreEqual(expected: 10d, actual: result.RequestedSeconds, delta: 1e-6);
         }
 
         [Test]
         public async Task WaitLlmTool_ExecuteAsync_WaitsRequestedAmountBelowCap()
         {
-            WaitLlmTool tool = new(TinyCapSeconds);
+            WaitLlmTool tool = new(maxSeconds: TinyCapSeconds);
 
-            string json = await tool.ExecuteAsync(0.02);
-            WaitLlmTool.WaitResult result = Deserialize(json);
+            string json = await tool.ExecuteAsync(seconds: 0.02);
+            WaitLlmTool.WaitResult result = Deserialize(json: json);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual(0.02, result.WaitedSeconds, 1e-6);
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: 0.02, actual: result.WaitedSeconds, delta: 1e-6);
         }
 
         [Test]
         public async Task WaitLlmTool_ExecuteAsync_ZeroSeconds_FailsWithError()
         {
-            WaitLlmTool tool = new(TinyCapSeconds);
+            WaitLlmTool tool = new(maxSeconds: TinyCapSeconds);
 
-            string json = await tool.ExecuteAsync(0);
-            WaitLlmTool.WaitResult result = Deserialize(json);
+            string json = await tool.ExecuteAsync(seconds: 0);
+            WaitLlmTool.WaitResult result = Deserialize(json: json);
 
-            Assert.IsFalse(result.Success);
-            Assert.IsFalse(string.IsNullOrEmpty(result.Error));
+            Assert.IsFalse(condition: result.Success);
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: result.Error));
         }
 
         [Test]
         public async Task WaitLlmTool_ExecuteAsync_NaNSeconds_FailsWithError()
         {
-            WaitLlmTool tool = new(TinyCapSeconds);
+            WaitLlmTool tool = new(maxSeconds: TinyCapSeconds);
 
-            string json = await tool.ExecuteAsync(double.NaN);
-            WaitLlmTool.WaitResult result = Deserialize(json);
+            string json = await tool.ExecuteAsync(seconds: double.NaN);
+            WaitLlmTool.WaitResult result = Deserialize(json: json);
 
-            Assert.IsFalse(result.Success);
-            Assert.IsFalse(string.IsNullOrEmpty(result.Error));
+            Assert.IsFalse(condition: result.Success);
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: result.Error));
         }
 
         [Test]
         public void WaitLlmTool_Metadata_AllowsDuplicatesAndIsNamedWait()
         {
-            WaitLlmTool tool = new(TinyCapSeconds);
+            WaitLlmTool tool = new(maxSeconds: TinyCapSeconds);
 
-            Assert.IsTrue(tool.AllowDuplicates);
-            Assert.AreEqual("wait", tool.Name);
+            Assert.IsTrue(condition: tool.AllowDuplicates);
+            Assert.AreEqual(expected: "wait", actual: tool.Name);
         }
 
         [Test]
         public async Task WaitLlmTool_ExecuteAsync_RoutesDelayThroughInjectedMarshaler()
         {
             RecordingMarshaler marshaler = new();
-            WaitLlmTool tool = new(60d, marshaler);
+            WaitLlmTool tool = new(maxSeconds: 60d, asyncMarshaler: marshaler);
 
-            string json = await tool.ExecuteAsync(2.5);
-            WaitLlmTool.WaitResult result = Deserialize(json);
+            string json = await tool.ExecuteAsync(seconds: 2.5);
+            WaitLlmTool.WaitResult result = Deserialize(json: json);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual(1, marshaler.DelayCalls);
-            Assert.AreEqual(2500, marshaler.LastDelayMs);
-            Assert.AreEqual(2.5, result.WaitedSeconds, 1e-6);
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: 1, actual: marshaler.DelayCalls);
+            Assert.AreEqual(expected: 2500, actual: marshaler.LastDelayMs);
+            Assert.AreEqual(expected: 2.5, actual: result.WaitedSeconds, delta: 1e-6);
         }
 
         [Test]
         public async Task WaitLlmTool_ExecuteAsync_ClampsMarshalerDelayToCap()
         {
             RecordingMarshaler marshaler = new();
-            WaitLlmTool tool = new(TinyCapSeconds, marshaler);
+            WaitLlmTool tool = new(maxSeconds: TinyCapSeconds, asyncMarshaler: marshaler);
 
-            string json = await tool.ExecuteAsync(10);
-            WaitLlmTool.WaitResult result = Deserialize(json);
+            string json = await tool.ExecuteAsync(seconds: 10);
+            WaitLlmTool.WaitResult result = Deserialize(json: json);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual(1, marshaler.DelayCalls);
-            Assert.AreEqual(50, marshaler.LastDelayMs);
-            Assert.AreEqual(TinyCapSeconds, result.WaitedSeconds, 1e-6);
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: 1, actual: marshaler.DelayCalls);
+            Assert.AreEqual(expected: 50, actual: marshaler.LastDelayMs);
+            Assert.AreEqual(expected: TinyCapSeconds, actual: result.WaitedSeconds, delta: 1e-6);
         }
 
         [Test]
         public async Task WaitLlmTool_ExecuteAsync_InvalidInput_DoesNotTouchMarshaler()
         {
             RecordingMarshaler marshaler = new();
-            WaitLlmTool tool = new(60d, marshaler);
+            WaitLlmTool tool = new(maxSeconds: 60d, asyncMarshaler: marshaler);
 
-            string json = await tool.ExecuteAsync(0);
-            WaitLlmTool.WaitResult result = Deserialize(json);
+            string json = await tool.ExecuteAsync(seconds: 0);
+            WaitLlmTool.WaitResult result = Deserialize(json: json);
 
-            Assert.IsFalse(result.Success);
-            Assert.AreEqual(0, marshaler.DelayCalls);
-            Assert.AreEqual(-1, marshaler.LastDelayMs);
+            Assert.IsFalse(condition: result.Success);
+            Assert.AreEqual(expected: 0, actual: marshaler.DelayCalls);
+            Assert.AreEqual(expected: -1, actual: marshaler.LastDelayMs);
         }
     }
 }

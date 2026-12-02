@@ -20,7 +20,7 @@ namespace CoreAI.Tests.PlayMode
     /// </summary>
     public sealed class AgentMemoryOpenAiApiPlayModeTests
     {
-        private const string Role = BuiltInAgentRoleIds.Creator;
+        private const string Role = ExampleAgentRoleIds.Creator;
         private const string WriteExpectedSubstring = "qwen4b works great";
         private const string AppendMarker = "appended value";
         private const string InitialBaseline = "initial value";

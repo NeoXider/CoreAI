@@ -2,6 +2,39 @@ using System.Collections.Generic;
 
 namespace CoreAI.Ai
 {
+    /// <summary>Marks a client that owns transient retries for both completion paths, including when its policy is disabled.</summary>
+    public interface ILlmTransientRetryOwner
+    {
+    }
+
+    /// <summary>Optional live credential update for an already connected client.</summary>
+    public interface ILlmApiKeyController
+    {
+        bool SetApiKey(string key);
+    }
+
+    /// <summary>Optional live reasoning control for an already connected LLM client.</summary>
+    public interface ILlmThinkingController
+    {
+        bool SetThinking(LlmReasoningEffort effort);
+    }
+
+    /// <summary>
+    /// Optional live control of the HTTP API (<see cref="LlmApiSurface"/>) an already connected client calls; the
+    /// change applies from the next request without reconnecting.
+    /// </summary>
+    public interface ILlmApiSurfaceController
+    {
+        /// <summary>Returns false when this client has no mutable HTTP settings to change.</summary>
+        bool SetApiSurface(LlmApiSurface surface);
+    }
+
+    /// <summary>Optional live cache policy for a connected Anthropic Messages client.</summary>
+    public interface ILlmAnthropicPromptCacheController
+    {
+        bool SetAnthropicPromptCache(AnthropicPromptCache policy);
+    }
+
     /// <summary>Provider-independent reasoning effort. Default inherits the next settings layer.</summary>
     public enum LlmReasoningEffort
     {
@@ -11,7 +44,8 @@ namespace CoreAI.Ai
         Low,
         Medium,
         High,
-        XHigh
+        XHigh,
+        Max
     }
 
     /// <summary>Wire format used to express provider reasoning controls.</summary>

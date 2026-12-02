@@ -14,154 +14,223 @@ namespace CoreAI.Tests.EditMode
     public sealed class SkillContractRegressionTests
     {
         private SynchronizationContext _previous;
-        [SetUp] public void SetUp() { _previous = SynchronizationContext.Current; SynchronizationContext.SetSynchronizationContext(null); }
-        [TearDown] public void TearDown() { SynchronizationContext.SetSynchronizationContext(_previous); }
+
+        [SetUp]
+        public void SetUp()
+        {
+            _previous = SynchronizationContext.Current;
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
+        }
+
+        [TearDown]
+        public void TearDown()
+        {
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previous);
+        }
 
         [Test]
         public async Task Authoring_CallableAlias_SurvivesRestartWithoutGrantingSibling()
         {
             FunctionPair wrapper = new();
             SavedSkills saved = new();
-            InlineAsyncSkillStoreAdapter store = new(saved);
+            InlineAsyncSkillStoreAdapter store = new(store: saved);
             AgentMemoryPolicy policy = new();
-            AgentConfig config = new AgentBuilder("role") { SuppressBuildWarnings = true }
-                .WithTool(wrapper).WithSkillAuthoring(store).BuildDetached();
-            await config.ApplyToPolicyAsync(policy);
-            ManageSkillsLlmTool manage = policy.GetToolsForRole("role").OfType<ManageSkillsLlmTool>().Single();
-            JObject created = JObject.Parse(await manage.ExecuteAsync("create", "search", "find", "Search the scene.", "[\"find_objects\"]"));
-            Assert.IsTrue(created.Value<bool>("success"), created.ToString());
-            Assert.IsTrue(saved.TryLoad("search", out SkillRecord record));
-            CollectionAssert.AreEqual(new[] { "find_objects" }, record.ToolNames);
+            AgentConfig config = new AgentBuilder(roleId: "role") { SuppressBuildWarnings = true }
+                .WithTool(tool: wrapper).WithSkillAuthoring(store: store).BuildDetached();
+            await config.ApplyToPolicyAsync(policy: policy);
+            ManageSkillsLlmTool manage = policy.GetToolsForRole(roleId: "role").OfType<ManageSkillsLlmTool>().Single();
+            JObject created = JObject.Parse(json: await manage.ExecuteAsync(action: "create", name: "search",
+                description: "find", instructions: "Search the scene.",
+                tool_names: "[\"find_objects\"]"));
+            Assert.IsTrue(condition: created.Value<bool>(key: "success"), message: created.ToString());
+            Assert.IsTrue(condition: saved.TryLoad(id: "search", record: out SkillRecord record));
+            CollectionAssert.AreEqual(expected: new[] { "find_objects" }, actual: record.ToolNames);
 
             AgentMemoryPolicy restarted = new();
-            await new AgentBuilder("role") { SuppressBuildWarnings = true }
-                .WithTool(wrapper).WithSkillAuthoring(store).BuildDetached().ApplyToPolicyAsync(restarted);
-            ILlmTool proxy = CallSkillToolLlmTool.Create(restarted.GetSkillsForRole("role"));
+            await new AgentBuilder(roleId: "role") { SuppressBuildWarnings = true }
+                .WithTool(tool: wrapper).WithSkillAuthoring(store: store).BuildDetached()
+                .ApplyToPolicyAsync(policy: restarted);
+            ILlmTool proxy = CallSkillToolLlmTool.Create(skills: restarted.GetSkillsForRole(roleId: "role"));
             IResolvedLlmToolCallProvider resolver = (IResolvedLlmToolCallProvider)proxy;
-            Assert.IsTrue(resolver.TryResolveInvocation(Call("find_objects", "{\"query\":\"lamp\"}"), out ResolvedLlmToolInvocation invocation, out string error), error);
-            await invocation.InvokeAsync(CancellationToken.None);
-            Assert.AreEqual(1, wrapper.FindCalls);
-            Assert.IsFalse(resolver.TryResolveInvocation(Call("get_hierarchy", "{\"root\":1}"), out _, out _));
-            Assert.AreEqual(0, wrapper.HierarchyCalls);
+            Assert.IsTrue(
+                condition: resolver.TryResolveInvocation(
+                    arguments: Call(name: "find_objects", json: "{\"query\":\"lamp\"}"),
+                    invocation: out ResolvedLlmToolInvocation invocation, error: out string error), message: error);
+            await invocation.InvokeAsync(cancellationToken: CancellationToken.None);
+            Assert.AreEqual(expected: 1, actual: wrapper.FindCalls);
+            Assert.IsFalse(condition: resolver.TryResolveInvocation(
+                arguments: Call(name: "get_hierarchy", json: "{\"root\":1}"), invocation: out _, error: out _));
+            Assert.AreEqual(expected: 0, actual: wrapper.HierarchyCalls);
         }
 
         [Test]
-        public async Task Authoring_HostWrapperInstructionEdit_PreservesCallableBindings()
+        public async Task Authoring_HostWrapperInstructionEdit_IsRefusedAndPreservesCallableBindings()
         {
             FunctionPair wrapper = new();
             AgentMemoryPolicy policy = new();
-            await new AgentBuilder("role") { SuppressBuildWarnings = true }
-                .WithSkill(new SkillSet("host", "scene", "Old instructions", wrapper))
-                .WithSkillAuthoring().BuildDetached().ApplyToPolicyAsync(policy);
-            ManageSkillsLlmTool manage = policy.GetToolsForRole("role").OfType<ManageSkillsLlmTool>().Single();
-            JObject edited = JObject.Parse(await manage.ExecuteAsync("update", "host", instructions: "New instructions"));
-            Assert.IsTrue(edited.Value<bool>("success"), edited.ToString());
-            SkillSet skill = policy.GetSkillsForRole("role").Single(s => s.Name == "host");
-            CollectionAssert.AreEquivalent(new[] { "find_objects", "get_hierarchy" }, skill.ToolNames);
-            Assert.AreEqual("New instructions", skill.Instructions);
+            await new AgentBuilder(roleId: "role") { SuppressBuildWarnings = true }
+                .WithSkill(skill: new SkillSet(name: "host", description: "scene", instructions: "Old instructions",
+                    wrapper))
+                .WithSkillAuthoring().BuildDetached().ApplyToPolicyAsync(policy: policy);
+            ManageSkillsLlmTool manage = policy.GetToolsForRole(roleId: "role").OfType<ManageSkillsLlmTool>().Single();
+            JObject edited =
+                JObject.Parse(json: await manage.ExecuteAsync(action: "update", name: "host",
+                    instructions: "New instructions"));
+            Assert.IsFalse(condition: edited.Value<bool>(key: "success"), message: edited.ToString());
+            StringAssert.Contains(expected: "read-only", actual: edited.Value<string>(key: "message"));
+            SkillSet skill = policy.GetSkillsForRole(roleId: "role").Single(s => s.Name == "host");
+            CollectionAssert.AreEquivalent(expected: new[] { "find_objects", "get_hierarchy" },
+                actual: skill.ToolNames);
+            Assert.AreEqual(expected: "Old instructions", actual: skill.Instructions);
         }
 
         [Test]
         public async Task MemoryProxy_BindingIsInvocationLocal_AndRetainsRestriction()
         {
             MemoryLlmTool memory = new();
-            ILlmTool original = CallSkillToolLlmTool.Create(new[] { new SkillSet("notes", "d", "Use memory", memory) });
+            ILlmTool original = CallSkillToolLlmTool.Create(skills: new[]
+                { new SkillSet(name: "notes", description: "d", instructions: "Use memory", memory) });
             InMemoryAgentMemoryStore firstStore = new();
             InMemoryAgentMemoryStore secondStore = new();
-            ILlmTool first = CallSkillToolLlmTool.BindForRole(original, firstStore, "first");
-            ILlmTool second = CallSkillToolLlmTool.BindForRole(original, secondStore, "second");
-            Assert.IsFalse(((IResolvedLlmToolCallProvider)original).TryResolveInvocation(Call("memory", "{\"action\":\"append\",\"content\":\"fact\"}"), out _, out _));
-            Assert.IsTrue(((IResolvedLlmToolCallProvider)first).TryResolveInvocation(Call("memory", "{\"action\":\"append\",\"content\":\"first fact\"}"), out ResolvedLlmToolInvocation invocation, out string error), error);
-            Assert.AreSame(memory, invocation.SourceTool);
-            await invocation.InvokeAsync(CancellationToken.None);
-            Assert.IsTrue(firstStore.TryLoad("first", out AgentMemoryState firstState));
-            StringAssert.Contains("first fact", firstState.Memory);
-            Assert.IsFalse(secondStore.TryLoad("second", out _));
-            ILlmTool denied = ((ISkillSetMetaLlmTool)second).RestrictTo(new[] { "other" });
-            Assert.IsFalse(((IResolvedLlmToolCallProvider)denied).TryResolveInvocation(Call("memory", "{\"action\":\"read\"}"), out _, out _));
+            ILlmTool first = CallSkillToolLlmTool.BindForRole(proxy: original, store: firstStore, roleId: "first");
+            ILlmTool second = CallSkillToolLlmTool.BindForRole(proxy: original, store: secondStore, roleId: "second");
+            Assert.IsFalse(condition: ((IResolvedLlmToolCallProvider)original).TryResolveInvocation(
+                arguments: Call(name: "memory", json: "{\"action\":\"append\",\"content\":\"fact\"}"),
+                invocation: out _, error: out _));
+            Assert.IsTrue(
+                condition: ((IResolvedLlmToolCallProvider)first).TryResolveInvocation(
+                    arguments: Call(name: "memory", json: "{\"action\":\"append\",\"content\":\"first fact\"}"),
+                    invocation: out ResolvedLlmToolInvocation invocation, error: out string error), message: error);
+            Assert.AreSame(expected: memory, actual: invocation.SourceTool);
+            await invocation.InvokeAsync(cancellationToken: CancellationToken.None);
+            Assert.IsTrue(condition: firstStore.TryLoad(roleId: "first", state: out AgentMemoryState firstState));
+            StringAssert.Contains(expected: "first fact", actual: firstState.Memory);
+            Assert.IsFalse(condition: secondStore.TryLoad(roleId: "second", state: out _));
+            ILlmTool denied = ((ISkillSetMetaLlmTool)second).RestrictTo(allowedToolNames: new[] { "other" });
+            Assert.IsFalse(
+                condition: ((IResolvedLlmToolCallProvider)denied).TryResolveInvocation(
+                    arguments: Call(name: "memory", json: "{\"action\":\"read\"}"),
+                    invocation: out _, error: out _));
         }
 
         [Test]
         public async Task BoundSkillProxies_ShareOneDescriptorFactoryPerRoleBinding()
         {
-            CountingBindingTool tool = new CountingBindingTool("first binding");
-            SkillSet[] catalog = { new SkillSet("tracked", "Tracked skill", "Use the tracked tool.", tool) };
-            ILlmTool[] original = { ReadSkillLlmTool.Create(catalog), CallSkillToolLlmTool.Create(catalog) };
+            CountingBindingTool tool = new(result: "first binding");
+            SkillSet[] catalog =
+                { new(name: "tracked", description: "Tracked skill", instructions: "Use the tracked tool.", tool) };
+            ILlmTool[] original =
+                { ReadSkillLlmTool.Create(skills: catalog), CallSkillToolLlmTool.Create(skills: catalog) };
             tool.FactoryCalls = 0;
-            IReadOnlyList<ILlmTool> first = CallSkillToolLlmTool.BindToolsForRole(original,
-                new InMemoryAgentMemoryStore(), "first");
-            Assert.AreEqual(1, tool.FactoryCalls,
-                "Paired discovery and invocation must reuse the same invocation-owned descriptors.");
-            JObject discovery = await ReadSkill(first[0], "tracked");
-            Assert.IsTrue(discovery.Value<bool>("success"));
-            Assert.IsTrue(discovery["tools"].Single().Value<bool>("invocable"));
-            Assert.AreEqual("first binding", discovery["tools"].Single().Value<string>("description"));
-            Assert.IsTrue(((IResolvedLlmToolCallProvider)first[1]).TryResolveInvocation(Call("tracked_tool", "{}"),
-                out ResolvedLlmToolInvocation invocation, out string error), error);
-            Assert.AreEqual("first binding", (await invocation.InvokeAsync(CancellationToken.None)).ToString());
-            await ReadSkill(first[0], "tracked");
-            Assert.AreEqual(1, tool.FactoryCalls);
-            IAIFunctionLlmTool callProxy = (IAIFunctionLlmTool)first[1];
-            Assert.AreSame(callProxy.CreateAIFunction(), callProxy.CreateAIFunction(),
-                "Repeated exposure of one invocation proxy must reuse its root function.");
+            IReadOnlyList<ILlmTool> first = CallSkillToolLlmTool.BindToolsForRole(tools: original,
+                store: new InMemoryAgentMemoryStore(), roleId: "first");
+            Assert.AreEqual(expected: 1, actual: tool.FactoryCalls,
+                message: "Paired discovery and invocation must reuse the same invocation-owned descriptors.");
+            JObject discovery = await ReadSkill(proxy: first[index: 0], skillName: "tracked");
+            Assert.IsTrue(condition: discovery.Value<bool>(key: "success"));
+            Assert.IsTrue(condition: discovery[propertyName: "tools"].Single().Value<bool>(key: "invocable"));
+            Assert.AreEqual(expected: "first binding",
+                actual: discovery[propertyName: "tools"].Single().Value<string>(key: "description"));
+            Assert.IsTrue(condition: ((IResolvedLlmToolCallProvider)first[index: 1]).TryResolveInvocation(
+                arguments: Call(name: "tracked_tool", json: "{}"),
+                invocation: out ResolvedLlmToolInvocation invocation, error: out string error), message: error);
+            Assert.AreEqual(expected: "first binding",
+                actual: (await invocation.InvokeAsync(cancellationToken: CancellationToken.None)).ToString());
+            await ReadSkill(proxy: first[index: 0], skillName: "tracked");
+            Assert.AreEqual(expected: 1, actual: tool.FactoryCalls);
+            IAIFunctionLlmTool callProxy = (IAIFunctionLlmTool)first[index: 1];
+            Assert.AreSame(expected: callProxy.CreateAIFunction(), actual: callProxy.CreateAIFunction(),
+                message: "Repeated exposure of one invocation proxy must reuse its root function.");
 
-            ILlmTool deniedRead = ((ISkillSetMetaLlmTool)first[0]).RestrictTo(new[] { "other" });
-            ILlmTool deniedCall = ((ISkillSetMetaLlmTool)first[1]).RestrictTo(new[] { "other" });
-            Assert.IsFalse((await ReadSkill(deniedRead, "tracked")).Value<bool>("success"));
-            Assert.IsFalse(((IResolvedLlmToolCallProvider)deniedCall).TryResolveInvocation(
-                Call("tracked_tool", "{}"), out _, out _));
-            Assert.AreEqual(1, tool.FactoryCalls, "Restricting a bound proxy must retain its descriptor cache.");
+            ILlmTool deniedRead =
+                ((ISkillSetMetaLlmTool)first[index: 0]).RestrictTo(allowedToolNames: new[] { "other" });
+            ILlmTool deniedCall =
+                ((ISkillSetMetaLlmTool)first[index: 1]).RestrictTo(allowedToolNames: new[] { "other" });
+            Assert.IsFalse(
+                condition: (await ReadSkill(proxy: deniedRead, skillName: "tracked")).Value<bool>(key: "success"));
+            Assert.IsFalse(condition: ((IResolvedLlmToolCallProvider)deniedCall).TryResolveInvocation(
+                arguments: Call(name: "tracked_tool", json: "{}"), invocation: out _, error: out _));
+            Assert.AreEqual(expected: 1, actual: tool.FactoryCalls,
+                message: "Restricting a bound proxy must retain its descriptor cache.");
 
-            IReadOnlyList<ILlmTool> second = CallSkillToolLlmTool.BindToolsForRole(original,
-                new InMemoryAgentMemoryStore(), "second");
-            Assert.AreEqual(2, tool.FactoryCalls, "Another admitted role owns a separate descriptor binding.");
-            Assert.IsTrue((await ReadSkill(second[0], "tracked")).Value<bool>("success"));
-            Assert.AreEqual(2, tool.FactoryCalls);
-            Assert.AreEqual(1, tool.BodyCalls);
+            IReadOnlyList<ILlmTool> second = CallSkillToolLlmTool.BindToolsForRole(tools: original,
+                store: new InMemoryAgentMemoryStore(), roleId: "second");
+            Assert.AreEqual(expected: 2, actual: tool.FactoryCalls,
+                message: "Another admitted role owns a separate descriptor binding.");
+            Assert.IsTrue(
+                condition: (await ReadSkill(proxy: second[index: 0], skillName: "tracked"))
+                .Value<bool>(key: "success"));
+            Assert.AreEqual(expected: 2, actual: tool.FactoryCalls);
+            Assert.AreEqual(expected: 1, actual: tool.BodyCalls);
         }
 
         [Test]
         public async Task BoundLiveSkillProxies_RefreshReplacementAndRemovalWhileKeepingCapturedInvocations()
         {
-            CountingBindingTool originalTool = new CountingBindingTool("original body");
-            MutableSkillCatalog catalog = new MutableSkillCatalog(new[]
-                { new SkillSet("tracked", "Tracked skill", "Original instructions", originalTool) });
-            ILlmTool[] original = { ReadSkillLlmTool.Create(catalog), CallSkillToolLlmTool.Create(catalog) };
-            IReadOnlyList<ILlmTool> bound = CallSkillToolLlmTool.BindToolsForRole(original,
-                new InMemoryAgentMemoryStore(), "role");
+            CountingBindingTool originalTool = new(result: "original body");
+            MutableSkillCatalog catalog = new(initial: new[]
+            {
+                new SkillSet(name: "tracked", description: "Tracked skill", instructions: "Original instructions",
+                    originalTool)
+            });
+            ILlmTool[] original =
+                { ReadSkillLlmTool.Create(skills: catalog), CallSkillToolLlmTool.Create(skills: catalog) };
+            IReadOnlyList<ILlmTool> bound = CallSkillToolLlmTool.BindToolsForRole(tools: original,
+                store: new InMemoryAgentMemoryStore(), roleId: "role");
             originalTool.FactoryCalls = 0;
-            JObject before = await ReadSkill(bound[0], "tracked");
-            Assert.AreEqual("Original instructions", before.Value<string>("instructions"));
-            IResolvedLlmToolCallProvider resolver = (IResolvedLlmToolCallProvider)bound[1];
-            Assert.IsTrue(resolver.TryResolveInvocation(Call("tracked_tool", "{}"),
-                out ResolvedLlmToolInvocation capturedOriginal, out string originalError), originalError);
-            Assert.AreEqual(1, originalTool.FactoryCalls);
+            JObject before = await ReadSkill(proxy: bound[index: 0], skillName: "tracked");
+            Assert.AreEqual(expected: "Original instructions", actual: before.Value<string>(key: "instructions"));
+            IResolvedLlmToolCallProvider resolver = (IResolvedLlmToolCallProvider)bound[index: 1];
+            Assert.IsTrue(condition: resolver.TryResolveInvocation(arguments: Call(name: "tracked_tool", json: "{}"),
+                    invocation: out ResolvedLlmToolInvocation capturedOriginal, error: out string originalError),
+                message: originalError);
+            Assert.AreEqual(expected: 1, actual: originalTool.FactoryCalls);
 
-            CountingBindingTool replacement = new CountingBindingTool("replacement body");
-            catalog.AddOrReplace(new SkillSet("tracked", "Tracked skill", "Replacement instructions", replacement));
+            CountingBindingTool replacement = new(result: "replacement body");
+            catalog.AddOrReplace(skill: new SkillSet(name: "tracked", description: "Tracked skill",
+                instructions: "Replacement instructions", replacement));
             replacement.FactoryCalls = 0;
-            JObject after = await ReadSkill(bound[0], "tracked");
-            Assert.AreEqual("Replacement instructions", after.Value<string>("instructions"));
-            Assert.AreEqual("replacement body", after["tools"].Single().Value<string>("description"));
-            Assert.IsTrue(resolver.TryResolveInvocation(Call("tracked_tool", "{}"),
-                out ResolvedLlmToolInvocation capturedReplacement, out string replacementError), replacementError);
-            Assert.AreEqual(1, replacement.FactoryCalls);
-            Assert.AreEqual("original body", (await capturedOriginal.InvokeAsync(CancellationToken.None)).ToString());
-            Assert.AreEqual("replacement body", (await capturedReplacement.InvokeAsync(CancellationToken.None)).ToString());
-            Assert.AreEqual(1, originalTool.BodyCalls);
-            Assert.AreEqual(1, replacement.BodyCalls);
+            JObject after = await ReadSkill(proxy: bound[index: 0], skillName: "tracked");
+            Assert.AreEqual(expected: "Replacement instructions", actual: after.Value<string>(key: "instructions"));
+            Assert.AreEqual(expected: "replacement body",
+                actual: after[propertyName: "tools"].Single().Value<string>(key: "description"));
+            Assert.IsTrue(condition: resolver.TryResolveInvocation(arguments: Call(name: "tracked_tool", json: "{}"),
+                    invocation: out ResolvedLlmToolInvocation capturedReplacement, error: out string replacementError),
+                message: replacementError);
+            Assert.AreEqual(expected: 1, actual: replacement.FactoryCalls);
+            Assert.AreEqual(expected: "original body",
+                actual: (await capturedOriginal.InvokeAsync(cancellationToken: CancellationToken.None)).ToString());
+            Assert.AreEqual(expected: "replacement body",
+                actual: (await capturedReplacement.InvokeAsync(cancellationToken: CancellationToken.None)).ToString());
+            Assert.AreEqual(expected: 1, actual: originalTool.BodyCalls);
+            Assert.AreEqual(expected: 1, actual: replacement.BodyCalls);
 
-            Assert.IsTrue(catalog.Remove("tracked"));
-            Assert.IsFalse((await ReadSkill(bound[0], "tracked")).Value<bool>("success"));
-            Assert.IsFalse(resolver.TryResolveInvocation(Call("tracked_tool", "{}"), out _, out _));
-            using CancellationTokenSource cancelled = new CancellationTokenSource();
+            Assert.IsTrue(condition: catalog.Remove(name: "tracked"));
+            Assert.IsFalse(
+                condition: (await ReadSkill(proxy: bound[index: 0], skillName: "tracked")).Value<bool>(key: "success"));
+            Assert.IsFalse(condition: resolver.TryResolveInvocation(arguments: Call(name: "tracked_tool", json: "{}"),
+                invocation: out _, error: out _));
+            using CancellationTokenSource cancelled = new();
             cancelled.Cancel();
-            Assert.CatchAsync<OperationCanceledException>(async () => { await capturedReplacement.InvokeAsync(cancelled.Token); });
-            Assert.AreEqual(1, replacement.BodyCalls, "A cancelled captured call must not enter the removed tool's body.");
-            Assert.AreEqual("replacement body", (await capturedReplacement.InvokeAsync(CancellationToken.None)).ToString());
-            Assert.AreEqual(2, replacement.BodyCalls);
-            Assert.AreEqual(1, replacement.FactoryCalls);
-            Assert.AreEqual(1, originalTool.FactoryCalls);
+            // WHY await-and-catch: Assert.CatchAsync blocks the editor's main thread and hangs an EditMode run.
+            bool refused = false;
+            try
+            {
+                await capturedReplacement.InvokeAsync(cancellationToken: cancelled.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                refused = true;
+            }
+
+            Assert.IsTrue(condition: refused, message: "a cancelled captured call is refused");
+            Assert.AreEqual(expected: 1, actual: replacement.BodyCalls,
+                message: "A cancelled captured call must not enter the removed tool's body.");
+            Assert.AreEqual(expected: "replacement body",
+                actual: (await capturedReplacement.InvokeAsync(cancellationToken: CancellationToken.None)).ToString());
+            Assert.AreEqual(expected: 2, actual: replacement.BodyCalls);
+            Assert.AreEqual(expected: 1, actual: replacement.FactoryCalls);
+            Assert.AreEqual(expected: 1, actual: originalTool.FactoryCalls);
         }
 
         [Test]
@@ -170,74 +239,145 @@ namespace CoreAI.Tests.EditMode
             FunctionPair wrapper = new();
             CharEstimator estimator = new();
             AIFunction[] functions = wrapper.CreateAIFunctions().ToArray();
-            int expected = functions.Sum(function => function.Name.Length + function.Description.Length + function.JsonSchema.ToString().Length + 8);
+            int expected = functions.Sum(function =>
+                function.Name.Length + function.Description.Length + function.JsonSchema.ToString().Length + 8);
             DefaultContextBudgetPolicy policy = new();
-            ContextBudget full = policy.Compute(new ContextBudgetRequest { MaxContextTokens = 8000, Tools = new ILlmTool[] { wrapper } }, estimator);
-            Assert.AreEqual(expected, full.EstimatedFixedPromptTokens);
-            ILlmTool narrowed = SkillSetToolResolver.RestrictToAllowedFunctions(wrapper, new HashSet<string>(StringComparer.Ordinal) { "find_objects" });
-            ContextBudget restricted = policy.Compute(new ContextBudgetRequest { MaxContextTokens = 8000, Tools = new[] { narrowed } }, estimator);
+            ContextBudget full =
+                policy.Compute(
+                    request: new ContextBudgetRequest { MaxContextTokens = 8000, Tools = new ILlmTool[] { wrapper } },
+                    estimator: estimator);
+            Assert.AreEqual(expected: expected, actual: full.EstimatedFixedPromptTokens);
+            ILlmTool narrowed = SkillSetToolResolver.RestrictToAllowedFunctions(tool: wrapper,
+                allowed: new HashSet<string>(comparer: StringComparer.Ordinal) { "find_objects" });
+            ContextBudget restricted =
+                policy.Compute(
+                    request: new ContextBudgetRequest { MaxContextTokens = 8000, Tools = new[] { narrowed } },
+                    estimator: estimator);
             AIFunction one = functions.Single(function => function.Name == "find_objects");
-            Assert.AreEqual(one.Name.Length + one.Description.Length + one.JsonSchema.ToString().Length + 8, restricted.EstimatedFixedPromptTokens);
-            Assert.Greater(restricted.HistoryTokenBudget, full.HistoryTokenBudget);
+            Assert.AreEqual(expected: one.Name.Length + one.Description.Length + one.JsonSchema.ToString().Length + 8,
+                actual: restricted.EstimatedFixedPromptTokens);
+            Assert.Greater(arg1: restricted.HistoryTokenBudget, arg2: full.HistoryTokenBudget);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public async Task PreparedReplacement_ClearsPromptPrefixOptOutAndCatalog(bool asynchronous)
         {
             AgentMemoryPolicy policy = new();
-            AgentConfig first = new AgentBuilder("role") { SuppressBuildWarnings = true }
-                .WithSystemPrompt("obsolete instructions").WithOverrideUniversalPrefix(true)
-                .WithSkill(new SkillSet("old", "old skill", "old instructions")).BuildDetached();
-            AgentConfig replacement = new AgentBuilder("role") { SuppressBuildWarnings = true }
-                .WithSystemPrompt("").WithOverrideUniversalPrefix(false).BuildDetached();
-            if (asynchronous) { await first.ApplyToPolicyAsync(policy); await replacement.ApplyToPolicyAsync(policy); }
-            else { first.ApplyToPolicy(policy); replacement.ApplyToPolicy(policy); }
-            Assert.IsFalse(policy.IsUniversalPrefixOverridden("role"));
-            Assert.IsFalse(policy.TryGetAdditionalSystemPrompt("role", out _));
-            Assert.IsEmpty(policy.GetSkillsForRole("role"));
-            Assert.IsFalse(policy.GetToolsForRole("role").Any(tool => tool is ISkillSetMetaLlmTool));
-            AiPromptComposer composer = new(new Prompts(), null, null, memoryPolicy: policy);
-            StringAssert.DoesNotContain("obsolete instructions", composer.GetSystemPrompt("role"));
-            StringAssert.DoesNotContain("old skill", composer.GetSystemPrompt("role"));
+            AgentConfig first = new AgentBuilder(roleId: "role") { SuppressBuildWarnings = true }
+                .WithSystemPrompt(prompt: "obsolete instructions").WithOverrideUniversalPrefix(shouldOverride: true)
+                .WithSkill(skill: new SkillSet(name: "old", description: "old skill", instructions: "old instructions"))
+                .BuildDetached();
+            AgentConfig replacement = new AgentBuilder(roleId: "role") { SuppressBuildWarnings = true }
+                .WithSystemPrompt(prompt: "").WithOverrideUniversalPrefix(shouldOverride: false).BuildDetached();
+            if (asynchronous)
+            {
+                await first.ApplyToPolicyAsync(policy: policy);
+                await replacement.ApplyToPolicyAsync(policy: policy);
+            }
+            else
+            {
+                first.ApplyToPolicy(policy: policy);
+                replacement.ApplyToPolicy(policy: policy);
+            }
+
+            Assert.IsFalse(condition: policy.IsUniversalPrefixOverridden(roleId: "role"));
+            Assert.IsFalse(condition: policy.TryGetAdditionalSystemPrompt(roleId: "role", prompt: out _));
+            Assert.IsEmpty(collection: policy.GetSkillsForRole(roleId: "role"));
+            Assert.IsFalse(condition: policy.GetToolsForRole(roleId: "role").Any(tool => tool is ISkillSetMetaLlmTool));
+            AiPromptComposer composer = new(systemPrompts: new Prompts(), userTemplates: null, luaScriptVersions: null,
+                memoryPolicy: policy);
+            StringAssert.DoesNotContain(expected: "obsolete instructions",
+                actual: composer.GetSystemPrompt(roleId: "role"));
+            StringAssert.DoesNotContain(expected: "old skill", actual: composer.GetSystemPrompt(roleId: "role"));
         }
 
-        private static IDictionary<string, object> Call(string name, string json) => new Dictionary<string, object>
-        { ["tool_name"] = name, ["arguments_json"] = json };
+        private static IDictionary<string, object> Call(string name, string json)
+        {
+            return new Dictionary<string, object>
+                { [key: "tool_name"] = name, [key: "arguments_json"] = json };
+        }
+
         private static async Task<JObject> ReadSkill(ILlmTool proxy, string skillName)
         {
-            AIFunctionArguments arguments = new AIFunctionArguments(new Dictionary<string, object> { ["skill_name"] = skillName });
-            object result = await ((IAIFunctionLlmTool)proxy).CreateAIFunction().InvokeAsync(arguments, CancellationToken.None);
-            return JObject.Parse(result.ToString());
+            AIFunctionArguments arguments = new(arguments: new Dictionary<string, object>
+                { [key: "skill_name"] = skillName });
+            object result = await ((IAIFunctionLlmTool)proxy).CreateAIFunction()
+                .InvokeAsync(arguments: arguments, cancellationToken: CancellationToken.None);
+            return JObject.Parse(json: result.ToString());
         }
+
         private sealed class CountingBindingTool : LlmToolBase, IAIFunctionLlmTool
         {
             private readonly string _result;
             internal int FactoryCalls;
             internal int BodyCalls;
-            internal CountingBindingTool(string result) { _result = result; }
+
+            internal CountingBindingTool(string result)
+            {
+                _result = result;
+            }
+
             public override string Name => "tracked_tool";
             public override string Description => "A counted skill binding.";
             public override string ParametersSchema => "{}";
+
             public AIFunction CreateAIFunction()
             {
                 FactoryCalls++;
-                return AIFunctionFactory.Create((Func<string>)Invoke,
-                    new AIFunctionFactoryOptions { Name = Name, Description = _result });
+                return AIFunctionFactory.Create(method: (Func<string>)Invoke,
+                    options: new AIFunctionFactoryOptions { Name = Name, Description = _result });
             }
-            private string Invoke() { BodyCalls++; return _result; }
+
+            private string Invoke()
+            {
+                BodyCalls++;
+                return _result;
+            }
         }
-        private sealed class CharEstimator : ITokenEstimator { public int EstimateText(string text) => text?.Length ?? 0; }
+
+        private sealed class CharEstimator : ITokenEstimator
+        {
+            public int EstimateText(string text)
+            {
+                return text?.Length ?? 0;
+            }
+        }
+
         private sealed class Prompts : IAgentSystemPromptProvider
-        { public bool TryGetSystemPrompt(string roleId, out string prompt) { prompt = "Base prompt"; return true; } }
+        {
+            public bool TryGetSystemPrompt(string roleId, out string prompt)
+            {
+                prompt = "Base prompt";
+                return true;
+            }
+        }
+
         private sealed class SavedSkills : ISkillStore
         {
-            private readonly Dictionary<string, SkillRecord> _records = new(StringComparer.OrdinalIgnoreCase);
-            public void Save(SkillRecord record) { _records[record.Id] = record; }
-            public bool TryLoad(string id, out SkillRecord record) => _records.TryGetValue(id, out record);
-            public IReadOnlyList<SkillRecord> List() => _records.Values.ToArray();
-            public void Delete(string id) { _records.Remove(id); }
+            private readonly Dictionary<string, SkillRecord> _records = new(comparer: StringComparer.OrdinalIgnoreCase);
+
+            public void Save(SkillRecord record)
+            {
+                _records[key: record.Id] = record;
+            }
+
+            public bool TryLoad(string id, out SkillRecord record)
+            {
+                return _records.TryGetValue(key: id, value: out record);
+            }
+
+            public IReadOnlyList<SkillRecord> List()
+            {
+                return _records.Values.ToArray();
+            }
+
+            public void Delete(string id)
+            {
+                _records.Remove(key: id);
+            }
         }
+
         private sealed class FunctionPair : LlmToolBase, IAIFunctionsLlmTool
         {
             internal int FindCalls;
@@ -245,15 +385,28 @@ namespace CoreAI.Tests.EditMode
             public override string Name => "scene_tool";
             public override string Description => "Scene wrapper";
             public override string ParametersSchema => "{}";
+
             public IEnumerable<AIFunction> CreateAIFunctions()
             {
-                yield return AIFunctionFactory.Create((Func<string, string>)Find,
-                    new AIFunctionFactoryOptions { Name = "find_objects", Description = new string('f', 400) });
-                yield return AIFunctionFactory.Create((Func<int, string>)Hierarchy,
-                    new AIFunctionFactoryOptions { Name = "get_hierarchy", Description = new string('h', 600) });
+                yield return AIFunctionFactory.Create(method: (Func<string, string>)Find,
+                    options: new AIFunctionFactoryOptions
+                        { Name = "find_objects", Description = new string(c: 'f', count: 400) });
+                yield return AIFunctionFactory.Create(method: (Func<int, string>)Hierarchy,
+                    options: new AIFunctionFactoryOptions
+                        { Name = "get_hierarchy", Description = new string(c: 'h', count: 600) });
             }
-            private string Find(string query) { FindCalls++; return "found " + query; }
-            private string Hierarchy(int root) { HierarchyCalls++; return "root " + root; }
+
+            private string Find(string query)
+            {
+                FindCalls++;
+                return "found " + query;
+            }
+
+            private string Hierarchy(int root)
+            {
+                HierarchyCalls++;
+                return "root " + root;
+            }
         }
     }
 }

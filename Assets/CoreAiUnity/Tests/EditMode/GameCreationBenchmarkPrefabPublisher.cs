@@ -22,11 +22,13 @@ namespace CoreAI.Tests.EditMode
         /// <summary>CLI entry: -executeMethod CoreAI.Tests.EditMode.GameCreationBenchmarkPrefabPublisher.RunFromCli.</summary>
         public static void RunFromCli()
         {
-            int exitCode = RunFromArguments(Environment.GetCommandLineArgs());
+            int exitCode = RunFromArguments(args: Environment.GetCommandLineArgs());
 #if UNITY_EDITOR
-            if (UnityEngine.Application.isBatchMode && exitCode != 0) EditorApplication.Exit(exitCode);
+            if (UnityEngine.Application.isBatchMode && exitCode != 0) EditorApplication.Exit(returnValue: exitCode);
 #endif
-            if (exitCode != 0) throw new InvalidOperationException("Castle prefab publication failed. See the preceding error.");
+            if (exitCode != 0)
+                throw new InvalidOperationException(
+                    message: "Castle prefab publication failed. See the preceding error.");
         }
 
         /// <summary>Returns a process-compatible failure code for invalid arguments or a failed publication.</summary>
@@ -34,12 +36,13 @@ namespace CoreAI.Tests.EditMode
         {
             try
             {
-                PublishCastlePrefabs(ReadArgument(args, ArgRun), ReadArgument(args, ArgDate));
+                PublishCastlePrefabs(runId: ReadArgument(args: args, name: ArgRun),
+                    dateFolder: ReadArgument(args: args, name: ArgDate));
                 return 0;
             }
             catch (Exception exception)
             {
-                Log("Castle prefab publication failed: " + exception.Message, true);
+                Log(message: "Castle prefab publication failed: " + exception.Message, error: true);
                 return 1;
             }
         }
@@ -47,165 +50,209 @@ namespace CoreAI.Tests.EditMode
         /// <summary>Moves a run's optional editor assets and repairs its report links using a durable move journal.</summary>
         public static IReadOnlyDictionary<string, string> PublishCastlePrefabs(string runId, string dateFolder)
         {
-            return PublishCastlePrefabs(runId, dateFolder, "TestResults/CoreAI/Benchmarks", "Assets/Benchmark", true);
+            return PublishCastlePrefabs(runId: runId, dateFolder: dateFolder,
+                reportDirectory: "TestResults/CoreAI/Benchmarks", scratchDirectory: "Assets/Benchmark",
+                useAssetDatabase: true);
         }
 
         /// <summary>Explicit roots support isolated verification and file-only publication outside the editor.</summary>
         public static IReadOnlyDictionary<string, string> PublishCastlePrefabs(
             string runId, string dateFolder, string reportDirectory, string scratchDirectory, bool useAssetDatabase)
         {
-            ValidateComponent(runId, nameof(runId));
-            ValidateComponent(dateFolder, nameof(dateFolder));
-            string scratch = scratchDirectory.Replace('\\', '/').TrimEnd('/');
+            ValidateComponent(value: runId, name: nameof(runId));
+            ValidateComponent(value: dateFolder, name: nameof(dateFolder));
+            string scratch = scratchDirectory.Replace(oldChar: '\\', newChar: '/').TrimEnd(trimChar: '/');
             string published = scratch + "/Published/" + dateFolder;
-            string[] reports = Directory.GetFiles(reportDirectory, "BENCHMARK_" + runId + "_*.json")
-                .Where(path => !path.EndsWith(".tools.json", StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (reports.Length == 0) throw new InvalidOperationException("No benchmark reports were found for run " + runId + ".");
-            string journalPath = Path.Combine(reportDirectory, ".runs", runId, "publish-" + dateFolder + ".json");
-            Directory.CreateDirectory(Path.GetDirectoryName(journalPath));
-            JObject journal = File.Exists(journalPath) ? BenchmarkJson.ParseObject(File.ReadAllText(journalPath)) :
-                new JObject { ["completed"] = false, ["moves"] = new JArray() };
-            JArray moves = (JArray)journal["moves"];
+            string[] reports = Directory
+                .GetFiles(path: reportDirectory, searchPattern: "BENCHMARK_" + runId + "_*.json")
+                .Where(path => !path.EndsWith(value: ".tools.json", comparisonType: StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            if (reports.Length == 0)
+                throw new InvalidOperationException(message: "No benchmark reports were found for run " + runId + ".");
+            string journalPath = Path.Combine(path1: reportDirectory, path2: ".runs", path3: runId,
+                path4: "publish-" + dateFolder + ".json");
+            Directory.CreateDirectory(path: Path.GetDirectoryName(path: journalPath));
+            JObject journal = File.Exists(path: journalPath)
+                ? BenchmarkJson.ParseObject(json: File.ReadAllText(path: journalPath))
+                : new JObject { [propertyName: "completed"] = false, [propertyName: "moves"] = new JArray() };
+            JArray moves = (JArray)journal[propertyName: "moves"];
             Dictionary<string, string> moved = moves.Cast<JObject>().ToDictionary(
-                move => (string)move["source"], move => (string)move["destination"], StringComparer.Ordinal);
+                move => (string)move[propertyName: "source"], move => (string)move[propertyName: "destination"],
+                comparer: StringComparer.Ordinal);
             List<(string path, string text)> parsed = new();
             bool hasPrefab = false;
             foreach (string reportPath in reports)
             {
-                string originalReport = File.ReadAllText(reportPath);
-                JObject report = BenchmarkJson.ParseObject(originalReport);
-                parsed.Add((reportPath, originalReport));
-                foreach (JToken result in report["results"] ?? new JArray())
+                string originalReport = File.ReadAllText(path: reportPath);
+                JObject report = BenchmarkJson.ParseObject(json: originalReport);
+                parsed.Add(item: (reportPath, originalReport));
+                foreach (JToken result in report[propertyName: "results"] ?? new JArray())
                 {
-                    string source = ((string)result["castlePrefabPath"])?.Replace('\\', '/');
-                    if (string.IsNullOrEmpty(source)) continue;
+                    string source = ((string)result[key: "castlePrefabPath"])?.Replace(oldChar: '\\', newChar: '/');
+                    if (string.IsNullOrEmpty(value: source)) continue;
                     hasPrefab = true;
-                    if (source.StartsWith(scratch + "/Published/", StringComparison.Ordinal) || moved.ContainsKey(source)) continue;
-                    if (!source.StartsWith(scratch + "/", StringComparison.Ordinal))
-                        throw new InvalidOperationException("Prefab is outside the benchmark scratch folder: " + source);
-                    string relative = source.Substring(scratch.Length + 1);
-                    string[] parts = relative.Split('/');
-                    if (parts.Length != 2 || !source.EndsWith(".prefab", StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("Prefab is outside a benchmark target folder: " + source);
-                    ValidateComponent(parts[0], "target folder");
+                    if (source.StartsWith(value: scratch + "/Published/", comparisonType: StringComparison.Ordinal) ||
+                        moved.ContainsKey(key: source)) continue;
+                    if (!source.StartsWith(value: scratch + "/", comparisonType: StringComparison.Ordinal))
+                        throw new InvalidOperationException(
+                            message: "Prefab is outside the benchmark scratch folder: " +
+                                     source);
+                    string relative = source.Substring(startIndex: scratch.Length + 1);
+                    string[] parts = relative.Split(separator: '/');
+                    if (parts.Length != 2 || !source.EndsWith(value: ".prefab",
+                            comparisonType: StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(message: "Prefab is outside a benchmark target folder: " +
+                                                                     source);
+                    ValidateComponent(value: parts[0], name: "target folder");
                     string targetDirectory = scratch + "/" + parts[0];
 #if UNITY_EDITOR
-                    string[] dependencies = useAssetDatabase ? AssetDatabase.GetDependencies(source, true) : FindLocalDependencies(source, targetDirectory);
+                    string[] dependencies = useAssetDatabase
+                        ? AssetDatabase.GetDependencies(pathName: source, recursive: true)
+                        : FindLocalDependencies(prefab: source, targetDirectory: targetDirectory);
 #else
                     string[] dependencies = FindLocalDependencies(source, targetDirectory);
 #endif
                     foreach (string dependency in dependencies.Where(path => path != source &&
-                                 path.StartsWith(targetDirectory + "/", StringComparison.Ordinal)))
-                    {
-                        PlanMove(dependency, published + "/" + parts[0] + "/" +
-                            dependency.Substring(targetDirectory.Length + 1), moved, moves);
-                    }
+                                                                             path.StartsWith(
+                                                                                 value: targetDirectory + "/",
+                                                                                 comparisonType: StringComparison
+                                                                                     .Ordinal)))
+                        PlanMove(source: dependency, destination: published + "/" + parts[0] + "/" +
+                                                                  dependency.Substring(
+                                                                      startIndex: targetDirectory.Length + 1),
+                            moved: moved, moves: moves);
 
-                    PlanMove(source, published + "/" + relative, moved, moves);
+                    PlanMove(source: source, destination: published + "/" + relative, moved: moved, moves: moves);
                 }
             }
 
-            if (!hasPrefab) throw new InvalidOperationException("No castle prefab paths are recorded for this run. " +
-                "Legacy reports without prefab paths cannot identify their run's scratch prefabs safely.");
-            WriteAtomic(journalPath, journal.ToString(Newtonsoft.Json.Formatting.Indented));
+            if (!hasPrefab)
+                throw new InvalidOperationException(message: "No castle prefab paths are recorded for this run. " +
+                                                             "Legacy reports without prefab paths cannot identify their run's scratch prefabs safely.");
+            WriteAtomic(path: journalPath, content: journal.ToString(formatting: Formatting.Indented));
             bool didWork = false;
             foreach (JObject move in moves.Cast<JObject>())
             {
-                string source = (string)move["source"];
-                string destination = (string)move["destination"];
-                string guid = (string)move["guid"];
-                EnsureDestinationFolder(Path.GetDirectoryName(destination), useAssetDatabase);
-                if (!File.Exists(source) && File.Exists(destination) && !File.Exists(destination + ".meta") && File.Exists(source + ".meta"))
+                string source = (string)move[propertyName: "source"];
+                string destination = (string)move[propertyName: "destination"];
+                string guid = (string)move[propertyName: "guid"];
+                EnsureDestinationFolder(directory: Path.GetDirectoryName(path: destination),
+                    useAssetDatabase: useAssetDatabase);
+                if (!File.Exists(path: source) && File.Exists(path: destination) &&
+                    !File.Exists(path: destination + ".meta") &&
+                    File.Exists(path: source + ".meta"))
                 {
-                    File.Move(source + ".meta", destination + ".meta");
+                    File.Move(sourceFileName: source + ".meta", destFileName: destination + ".meta");
                     didWork = true;
                 }
-                if (!File.Exists(source) && File.Exists(destination) && ReadGuid(destination) == guid) continue;
-                if (!File.Exists(source) || ReadGuid(source) != guid || File.Exists(destination) || File.Exists(destination + ".meta"))
-                    throw new IOException("Publication cannot safely complete recorded move: " + source + " -> " + destination);
-                string actual = MovePreservingGuid(source, destination, useAssetDatabase, true);
-                if (actual != destination) throw new IOException("Publication destination changed after planning: " + destination);
+
+                if (!File.Exists(path: source) && File.Exists(path: destination) &&
+                    ReadGuid(path: destination) == guid) continue;
+                if (!File.Exists(path: source) || ReadGuid(path: source) != guid || File.Exists(path: destination) ||
+                    File.Exists(path: destination + ".meta"))
+                    throw new IOException(message: "Publication cannot safely complete recorded move: " + source +
+                                                   " -> " +
+                                                   destination);
+                string actual = MovePreservingGuid(source: source, destination: destination,
+                    useAssetDatabase: useAssetDatabase, requireExactDestination: true);
+                if (actual != destination)
+                    throw new IOException(message: "Publication destination changed after planning: " + destination);
                 didWork = true;
             }
 
-            string stamp = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fffffff", System.Globalization.CultureInfo.InvariantCulture);
+            string stamp = DateTime.UtcNow.ToString(format: "yyyyMMdd_HHmmss_fffffff",
+                provider: System.Globalization.CultureInfo.InvariantCulture);
             foreach ((string reportPath, string originalReport) in parsed)
             {
-                string rewritten = RewriteRecordedPaths(originalReport, moved);
+                string rewritten = RewriteRecordedPaths(json: originalReport, moved: moved);
                 if (rewritten != originalReport)
                 {
-                    File.Copy(reportPath, reportPath + ".bak-" + stamp, false);
-                    WriteAtomic(reportPath, rewritten);
+                    File.Copy(sourceFileName: reportPath, destFileName: reportPath + ".bak-" + stamp, overwrite: false);
+                    WriteAtomic(path: reportPath, content: rewritten);
                     didWork = true;
                 }
 
-                string markdown = Path.ChangeExtension(reportPath, ".md");
-                if (File.Exists(markdown))
+                string markdown = Path.ChangeExtension(path: reportPath, extension: ".md");
+                if (File.Exists(path: markdown))
                 {
-                    string original = File.ReadAllText(markdown);
+                    string original = File.ReadAllText(path: markdown);
                     string text = original;
-                    foreach (KeyValuePair<string, string> move in moved) text = text.Replace(move.Key, move.Value);
+                    foreach (KeyValuePair<string, string> move in moved)
+                        text = text.Replace(oldValue: move.Key, newValue: move.Value);
                     if (text != original)
                     {
-                        File.Copy(markdown, markdown + ".bak-" + stamp, false);
-                        WriteAtomic(markdown, text);
+                        File.Copy(sourceFileName: markdown, destFileName: markdown + ".bak-" + stamp, overwrite: false);
+                        WriteAtomic(path: markdown, content: text);
                         didWork = true;
                     }
                 }
             }
 
-            string runState = Path.Combine(reportDirectory, ".runs", runId);
-            foreach (string statePath in Directory.GetFiles(runState, "*.state.json"))
+            string runState = Path.Combine(path1: reportDirectory, path2: ".runs", path3: runId);
+            foreach (string statePath in Directory.GetFiles(path: runState, searchPattern: "*.state.json"))
             {
-                string originalState = File.ReadAllText(statePath);
-                string rewritten = RewriteRecordedPaths(originalState, moved);
-                if (rewritten != originalState) WriteAtomic(statePath, rewritten);
+                string originalState = File.ReadAllText(path: statePath);
+                string rewritten = RewriteRecordedPaths(json: originalState, moved: moved);
+                if (rewritten != originalState) WriteAtomic(path: statePath, content: rewritten);
             }
 
-            journal["completed"] = true;
-            WriteAtomic(journalPath, journal.ToString(Newtonsoft.Json.Formatting.Indented));
-            Log(didWork ? "Castle prefab publication completed for run " + runId + "." :
-                "Castle prefabs are already published for run " + runId + "; no changes were needed.", false);
+            journal[propertyName: "completed"] = true;
+            WriteAtomic(path: journalPath, content: journal.ToString(formatting: Formatting.Indented));
+            Log(
+                message: didWork
+                    ? "Castle prefab publication completed for run " + runId + "."
+                    : "Castle prefabs are already published for run " + runId + "; no changes were needed.",
+                error: false);
             return moved;
         }
 
         private static void PlanMove(string source, string destination, Dictionary<string, string> moved, JArray moves)
         {
-            if (moved.ContainsKey(source)) return;
-            string guid = ReadGuid(source);
-            if (!File.Exists(source) || string.IsNullOrEmpty(guid))
-                throw new FileNotFoundException("Publishing requires both the asset and its .meta sidecar.", source);
+            if (moved.ContainsKey(key: source)) return;
+            string guid = ReadGuid(path: source);
+            if (!File.Exists(path: source) || string.IsNullOrEmpty(value: guid))
+                throw new FileNotFoundException(message: "Publishing requires both the asset and its .meta sidecar.",
+                    fileName: source);
             string candidate = destination;
             int suffix = 1;
-            while (File.Exists(candidate) || File.Exists(candidate + ".meta") || moved.Values.Contains(candidate))
-                candidate = Path.Combine(Path.GetDirectoryName(destination), Path.GetFileNameWithoutExtension(destination) + "_" +
-                    suffix++ + Path.GetExtension(destination)).Replace('\\', '/');
-            moved.Add(source, candidate);
-            moves.Add(new JObject { ["source"] = source, ["destination"] = candidate, ["guid"] = guid });
+            while (File.Exists(path: candidate) || File.Exists(path: candidate + ".meta") ||
+                   moved.Values.Contains(value: candidate))
+                candidate = Path.Combine(path1: Path.GetDirectoryName(path: destination),
+                    path2: Path.GetFileNameWithoutExtension(path: destination) + "_" +
+                           suffix++ + Path.GetExtension(path: destination)).Replace(oldChar: '\\', newChar: '/');
+            moved.Add(key: source, value: candidate);
+            moves.Add(item: new JObject
+            {
+                [propertyName: "source"] = source, [propertyName: "destination"] = candidate,
+                [propertyName: "guid"] = guid
+            });
         }
 
         private static string ReadGuid(string path)
         {
-            if (!File.Exists(path + ".meta")) return null;
-            Match match = Regex.Match(File.ReadAllText(path + ".meta"), @"guid: ([a-fA-F0-9]{32})");
-            return match.Success ? match.Groups[1].Value : null;
+            if (!File.Exists(path: path + ".meta")) return null;
+            Match match = Regex.Match(input: File.ReadAllText(path: path + ".meta"),
+                pattern: @"guid: ([a-fA-F0-9]{32})");
+            return match.Success ? match.Groups[groupnum: 1].Value : null;
         }
 
         private static void EnsureDestinationFolder(string directory, bool useAssetDatabase)
         {
 #if UNITY_EDITOR
-            string normalized = directory.Replace('\\', '/');
-            if (useAssetDatabase && normalized.StartsWith("Assets/", StringComparison.Ordinal))
+            string normalized = directory.Replace(oldChar: '\\', newChar: '/');
+            if (useAssetDatabase && normalized.StartsWith(value: "Assets/", comparisonType: StringComparison.Ordinal))
             {
                 string current = "Assets";
-                foreach (string component in normalized.Substring(7).Split('/'))
+                foreach (string component in normalized.Substring(startIndex: 7).Split(separator: '/'))
                 {
                     string next = current + "/" + component;
-                    if (!AssetDatabase.IsValidFolder(next))
+                    if (!AssetDatabase.IsValidFolder(path: next))
                     {
-                        if (Directory.Exists(next)) AssetDatabase.ImportAsset(next, ImportAssetOptions.ForceSynchronousImport);
-                        else AssetDatabase.CreateFolder(current, component);
-                        if (!AssetDatabase.IsValidFolder(next)) throw new IOException("Cannot create asset folder " + next + ".");
+                        if (Directory.Exists(path: next))
+                            AssetDatabase.ImportAsset(path: next, options: ImportAssetOptions.ForceSynchronousImport);
+                        else AssetDatabase.CreateFolder(parentFolder: current, newFolderName: component);
+                        if (!AssetDatabase.IsValidFolder(path: next))
+                            throw new IOException(message: "Cannot create asset folder " + next + ".");
                     }
 
                     current = next;
@@ -214,14 +261,14 @@ namespace CoreAI.Tests.EditMode
                 return;
             }
 #endif
-            Directory.CreateDirectory(directory);
+            Directory.CreateDirectory(path: directory);
         }
 
         private static void Log(string message, bool error)
         {
 #if UNITY_EDITOR
-            if (error) UnityEngine.Debug.LogError(message);
-            else UnityEngine.Debug.Log(message);
+            if (error) UnityEngine.Debug.LogError(message: message);
+            else UnityEngine.Debug.Log(message: message);
 #else
             if (error) Console.Error.WriteLine(message);
             else Console.WriteLine(message);
@@ -235,17 +282,18 @@ namespace CoreAI.Tests.EditMode
             foreach (JValue value in state.Descendants().OfType<JValue>())
             {
                 if (value.Type != JTokenType.String) continue;
-                if (moved.TryGetValue((string)value, out string destination))
+                if (moved.TryGetValue(key: (string)value, value: out string destination))
                 {
                     value.Value = destination;
                     changed = true;
                 }
                 else if (value.Parent is JProperty property &&
-                         string.Equals(property.Name, "ImportedJson", StringComparison.OrdinalIgnoreCase) &&
-                         !string.IsNullOrEmpty((string)value))
+                         string.Equals(a: property.Name, b: "ImportedJson",
+                             comparisonType: StringComparison.OrdinalIgnoreCase) &&
+                         !string.IsNullOrEmpty(value: (string)value))
                 {
                     string original = (string)value;
-                    string rewritten = RewriteRecordedPaths(original, moved);
+                    string rewritten = RewriteRecordedPaths(json: original, moved: moved);
                     if (rewritten != original)
                     {
                         value.Value = rewritten;
@@ -253,12 +301,14 @@ namespace CoreAI.Tests.EditMode
                     }
                 }
                 else if (value.Parent is JProperty markdownProperty &&
-                         markdownProperty.Name.StartsWith("Imported", StringComparison.Ordinal) &&
-                         markdownProperty.Name.EndsWith("Markdown", StringComparison.Ordinal))
+                         markdownProperty.Name.StartsWith(value: "Imported",
+                             comparisonType: StringComparison.Ordinal) &&
+                         markdownProperty.Name.EndsWith(value: "Markdown", comparisonType: StringComparison.Ordinal))
                 {
                     string original = (string)value;
                     string rewritten = original;
-                    foreach (KeyValuePair<string, string> move in moved) rewritten = rewritten.Replace(move.Key, move.Value);
+                    foreach (KeyValuePair<string, string> move in moved)
+                        rewritten = rewritten.Replace(oldValue: move.Key, newValue: move.Value);
                     if (rewritten != original)
                     {
                         value.Value = rewritten;
@@ -273,8 +323,8 @@ namespace CoreAI.Tests.EditMode
         /// <summary>Patches only recorded path spans, retaining all other JSON bytes and embedded evidence formatting.</summary>
         public static string RewriteRecordedPaths(string json, IReadOnlyDictionary<string, string> moved)
         {
-            BenchmarkJson.ParseToken(json);
-            return ApplyPathEdits(json, CollectPathEdits(json, moved));
+            BenchmarkJson.ParseToken(json: json);
+            return ApplyPathEdits(json: json, edits: CollectPathEdits(json: json, moved: moved));
         }
 
         private static List<(int start, int length, string replacement)> CollectPathEdits(
@@ -282,47 +332,55 @@ namespace CoreAI.Tests.EditMode
         {
             List<(int start, int length, string replacement)> edits = new();
             string property = "";
-            foreach (Match match in Regex.Matches(json, "\"(?:\\\\.|[^\"\\\\])*\""))
+            foreach (Match match in Regex.Matches(input: json, pattern: "\"(?:\\\\.|[^\"\\\\])*\""))
             {
-                string decoded = JsonConvert.DeserializeObject<string>(match.Value);
+                string decoded = JsonConvert.DeserializeObject<string>(value: match.Value);
                 int next = match.Index + match.Length;
-                while (next < json.Length && char.IsWhiteSpace(json[next])) next++;
-                if (next < json.Length && json[next] == ':')
+                while (next < json.Length && char.IsWhiteSpace(c: json[index: next])) next++;
+                if (next < json.Length && json[index: next] == ':')
                 {
                     property = decoded;
                     continue;
                 }
 
                 List<(int start, int length, string replacement)> nested = new();
-                if (moved.TryGetValue(decoded, out string destination)) nested.Add((0, decoded.Length, destination));
-                else if (string.Equals(property, "ImportedJson", StringComparison.OrdinalIgnoreCase) && decoded.Length > 0)
+                if (moved.TryGetValue(key: decoded, value: out string destination))
                 {
-                    BenchmarkJson.ParseToken(decoded);
-                    nested = CollectPathEdits(decoded, moved);
+                    nested.Add(item: (0, decoded.Length, destination));
                 }
-                else if (property.StartsWith("Imported", StringComparison.Ordinal) &&
-                         property.EndsWith("Markdown", StringComparison.Ordinal))
+                else if (string.Equals(a: property, b: "ImportedJson",
+                             comparisonType: StringComparison.OrdinalIgnoreCase) &&
+                         decoded.Length > 0)
+                {
+                    BenchmarkJson.ParseToken(json: decoded);
+                    nested = CollectPathEdits(json: decoded, moved: moved);
+                }
+                else if (property.StartsWith(value: "Imported", comparisonType: StringComparison.Ordinal) &&
+                         property.EndsWith(value: "Markdown", comparisonType: StringComparison.Ordinal))
                 {
                     foreach (KeyValuePair<string, string> move in moved)
                     {
                         int index = 0;
-                        while ((index = decoded.IndexOf(move.Key, index, StringComparison.Ordinal)) >= 0)
+                        while ((index = decoded.IndexOf(value: move.Key, startIndex: index,
+                                   comparisonType: StringComparison.Ordinal)) >= 0)
                         {
-                            nested.Add((index, move.Key.Length, move.Value));
+                            nested.Add(item: (index, move.Key.Length, move.Value));
                             index += move.Key.Length;
                         }
                     }
                 }
 
-                int[] offsets = JsonStringOffsets(match.Value, decoded.Length);
+                int[] offsets = JsonStringOffsets(token: match.Value, decodedLength: decoded.Length);
                 foreach ((int start, int length, string replacement) in nested)
                 {
-                    string encoded = JsonConvert.ToString(replacement);
-                    edits.Add((match.Index + offsets[start], offsets[start + length] - offsets[start],
-                        encoded.Substring(1, encoded.Length - 2)));
+                    string encoded = JsonConvert.ToString(value: replacement);
+                    edits.Add(item: (match.Index + offsets[start], offsets[start + length] - offsets[start],
+                        encoded.Substring(startIndex: 1, length: encoded.Length - 2)));
                 }
+
                 property = "";
             }
+
             return edits;
         }
 
@@ -333,61 +391,64 @@ namespace CoreAI.Tests.EditMode
             for (int decoded = 0; decoded < decodedLength; decoded++)
             {
                 offsets[decoded] = index;
-                index += token[index] == '\\' ? token[index + 1] == 'u' ? 6 : 2 : 1;
+                index += token[index: index] == '\\' ? token[index: index + 1] == 'u' ? 6 : 2 : 1;
             }
+
             offsets[decodedLength] = index;
             return offsets;
         }
 
         private static string ApplyPathEdits(string json, List<(int start, int length, string replacement)> edits)
         {
-            StringBuilder text = new(json);
+            StringBuilder text = new(value: json);
             foreach ((int start, int length, string replacement) in edits.OrderByDescending(edit => edit.start))
             {
-                text.Remove(start, length);
-                text.Insert(start, replacement);
+                text.Remove(startIndex: start, length: length);
+                text.Insert(index: start, value: replacement);
             }
+
             return text.ToString();
         }
 
         /// <summary>Moves the asset and sidecar together when an AssetDatabase is unavailable.</summary>
-        public static string MovePreservingGuid(string source, string destination, bool useAssetDatabase = true, bool requireExactDestination = false)
+        public static string MovePreservingGuid(string source, string destination, bool useAssetDatabase = true,
+            bool requireExactDestination = false)
         {
-            if (!File.Exists(source) || !File.Exists(source + ".meta"))
-            {
-                throw new FileNotFoundException("Publishing requires both the asset and its .meta sidecar.", source);
-            }
+            if (!File.Exists(path: source) || !File.Exists(path: source + ".meta"))
+                throw new FileNotFoundException(message: "Publishing requires both the asset and its .meta sidecar.",
+                    fileName: source);
 
-            Directory.CreateDirectory(Path.GetDirectoryName(destination));
+            Directory.CreateDirectory(path: Path.GetDirectoryName(path: destination));
             string candidate = destination;
             int suffix = 1;
-            while (File.Exists(candidate) || File.Exists(candidate + ".meta"))
+            while (File.Exists(path: candidate) || File.Exists(path: candidate + ".meta"))
             {
-                if (requireExactDestination) throw new IOException("Publication destination is occupied: " + candidate);
-                candidate = Path.Combine(Path.GetDirectoryName(destination),
-                    Path.GetFileNameWithoutExtension(destination) + "_" + suffix++ + Path.GetExtension(destination)).Replace('\\', '/');
+                if (requireExactDestination)
+                    throw new IOException(message: "Publication destination is occupied: " + candidate);
+                candidate = Path.Combine(path1: Path.GetDirectoryName(path: destination),
+                        path2: Path.GetFileNameWithoutExtension(path: destination) + "_" + suffix++ +
+                               Path.GetExtension(path: destination))
+                    .Replace(oldChar: '\\', newChar: '/');
             }
 
 #if UNITY_EDITOR
             if (useAssetDatabase)
             {
-                string error = AssetDatabase.MoveAsset(source, candidate);
-                if (!string.IsNullOrEmpty(error))
-                {
-                    throw new IOException("Cannot publish " + source + ": " + error);
-                }
+                string error = AssetDatabase.MoveAsset(oldPath: source, newPath: candidate);
+                if (!string.IsNullOrEmpty(value: error))
+                    throw new IOException(message: "Cannot publish " + source + ": " + error);
 
                 return candidate;
             }
 #endif
-            File.Move(source, candidate);
+            File.Move(sourceFileName: source, destFileName: candidate);
             try
             {
-                File.Move(source + ".meta", candidate + ".meta");
+                File.Move(sourceFileName: source + ".meta", destFileName: candidate + ".meta");
             }
             catch
             {
-                File.Move(candidate, source);
+                File.Move(sourceFileName: candidate, destFileName: source);
                 throw;
             }
 
@@ -396,20 +457,23 @@ namespace CoreAI.Tests.EditMode
 
         private static string[] FindLocalDependencies(string prefab, string targetDirectory)
         {
-            Dictionary<string, string> local = Directory.GetFiles(targetDirectory, "*.meta", SearchOption.AllDirectories)
-                .Select(path => path.Substring(0, path.Length - 5)).Where(File.Exists)
-                .Where(path => !string.IsNullOrEmpty(ReadGuid(path))).ToDictionary(ReadGuid, path => path.Replace('\\', '/'), StringComparer.OrdinalIgnoreCase);
-            HashSet<string> found = new(StringComparer.Ordinal);
+            Dictionary<string, string> local = Directory
+                .GetFiles(path: targetDirectory, searchPattern: "*.meta", searchOption: SearchOption.AllDirectories)
+                .Select(path => path.Substring(startIndex: 0, length: path.Length - 5)).Where(predicate: File.Exists)
+                .Where(path => !string.IsNullOrEmpty(value: ReadGuid(path: path))).ToDictionary(keySelector: ReadGuid,
+                    path => path.Replace(oldChar: '\\', newChar: '/'), comparer: StringComparer.OrdinalIgnoreCase);
+            HashSet<string> found = new(comparer: StringComparer.Ordinal);
             Queue<string> pending = new();
-            pending.Enqueue(prefab);
+            pending.Enqueue(item: prefab);
             while (pending.Count > 0)
             {
                 string asset = pending.Dequeue();
-                foreach (Match match in Regex.Matches(File.ReadAllText(asset), @"guid: ([a-fA-F0-9]{32})"))
-                {
-                    if (local.TryGetValue(match.Groups[1].Value, out string dependency) && dependency != prefab && found.Add(dependency))
-                        pending.Enqueue(dependency);
-                }
+                foreach (Match match in Regex.Matches(input: File.ReadAllText(path: asset),
+                             pattern: @"guid: ([a-fA-F0-9]{32})"))
+                    if (local.TryGetValue(key: match.Groups[groupnum: 1].Value, value: out string dependency) &&
+                        dependency != prefab &&
+                        found.Add(item: dependency))
+                        pending.Enqueue(item: dependency);
             }
 
             return found.ToArray();
@@ -417,38 +481,34 @@ namespace CoreAI.Tests.EditMode
 
         private static void WriteAtomic(string path, string content)
         {
-            string temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
+            string temporary = path + ".tmp-" + Guid.NewGuid().ToString(format: "N");
             try
             {
-                File.WriteAllText(temporary, content, new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(temporary, path, null);
-                else File.Move(temporary, path);
+                File.WriteAllText(path: temporary, contents: content,
+                    encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                if (File.Exists(path: path))
+                    File.Replace(sourceFileName: temporary, destinationFileName: path, destinationBackupFileName: null);
+                else File.Move(sourceFileName: temporary, destFileName: path);
             }
             finally
             {
-                if (File.Exists(temporary))
-                {
-                    File.Delete(temporary);
-                }
+                if (File.Exists(path: temporary)) File.Delete(path: temporary);
             }
         }
 
         private static void ValidateComponent(string value, string name)
         {
-            if (string.IsNullOrWhiteSpace(value) || value == "." || value == ".." ||
-                value.Any(character => !char.IsLetterOrDigit(character) && character != '_' && character != '-' && character != '.'))
-            {
-                throw new ArgumentException("Expected a single folder or run identifier.", name);
-            }
+            if (string.IsNullOrWhiteSpace(value: value) || value == "." || value == ".." ||
+                value.Any(character => !char.IsLetterOrDigit(c: character) && character != '_' && character != '-' &&
+                                       character != '.'))
+                throw new ArgumentException(message: "Expected a single folder or run identifier.", paramName: name);
         }
 
         private static string ReadArgument(string[] args, string name)
         {
-            int index = Array.IndexOf(args, name);
+            int index = Array.IndexOf(array: args, value: name);
             if (index < 0 || index + 1 >= args.Length)
-            {
-                throw new ArgumentException("Missing required argument " + name + ".");
-            }
+                throw new ArgumentException(message: "Missing required argument " + name + ".");
 
             return args[index + 1];
         }

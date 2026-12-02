@@ -20,15 +20,10 @@ namespace CoreAI.Ai
         /// </summary>
         internal static object NormalizeValue(JToken token)
         {
-            if (token == null || token.Type == JTokenType.Null || token.Type == JTokenType.Undefined)
-            {
-                return null;
-            }
+            if (token == null || token.Type == JTokenType.Null || token.Type == JTokenType.Undefined) return null;
 
             if (token.Type == JTokenType.Object || token.Type == JTokenType.Array)
-            {
-                return token.ToString(Formatting.None);
-            }
+                return token.ToString(formatting: Formatting.None);
 
             return token is JValue value ? value.Value : token.ToObject<object>();
         }
@@ -41,23 +36,14 @@ namespace CoreAI.Ai
         /// </summary>
         internal static void NormalizeDictionaryValues(IDictionary<string, object> arguments)
         {
-            if (arguments == null)
-            {
-                return;
-            }
+            if (arguments == null) return;
 
-            List<string> keys = new(arguments.Keys);
+            List<string> keys = new(collection: arguments.Keys);
             foreach (string key in keys)
-            {
-                if (arguments[key] is JObject jo)
-                {
-                    arguments[key] = jo.ToString(Formatting.None);
-                }
-                else if (arguments[key] is JArray ja)
-                {
-                    arguments[key] = ja.ToString(Formatting.None);
-                }
-            }
+                if (arguments[key: key] is JObject jo)
+                    arguments[key: key] = jo.ToString(formatting: Formatting.None);
+                else if (arguments[key: key] is JArray ja)
+                    arguments[key: key] = ja.ToString(formatting: Formatting.None);
         }
 
         /// <summary>
@@ -67,18 +53,12 @@ namespace CoreAI.Ai
         /// </summary>
         internal static Dictionary<string, object> NormalizedCopy(IDictionary<string, object> arguments)
         {
-            if (arguments == null)
-            {
-                return null;
-            }
+            if (arguments == null) return null;
 
-            Dictionary<string, object> copy = new(arguments.Count);
-            foreach (KeyValuePair<string, object> pair in arguments)
-            {
-                copy[pair.Key] = pair.Value;
-            }
+            Dictionary<string, object> copy = new(capacity: arguments.Count);
+            foreach (KeyValuePair<string, object> pair in arguments) copy[key: pair.Key] = pair.Value;
 
-            NormalizeDictionaryValues(copy);
+            NormalizeDictionaryValues(arguments: copy);
             return copy;
         }
     }

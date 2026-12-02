@@ -31,15 +31,15 @@ namespace CoreAI.Tests.PlayMode
         {
             foreach (string name in EnvNames)
             {
-                _savedEnv[name] = Environment.GetEnvironmentVariable(name);
-                Environment.SetEnvironmentVariable(name, null);
+                _savedEnv[key: name] = Environment.GetEnvironmentVariable(variable: name);
+                Environment.SetEnvironmentVariable(variable: name, value: null);
             }
 
             _savedProvider = PlayModeOpenAiTestConfig.ProjectSettingsProvider;
-            _filePath = Path.Combine(Application.temporaryCachePath, "coreai-live-tests.precedence.json");
-            File.WriteAllText(_filePath,
-                "{\"baseUrl\":\"http://file.example/v1\",\"apiKey\":\"file-key\",\"model\":\"file-model\"}");
-            Environment.SetEnvironmentVariable(PlayModeOpenAiTestConfig.EnvLocalConfigPath, _filePath);
+            _filePath = Path.Combine(path1: Application.temporaryCachePath, path2: "coreai-live-tests.precedence.json");
+            File.WriteAllText(path: _filePath,
+                contents: "{\"baseUrl\":\"http://file.example/v1\",\"apiKey\":\"file-key\",\"model\":\"file-model\"}");
+            Environment.SetEnvironmentVariable(variable: PlayModeOpenAiTestConfig.EnvLocalConfigPath, value: _filePath);
         }
 
         [TearDown]
@@ -47,54 +47,53 @@ namespace CoreAI.Tests.PlayMode
         {
             PlayModeOpenAiTestConfig.ProjectSettingsProvider = _savedProvider;
             foreach (string name in EnvNames)
-            {
-                Environment.SetEnvironmentVariable(name, _savedEnv[name]);
-            }
+                Environment.SetEnvironmentVariable(variable: name, value: _savedEnv[key: name]);
 
             if (_asset != null)
             {
-                UnityEngine.Object.DestroyImmediate(_asset);
+                UnityEngine.Object.DestroyImmediate(obj: _asset);
                 _asset = null;
             }
 
-            if (File.Exists(_filePath))
-            {
-                File.Delete(_filePath);
-            }
+            if (File.Exists(path: _filePath)) File.Delete(path: _filePath);
         }
 
         [Test]
         public void Resolve_AssetDrivesHttpModel_AssetBeatsTheLocalFileForBaseUrlAndModel_FileStillSuppliesTheKey()
         {
-            UseAsset(a => a.ConfigureHttpApi("http://asset.example/v1/", "", "asset-model"));
+            UseAsset(a => a.ConfigureHttpApi(baseUrl: "http://asset.example/v1/", key: "", model: "asset-model"));
 
             PlayModeOpenAiTestConfig.ResolvedConfig config = PlayModeOpenAiTestConfig.Resolve();
 
-            Assert.AreEqual("asset-model", config.Model, "the model selected in the CoreAISettings asset must drive the live suite");
-            Assert.AreEqual("http://asset.example/v1", config.BaseUrl);
-            Assert.AreEqual("file-key", config.ApiKey, "the asset never holds a key; the local file still supplies it");
-            Assert.IsTrue(config.IsComplete);
+            Assert.AreEqual(expected: "asset-model", actual: config.Model,
+                message: "the model selected in the CoreAISettings asset must drive the live suite");
+            Assert.AreEqual(expected: "http://asset.example/v1", actual: config.BaseUrl);
+            Assert.AreEqual(expected: "file-key", actual: config.ApiKey,
+                message: "the asset never holds a key; the local file still supplies it");
+            Assert.IsTrue(condition: config.IsComplete);
         }
 
         [Test]
         public void Resolve_EnvVarsStillWinOverTheAsset()
         {
-            UseAsset(a => a.ConfigureHttpApi("http://asset.example/v1", "", "asset-model"));
-            Environment.SetEnvironmentVariable(PlayModeOpenAiTestConfig.EnvModel, "env-model");
-            Environment.SetEnvironmentVariable(PlayModeOpenAiTestConfig.EnvBaseUrl, "http://env.example/v1");
+            UseAsset(a => a.ConfigureHttpApi(baseUrl: "http://asset.example/v1", key: "", model: "asset-model"));
+            Environment.SetEnvironmentVariable(variable: PlayModeOpenAiTestConfig.EnvModel, value: "env-model");
+            Environment.SetEnvironmentVariable(variable: PlayModeOpenAiTestConfig.EnvBaseUrl,
+                value: "http://env.example/v1");
 
             PlayModeOpenAiTestConfig.ResolvedConfig config = PlayModeOpenAiTestConfig.Resolve();
 
-            Assert.AreEqual("env-model", config.Model);
-            Assert.AreEqual("http://env.example/v1", config.BaseUrl);
+            Assert.AreEqual(expected: "env-model", actual: config.Model);
+            Assert.AreEqual(expected: "http://env.example/v1", actual: config.BaseUrl);
         }
 
         [Test]
         public void Resolve_PerTestModelOverride_WinsOverTheAsset()
         {
-            UseAsset(a => a.ConfigureHttpApi("http://asset.example/v1", "", "asset-model"));
+            UseAsset(a => a.ConfigureHttpApi(baseUrl: "http://asset.example/v1", key: "", model: "asset-model"));
 
-            Assert.AreEqual("vision-model", PlayModeOpenAiTestConfig.Resolve("vision-model").Model);
+            Assert.AreEqual(expected: "vision-model",
+                actual: PlayModeOpenAiTestConfig.Resolve(modelOverride: "vision-model").Model);
         }
 
         [Test]
@@ -104,8 +103,8 @@ namespace CoreAI.Tests.PlayMode
 
             PlayModeOpenAiTestConfig.ResolvedConfig config = PlayModeOpenAiTestConfig.Resolve();
 
-            Assert.AreEqual("file-model", config.Model);
-            Assert.AreEqual("http://file.example/v1", config.BaseUrl);
+            Assert.AreEqual(expected: "file-model", actual: config.Model);
+            Assert.AreEqual(expected: "http://file.example/v1", actual: config.BaseUrl);
         }
 
         [Test]
@@ -115,13 +114,13 @@ namespace CoreAI.Tests.PlayMode
 
             PlayModeOpenAiTestConfig.ResolvedConfig config = PlayModeOpenAiTestConfig.Resolve();
 
-            Assert.AreEqual("file-model", config.Model);
+            Assert.AreEqual(expected: "file-model", actual: config.Model);
         }
 
         private void UseAsset(Action<CoreAISettingsAsset> configure)
         {
             _asset = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            configure(_asset);
+            configure(obj: _asset);
             CoreAISettingsAsset captured = _asset;
             PlayModeOpenAiTestConfig.ProjectSettingsProvider = () => captured;
         }

@@ -1,5 +1,6 @@
 using CoreAI.Ai;
 using CoreAI.Chat;
+using CoreAI.Infrastructure.Llm;
 using NUnit.Framework;
 using System.Collections;
 using System.Collections.Generic;
@@ -20,75 +21,136 @@ namespace CoreAI.Tests.PlayMode
     [TestFixture]
     public sealed class CoreAiChatPanelLifecyclePlayModeTests
     {
+        private sealed class UsageTracker : ICoreAiUsageTracker
+        {
+            public event System.Action Changed;
+            public int Window = CoreAISettings.DefaultContextWindowTokens;
+
+            public CoreAiUsageSnapshot GetSnapshot()
+            {
+                return new CoreAiUsageSnapshot(
+                    lastTurn: new CoreAiUsageAmount(tokens: new LlmUsageCounters { Input = 200000 },
+                        estimatedCost: null),
+                    session: new CoreAiUsageAmount(tokens: new LlmUsageCounters { Input = 900000 },
+                        estimatedCost: null), endpoints: null, lastRequestPromptTokens: 65536,
+                    contextWindowTokens: Window);
+            }
+
+            public void Notify()
+            {
+                Changed?.Invoke();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator UsageLine_ContextUsesLastRequestAndRuntimeOptionsWithoutAProvider()
+        {
+            using LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: false);
+            UsageTracker tracker = new();
+            ctx.Panel.UsageTracker = tracker;
+            InitializeLifecyclePanel(ctx: ctx);
+            yield return null;
+            Label usage = ctx.Document.rootVisualElement.Q<Label>(name: "coreai-chat-usage");
+            Assert.IsNotNull(anObject: usage);
+            StringAssert.Contains(expected: "Context: 65,536 / 131,072 (50%)", actual: usage.text);
+            tracker.Window = CoreAISettings.UnlimitedContextWindowTokens;
+            tracker.Notify();
+            yield return null;
+            StringAssert.Contains(expected: "Context: 65,536 tokens", actual: usage.text);
+            StringAssert.DoesNotContain(expected: "%", actual: usage.text);
+            ctx.Panel.UsageDisplayOptions.ShowContextUsage = false;
+            yield return null;
+            StringAssert.DoesNotContain(expected: "Context:", actual: usage.text);
+            ctx.Panel.UsageDisplayOptions.ShowContextUsage = true;
+            tracker.Window = 65536;
+            tracker.Notify();
+            yield return null;
+            StringAssert.Contains(expected: "Context: 65,536 / 65,536 (100%)", actual: usage.text);
+        }
+
         [UnityTest]
         public IEnumerator TypedStream_PartialFailureRetainsReceiptWithoutSuccessBubbleOrReplay()
         {
-            using LifecyclePanelCtx ctx = NewLifecyclePanel(true);
-            InitializeLifecyclePanel(ctx);
+            using LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: true);
+            InitializeLifecyclePanel(ctx: ctx);
             TypedLifecycleOrchestrator provider = new() { Fail = true };
-            ctx.Panel.ChatService = new CoreAiChatService(provider, settings: new StubSettings { EnableStreaming = true });
+            ctx.Panel.ChatService =
+                new CoreAiChatService(orchestrator: provider, settings: new StubSettings { EnableStreaming = true });
             int completions = 0;
             ctx.Panel.OnAiResponseCompleted += _ => completions++;
-            ScrollView scroll = ctx.Document.rootVisualElement.Q<ScrollView>("coreai-chat-scroll");
+            ScrollView scroll = ctx.Document.rootVisualElement.Q<ScrollView>(name: "coreai-chat-scroll");
             LogAssert.ignoreFailingMessages = true;
             try
             {
-                Task<CoreAiChatExternalSubmitResult> task = ctx.Panel.SubmitMessageFromExternalResultAsync("help",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-                yield return WaitForTask(task, "typed partial failure");
+                Task<CoreAiChatExternalSubmitResult> task = ctx.Panel.SubmitMessageFromExternalResultAsync(
+                    messageText: "help",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                yield return WaitForTask(task: task, operation: "typed partial failure");
                 CoreAiChatExternalSubmitResult result = task.Result;
-                Assert.IsTrue(result.Admitted);
-                Assert.IsFalse(result.Completion.Ok);
-                Assert.AreEqual(LlmErrorCode.RateLimited, result.Completion.ErrorCode);
-                Assert.AreEqual("partial tail", result.Completion.Content);
-                Assert.AreEqual(429, result.Completion.HttpStatus);
-                Assert.AreEqual(7, result.Completion.RetryAfterSeconds);
-                Assert.AreEqual(29, result.Completion.TotalTokens);
-                Assert.AreEqual(1, result.Completion.ExecutedToolCalls.Count);
-                Assert.AreEqual(1, provider.Calls);
-                Assert.AreEqual(0, completions);
-                Assert.IsFalse(ctx.Panel.IsBusy);
-                Assert.IsFalse(scroll.Query<Label>().ToList().Exists(label => label.text.Contains("rate limited")),
-                    "A delivery failure is returned to the caller and must not become assistant dialogue.");
+                Assert.IsTrue(condition: result.Admitted);
+                Assert.IsFalse(condition: result.Completion.Ok);
+                Assert.AreEqual(expected: LlmErrorCode.RateLimited, actual: result.Completion.ErrorCode);
+                Assert.AreEqual(expected: "partial tail", actual: result.Completion.Content);
+                Assert.AreEqual(expected: 429, actual: result.Completion.HttpStatus);
+                Assert.AreEqual(expected: 7, actual: result.Completion.RetryAfterSeconds);
+                Assert.AreEqual(expected: 29, actual: result.Completion.TotalTokens);
+                Assert.AreEqual(expected: 1, actual: result.Completion.ExecutedToolCalls.Count);
+                Assert.AreEqual(expected: 1, actual: provider.Calls);
+                Assert.AreEqual(expected: 0, actual: completions);
+                Assert.IsFalse(condition: ctx.Panel.IsBusy);
+                Assert.IsFalse(
+                    condition: scroll.Query<Label>().ToList()
+                        .Exists(label => label.text.Contains(value: "rate limited")),
+                    message: "A delivery failure is returned to the caller and must not become assistant dialogue.");
             }
-            finally { LogAssert.ignoreFailingMessages = false; }
+            finally
+            {
+                LogAssert.ignoreFailingMessages = false;
+            }
         }
 
         [UnityTest]
         public IEnumerator TypedStream_BusyRejectionDoesNotStealGenerationAndCancelledTurnKeepsOwnReceipt()
         {
-            using LifecyclePanelCtx ctx = NewLifecyclePanel(true);
-            InitializeLifecyclePanel(ctx);
+            using LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: true);
+            InitializeLifecyclePanel(ctx: ctx);
             TypedLifecycleOrchestrator provider = new() { Gate = new TaskCompletionSource<bool>() };
-            ctx.Panel.ChatService = new CoreAiChatService(provider, settings: new StubSettings { EnableStreaming = true });
+            ctx.Panel.ChatService =
+                new CoreAiChatService(orchestrator: provider, settings: new StubSettings { EnableStreaming = true });
             using CancellationTokenSource cancellation = new();
-            Task<CoreAiChatExternalSubmitResult> first = ctx.Panel.SubmitMessageFromExternalResultAsync("first",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false }, cancellation.Token);
+            Task<CoreAiChatExternalSubmitResult> first = ctx.Panel.SubmitMessageFromExternalResultAsync(
+                messageText: "first",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
+                cancellationToken: cancellation.Token);
             try
             {
-                yield return WaitForTask(provider.Entered.Task, "first admitted stream");
+                yield return WaitForTask(task: provider.Entered.Task, operation: "first admitted stream");
                 int firstGeneration = ctx.Panel.CurrentTurnGeneration;
-                Task<CoreAiChatExternalSubmitResult> rejected = ctx.Panel.SubmitMessageFromExternalResultAsync("second");
-                yield return WaitForTask(rejected, "busy rejection");
-                Assert.IsFalse(rejected.Result.Admitted);
-                Assert.AreEqual(CoreAiChatExternalSubmitRejection.Busy, rejected.Result.Rejection);
-                Assert.AreEqual(firstGeneration, ctx.Panel.CurrentTurnGeneration);
-                Assert.IsTrue(ctx.Panel.IsBusy);
+                Task<CoreAiChatExternalSubmitResult>
+                    rejected = ctx.Panel.SubmitMessageFromExternalResultAsync(messageText: "second");
+                yield return WaitForTask(task: rejected, operation: "busy rejection");
+                Assert.IsFalse(condition: rejected.Result.Admitted);
+                Assert.AreEqual(expected: CoreAiChatExternalSubmitRejection.Busy, actual: rejected.Result.Rejection);
+                Assert.AreEqual(expected: firstGeneration, actual: ctx.Panel.CurrentTurnGeneration);
+                Assert.IsTrue(condition: ctx.Panel.IsBusy);
                 cancellation.Cancel();
-                ctx.Go.SetActive(false);
-                ctx.Go.SetActive(true);
+                ctx.Go.SetActive(value: false);
+                ctx.Go.SetActive(value: true);
                 ctx.ReplaceChatTree();
                 int successorGeneration = ctx.Panel.CurrentTurnGeneration;
-                provider.Gate.TrySetResult(true);
-                yield return WaitForTask(first, "cancelled admitted turn");
-                Assert.IsTrue(first.Result.Admitted);
-                Assert.AreEqual(firstGeneration, first.Result.TurnGeneration);
-                Assert.IsFalse(first.Result.Completion.Ok);
-                Assert.AreEqual(LlmErrorCode.Cancelled, first.Result.Completion.ErrorCode);
-                Assert.AreEqual(successorGeneration, ctx.Panel.CurrentTurnGeneration);
-                Assert.AreEqual(1, provider.Calls);
+                provider.Gate.TrySetResult(result: true);
+                yield return WaitForTask(task: first, operation: "cancelled admitted turn");
+                Assert.IsTrue(condition: first.Result.Admitted);
+                Assert.AreEqual(expected: firstGeneration, actual: first.Result.TurnGeneration);
+                Assert.IsFalse(condition: first.Result.Completion.Ok);
+                Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: first.Result.Completion.ErrorCode);
+                Assert.AreEqual(expected: successorGeneration, actual: ctx.Panel.CurrentTurnGeneration);
+                Assert.AreEqual(expected: 1, actual: provider.Calls);
             }
-            finally { provider.Gate.TrySetResult(true); }
+            finally
+            {
+                provider.Gate.TrySetResult(result: true);
+            }
         }
 
         private sealed class TypedLifecycleOrchestrator : IAiOrchestrationService, IAiTaskResultService
@@ -97,54 +159,73 @@ namespace CoreAI.Tests.PlayMode
             public int Calls;
             public TaskCompletionSource<bool> Gate;
             public readonly TaskCompletionSource<bool> Entered = new();
-            public Task<LlmCompletionResult> RunTaskResultAsync(AiTaskRequest task, CancellationToken token = default) =>
-                Task.FromResult(new LlmCompletionResult { Ok = true, Content = "buffered" });
-            public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken token = default) =>
-                throw new System.InvalidOperationException("The typed path must not execute legacy send.");
+
+            public Task<LlmCompletionResult> RunTaskResultAsync(AiTaskRequest task, CancellationToken token = default)
+            {
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "buffered" });
+            }
+
+            public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken token = default)
+            {
+                throw new System.InvalidOperationException(message: "The typed path must not execute legacy send.");
+            }
+
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(AiTaskRequest task,
-                [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token = default)
+                [System.Runtime.CompilerServices.EnumeratorCancellation]
+                CancellationToken token = default)
             {
                 Calls++;
-                yield return new LlmStreamChunk { Text = "partial", TotalTokens = 29,
-                    ExecutedToolCalls = new[] { new LlmToolCallTrace("lesson_tool", true, 1, "test") } };
-                Entered.TrySetResult(true);
+                yield return new LlmStreamChunk
+                {
+                    Text = "partial", TotalTokens = 29,
+                    ExecutedToolCalls = new[]
+                        { new LlmToolCallTrace(name: "lesson_tool", success: true, durationMs: 1, source: "test") }
+                };
+                Entered.TrySetResult(result: true);
                 if (Gate != null) await Gate.Task;
                 token.ThrowIfCancellationRequested();
-                yield return new LlmStreamChunk { IsDone = true, Text = Fail ? " tail" : "", Error = Fail ? "rate limited" : null,
+                yield return new LlmStreamChunk
+                {
+                    IsDone = true, Text = Fail ? " tail" : "", Error = Fail ? "rate limited" : null,
                     ErrorCode = Fail ? LlmErrorCode.RateLimited : LlmErrorCode.None,
-                    HttpStatus = Fail ? 429 : 200, RetryAfterSeconds = Fail ? 7 : null };
+                    HttpStatus = Fail ? 429 : 200, RetryAfterSeconds = Fail ? 7 : null
+                };
             }
-            public void CancelTasks(string scope) { }
+
+            public void CancelTasks(string scope)
+            {
+            }
         }
 
         [UnityTest]
         public IEnumerator DisabledPanel_ReleasesStreamingClassBeforeDroppingUiReferences()
         {
-            using LifecyclePanelCtx ctx = NewLifecyclePanel(true);
-            InitializeLifecyclePanel(ctx);
+            using LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: true);
+            InitializeLifecyclePanel(ctx: ctx);
             FakeGatedStreamOrchestrator orchestrator = new();
             try
             {
-                ScrollView scroll = CurrentMessageScroll(ctx.Panel);
+                ScrollView scroll = CurrentMessageScroll(panel: ctx.Panel);
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = true });
 
                 Task<string> turnTask = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "вопрос",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                    messageText: "вопрос",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-                yield return WaitForTask(orchestrator.BubbleRendered, "streaming bubble before disable");
-                Assert.AreEqual(1, CountActiveStreamingBubbles(scroll),
-                    "precondition: a parented bubble must be actively streaming before disable.");
+                yield return WaitForTask(task: orchestrator.BubbleRendered,
+                    operation: "streaming bubble before disable");
+                Assert.AreEqual(expected: 1, actual: CountActiveStreamingBubbles(root: scroll),
+                    message: "precondition: a parented bubble must be actively streaming before disable.");
 
-                ctx.Go.SetActive(false);
+                ctx.Go.SetActive(value: false);
 
-                Assert.AreEqual(0, CountActiveStreamingBubbles(scroll),
-                    "OnDisable must remove the active class before ResetUiReferences loses the label.");
+                Assert.AreEqual(expected: 0, actual: CountActiveStreamingBubbles(root: scroll),
+                    message: "OnDisable must remove the active class before ResetUiReferences loses the label.");
 
                 orchestrator.Release();
-                yield return WaitForTask(turnTask, "disabled turn cleanup");
+                yield return WaitForTask(task: turnTask, operation: "disabled turn cleanup");
             }
             finally
             {
@@ -160,122 +241,108 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator DisableThenImmediateEnable_LateStreamCannotTouchSuccessorLifecycle()
         {
-            LifecyclePanelCtx ctx = NewLifecyclePanel(true);
-            InitializeLifecyclePanel(ctx);
+            LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: true);
+            InitializeLifecyclePanel(ctx: ctx);
             FakeLifecycleOverlapStreamOrchestrator orchestrator = new();
             Task<string> oldTurn = null;
             Task<string> successorTurn = null;
             try
             {
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = true });
 
                 oldTurn = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "old",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-                while (!orchestrator.FirstBubbleRendered.IsCompleted)
-                {
-                    yield return null;
-                }
+                    messageText: "old",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                while (!orchestrator.FirstBubbleRendered.IsCompleted) yield return null;
 
-                ScrollView oldScroll = CurrentMessageScroll(ctx.Panel);
-                Assert.AreEqual(1, CountActiveStreamingBubbles(oldScroll),
-                    "precondition: the old lifecycle must own one active streaming bubble");
+                ScrollView oldScroll = CurrentMessageScroll(panel: ctx.Panel);
+                Assert.AreEqual(expected: 1, actual: CountActiveStreamingBubbles(root: oldScroll),
+                    message: "precondition: the old lifecycle must own one active streaming bubble");
                 int oldTurnGeneration = ctx.Panel.CurrentTurnGeneration;
 
-                ctx.Go.SetActive(false);
+                ctx.Go.SetActive(value: false);
 
-                Assert.AreEqual(oldTurnGeneration + 1, ctx.Panel.CurrentTurnGeneration,
-                    "OnDisable must move generation before cancelling the old request");
-                Assert.IsFalse(ctx.Panel.IsBusy,
-                    "lifecycle teardown must unlock locally because the stale turn may no longer reset busy");
-                Assert.AreEqual(0, CountActiveStreamingBubbles(oldScroll),
-                    "the old tree must not keep advertising a live stream after disable");
+                Assert.AreEqual(expected: oldTurnGeneration + 1, actual: ctx.Panel.CurrentTurnGeneration,
+                    message: "OnDisable must move generation before cancelling the old request");
+                Assert.IsFalse(condition: ctx.Panel.IsBusy,
+                    message: "lifecycle teardown must unlock locally because the stale turn may no longer reset busy");
+                Assert.AreEqual(expected: 0, actual: CountActiveStreamingBubbles(root: oldScroll),
+                    message: "the old tree must not keep advertising a live stream after disable");
 
-                ctx.Go.SetActive(true);
+                ctx.Go.SetActive(value: true);
                 ctx.ReplaceChatTree();
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = true });
-                ScrollView successorScroll = CurrentMessageScroll(ctx.Panel);
-                Assert.AreNotSame(oldScroll, successorScroll,
-                    "the re-enabled panel must bind the replacement lifecycle tree");
+                ScrollView successorScroll = CurrentMessageScroll(panel: ctx.Panel);
+                Assert.AreNotSame(expected: oldScroll, actual: successorScroll,
+                    message: "the re-enabled panel must bind the replacement lifecycle tree");
 
                 // WHY: seed state owned by the replacement lifecycle BEFORE another turn can increment
                 // generation. This makes the disable bump itself, not a later send, the only stale barrier.
-                Label successorBubble = new("replacement lifecycle bubble");
-                successorBubble.AddToClassList(CoreAiChatPanel.StreamingActiveUssClassName);
-                successorScroll.Add(successorBubble);
-                SetField(ctx.Panel, "_streamingLabel", successorBubble);
-                SetFlag(ctx.Panel, "_isSending", true);
-                SetFlag(ctx.Panel, "_isStreaming", true);
-                InvokeUpdateSendButton(ctx.Panel);
-                Assert.IsTrue(ctx.Panel.IsBusy, "precondition: the replacement lifecycle owns busy state");
-                Assert.AreEqual(1, CountActiveStreamingBubbles(successorScroll));
+                Label successorBubble = new(text: "replacement lifecycle bubble");
+                successorBubble.AddToClassList(className: CoreAiChatPanel.StreamingActiveUssClassName);
+                successorScroll.Add(child: successorBubble);
+                SetField(panel: ctx.Panel, fieldName: "_streamingLabel", value: successorBubble);
+                SetFlag(panel: ctx.Panel, fieldName: "_isSending", value: true);
+                SetFlag(panel: ctx.Panel, fieldName: "_isStreaming", value: true);
+                InvokeUpdateSendButton(panel: ctx.Panel);
+                Assert.IsTrue(condition: ctx.Panel.IsBusy,
+                    message: "precondition: the replacement lifecycle owns busy state");
+                Assert.AreEqual(expected: 1, actual: CountActiveStreamingBubbles(root: successorScroll));
 
-                yield return DrainAndResetAutoFocusAttempts(ctx.Panel);
+                yield return DrainAndResetAutoFocusAttempts(panel: ctx.Panel);
                 int successorChildCount = successorScroll.childCount;
 
                 // WHY: the late provider failure stays logged for diagnostics, but must not render that
                 // error or run old cleanup against the successor lifecycle.
                 LogAssert.ignoreFailingMessages = true;
                 orchestrator.ReleaseFirstWithFailure();
-                while (!oldTurn.IsCompleted)
-                {
-                    yield return null;
-                }
+                while (!oldTurn.IsCompleted) yield return null;
 
-                if (oldTurn.IsFaulted)
-                {
-                    throw oldTurn.Exception.GetBaseException();
-                }
+                if (oldTurn.IsFaulted) throw oldTurn.Exception.GetBaseException();
 
                 yield return null;
-                Assert.IsNull(oldTurn.Result, "a disabled lifecycle's failed turn must resolve as stale");
-                Assert.IsTrue(ctx.Panel.IsBusy,
-                    "the old finally must not reset the successor's busy ownership");
-                Assert.AreEqual(successorChildCount, successorScroll.childCount,
-                    "the late error/timeout path must not append a bubble to the replacement tree");
-                Assert.AreSame(successorBubble, GetField<Label>(ctx.Panel, "_streamingLabel"));
-                Assert.IsTrue(successorBubble.ClassListContains(CoreAiChatPanel.StreamingActiveUssClassName),
-                    "the old stream teardown must not release the successor bubble");
-                Assert.AreEqual("replacement lifecycle bubble", successorBubble.text,
-                    "the old stream must not append into the successor bubble");
-                Assert.AreEqual(0, ctx.Panel.AutoFocusAttemptCount,
-                    "the old turn must not schedule focus into the replacement tree");
+                Assert.IsNull(anObject: oldTurn.Result,
+                    message: "a disabled lifecycle's failed turn must resolve as stale");
+                Assert.IsTrue(condition: ctx.Panel.IsBusy,
+                    message: "the old finally must not reset the successor's busy ownership");
+                Assert.AreEqual(expected: successorChildCount, actual: successorScroll.childCount,
+                    message: "the late error/timeout path must not append a bubble to the replacement tree");
+                Assert.AreSame(expected: successorBubble,
+                    actual: GetField<Label>(panel: ctx.Panel, fieldName: "_streamingLabel"));
+                Assert.IsTrue(
+                    condition: successorBubble.ClassListContains(cls: CoreAiChatPanel.StreamingActiveUssClassName),
+                    message: "the old stream teardown must not release the successor bubble");
+                Assert.AreEqual(expected: "replacement lifecycle bubble", actual: successorBubble.text,
+                    message: "the old stream must not append into the successor bubble");
+                Assert.AreEqual(expected: 0, actual: ctx.Panel.AutoFocusAttemptCount,
+                    message: "the old turn must not schedule focus into the replacement tree");
 
                 LogAssert.ignoreFailingMessages = false;
                 ctx.Panel.ResetBusyStateWithoutCancellation();
                 successorScroll.Clear();
                 int successorGenerationBefore = ctx.Panel.CurrentTurnGeneration;
                 successorTurn = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "successor",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-                while (!orchestrator.SecondBubbleRendered.IsCompleted)
-                {
-                    yield return null;
-                }
+                    messageText: "successor",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                while (!orchestrator.SecondBubbleRendered.IsCompleted) yield return null;
 
-                Assert.AreEqual(successorGenerationBefore + 1, ctx.Panel.CurrentTurnGeneration,
-                    "the first real turn in the replacement lifecycle must get the next generation");
-                Assert.IsTrue(ctx.Panel.IsBusy);
-                Assert.AreEqual("successor response", successorScroll
+                Assert.AreEqual(expected: successorGenerationBefore + 1, actual: ctx.Panel.CurrentTurnGeneration,
+                    message: "the first real turn in the replacement lifecycle must get the next generation");
+                Assert.IsTrue(condition: ctx.Panel.IsBusy);
+                Assert.AreEqual(expected: "successor response", actual: successorScroll
                     .Query<Label>(className: CoreAiChatPanel.StreamingActiveUssClassName)
                     .First().text);
                 orchestrator.ReleaseSecond();
-                while (!successorTurn.IsCompleted)
-                {
-                    yield return null;
-                }
+                while (!successorTurn.IsCompleted) yield return null;
 
-                if (successorTurn.IsFaulted)
-                {
-                    throw successorTurn.Exception.GetBaseException();
-                }
+                if (successorTurn.IsFaulted) throw successorTurn.Exception.GetBaseException();
 
-                Assert.AreEqual("successor response", successorTurn.Result);
-                Assert.IsFalse(ctx.Panel.IsBusy);
+                Assert.AreEqual(expected: "successor response", actual: successorTurn.Result);
+                Assert.IsFalse(condition: ctx.Panel.IsBusy);
             }
             finally
             {
@@ -293,83 +360,66 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator DisableThenImmediateEnable_LateNonStreamingReplyCannotTouchSuccessorLifecycle()
         {
-            LifecyclePanelCtx ctx = NewLifecyclePanel(false);
-            InitializeLifecyclePanel(ctx);
+            LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: false);
+            InitializeLifecyclePanel(ctx: ctx);
             FakeLifecycleOverlapNonStreamingOrchestrator orchestrator = new();
             Task<string> oldTurn = null;
             Task<string> successorTurn = null;
             try
             {
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = false });
 
                 oldTurn = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "old buffered",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-                while (!orchestrator.FirstStarted.IsCompleted)
-                {
-                    yield return null;
-                }
+                    messageText: "old buffered",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                while (!orchestrator.FirstStarted.IsCompleted) yield return null;
 
                 int oldTurnGeneration = ctx.Panel.CurrentTurnGeneration;
-                ctx.Go.SetActive(false);
-                ctx.Go.SetActive(true);
+                ctx.Go.SetActive(value: false);
+                ctx.Go.SetActive(value: true);
                 ctx.ReplaceChatTree();
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = false });
 
                 int successorGenerationBefore = ctx.Panel.CurrentTurnGeneration;
                 successorTurn = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "successor buffered",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-                while (!orchestrator.SecondStarted.IsCompleted)
-                {
-                    yield return null;
-                }
+                    messageText: "successor buffered",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                while (!orchestrator.SecondStarted.IsCompleted) yield return null;
 
-                ScrollView successorScroll = CurrentMessageScroll(ctx.Panel);
-                Label successorSentinel = new("successor owns this tree");
-                successorScroll.Add(successorSentinel);
-                yield return DrainAndResetAutoFocusAttempts(ctx.Panel);
+                ScrollView successorScroll = CurrentMessageScroll(panel: ctx.Panel);
+                Label successorSentinel = new(text: "successor owns this tree");
+                successorScroll.Add(child: successorSentinel);
+                yield return DrainAndResetAutoFocusAttempts(panel: ctx.Panel);
                 int successorChildCount = successorScroll.childCount;
 
                 orchestrator.ReleaseFirst();
-                while (!oldTurn.IsCompleted)
-                {
-                    yield return null;
-                }
+                while (!oldTurn.IsCompleted) yield return null;
 
-                if (oldTurn.IsFaulted)
-                {
-                    throw oldTurn.Exception.GetBaseException();
-                }
+                if (oldTurn.IsFaulted) throw oldTurn.Exception.GetBaseException();
 
                 yield return null;
-                Assert.IsNull(oldTurn.Result, "the old buffered answer must be discarded after disable");
-                Assert.AreEqual(successorGenerationBefore + 1, ctx.Panel.CurrentTurnGeneration);
-                Assert.IsTrue(ctx.Panel.IsBusy,
-                    "the buffered old finally must not reset the successor turn");
-                Assert.AreEqual(successorChildCount, successorScroll.childCount,
-                    "the old buffered response must not append an assistant bubble to the new tree");
-                Assert.AreSame(successorSentinel, successorScroll[0]);
-                Assert.AreEqual(0, ctx.Panel.AutoFocusAttemptCount,
-                    "the old buffered turn must not schedule focus after re-enable");
+                Assert.IsNull(anObject: oldTurn.Result,
+                    message: "the old buffered answer must be discarded after disable");
+                Assert.AreEqual(expected: successorGenerationBefore + 1, actual: ctx.Panel.CurrentTurnGeneration);
+                Assert.IsTrue(condition: ctx.Panel.IsBusy,
+                    message: "the buffered old finally must not reset the successor turn");
+                Assert.AreEqual(expected: successorChildCount, actual: successorScroll.childCount,
+                    message: "the old buffered response must not append an assistant bubble to the new tree");
+                Assert.AreSame(expected: successorSentinel, actual: successorScroll[key: 0]);
+                Assert.AreEqual(expected: 0, actual: ctx.Panel.AutoFocusAttemptCount,
+                    message: "the old buffered turn must not schedule focus after re-enable");
 
                 orchestrator.ReleaseSecond();
-                while (!successorTurn.IsCompleted)
-                {
-                    yield return null;
-                }
+                while (!successorTurn.IsCompleted) yield return null;
 
-                if (successorTurn.IsFaulted)
-                {
-                    throw successorTurn.Exception.GetBaseException();
-                }
+                if (successorTurn.IsFaulted) throw successorTurn.Exception.GetBaseException();
 
-                Assert.AreEqual("new buffered response", successorTurn.Result);
-                Assert.IsFalse(ctx.Panel.IsBusy);
+                Assert.AreEqual(expected: "new buffered response", actual: successorTurn.Result);
+                Assert.IsFalse(condition: ctx.Panel.IsBusy);
             }
             finally
             {
@@ -386,8 +436,8 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator BusyFalseCallback_DuringRealDisable_InactiveSubmitDoesNotReachProvider()
         {
-            LifecyclePanelCtx ctx = NewLifecyclePanel(true);
-            InitializeLifecyclePanel(ctx);
+            LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: true);
+            InitializeLifecyclePanel(ctx: ctx);
             ReentrantOwnershipOrchestrator orchestrator = new();
             Task<string> oldTurn = null;
             Task<string> reentrantTurn = null;
@@ -396,58 +446,51 @@ namespace CoreAI.Tests.PlayMode
             string inactiveWarning = null;
             Application.LogCallback captureWarning = (condition, _, type) =>
             {
-                if (type == LogType.Warning && condition.EndsWith(expectedInactiveWarning))
-                {
+                if (type == LogType.Warning && condition.EndsWith(value: expectedInactiveWarning))
                     inactiveWarning = condition;
-                }
             };
             Application.logMessageReceived += captureWarning;
             try
             {
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = true });
                 oldTurn = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "old lifecycle",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-                yield return WaitForTask(orchestrator.FirstBubbleRendered, "first lifecycle bubble");
+                    messageText: "old lifecycle",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                yield return WaitForTask(task: orchestrator.FirstBubbleRendered, operation: "first lifecycle bubble");
 
                 int falseCallbacks = 0;
                 ctx.Panel.BusyStateChanged += busy =>
                 {
-                    if (busy || reentrantTurn != null)
-                    {
-                        return;
-                    }
+                    if (busy || reentrantTurn != null) return;
 
                     falseCallbacks++;
                     reentrantTurn = ctx.Panel.SubmitMessageFromExternalAsync(
-                        "must stay inactive",
-                        new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                        messageText: "must stay inactive",
+                        options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
                 };
 
-                ctx.Go.SetActive(false);
+                ctx.Go.SetActive(value: false);
 
                 // WHY: RunAgentTurnAsync deliberately yields once before provider dispatch. Give a broken
                 // reentrant turn that bounded opportunity to become observable before checking call count.
-                for (int frame = 0; frame < 3 && orchestrator.ProviderCallCount == 1; frame++)
-                {
-                    yield return null;
-                }
+                for (int frame = 0; frame < 3 && orchestrator.ProviderCallCount == 1; frame++) yield return null;
 
-                Assert.AreEqual(1, falseCallbacks,
-                    "real OnDisable must publish exactly one busy=false transition for the old turn");
-                Assert.IsNotNull(reentrantTurn, "the false callback must exercise a reentrant submit");
-                Assert.AreEqual(1, orchestrator.ProviderCallCount,
-                    "the inactive callback submit must not become a second provider call");
-                StringAssert.EndsWith(expectedInactiveWarning, inactiveWarning,
-                    "inactive rejection must emit the exact diagnostic without global log suppression");
+                Assert.AreEqual(expected: 1, actual: falseCallbacks,
+                    message: "real OnDisable must publish exactly one busy=false transition for the old turn");
+                Assert.IsNotNull(anObject: reentrantTurn,
+                    message: "the false callback must exercise a reentrant submit");
+                Assert.AreEqual(expected: 1, actual: orchestrator.ProviderCallCount,
+                    message: "the inactive callback submit must not become a second provider call");
+                StringAssert.EndsWith(expected: expectedInactiveWarning, actual: inactiveWarning,
+                    message: "inactive rejection must emit the exact diagnostic without global log suppression");
                 orchestrator.ReleaseSecond();
-                yield return WaitForTask(reentrantTurn, "inactive reentrant submit");
-                yield return WaitForTask(oldTurn, "disabled old turn cleanup");
+                yield return WaitForTask(task: reentrantTurn, operation: "inactive reentrant submit");
+                yield return WaitForTask(task: oldTurn, operation: "disabled old turn cleanup");
 
-                Assert.IsNull(reentrantTurn.Result);
-                Assert.IsNull(oldTurn.Result);
+                Assert.IsNull(anObject: reentrantTurn.Result);
+                Assert.IsNull(anObject: oldTurn.Result);
             }
             finally
             {
@@ -464,13 +507,13 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator BusyTrueCallback_StopAgent_PreventsProviderCallAndReleasesActiveCts()
         {
-            LifecyclePanelCtx ctx = NewLifecyclePanel(false);
-            InitializeLifecyclePanel(ctx);
+            LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: false);
+            InitializeLifecyclePanel(ctx: ctx);
             ReentrantOwnershipOrchestrator orchestrator = new();
             try
             {
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = false });
 
                 int observedGeneration = 0;
@@ -479,34 +522,32 @@ namespace CoreAI.Tests.PlayMode
                 bool stopInvoked = false;
                 ctx.Panel.BusyStateChanged += busy =>
                 {
-                    if (!busy || stopInvoked)
-                    {
-                        return;
-                    }
+                    if (!busy || stopInvoked) return;
 
                     stopInvoked = true;
                     observedGeneration = ctx.Panel.CurrentTurnGeneration;
-                    observedCts = GetField<CancellationTokenSource>(ctx.Panel, "_activeRequestCts");
+                    observedCts = GetField<CancellationTokenSource>(panel: ctx.Panel, fieldName: "_activeRequestCts");
                     ctx.Panel.StopAgent();
                     observedCtsCancelled = observedCts != null && observedCts.IsCancellationRequested;
                 };
 
                 Task<string> turn = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "stop before provider",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-                yield return WaitForTask(turn, "busy=true synchronous stop");
+                    messageText: "stop before provider",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                yield return WaitForTask(task: turn, operation: "busy=true synchronous stop");
 
-                Assert.IsTrue(stopInvoked);
-                Assert.Greater(observedGeneration, 0,
-                    "busy=true must observe the generation already assigned to the turn");
-                Assert.IsNotNull(observedCts,
-                    "busy=true must observe the request CTS before a handler can call StopAgent");
-                Assert.IsTrue(observedCtsCancelled);
-                Assert.AreEqual(0, orchestrator.ProviderCallCount,
-                    "StopAgent inside busy=true must prevent entry into the provider");
-                Assert.IsNull(turn.Result);
-                Assert.IsNull(GetField<CancellationTokenSource>(ctx.Panel, "_activeRequestCts"));
-                Assert.IsFalse(ctx.Panel.IsBusy);
+                Assert.IsTrue(condition: stopInvoked);
+                Assert.Greater(arg1: observedGeneration, arg2: 0,
+                    message: "busy=true must observe the generation already assigned to the turn");
+                Assert.IsNotNull(anObject: observedCts,
+                    message: "busy=true must observe the request CTS before a handler can call StopAgent");
+                Assert.IsTrue(condition: observedCtsCancelled);
+                Assert.AreEqual(expected: 0, actual: orchestrator.ProviderCallCount,
+                    message: "StopAgent inside busy=true must prevent entry into the provider");
+                Assert.IsNull(anObject: turn.Result);
+                Assert.IsNull(
+                    anObject: GetField<CancellationTokenSource>(panel: ctx.Panel, fieldName: "_activeRequestCts"));
+                Assert.IsFalse(condition: ctx.Panel.IsBusy);
             }
             finally
             {
@@ -521,64 +562,66 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator StopAgent_BusyFalseCallback_StartsSuccessorWithoutOldTailClobber()
         {
-            LifecyclePanelCtx ctx = NewLifecyclePanel(true);
-            InitializeLifecyclePanel(ctx);
+            LifecyclePanelCtx ctx = NewLifecyclePanel(enableStreaming: true);
+            InitializeLifecyclePanel(ctx: ctx);
             ReentrantOwnershipOrchestrator orchestrator = new();
             Task<string> oldTurn = null;
             Task<string> successorTurn = null;
             try
             {
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = true });
                 oldTurn = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "turn to stop",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-                yield return WaitForTask(orchestrator.FirstBubbleRendered, "old streaming bubble");
+                    messageText: "turn to stop",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                yield return WaitForTask(task: orchestrator.FirstBubbleRendered, operation: "old streaming bubble");
 
                 int falseCallbacks = 0;
                 ctx.Panel.BusyStateChanged += busy =>
                 {
-                    if (busy || successorTurn != null)
-                    {
-                        return;
-                    }
+                    if (busy || successorTurn != null) return;
 
                     falseCallbacks++;
                     successorTurn = ctx.Panel.SubmitMessageFromExternalAsync(
-                        "successor from callback",
-                        new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                        messageText: "successor from callback",
+                        options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
                 };
 
                 ctx.Panel.StopAgent();
-                Assert.AreEqual(1, falseCallbacks);
-                Assert.IsNotNull(successorTurn,
-                    "StopAgent busy=false must synchronously hand the panel to the successor");
-                Assert.IsTrue(ctx.Panel.IsBusy,
-                    "StopAgent must return with the reentrant successor's busy ownership intact");
-                Assert.IsNotNull(GetField<CancellationTokenSource>(ctx.Panel, "_activeRequestCts"),
-                    "StopAgent must return with the reentrant successor's CTS installed");
-                yield return WaitForTask(orchestrator.SecondBubbleRendered, "successor streaming bubble");
+                Assert.AreEqual(expected: 1, actual: falseCallbacks);
+                Assert.IsNotNull(anObject: successorTurn,
+                    message: "StopAgent busy=false must synchronously hand the panel to the successor");
+                Assert.IsTrue(condition: ctx.Panel.IsBusy,
+                    message: "StopAgent must return with the reentrant successor's busy ownership intact");
+                Assert.IsNotNull(
+                    anObject: GetField<CancellationTokenSource>(panel: ctx.Panel, fieldName: "_activeRequestCts"),
+                    message: "StopAgent must return with the reentrant successor's CTS installed");
+                yield return WaitForTask(task: orchestrator.SecondBubbleRendered,
+                    operation: "successor streaming bubble");
 
-                ScrollView successorScroll = CurrentMessageScroll(ctx.Panel);
+                ScrollView successorScroll = CurrentMessageScroll(panel: ctx.Panel);
                 Label activeBubble = successorScroll
                     .Query<Label>(className: CoreAiChatPanel.StreamingActiveUssClassName)
                     .First();
-                Assert.IsTrue(ctx.Panel.IsBusy,
-                    "the old StopAgent tail must not reset the successor busy state");
-                Assert.IsNotNull(GetField<CancellationTokenSource>(ctx.Panel, "_activeRequestCts"));
-                Assert.AreEqual("successor response", activeBubble.text);
-                Assert.IsTrue(activeBubble.ClassListContains(CoreAiChatPanel.StreamingActiveUssClassName));
-                Assert.AreEqual(2, orchestrator.ProviderCallCount);
+                Assert.IsTrue(condition: ctx.Panel.IsBusy,
+                    message: "the old StopAgent tail must not reset the successor busy state");
+                Assert.IsNotNull(
+                    anObject: GetField<CancellationTokenSource>(panel: ctx.Panel, fieldName: "_activeRequestCts"));
+                Assert.AreEqual(expected: "successor response", actual: activeBubble.text);
+                Assert.IsTrue(
+                    condition: activeBubble.ClassListContains(cls: CoreAiChatPanel.StreamingActiveUssClassName));
+                Assert.AreEqual(expected: 2, actual: orchestrator.ProviderCallCount);
 
                 orchestrator.ReleaseSecond();
-                yield return WaitForTask(successorTurn, "successor completion");
-                yield return WaitForTask(oldTurn, "stopped old turn cleanup");
+                yield return WaitForTask(task: successorTurn, operation: "successor completion");
+                yield return WaitForTask(task: oldTurn, operation: "stopped old turn cleanup");
 
-                Assert.AreEqual("successor response", successorTurn.Result);
-                Assert.IsNull(oldTurn.Result);
-                Assert.IsFalse(ctx.Panel.IsBusy);
-                Assert.IsNull(GetField<CancellationTokenSource>(ctx.Panel, "_activeRequestCts"));
+                Assert.AreEqual(expected: "successor response", actual: successorTurn.Result);
+                Assert.IsNull(anObject: oldTurn.Result);
+                Assert.IsFalse(condition: ctx.Panel.IsBusy);
+                Assert.IsNull(
+                    anObject: GetField<CancellationTokenSource>(panel: ctx.Panel, fieldName: "_activeRequestCts"));
             }
             finally
             {
@@ -592,21 +635,15 @@ namespace CoreAI.Tests.PlayMode
 
         private static IEnumerator WaitForTask(Task task, string operation)
         {
-            Assert.IsNotNull(task, $"{operation}: task was not created");
+            Assert.IsNotNull(anObject: task, message: $"{operation}: task was not created");
             float deadline = Time.realtimeSinceStartup + ReentrantTestTimeoutSeconds;
-            while (!task.IsCompleted && Time.realtimeSinceStartup < deadline)
-            {
-                yield return null;
-            }
+            while (!task.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
 
-            Assert.IsTrue(task.IsCompleted,
-                $"{operation}: timed out after {ReentrantTestTimeoutSeconds:F0}s");
-            if (task.IsFaulted)
-            {
-                throw task.Exception.GetBaseException();
-            }
+            Assert.IsTrue(condition: task.IsCompleted,
+                message: $"{operation}: timed out after {ReentrantTestTimeoutSeconds:F0}s");
+            if (task.IsFaulted) throw task.Exception.GetBaseException();
 
-            Assert.IsFalse(task.IsCanceled, $"{operation}: task escaped as canceled");
+            Assert.IsFalse(condition: task.IsCanceled, message: $"{operation}: task escaped as canceled");
         }
 
         private static IEnumerator DrainAndResetAutoFocusAttempts(LifecycleTestPanel panel)
@@ -627,18 +664,18 @@ namespace CoreAI.Tests.PlayMode
 
         private static ScrollView CurrentMessageScroll(CoreAiChatPanel panel)
         {
-            return GetField<ScrollView>(panel, "MessageScroll");
+            return GetField<ScrollView>(panel: panel, fieldName: "MessageScroll");
         }
 
         private static LifecyclePanelCtx NewLifecyclePanel(bool enableStreaming)
         {
             PanelSettings panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
-            GameObject go = new("CoreAiChatPanel_Lifecycle_Test");
-            go.SetActive(false);
+            GameObject go = new(name: "CoreAiChatPanel_Lifecycle_Test");
+            go.SetActive(value: false);
             UIDocument document = go.AddComponent<UIDocument>();
             document.panelSettings = panelSettings;
             LifecycleTestPanel panel = go.AddComponent<LifecycleTestPanel>();
-            panel.SetRuntimeOptions(new CoreAiChatOptions
+            panel.SetRuntimeOptions(options: new CoreAiChatOptions
             {
                 RoleId = "SmartChat",
                 WelcomeMessage = string.Empty,
@@ -646,44 +683,44 @@ namespace CoreAI.Tests.PlayMode
                 EnableStreaming = enableStreaming,
                 EnableCameraTool = false
             });
-            go.SetActive(true);
+            go.SetActive(value: true);
 
-            return new LifecyclePanelCtx(go, panelSettings, document, panel);
+            return new LifecyclePanelCtx(go: go, panelSettings: panelSettings, document: document, panel: panel);
         }
 
         private static void InitializeLifecyclePanel(LifecyclePanelCtx ctx)
         {
-            Assert.IsNotNull(ctx.Document.rootVisualElement,
-                "UIDocument root must exist synchronously in the PlayMode fixture");
-            ctx.Document.rootVisualElement.Add(BuildLifecycleChatTree());
+            Assert.IsNotNull(anObject: ctx.Document.rootVisualElement,
+                message: "UIDocument root must exist synchronously in the PlayMode fixture");
+            ctx.Document.rootVisualElement.Add(child: BuildLifecycleChatTree());
 
             // WHY: drive real OnDisable/OnEnable callbacks after attaching the synthetic tree.
             ctx.Panel.enabled = false;
             ctx.Panel.enabled = true;
-            Assert.IsNotNull(ctx.Document.rootVisualElement.Q<ScrollView>("coreai-chat-scroll"),
-                "The lifecycle test tree must expose its message scroll.");
+            Assert.IsNotNull(anObject: ctx.Document.rootVisualElement.Q<ScrollView>(name: "coreai-chat-scroll"),
+                message: "The lifecycle test tree must expose its message scroll.");
         }
 
         private static VisualElement BuildLifecycleChatTree()
         {
             VisualElement root = new() { name = "coreai-lifecycle-root" };
             VisualElement container = new() { name = "coreai-chat-root" };
-            container.Add(new ScrollView { name = "coreai-chat-scroll" });
-            container.Add(new TextField { name = "coreai-chat-input" });
-            container.Add(new Button { name = "coreai-chat-send" });
-            container.Add(new Button { name = "coreai-chat-clear" });
-            container.Add(new Button { name = "coreai-chat-collapse" });
+            container.Add(child: new ScrollView { name = "coreai-chat-scroll" });
+            container.Add(child: new TextField { name = "coreai-chat-input" });
+            container.Add(child: new Button { name = "coreai-chat-send" });
+            container.Add(child: new Button { name = "coreai-chat-clear" });
+            container.Add(child: new Button { name = "coreai-chat-collapse" });
 
             VisualElement typing = new() { name = "coreai-typing-indicator" };
-            typing.Add(new VisualElement { name = "coreai-typing-avatar" });
-            typing.Add(new Label { name = "coreai-typing-label" });
-            container.Add(typing);
-            root.Add(container);
+            typing.Add(child: new VisualElement { name = "coreai-typing-avatar" });
+            typing.Add(child: new Label { name = "coreai-typing-label" });
+            container.Add(child: typing);
+            root.Add(child: container);
 
             Button fab = new() { name = "coreai-chat-fab" };
             fab.style.display = DisplayStyle.None;
-            root.Add(fab);
-            root.Add(new Button { name = LifecycleFocusOwnerName, focusable = true });
+            root.Add(child: fab);
+            root.Add(child: new Button { name = LifecycleFocusOwnerName, focusable = true });
             return root;
         }
 
@@ -712,7 +749,7 @@ namespace CoreAI.Tests.PlayMode
             public void ReplaceChatTree()
             {
                 Document.rootVisualElement.Clear();
-                Document.rootVisualElement.Add(BuildLifecycleChatTree());
+                Document.rootVisualElement.Add(child: BuildLifecycleChatTree());
 
                 // WHY: the UIDocument stays active while its tree is replaced, so rebind the production
                 // component through real lifecycle callbacks to the replacement elements.
@@ -722,8 +759,8 @@ namespace CoreAI.Tests.PlayMode
 
             public void Dispose()
             {
-                Object.DestroyImmediate(Go);
-                Object.DestroyImmediate(_panelSettings);
+                Object.DestroyImmediate(obj: Go);
+                Object.DestroyImmediate(obj: _panelSettings);
             }
         }
 
@@ -754,15 +791,15 @@ namespace CoreAI.Tests.PlayMode
         private static void SetFlag(CoreAiChatPanel panel, string fieldName, bool value)
         {
             typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(panel, value);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(obj: panel, value: value);
         }
 
         private static T GetField<T>(CoreAiChatPanel panel, string fieldName)
         {
             return (T)typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)
-                .GetValue(panel);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(obj: panel);
         }
 
         private static void InvokeUpdateSendButton(CoreAiChatPanel panel)
@@ -771,15 +808,16 @@ namespace CoreAI.Tests.PlayMode
             // It's called automatically by every flag mutation in production code; the test reaches
             // it through reflection because we mutated flags directly via SetFlag.
             typeof(CoreAiChatPanel)
-                .GetMethod("UpdateSendButtonVisualState", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(panel, null);
+                .GetMethod(name: "UpdateSendButtonVisualState",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: panel, parameters: null);
         }
 
         private static void SetField(CoreAiChatPanel panel, string fieldName, object? value)
         {
             typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(panel, value);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(obj: panel, value: value);
         }
 
         private sealed class StubSettings : ICoreAISettings
@@ -812,10 +850,10 @@ namespace CoreAI.Tests.PlayMode
         private sealed class FakeGatedStreamOrchestrator : IAiOrchestrationService
         {
             private readonly TaskCompletionSource<bool> _bubbleRendered =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _release =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             /// <summary>Completes once the panel has consumed the first text chunk (bubble is on screen).</summary>
             public Task BubbleRendered => _bubbleRendered.Task;
@@ -823,12 +861,12 @@ namespace CoreAI.Tests.PlayMode
             /// <summary>Lets the parked turn run to completion.</summary>
             public void Release()
             {
-                _release.TrySetResult(true);
+                _release.TrySetResult(result: true);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -839,7 +877,7 @@ namespace CoreAI.Tests.PlayMode
                 yield return new LlmStreamChunk { Text = "часть ответа" };
 
                 // WHY: reached only when the panel asks for the NEXT chunk, after it rendered the bubble.
-                _bubbleRendered.TrySetResult(true);
+                _bubbleRendered.TrySetResult(result: true);
                 await _release.Task;
                 yield return new LlmStreamChunk { IsDone = true };
             }
@@ -852,16 +890,16 @@ namespace CoreAI.Tests.PlayMode
         private sealed class FakeLifecycleOverlapStreamOrchestrator : IAiOrchestrationService
         {
             private readonly TaskCompletionSource<bool> _firstBubbleRendered =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _secondBubbleRendered =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _releaseFirst =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _releaseSecond =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private int _streamCalls;
 
@@ -871,17 +909,17 @@ namespace CoreAI.Tests.PlayMode
 
             public void ReleaseFirstWithFailure()
             {
-                _releaseFirst.TrySetResult(true);
+                _releaseFirst.TrySetResult(result: true);
             }
 
             public void ReleaseSecond()
             {
-                _releaseSecond.TrySetResult(true);
+                _releaseSecond.TrySetResult(result: true);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -889,17 +927,17 @@ namespace CoreAI.Tests.PlayMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken ct = default)
             {
-                int call = Interlocked.Increment(ref _streamCalls);
+                int call = Interlocked.Increment(location: ref _streamCalls);
                 if (call == 1)
                 {
                     yield return new LlmStreamChunk { Text = "old response" };
-                    _firstBubbleRendered.TrySetResult(true);
+                    _firstBubbleRendered.TrySetResult(result: true);
                     await _releaseFirst.Task;
-                    throw new System.InvalidOperationException("Simulated late lifecycle stream failure.");
+                    throw new System.InvalidOperationException(message: "Simulated late lifecycle stream failure.");
                 }
 
                 yield return new LlmStreamChunk { Text = "successor response" };
-                _secondBubbleRendered.TrySetResult(true);
+                _secondBubbleRendered.TrySetResult(result: true);
                 await _releaseSecond.Task;
                 yield return new LlmStreamChunk { IsDone = true };
             }
@@ -912,16 +950,16 @@ namespace CoreAI.Tests.PlayMode
         private sealed class FakeLifecycleOverlapNonStreamingOrchestrator : IAiOrchestrationService
         {
             private readonly TaskCompletionSource<bool> _firstStarted =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _secondStarted =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _releaseFirst =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _releaseSecond =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private int _taskCalls;
 
@@ -931,25 +969,25 @@ namespace CoreAI.Tests.PlayMode
 
             public void ReleaseFirst()
             {
-                _releaseFirst.TrySetResult(true);
+                _releaseFirst.TrySetResult(result: true);
             }
 
             public void ReleaseSecond()
             {
-                _releaseSecond.TrySetResult(true);
+                _releaseSecond.TrySetResult(result: true);
             }
 
             public async Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                int call = Interlocked.Increment(ref _taskCalls);
+                int call = Interlocked.Increment(location: ref _taskCalls);
                 if (call == 1)
                 {
-                    _firstStarted.TrySetResult(true);
+                    _firstStarted.TrySetResult(result: true);
                     await _releaseFirst.Task;
                     return "old buffered response";
                 }
 
-                _secondStarted.TrySetResult(true);
+                _secondStarted.TrySetResult(result: true);
                 await _releaseSecond.Task;
                 return "new buffered response";
             }
@@ -971,13 +1009,13 @@ namespace CoreAI.Tests.PlayMode
         private sealed class ReentrantOwnershipOrchestrator : IAiOrchestrationService
         {
             private readonly TaskCompletionSource<bool> _firstBubbleRendered =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _secondBubbleRendered =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _releaseSecond =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private int _providerCalls;
             private int _streamCalls;
@@ -990,13 +1028,13 @@ namespace CoreAI.Tests.PlayMode
 
             public void ReleaseSecond()
             {
-                _releaseSecond.TrySetResult(true);
+                _releaseSecond.TrySetResult(result: true);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                Interlocked.Increment(ref _providerCalls);
-                return Task.FromResult("buffered provider response");
+                Interlocked.Increment(location: ref _providerCalls);
+                return Task.FromResult(result: "buffered provider response");
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1004,18 +1042,18 @@ namespace CoreAI.Tests.PlayMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken ct = default)
             {
-                Interlocked.Increment(ref _providerCalls);
-                int call = Interlocked.Increment(ref _streamCalls);
+                Interlocked.Increment(location: ref _providerCalls);
+                int call = Interlocked.Increment(location: ref _streamCalls);
                 if (call == 1)
                 {
                     yield return new LlmStreamChunk { Text = "old response" };
-                    _firstBubbleRendered.TrySetResult(true);
-                    await Task.Delay(Timeout.Infinite, ct);
+                    _firstBubbleRendered.TrySetResult(result: true);
+                    await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: ct);
                     yield break;
                 }
 
                 yield return new LlmStreamChunk { Text = "successor response" };
-                _secondBubbleRendered.TrySetResult(true);
+                _secondBubbleRendered.TrySetResult(result: true);
                 await _releaseSecond.Task;
                 ct.ThrowIfCancellationRequested();
                 yield return new LlmStreamChunk { IsDone = true };

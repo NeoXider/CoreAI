@@ -16,24 +16,22 @@ namespace CoreAI.Ai
         public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
             CancellationToken cancellationToken = default)
         {
-            string role = string.IsNullOrWhiteSpace(request.AgentRoleId)
-                ? BuiltInAgentRoleIds.Creator
+            string role = string.IsNullOrWhiteSpace(value: request.AgentRoleId)
+                ? BuiltInAgentRoleIds.Agent
                 : request.AgentRoleId.Trim();
 
-            if (role == BuiltInAgentRoleIds.Programmer)
+            if (role == BuiltInAgentRoleIds.Agent)
             {
-                string payload = "```lua\nreport('stub: lua executed (Programmer)');\n```";
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = payload });
+                string payload = "```lua\nreport('stub: lua executed (Agent)');\n```";
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = payload });
             }
 
-            if (LlmConversationalRolePolicy.IsConversationalUserFacingRole(role))
-            {
-                return Task.FromResult(new LlmCompletionResult
+            if (LlmConversationalRolePolicy.IsConversationalUserFacingRole(roleId: role))
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = true,
                     Content = "[stub] Offline - LLM unavailable (stub)."
                 });
-            }
 
             int userLen = request.UserPayload?.Length ?? 0;
 
@@ -48,8 +46,8 @@ namespace CoreAI.Ai
                 }
             };
 
-            string modifierJson = Newtonsoft.Json.JsonConvert.SerializeObject(payloadObj);
-            return Task.FromResult(new LlmCompletionResult { Ok = true, Content = modifierJson });
+            string modifierJson = Newtonsoft.Json.JsonConvert.SerializeObject(value: payloadObj);
+            return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = modifierJson });
         }
     }
 }

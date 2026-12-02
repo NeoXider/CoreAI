@@ -21,19 +21,15 @@ namespace CoreAI.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _executor = new CoreAiComponentCommandExecutor(new NullGameLogger());
+            _executor = new CoreAiComponentCommandExecutor(logger: new NullGameLogger());
         }
 
         [TearDown]
         public void TearDown()
         {
             foreach (GameObject go in _createdObjects)
-            {
                 if (go != null)
-                {
-                    Object.DestroyImmediate(go);
-                }
-            }
+                    Object.DestroyImmediate(obj: go);
 
             _createdObjects.Clear();
         }
@@ -44,17 +40,19 @@ namespace CoreAI.Tests.EditMode
             string withRigidbody = CreateObject(typeof(Rigidbody));
             string withLight = CreateObject(typeof(Light));
 
-            Assert.IsTrue(Execute(CoreAiComponentCommandEnvelope.ListComponents(withRigidbody),
-                out List<string> firstResult));
-            Assert.IsTrue(Execute(CoreAiComponentCommandEnvelope.ListComponents(withLight),
-                out List<string> secondResult));
+            Assert.IsTrue(condition: Execute(
+                envelope: CoreAiComponentCommandEnvelope.ListComponents(targetName: withRigidbody),
+                listedComponents: out List<string> firstResult));
+            Assert.IsTrue(condition: Execute(
+                envelope: CoreAiComponentCommandEnvelope.ListComponents(targetName: withLight),
+                listedComponents: out List<string> secondResult));
 
-            Assert.Contains(nameof(Rigidbody), firstResult,
-                "The first call must still describe its own object after a second call ran.");
-            CollectionAssert.DoesNotContain(firstResult, nameof(Light));
+            Assert.Contains(expected: nameof(Rigidbody), actual: firstResult,
+                message: "The first call must still describe its own object after a second call ran.");
+            CollectionAssert.DoesNotContain(collection: firstResult, actual: nameof(Light));
 
-            Assert.Contains(nameof(Light), secondResult);
-            CollectionAssert.DoesNotContain(secondResult, nameof(Rigidbody));
+            Assert.Contains(expected: nameof(Light), actual: secondResult);
+            CollectionAssert.DoesNotContain(collection: secondResult, actual: nameof(Rigidbody));
         }
 
         [Test]
@@ -62,41 +60,43 @@ namespace CoreAI.Tests.EditMode
         {
             string target = CreateObject();
 
-            Assert.IsTrue(Execute(CoreAiComponentCommandEnvelope.Add(target, "rigidbody"),
-                out List<string> listed));
+            Assert.IsTrue(condition: Execute(
+                envelope: CoreAiComponentCommandEnvelope.Add(targetName: target, type: "rigidbody"),
+                listedComponents: out List<string> listed));
 
-            Assert.IsNotNull(listed);
-            Assert.IsEmpty(listed);
+            Assert.IsNotNull(anObject: listed);
+            Assert.IsEmpty(collection: listed);
         }
 
         [Test]
         public void ListComponents_UnknownObject_FailsWithAnEmptyListing()
         {
-            Assert.IsFalse(Execute(
-                CoreAiComponentCommandEnvelope.ListComponents("CoreAiMissingTarget_" + System.Guid.NewGuid()),
-                out List<string> listed));
+            Assert.IsFalse(condition: Execute(
+                envelope: CoreAiComponentCommandEnvelope.ListComponents(targetName: "CoreAiMissingTarget_" +
+                    System.Guid.NewGuid()),
+                listedComponents: out List<string> listed));
 
-            Assert.IsNotNull(listed);
-            Assert.IsEmpty(listed);
+            Assert.IsNotNull(anObject: listed);
+            Assert.IsEmpty(collection: listed);
         }
 
         private string CreateObject(params System.Type[] components)
         {
-            string name = "ComponentListTarget_" + System.Guid.NewGuid().ToString("N");
-            GameObject go = new(name, components);
-            _createdObjects.Add(go);
+            string name = "ComponentListTarget_" + System.Guid.NewGuid().ToString(format: "N");
+            GameObject go = new(name: name, components: components);
+            _createdObjects.Add(item: go);
             return name;
         }
 
         private bool Execute(CoreAiComponentCommandEnvelope envelope, out List<string> listedComponents)
         {
             return _executor.TryExecute(
-                new ApplyAiGameCommand
+                cmd: new ApplyAiGameCommand
                 {
                     CommandTypeId = AiGameCommandTypeIds.ComponentCommand,
-                    JsonPayload = JsonUtility.ToJson(envelope, false)
+                    JsonPayload = JsonUtility.ToJson(obj: envelope, prettyPrint: false)
                 },
-                out listedComponents);
+                listedComponents: out listedComponents);
         }
     }
 }

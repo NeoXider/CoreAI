@@ -25,11 +25,11 @@ namespace CoreAI.Tests.PlayMode
         private const int LlmTurnTimeoutSeconds = 240;
         private const int LiveModelMaxOutputTokens = 128000;
 
-        // WHY: four sequential 240 s turns (Creator, CoreMechanic, Programmer, CoreMechanic repeat) = 960 s,
+        // WHY: four sequential 240 s turns (Creator, Crafting, Agent, Crafting repeat) = 960 s,
         // + the 20 s scope reserve and ~100 s margin for backend setup = 1080 s.
         private const int FullWorkflowTimeoutMs = 1080000;
 
-        // WHY: two sequential 240 s turns (Creator, CoreMechanic) = 480 s, + the 20 s scope reserve and
+        // WHY: two sequential 240 s turns (Creator, Crafting) = 480 s, + the 20 s scope reserve and
         // ~100 s margin for backend setup = 600 s.
         private const int QuickWorkflowTimeoutMs = 600000;
 
@@ -98,14 +98,14 @@ namespace CoreAI.Tests.PlayMode
         }
 
         /// <summary>
-        /// Runs the Creator, CoreMechanicAI, and Programmer roles through a complete crafting workflow.
+        /// Runs the Creator, the crafting agent, and Agent roles through a complete crafting workflow.
         /// </summary>
         [UnityTest]
         [Timeout(FullWorkflowTimeoutMs)]
-        public IEnumerator MultiAgent_CreatorThenMechanicThenProgrammer_CompleteWorkflow()
+        public IEnumerator MultiAgent_CreatorThenMechanicThenAgent_CompleteWorkflow()
         {
             _requests = new LiveTestRequestScope(FullWorkflowTimeoutMs);
-            Debug.Log("[MultiAgent]  TEST START: Creator  CoreMechanic  Programmer ");
+            Debug.Log("[MultiAgent]  TEST START: Creator  Crafting  Agent ");
 
             // Resolve the configured production-like LLM backend.
             if (!PlayModeProductionLikeLlmFactory.TryCreate(
@@ -124,16 +124,17 @@ namespace CoreAI.Tests.PlayMode
             InMemoryStore store = new();
             AgentMemoryPolicy policy = new();
             TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(policy);
+            TestAgentPolicyDefaults.ApplyCraftingRole(policy);
             // Local GGUF models often re-emit the same memory tool payload across tool-loop iterations;
-            // duplicate rejection would abort Programmer (and sometimes other roles) before execute_lua.
-            policy.ConfigureRole(BuiltInAgentRoleIds.Creator, allowDuplicateToolCalls: true);
-            policy.ConfigureRole(BuiltInAgentRoleIds.CoreMechanic, allowDuplicateToolCalls: true);
-            policy.ConfigureRole(BuiltInAgentRoleIds.Programmer, allowDuplicateToolCalls: true);
-            string programmerLuaCode = null;
-            policy.SetToolsForRole(BuiltInAgentRoleIds.Programmer, new ILlmTool[]
+            // duplicate rejection would abort Agent (and sometimes other roles) before execute_lua.
+            policy.ConfigureRole(ExampleAgentRoleIds.Creator, allowDuplicateToolCalls: true);
+            policy.ConfigureRole(TestAgentPolicyDefaults.CraftingRole, allowDuplicateToolCalls: true);
+            policy.ConfigureRole(BuiltInAgentRoleIds.Agent, allowDuplicateToolCalls: true);
+            string agentLuaCode = null;
+            policy.SetToolsForRole(BuiltInAgentRoleIds.Agent, new ILlmTool[]
             {
                 new DelegateLlmTool("execute_lua", "Execute generated Lua code",
-                    new Action<string>(code => { programmerLuaCode = code ?? ""; }))
+                    new Action<string>(code => { agentLuaCode = code ?? ""; }))
             });
 
             SessionTelemetryCollector telemetry = new();
@@ -163,7 +164,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.Creator,
+                    RoleId = ExampleAgentRoleIds.Creator,
                     Hint = "Design a crafting recipe for a weapon made from these ingredients:\n" +
                            "- Iron (metal, hardness:60, magic:5, rarity:1)\n" +
                            "- Fire Crystal (crystal, hardness:30, magic:85, rarity:4, fire_damage:25)\n\n" +
@@ -178,18 +179,18 @@ namespace CoreAI.Tests.PlayMode
 
                 // Verify that Creator wrote memory.
                 Assert.IsTrue(
-                    store.TryLoad(BuiltInAgentRoleIds.Creator, out AgentMemoryState creatorMem) &&
+                    store.TryLoad(ExampleAgentRoleIds.Creator, out AgentMemoryState creatorMem) &&
                     !string.IsNullOrWhiteSpace(creatorMem.Memory),
                     "Creator did not write to memory");
 
                 Debug.Log($"[MultiAgent]  Creator memory: {creatorMem.Memory}");
             }
 
-            // Step 2: CoreMechanicAI calculates the result.
+            // Step 2: the crafting agent calculates the result.
             {
-                Debug.Log("[MultiAgent]   2: CoreMechanicAI   ");
+                Debug.Log("[MultiAgent]   2: the crafting agent   ");
 
-                LogAgentMemory(store, "CoreMechanicAI");
+                LogAgentMemory(store, TestAgentPolicyDefaults.CraftingRole);
 
                 ListSink sink = new();
                 AiOrchestrator orch =
@@ -198,7 +199,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = "Calculate craft result for Iron + Fire Crystal.\n" +
                            "Remember the calculated craft result, then return a structured response with item_name and damage.",
                     MaxOutputTokens = LiveModelMaxOutputTokens
@@ -207,15 +208,15 @@ namespace CoreAI.Tests.PlayMode
                 yield return PlayModeTestAwait.WaitTask(t, _requests.Cap(LlmTurnTimeoutSeconds), "mechanic calculation", cts);
 
                 LogAgentResponse("mechanic", sink);
-                LogAgentMemory(store, "CoreMechanicAI");
+                LogAgentMemory(store, TestAgentPolicyDefaults.CraftingRole);
 
                 Assert.IsTrue(
-                    store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mechanicMem) &&
+                    store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mechanicMem) &&
                     !string.IsNullOrWhiteSpace(mechanicMem.Memory),
-                    "CoreMechanicAI did not write to memory");
+                    "the crafting agent did not write to memory");
 
                 string mechanicMemory = mechanicMem.Memory;
-                Debug.Log($"[MultiAgent]  CoreMechanicAI memory: {mechanicMemory}");
+                Debug.Log($"[MultiAgent]  the crafting agent memory: {mechanicMemory}");
 
                 string payload = sink.Items.Count > 0 ? sink.Items[0].JsonPayload : "";
                 string itemName = null;
@@ -241,15 +242,15 @@ namespace CoreAI.Tests.PlayMode
 
                 if (!string.IsNullOrEmpty(itemName))
                 {
-                    Debug.Log($"[MultiAgent]  Item name from CoreMechanicAI: '{itemName}'");
+                    Debug.Log($"[MultiAgent]  Item name from the crafting agent: '{itemName}'");
                 }
             }
 
-            // Step 3: Programmer generates Lua.
+            // Step 3: Agent generates Lua.
             {
-                Debug.Log("[MultiAgent]   3: Programmer   Lua");
+                Debug.Log("[MultiAgent]   3: Agent   Lua");
 
-                LogAgentMemory(store, "Programmer");
+                LogAgentMemory(store, "Agent");
 
                 ListSink sink = new();
                 AiOrchestrator orch =
@@ -259,7 +260,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.Programmer,
+                    RoleId = BuiltInAgentRoleIds.Agent,
                     Hint = "Generate Lua code for a weapon.\n" +
                            "Execute the Lua through the available tool and return a compact result.",
                     // Live models occasionally reply with the Lua as text instead of invoking the
@@ -269,29 +270,29 @@ namespace CoreAI.Tests.PlayMode
                     MaxOutputTokens = LiveModelMaxOutputTokens
                 }, cts.Token));
 
-                yield return PlayModeTestAwait.WaitTask(t, _requests.Cap(LlmTurnTimeoutSeconds), "programmer lua", cts);
+                yield return PlayModeTestAwait.WaitTask(t, _requests.Cap(LlmTurnTimeoutSeconds), "agent lua", cts);
 
-                LogAgentResponse("programmer", sink);
-                LogAgentMemory(store, "Programmer");
+                LogAgentResponse("agent", sink);
+                LogAgentMemory(store, "Agent");
 
-                Assert.Greater(sink.Items.Count, 0, "Programmer should emit at least one response payload.");
-                string programmerPayload = sink.Items[0].JsonPayload ?? string.Empty;
-                Assert.IsFalse(string.IsNullOrWhiteSpace(programmerPayload),
-                    "Programmer response payload should not be empty.");
-                Assert.That(programmerPayload, Does.Not.Contain("execute_lua tool is not available"),
+                Assert.Greater(sink.Items.Count, 0, "Agent should emit at least one response payload.");
+                string agentPayload = sink.Items[0].JsonPayload ?? string.Empty;
+                Assert.IsFalse(string.IsNullOrWhiteSpace(agentPayload),
+                    "Agent response payload should not be empty.");
+                Assert.That(agentPayload, Does.Not.Contain("execute_lua tool is not available"),
                     "Workflow claims execute_lua step, but tool was unavailable.");
                 toolCalls.RequireCompletedToolSince(
-                    toolMark, BuiltInAgentRoleIds.Programmer, "execute_lua", "programmer lua");
-                Assert.IsFalse(string.IsNullOrWhiteSpace(programmerLuaCode),
-                    "Programmer must execute Lua through the registered execute_lua tool.");
+                    toolMark, BuiltInAgentRoleIds.Agent, "execute_lua", "agent lua");
+                Assert.IsFalse(string.IsNullOrWhiteSpace(agentLuaCode),
+                    "Agent must execute Lua through the registered execute_lua tool.");
             }
 
-            // Step 4: CoreMechanicAI repeats the craft from memory.
+            // Step 4: the crafting agent repeats the craft from memory.
             {
-                Debug.Log("[MultiAgent]   4: CoreMechanicAI    ()");
+                Debug.Log("[MultiAgent]   4: the crafting agent    ()");
 
                 string craft1Memory = "";
-                if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem1))
+                if (store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mem1))
                 {
                     craft1Memory = mem1.Memory;
                     Debug.Log($"[MultiAgent] Previous craft memory: {craft1Memory}");
@@ -304,7 +305,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = "Calculate craft result for Iron + Fire Crystal.\n" +
                            $"YOUR PREVIOUS CRAFT MEMORY: {craft1Memory}\n\n" +
                            "Use the previous craft memory to keep the result consistent, remember this repeat craft, and return a structured response.",
@@ -314,35 +315,35 @@ namespace CoreAI.Tests.PlayMode
                 yield return PlayModeTestAwait.WaitTask(t, _requests.Cap(LlmTurnTimeoutSeconds), "mechanic repeat", cts);
 
                 LogAgentResponse("mechanic repeat", sink);
-                LogAgentMemory(store, "CoreMechanicAI");
+                LogAgentMemory(store, TestAgentPolicyDefaults.CraftingRole);
 
-                if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem2))
+                if (store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mem2))
                 {
-                    Debug.Log($"[MultiAgent] Final CoreMechanicAI memory:\n{mem2.Memory}");
+                    Debug.Log($"[MultiAgent] Final the crafting agent memory:\n{mem2.Memory}");
                 }
             }
 
             // Final validation.
             Debug.Log("[MultiAgent]  FINAL VALIDATION ");
 
-            Assert.IsTrue(store.TryLoad(BuiltInAgentRoleIds.Creator, out AgentMemoryState creatorState),
+            Assert.IsTrue(store.TryLoad(ExampleAgentRoleIds.Creator, out AgentMemoryState creatorState),
                 "Creator must persist its design memory.");
-            Assert.IsTrue(store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mechanicState),
-                "CoreMechanicAI must persist craft memory for the repeat-craft step.");
-            bool hasProgrammerMemory = store.TryLoad(BuiltInAgentRoleIds.Programmer,
-                out AgentMemoryState programmerState);
+            Assert.IsTrue(store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mechanicState),
+                "the crafting agent must persist craft memory for the repeat-craft step.");
+            bool hasAgentMemory = store.TryLoad(BuiltInAgentRoleIds.Agent,
+                out AgentMemoryState agentState);
 
             Debug.Log($"[MultiAgent] Creator memory:      {creatorState.Memory}");
-            Debug.Log($"[MultiAgent] CoreMechanic memory: {mechanicState.Memory}");
+            Debug.Log($"[MultiAgent] Crafting memory: {mechanicState.Memory}");
             Debug.Log(
-                $"[MultiAgent] Programmer memory:  {(hasProgrammerMemory ? programmerState.Memory : "(none)")}");
+                $"[MultiAgent] Agent memory:  {(hasAgentMemory ? agentState.Memory : "(none)")}");
 
             Assert.AreNotEqual(creatorState.Memory, mechanicState.Memory,
-                "Creator and CoreMechanicAI must have DIFFERENT memory");
-            if (hasProgrammerMemory)
+                "Creator and the crafting agent must have DIFFERENT memory");
+            if (hasAgentMemory)
             {
-                Assert.AreNotEqual(mechanicState.Memory, programmerState.Memory,
-                    "Mechanic and Programmer must have DIFFERENT memory when Programmer stores memory.");
+                Assert.AreNotEqual(mechanicState.Memory, agentState.Memory,
+                    "Mechanic and Agent must have DIFFERENT memory when Agent stores memory.");
             }
 
             Debug.Log("[MultiAgent]  Memory isolation verified");
@@ -350,16 +351,16 @@ namespace CoreAI.Tests.PlayMode
         }
 
         /// <summary>
-        /// Runs a shorter Creator and CoreMechanicAI workflow to verify memory isolation.
+        /// Runs a shorter Creator and the crafting agent workflow to verify memory isolation.
         /// </summary>
         [UnityTest]
         [Explicit(
-            "Targeted shorter duplicate of the full multi-agent workflow; run directly when triaging Creator/CoreMechanic memory isolation, not in mandatory full live-model suite.")]
+            "Targeted shorter duplicate of the full multi-agent workflow; run directly when triaging Creator/Crafting memory isolation, not in mandatory full live-model suite.")]
         [Timeout(QuickWorkflowTimeoutMs)]
         public IEnumerator MultiAgent_CreatorThenMechanic_QuickWorkflow()
         {
             _requests = new LiveTestRequestScope(QuickWorkflowTimeoutMs);
-            Debug.Log("[MultiAgent.Quick]  TEST START: Creator  CoreMechanic ");
+            Debug.Log("[MultiAgent.Quick]  TEST START: Creator  Crafting ");
 
             // Resolve the configured production-like LLM backend.
             if (!PlayModeProductionLikeLlmFactory.TryCreate(
@@ -378,6 +379,7 @@ namespace CoreAI.Tests.PlayMode
             InMemoryStore store = new();
             AgentMemoryPolicy policy = new();
             TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(policy);
+            TestAgentPolicyDefaults.ApplyCraftingRole(policy);
             SessionTelemetryCollector telemetry = new();
             AiPromptComposer composer = new(
                 new BuiltInDefaultAgentSystemPromptProvider(),
@@ -398,7 +400,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.Creator,
+                    RoleId = ExampleAgentRoleIds.Creator,
                     Hint =
                         "Design a weapon from: Iron (hardness:60, rarity:1) + Fire Crystal (magic:85, rarity:4).\n" +
                         "Remember the design summary and return a structured response.",
@@ -412,7 +414,7 @@ namespace CoreAI.Tests.PlayMode
                 LogAgentMemory(store, "Creator");
 
                 bool creatorMemoryOk =
-                    store.TryLoad(BuiltInAgentRoleIds.Creator, out AgentMemoryState creatorMemQuick) &&
+                    store.TryLoad(ExampleAgentRoleIds.Creator, out AgentMemoryState creatorMemQuick) &&
                     !string.IsNullOrWhiteSpace(creatorMemQuick.Memory);
 
                 if (!creatorMemoryOk && sink.Items.Count == 0)
@@ -424,10 +426,10 @@ namespace CoreAI.Tests.PlayMode
                 Assert.IsTrue(creatorMemoryOk, "Creator did not write memory");
             }
 
-            // CoreMechanicAI calculates the result.
+            // the crafting agent calculates the result.
             {
                 Debug.Log("[MultiAgent.Quick] === COREMECHANIC: Calculate result ===");
-                LogAgentMemory(store, "CoreMechanicAI");
+                LogAgentMemory(store, TestAgentPolicyDefaults.CraftingRole);
 
                 ListSink sink = new();
                 AiOrchestrator orch =
@@ -436,7 +438,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = "Calculate weapon from: Iron (hardness:60) + Fire Crystal (magic:85).\n" +
                            "Remember the craft result and return a structured response with item_name, damage, fire_damage.",
                     ForcedToolMode = LlmToolChoiceMode.RequireSpecific,
@@ -446,31 +448,31 @@ namespace CoreAI.Tests.PlayMode
 
                 yield return PlayModeTestAwait.WaitTask(t, _requests.Cap(LlmTurnTimeoutSeconds), "mechanic", cts);
                 LogAgentResponse("mechanic", sink);
-                LogAgentMemory(store, "CoreMechanicAI");
+                LogAgentMemory(store, TestAgentPolicyDefaults.CraftingRole);
 
                 bool mechanicMemoryOk =
-                    store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mechanicMemQuick) &&
+                    store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mechanicMemQuick) &&
                     !string.IsNullOrWhiteSpace(mechanicMemQuick.Memory);
 
                 if (!mechanicMemoryOk && sink.Items.Count == 0)
                 {
                     Assert.Inconclusive(
-                        "CoreMechanic: no orchestrator output - usually local LLM HTTP errors " +
+                        "Crafting: no orchestrator output - usually local LLM HTTP errors " +
                         "(e.g. LM Studio \"Model reloaded.\" or model load canceled). Retry when the model is idle.");
                 }
 
                 Assert.IsTrue(mechanicMemoryOk,
-                    "CoreMechanicAI did not write memory (model may have skipped the memory tool).");
+                    "the crafting agent did not write memory (model may have skipped the memory tool).");
             }
 
             // Final validation.
             Debug.Log("[MultiAgent.Quick]  MEMORY ISOLATION CHECK ");
 
-            AgentMemoryState creatorMem = store.States[BuiltInAgentRoleIds.Creator];
-            AgentMemoryState mechanicMem = store.States[BuiltInAgentRoleIds.CoreMechanic];
+            AgentMemoryState creatorMem = store.States[ExampleAgentRoleIds.Creator];
+            AgentMemoryState mechanicMem = store.States[TestAgentPolicyDefaults.CraftingRole];
 
             Debug.Log($"[MultiAgent.Quick] Creator memory:      {creatorMem.Memory}");
-            Debug.Log($"[MultiAgent.Quick] CoreMechanic memory: {mechanicMem.Memory}");
+            Debug.Log($"[MultiAgent.Quick] Crafting memory: {mechanicMem.Memory}");
 
             Assert.AreNotEqual(creatorMem.Memory, mechanicMem.Memory,
                 "Agents must have isolated memory");

@@ -21,24 +21,24 @@ namespace CoreAI.Tests.EditMode
         {
             HubChatPage page = new();
 
-            Assert.IsFalse(page.TryHandleEscape());
+            Assert.IsFalse(condition: page.TryHandleEscape());
         }
 
         [Test]
         public void TryHandleEscape_WhenPanelIdle_ReturnsFalse()
         {
-            GameObject go = new("HubChatPage_TryHandleEscape_Idle_Test");
+            GameObject go = new(name: "HubChatPage_TryHandleEscape_Idle_Test");
             try
             {
                 HubChatPage page = new(stopGenerationOnEscape: true);
                 CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-                SetPanel(page, panel);
+                SetPanel(page: page, panel: panel);
 
-                Assert.IsFalse(page.TryHandleEscape());
+                Assert.IsFalse(condition: page.TryHandleEscape());
             }
             finally
             {
-                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(obj: go);
             }
         }
 
@@ -50,24 +50,27 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void TryHandleEscape_DefaultAndPanelBusy_ReturnsFalseAndLeavesGenerationRunning()
         {
-            GameObject go = new("HubChatPage_TryHandleEscape_DefaultBusy_Test");
+            GameObject go = new(name: "HubChatPage_TryHandleEscape_DefaultBusy_Test");
             try
             {
                 HubChatPage page = new();
-                Assert.IsFalse(page.StopGenerationOnEscape, "opt-in stop-on-escape must default to off");
+                Assert.IsFalse(condition: page.StopGenerationOnEscape,
+                    message: "opt-in stop-on-escape must default to off");
 
                 CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-                SetPanelField(panel, "_isStreaming", true);
-                SetPanel(page, panel);
+                SetPanelField(panel: panel, fieldName: "_isStreaming", value: true);
+                SetPanel(page: page, panel: panel);
 
                 bool handled = page.TryHandleEscape();
 
-                Assert.IsFalse(handled, "Escape must fall through to the Hub's collapse by default");
-                Assert.IsTrue(panel.IsRequestInProgress, "generation must keep running in the background");
+                Assert.IsFalse(condition: handled,
+                    message: "Escape must fall through to the Hub's collapse by default");
+                Assert.IsTrue(condition: panel.IsRequestInProgress,
+                    message: "generation must keep running in the background");
             }
             finally
             {
-                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(obj: go);
             }
         }
 
@@ -75,22 +78,23 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void TryHandleEscape_OptInAndPanelBusy_StopsGenerationAndConsumesEscape()
         {
-            GameObject go = new("HubChatPage_TryHandleEscape_OptInBusy_Test");
+            GameObject go = new(name: "HubChatPage_TryHandleEscape_OptInBusy_Test");
             try
             {
                 HubChatPage page = new(stopGenerationOnEscape: true);
                 CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-                SetPanelField(panel, "_isStreaming", true);
-                SetPanel(page, panel);
+                SetPanelField(panel: panel, fieldName: "_isStreaming", value: true);
+                SetPanel(page: page, panel: panel);
 
                 bool handled = page.TryHandleEscape();
 
-                Assert.IsTrue(handled);
-                Assert.IsFalse(panel.IsRequestInProgress, "TryHandleEscape must stop the active generation");
+                Assert.IsTrue(condition: handled);
+                Assert.IsFalse(condition: panel.IsRequestInProgress,
+                    message: "TryHandleEscape must stop the active generation");
             }
             finally
             {
-                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(obj: go);
             }
         }
 
@@ -99,23 +103,25 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void TryHandleEscape_OptInBusyAndStopGenerationDisabled_ConsumesEscapeWithoutStopping()
         {
-            GameObject go = new("HubChatPage_TryHandleEscape_OptInBusyStopDisabled_Test");
+            GameObject go = new(name: "HubChatPage_TryHandleEscape_OptInBusyStopDisabled_Test");
             try
             {
                 HubChatPage page = new(stopGenerationOnEscape: true);
                 CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-                panel.SetRuntimeOptions(new CoreAiChatOptions { EnableStopGeneration = false });
-                SetPanelField(panel, "_isStreaming", true);
-                SetPanel(page, panel);
+                panel.SetRuntimeOptions(options: new CoreAiChatOptions { EnableStopGeneration = false });
+                SetPanelField(panel: panel, fieldName: "_isStreaming", value: true);
+                SetPanel(page: page, panel: panel);
 
                 bool handled = page.TryHandleEscape();
 
-                Assert.IsTrue(handled, "escape is consumed while busy even when Stop Generation is disabled");
-                Assert.IsTrue(panel.IsRequestInProgress, "stop must not fire when EnableStopGeneration is off");
+                Assert.IsTrue(condition: handled,
+                    message: "escape is consumed while busy even when Stop Generation is disabled");
+                Assert.IsTrue(condition: panel.IsRequestInProgress,
+                    message: "stop must not fire when EnableStopGeneration is off");
             }
             finally
             {
-                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(obj: go);
             }
         }
 
@@ -124,38 +130,38 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void StopGenerationOnEscape_SettableAfterConstruction_ChangesTryHandleEscapeBehavior()
         {
-            GameObject go = new("HubChatPage_StopGenerationOnEscape_Settable_Test");
+            GameObject go = new(name: "HubChatPage_StopGenerationOnEscape_Settable_Test");
             try
             {
                 HubChatPage page = new();
                 CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-                SetPanelField(panel, "_isStreaming", true);
-                SetPanel(page, panel);
+                SetPanelField(panel: panel, fieldName: "_isStreaming", value: true);
+                SetPanel(page: page, panel: panel);
 
-                Assert.IsFalse(page.TryHandleEscape(), "still off by default");
+                Assert.IsFalse(condition: page.TryHandleEscape(), message: "still off by default");
 
                 page.StopGenerationOnEscape = true;
 
-                Assert.IsTrue(page.TryHandleEscape(), "now opted in");
+                Assert.IsTrue(condition: page.TryHandleEscape(), message: "now opted in");
             }
             finally
             {
-                Object.DestroyImmediate(go);
+                Object.DestroyImmediate(obj: go);
             }
         }
 
         private static void SetPanel(HubChatPage page, CoreAiChatPanel panel)
         {
             typeof(HubChatPage)
-                .GetField("_panel", BindingFlags.Instance | BindingFlags.NonPublic)
-                ?.SetValue(page, panel);
+                .GetField(name: "_panel", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.SetValue(obj: page, value: panel);
         }
 
         private static void SetPanelField<T>(CoreAiChatPanel panel, string fieldName, T value)
         {
             typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)
-                ?.SetValue(panel, value);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                ?.SetValue(obj: panel, value: value);
         }
     }
 }

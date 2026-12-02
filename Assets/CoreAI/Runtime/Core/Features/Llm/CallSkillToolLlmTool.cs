@@ -18,18 +18,85 @@ namespace CoreAI.Ai
             out ResolvedLlmToolInvocation invocation, out string error);
     }
 
+    /// <summary>
+    /// A tool that turns its call into a call of another tool of the same request. The execution policy hands it the
+    /// tools that request offers, so it cannot reach a tool the request left out (a read-only turn, an allowlist, a
+    /// reduced sub-agent), whatever the role holds besides.
+    /// </summary>
+    internal interface IRequestToolRouter
+    {
+        /// <param name="arguments">The call's arguments.</param>
+        /// <param name="requestTools">The tools offered to the request the call runs in.</param>
+        /// <param name="invocation">The target call.</param>
+        /// <param name="error">Why there is none.</param>
+        bool TryResolveInvocation(IDictionary<string, object> arguments, IReadOnlyList<ILlmTool> requestTools,
+            out ResolvedLlmToolInvocation invocation, out string error);
+    }
+
+    internal interface IConditionalRequestToolRouter : IRequestToolRouter
+    {
+        bool ShouldRoute(IDictionary<string, object> arguments, IReadOnlyList<ILlmTool> requestTools);
+    }
+
     /// <summary>A bound target and argument snapshot; resolving a later catalog version cannot change this call.</summary>
     public sealed class ResolvedLlmToolInvocation
     {
         private readonly SkillToolDescriptor _descriptor;
         private readonly JObject _arguments;
+        private readonly Func<string, string> _rewriteResult;
+        private readonly AIFunction _boundFunction;
         private string _argumentsJson;
 
         internal ResolvedLlmToolInvocation(SkillToolDescriptor descriptor, JObject arguments)
+            : this(descriptor: descriptor, arguments: arguments, rewriteResult: null)
+        {
+        }
+
+        /// <param name="rewriteResult">
+        /// Applied to the target's serialized result before the model reads it; null leaves it as it is. A router
+        /// whose arguments are named differently from its target's uses it so a refusal names what the model sent.
+        /// </param>
+        internal ResolvedLlmToolInvocation(SkillToolDescriptor descriptor, JObject arguments,
+            Func<string, string> rewriteResult)
         {
             _descriptor = descriptor;
             _arguments = arguments ?? new JObject();
+            _rewriteResult = rewriteResult;
         }
+
+        private ResolvedLlmToolInvocation(ResolvedLlmToolInvocation source, AIFunction boundFunction)
+        {
+            _descriptor = source._descriptor;
+            _arguments = source._arguments;
+            _rewriteResult = source._rewriteResult;
+            _boundFunction = boundFunction;
+            RunsItsOwnFunction = source.RunsItsOwnFunction;
+        }
+
+        /// <summary>
+        /// True when the invocation's function is not the target tool's own (a router's operation that only borrows
+        /// the target's identity and rules, such as a search across the skills a reader holds). Such an invocation is
+        /// never re-bound to the target's function.
+        /// </summary>
+        internal bool RunsItsOwnFunction { get; set; }
+
+        /// <summary>
+        /// This invocation, run through <paramref name="function"/>: the function the request bound for the target,
+        /// so whatever the host wrapped around it runs for a routed call as it does for a direct one.
+        /// </summary>
+        internal ResolvedLlmToolInvocation BoundTo(AIFunction function)
+        {
+            return function == null || RunsItsOwnFunction
+                ? this
+                : new ResolvedLlmToolInvocation(source: this, boundFunction: function);
+        }
+
+        internal ResolvedLlmToolInvocation WithResultRewriter(Func<string, string> rewrite) =>
+            new ResolvedLlmToolInvocation(descriptor: _descriptor, arguments: _arguments,
+                rewriteResult: text => rewrite(arg: _rewriteResult == null ? text : _rewriteResult(arg: text)))
+            {
+                RunsItsOwnFunction = RunsItsOwnFunction
+            };
 
         public ILlmTool SourceTool => _descriptor.SourceTool;
         public string Name => _descriptor.Name;
@@ -38,20 +105,27 @@ namespace CoreAI.Ai
         // parse it three times per skill tool call - once to validate it, once here for the
         // duplicate-call signature, once again to invoke. The parse happens once, in the resolver.
         public IDictionary<string, object> Arguments => new ReadOnlyDictionary<string, object>(
-            SkillSetToolResolver.CreateArguments(_arguments));
+            dictionary: SkillSetToolResolver.CreateArguments(args: _arguments));
 
         /// <summary>Compact JSON of the captured arguments, produced on first use for JSON-invocable tools.</summary>
-        private string ArgumentsJson => _argumentsJson ??= _arguments.ToString(Formatting.None);
+        private string ArgumentsJson => _argumentsJson ??= _arguments.ToString(formatting: Formatting.None);
 
         /// <summary>Invokes the captured binding, honoring cancellation before any tool body is entered.</summary>
         public async Task<object> InvokeAsync(CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            object result = _descriptor.JsonTool != null
-                ? await _descriptor.JsonTool.InvokeJsonAsync(ArgumentsJson, cancellationToken)
-                : await _descriptor.Function.InvokeAsync(SkillSetToolResolver.CreateArguments(_arguments),
-                    cancellationToken);
-            return SkillSetToolResolver.SerializeResult(result);
+            object result = _boundFunction != null
+                ? await _boundFunction.InvokeAsync(
+                    arguments: SkillSetToolResolver.CreateArguments(args: _arguments),
+                    cancellationToken: cancellationToken)
+                : _descriptor.JsonTool != null
+                    ? await _descriptor.JsonTool.InvokeJsonAsync(argumentsJson: ArgumentsJson,
+                        cancellationToken: cancellationToken)
+                    : await _descriptor.Function.InvokeAsync(
+                        arguments: SkillSetToolResolver.CreateArguments(args: _arguments),
+                        cancellationToken: cancellationToken);
+            string serialized = SkillSetToolResolver.SerializeResult(result: result);
+            return _rewriteResult == null ? serialized : _rewriteResult(arg: serialized);
         }
     }
 
@@ -63,42 +137,97 @@ namespace CoreAI.Ai
         /// <summary>Binds declarative memory targets for one admitted role without changing a shared catalog.</summary>
         public static ILlmTool BindForRole(ILlmTool proxy, IAgentMemoryStore store, string roleId)
         {
-            if (!(proxy is CallSkillToolProxy) && !ReadSkillLlmTool.IsReadSkillProxy(proxy)) return proxy;
-            return BindProxy(proxy, new RoleBinding(store, roleId));
+            if (!(proxy is CallSkillToolProxy) && !ReadSkillLlmTool.IsReadSkillProxy(proxy: proxy)) return proxy;
+            return BindProxy(proxy: proxy, binding: new RoleBinding(store: store, roleId: roleId));
         }
 
-        /// <summary>Binds one invocation's discovery and invocation proxies to the same role-local descriptors.</summary>
+        /// <summary>
+        /// Binds one invocation's discovery and invocation proxies to the same role-local descriptors. The
+        /// <c>call_skill_tool</c> proxy also reaches top-level tools only among <paramref name="tools"/>: a tool the
+        /// request did not offer (a sub-agent allowlist, a per-request restriction) stays out of reach even when the
+        /// model names it through the wrapper or an agent-written skill lists it.
+        /// </summary>
         public static IReadOnlyList<ILlmTool> BindToolsForRole(IReadOnlyList<ILlmTool> tools,
             IAgentMemoryStore store, string roleId)
         {
             if (tools == null || tools.Count == 0) return Array.Empty<ILlmTool>();
-            List<ILlmTool> bound = new(tools.Count);
+            List<ILlmTool> bound = new(capacity: tools.Count);
             RoleBinding binding = null;
+            IReadOnlyList<ILlmTool> offered = new List<ILlmTool>(collection: tools).AsReadOnly();
             foreach (ILlmTool tool in tools)
-            {
-                if (tool is CallSkillToolProxy || ReadSkillLlmTool.IsReadSkillProxy(tool))
+                if (tool is CallSkillToolProxy callProxy)
                 {
-                    binding ??= new RoleBinding(store, roleId);
-                    bound.Add(BindProxy(tool, binding));
+                    binding ??= new RoleBinding(store: store, roleId: roleId);
+                    bound.Add(item: callProxy.BindForRole(binding: binding, directToolsProvider: () => offered));
+                }
+                else if (ReadSkillLlmTool.IsReadSkillProxy(proxy: tool))
+                {
+                    binding ??= new RoleBinding(store: store, roleId: roleId);
+                    bound.Add(item: BindProxy(proxy: tool, binding: binding));
                 }
                 else
                 {
-                    bound.Add(tool);
+                    bound.Add(item: tool);
                 }
-            }
 
             return bound.AsReadOnly();
         }
 
+        /// <summary>
+        /// <paramref name="tools"/> with every <c>call_skill_tool</c> proxy confined to that list: its fallback to
+        /// top-level tools, and the tools an agent-written skill lists, reach only what the list offers. The
+        /// orchestrator applies it to every request with an allowlist, so a restricted request cannot reach a role
+        /// tool through the wrapper, whichever client or tool loop runs it. Skill tools of host skills are unchanged.
+        /// </summary>
+        internal static IReadOnlyList<ILlmTool> ConfineToOffered(IReadOnlyList<ILlmTool> tools)
+        {
+            if (tools == null || tools.Count == 0) return tools;
+            IReadOnlyList<ILlmTool> offered = new List<ILlmTool>(collection: tools).AsReadOnly();
+            List<ILlmTool> confined = new(capacity: tools.Count);
+            foreach (ILlmTool tool in tools)
+                confined.Add(item: tool is CallSkillToolProxy proxy
+                    ? proxy.WithDirectTools(directToolsProvider: () => offered)
+                    : tool);
+            return confined;
+        }
+
+        /// <summary>
+        /// True for a <c>call_skill_tool</c> proxy whose skills expose no tool at the moment. Such a proxy could only
+        /// forward to the role's own top-level tools, a second way to call what the role already calls directly,
+        /// so <c>AgentMemoryPolicy.GetToolsForRole</c> does not offer it. A live catalog that later gains a skill
+        /// with tools brings it back.
+        /// </summary>
+        internal static bool OffersNoSkillTools(ILlmTool tool)
+        {
+            return tool is CallSkillToolProxy proxy && !proxy.HasSkillTools;
+        }
+
+        /// <summary>The refusal of a <c>call_skill_tool</c> call while it is not offered, naming the direct tool.</summary>
+        internal static string DescribeNotOffered(string directToolName)
+        {
+            return string.IsNullOrEmpty(value: directToolName)
+                ? "call_skill_tool is not available: no skill here has tools of its own. Call the tools listed " +
+                  "under Available tools directly."
+                : $"call_skill_tool is not available: '{directToolName}' is one of your own tools. Call " +
+                  $"{directToolName} directly with the same arguments; nothing ran.";
+        }
+
+        /// <summary>
+        /// Result text of a <c>call_skill_tool</c> call made by a request that carries no role id.
+        /// </summary>
+        internal const string MissingRoleError =
+            "call_skill_tool needs the agent's role id to run a skill tool, and this request has none. " +
+            "The host must send the request with a role (AgentRoleId / AiTaskRequest.RoleId); call the tool " +
+            "directly if it is offered as a top-level tool.";
+
         private static ILlmTool BindProxy(ILlmTool proxy, RoleBinding binding)
         {
-            if (proxy is CallSkillToolProxy skillProxy)
-            {
-                binding.RequireRole();
-                return skillProxy.BindForRole(binding);
-            }
+            // WHY no throw for a missing role: binding happens while the request is being built, so a throw
+            // here failed the whole turn before the model said a word. The bound proxy refuses each call with
+            // a reported tool error instead (TryResolveInvocation), which the model and the trace both see.
+            if (proxy is CallSkillToolProxy skillProxy) return skillProxy.BindForRole(binding: binding);
 
-            return ReadSkillLlmTool.BindForRole(proxy, binding);
+            return ReadSkillLlmTool.BindForRole(proxy: proxy, binding: binding);
         }
 
         /// <summary>Invocation-owned descriptor snapshots shared by paired skill proxies.</summary>
@@ -112,14 +241,17 @@ namespace CoreAI.Ai
 
             internal RoleBinding(IAgentMemoryStore store, string roleId)
             {
-                _store = store ?? throw new ArgumentNullException(nameof(store));
+                _store = store ?? throw new ArgumentNullException(paramName: nameof(store));
                 _roleId = roleId?.Trim();
             }
 
+            /// <summary>True when the binding belongs to an admitted, non-empty role id.</summary>
+            internal bool HasRole => !string.IsNullOrWhiteSpace(value: _roleId);
+
             internal void RequireRole()
             {
-                if (string.IsNullOrWhiteSpace(_roleId))
-                    throw new ArgumentException("An admitted role id is required.", "roleId");
+                if (string.IsNullOrWhiteSpace(value: _roleId))
+                    throw new ArgumentException(message: "An admitted role id is required.", paramName: "roleId");
             }
 
             internal IReadOnlyList<SkillToolDescriptor> GetDescriptors(SkillSet skill)
@@ -127,15 +259,14 @@ namespace CoreAI.Ai
                 if (skill == null) return Array.Empty<SkillToolDescriptor>();
                 lock (_gate)
                 {
-                    if (_descriptors.TryGetValue(skill, out IReadOnlyList<SkillToolDescriptor> cached)) return cached;
+                    if (_descriptors.TryGetValue(key: skill, value: out IReadOnlyList<SkillToolDescriptor> cached))
+                        return cached;
                     List<SkillToolDescriptor> bound = new();
-                    foreach (SkillToolDescriptor descriptor in SkillSetToolResolver.BuildDescriptors(skill))
-                    {
-                        bound.Add(BindDescriptor(descriptor));
-                    }
+                    foreach (SkillToolDescriptor descriptor in SkillSetToolResolver.BuildDescriptors(skill: skill))
+                        bound.Add(item: BindDescriptor(descriptor: descriptor));
 
                     IReadOnlyList<SkillToolDescriptor> snapshot = bound.AsReadOnly();
-                    _descriptors.Add(skill, snapshot);
+                    _descriptors.Add(key: skill, value: snapshot);
                     return snapshot;
                 }
             }
@@ -143,21 +274,30 @@ namespace CoreAI.Ai
             internal IEnumerable<SkillToolDescriptor> GetCatalogDescriptors(IReadOnlyList<SkillSet> skills)
             {
                 foreach (SkillSet skill in skills)
-                {
-                    foreach (SkillToolDescriptor descriptor in GetDescriptors(skill)) yield return descriptor;
-                }
+                foreach (SkillToolDescriptor descriptor in GetDescriptors(skill: skill))
+                    yield return descriptor;
             }
 
             internal SkillToolDescriptor BindDescriptor(SkillToolDescriptor descriptor)
             {
-                if (!(descriptor?.SourceTool is CoreAI.AgentMemory.MemoryLlmTool)) return descriptor;
+                if (!(descriptor?.SourceTool is AgentMemory.MemoryLlmTool)) return descriptor;
+                if (!HasRole)
+                    // WHY a non-invocable copy, not a throw: memory has no partition without a role, and the
+                    // catalog is still listed by read_skill and by the refusal text of call_skill_tool.
+                    return new SkillToolDescriptor(skill: descriptor.Skill, sourceTool: descriptor.SourceTool,
+                        name: descriptor.Name,
+                        description: descriptor.Description, parametersSchema: descriptor.ParametersSchema,
+                        jsonTool: null, function: null);
+
                 lock (_gate)
                 {
                     RequireRole();
-                    _memoryFunction ??= new MemoryTool(_store, _roleId).CreateAIFunction();
-                    if (ReferenceEquals(descriptor.Function, _memoryFunction)) return descriptor;
-                    return new SkillToolDescriptor(descriptor.Skill, descriptor.SourceTool, descriptor.Name,
-                        descriptor.Description, _memoryFunction.JsonSchema.ToString(), null, _memoryFunction);
+                    _memoryFunction ??= new MemoryTool(store: _store, roleId: _roleId).CreateAIFunction();
+                    if (ReferenceEquals(objA: descriptor.Function, objB: _memoryFunction)) return descriptor;
+                    return new SkillToolDescriptor(skill: descriptor.Skill, sourceTool: descriptor.SourceTool,
+                        name: descriptor.Name,
+                        description: descriptor.Description, parametersSchema: _memoryFunction.JsonSchema.ToString(),
+                        jsonTool: null, function: _memoryFunction);
                 }
             }
         }
@@ -167,7 +307,7 @@ namespace CoreAI.Ai
         /// </summary>
         public static ILlmTool Create(IReadOnlyList<SkillSet> skills)
         {
-            return Create(skills, null, null);
+            return Create(skills: skills, allowedToolNames: null, directToolsProvider: null);
         }
 
         /// <summary>
@@ -187,7 +327,7 @@ namespace CoreAI.Ai
             IReadOnlyList<SkillSet> skills,
             Func<IReadOnlyList<ILlmTool>> directToolsProvider)
         {
-            return Create(skills, null, directToolsProvider);
+            return Create(skills: skills, allowedToolNames: null, directToolsProvider: directToolsProvider);
         }
 
         internal static ILlmTool Create(
@@ -195,7 +335,8 @@ namespace CoreAI.Ai
             IReadOnlyCollection<string> allowedToolNames,
             Func<IReadOnlyList<ILlmTool>> directToolsProvider)
         {
-            return new CallSkillToolProxy(skills, allowedToolNames, directToolsProvider);
+            return new CallSkillToolProxy(skills: skills, allowedToolNames: allowedToolNames,
+                directToolsProvider: directToolsProvider);
         }
 
         private sealed class CallSkillToolProxy : LlmToolBase, IAIFunctionLlmTool, ISkillSetMetaLlmTool,
@@ -215,7 +356,7 @@ namespace CoreAI.Ai
             // MEAI function by reflection and serializes every schema, and doing that on every call made
             // each call_skill_tool invocation (and each per-request allowlist probe) pay the full cost of
             // registering the catalog again.
-            private readonly MutableSkillCatalog _liveCatalog;
+            private readonly ILiveSkillCatalog _liveCatalog;
             private readonly object _liveMapGate = new();
             private readonly Dictionary<string, SkillToolDescriptor> _toolsByName;
             private LiveToolMap _liveMap;
@@ -238,28 +379,28 @@ namespace CoreAI.Ai
                 Func<IReadOnlyList<ILlmTool>> directToolsProvider,
                 RoleBinding roleBinding = null)
             {
-                if (skills == null) throw new ArgumentNullException(nameof(skills));
-                _liveCatalog = skills as MutableSkillCatalog;
-                _skills = _liveCatalog ?? (IReadOnlyList<SkillSet>)new List<SkillSet>(skills).AsReadOnly();
-                if (roleBinding == null) SkillSetToolResolver.ValidateCatalog(_skills);
-                _allowedToolNames = allowedToolNames == null ? null : new List<string>(allowedToolNames).AsReadOnly();
+                if (skills == null) throw new ArgumentNullException(paramName: nameof(skills));
+                _liveCatalog = skills as ILiveSkillCatalog;
+                _skills = _liveCatalog ?? (IReadOnlyList<SkillSet>)new List<SkillSet>(collection: skills).AsReadOnly();
+                // WHY live catalogs are not walked here: they validate every change themselves, and walking one makes
+                // a scoped catalog read its store while the policy that builds this proxy holds its lock.
+                if (roleBinding == null && _liveCatalog == null) SkillSetToolResolver.ValidateCatalog(skills: _skills);
+                _allowedToolNames = allowedToolNames == null
+                    ? null
+                    : new List<string>(collection: allowedToolNames).AsReadOnly();
                 _directToolsProvider = directToolsProvider;
                 _roleBinding = roleBinding;
-                _toolsByName = _liveCatalog != null ? null : BuildToolMap(_skills, allowedToolNames, roleBinding);
+                _toolsByName = _liveCatalog != null
+                    ? null
+                    : BuildToolMap(skills: _skills, allowedToolNames: allowedToolNames, roleBinding: roleBinding);
             }
 
             private Dictionary<string, SkillToolDescriptor> ResolveToolMap()
             {
-                if (_liveCatalog == null)
-                {
-                    return _toolsByName;
-                }
+                if (_liveCatalog == null) return _toolsByName;
 
-                LiveToolMap cached = Volatile.Read(ref _liveMap);
-                if (cached != null && cached.Version == _liveCatalog.Version)
-                {
-                    return cached.Map;
-                }
+                LiveToolMap cached = Volatile.Read(location: ref _liveMap);
+                if (cached != null && cached.Version == _liveCatalog.Version) return cached.Map;
 
                 lock (_liveMapGate)
                 {
@@ -267,20 +408,30 @@ namespace CoreAI.Ai
                     // WHY the version is read BEFORE building: a catalog change that lands during the
                     // build leaves the map tagged with the older version, so the next call rebuilds.
                     long version = _liveCatalog.Version;
-                    if (cached != null && cached.Version == version)
-                    {
-                        return cached.Map;
-                    }
+                    if (cached != null && cached.Version == version) return cached.Map;
 
-                    Dictionary<string, SkillToolDescriptor> map = BuildToolMap(_skills, _allowedToolNames, _roleBinding);
-                    Volatile.Write(ref _liveMap, new LiveToolMap(version, map));
+                    Dictionary<string, SkillToolDescriptor>
+                        map = BuildToolMap(skills: _skills, allowedToolNames: _allowedToolNames,
+                            roleBinding: _roleBinding);
+                    Volatile.Write(location: ref _liveMap, value: new LiveToolMap(version: version, map: map));
                     return map;
                 }
             }
 
             public ILlmTool BindForRole(RoleBinding binding)
             {
-                return new CallSkillToolProxy(_skills, _allowedToolNames, _directToolsProvider, binding);
+                return BindForRole(binding: binding, directToolsProvider: _directToolsProvider);
+            }
+
+            public ILlmTool BindForRole(RoleBinding binding, Func<IReadOnlyList<ILlmTool>> directToolsProvider)
+            {
+                return new CallSkillToolProxy(skills: _skills, allowedToolNames: _allowedToolNames,
+                    directToolsProvider: directToolsProvider, roleBinding: binding);
+            }
+
+            public ILlmTool WithDirectTools(Func<IReadOnlyList<ILlmTool>> directToolsProvider)
+            {
+                return BindForRole(binding: _roleBinding, directToolsProvider: directToolsProvider);
             }
 
             public override string Name => "call_skill_tool";
@@ -298,14 +449,19 @@ namespace CoreAI.Ai
 
             public bool ContainsSkillTool(string toolName)
             {
-                return !string.IsNullOrWhiteSpace(toolName) && ResolveToolMap().ContainsKey(toolName.Trim());
+                return !string.IsNullOrWhiteSpace(value: toolName) &&
+                       ResolveToolMap().ContainsKey(key: toolName.Trim());
             }
+
+            /// <summary>Whether a skill of the catalog exposes at least one tool the allowlist permits.</summary>
+            public bool HasSkillTools => ResolveToolMap().Count > 0;
 
             public ILlmTool RestrictTo(IReadOnlyCollection<string> allowedToolNames)
             {
-                return new CallSkillToolProxy(_skills,
-                    SkillSetToolResolver.IntersectAllowlist(_allowedToolNames, allowedToolNames), _directToolsProvider,
-                    _roleBinding);
+                return new CallSkillToolProxy(skills: _skills,
+                    allowedToolNames: SkillSetToolResolver.IntersectAllowlist(current: _allowedToolNames,
+                        requested: allowedToolNames), directToolsProvider: _directToolsProvider,
+                    roleBinding: _roleBinding);
             }
 
             public bool TryResolveInvocation(IDictionary<string, object> arguments,
@@ -313,37 +469,79 @@ namespace CoreAI.Ai
             {
                 invocation = null;
                 error = null;
-                if (!TryReadString(arguments, "tool_name", out string name) || string.IsNullOrWhiteSpace(name))
+                if (_roleBinding != null && !_roleBinding.HasRole)
+                {
+                    error = MissingRoleError;
+                    return false;
+                }
+
+                if (!TryReadString(arguments: arguments, name: "tool_name", value: out string name) ||
+                    string.IsNullOrWhiteSpace(value: name))
                 {
                     error = "tool_name must be a non-empty string.";
                     return false;
                 }
-                if (!TryReadString(arguments, "arguments_json", out string json))
+
+                if (!TryReadString(arguments: arguments, name: "arguments_json", value: out string json))
                 {
                     error = "arguments_json must be a JSON object string.";
                     return false;
                 }
+
                 string trimmed = name.Trim();
                 Dictionary<string, SkillToolDescriptor> map = ResolveToolMap();
-                if (!map.TryGetValue(trimmed, out SkillToolDescriptor descriptor))
+                if (!map.TryGetValue(key: trimmed, value: out SkillToolDescriptor descriptor))
                 {
-                    descriptor = ResolveDirectTool(trimmed);
+                    descriptor = ResolveDirectTool(toolName: trimmed);
                 }
-                descriptor = _roleBinding?.BindDescriptor(descriptor) ?? descriptor;
+                else if (_directToolsProvider != null &&
+                         SkillAuthoringCoordinator.IsAgentAuthored(skill: descriptor.Skill))
+                {
+                    // WHY re-resolved on every call: an agent-written skill holds no grant of its own. Its tool runs
+                    // only while the role (this request, when bound per invocation) still has it, and as the
+                    // instance registered now, not the one captured when the skill was written.
+                    SkillSet authored = descriptor.Skill;
+                    descriptor = ResolveGrantedTool(toolName: trimmed);
+                    if (descriptor == null)
+                    {
+                        error = $"Tool '{trimmed}' listed by the agent-written skill '{authored.Name}' is not one of " +
+                                "this role's current tools; nothing ran.";
+                        return false;
+                    }
+                }
+
+                descriptor = _roleBinding?.BindDescriptor(descriptor: descriptor) ?? descriptor;
                 if (descriptor == null || !descriptor.CanInvoke)
                 {
                     error = $"Tool '{trimmed}' is unavailable for this skill call.";
                     return false;
                 }
+
                 JObject parsed;
                 try
                 {
-                    parsed = JObject.Parse(json);
+                    parsed = JObject.Parse(json: json);
                 }
                 catch (JsonException ex)
                 {
                     error = $"Invalid JSON arguments: {ex.Message}";
                     return false;
+                }
+
+                // WHY the direct path's repair, against the target's own function: a "True" for a boolean or a
+                // modId for mod_id must not fail here when the same call made directly would run.
+                if (descriptor.PreflightFunction != null)
+                {
+                    AIFunctionArguments repaired = SkillSetToolResolver.CreateArguments(args: parsed);
+                    LlmToolArgumentRepair.Outcome repair =
+                        LlmToolArgumentRepair.Repair(function: descriptor.PreflightFunction, arguments: repaired);
+                    if (!string.IsNullOrEmpty(value: repair.Refusal))
+                    {
+                        error = repair.Refusal + $" Retry call_skill_tool with tool_name=\"{descriptor.Name}\".";
+                        return false;
+                    }
+
+                    parsed = Rebuild(original: parsed, repaired: repaired);
                 }
 
                 // WHY before binding: a missing required parameter used to reach MEAI, which threw
@@ -352,7 +550,8 @@ namespace CoreAI.Ai
                 // expected parameters, nothing about the name it used instead), and the policy had to
                 // treat the call as possibly executed. Checked here it is a schema error that provably
                 // never entered the tool body, and the text says how to retry in one step.
-                string missingError = SkillSetToolResolver.DescribeMissingRequiredArguments(descriptor, parsed);
+                string missingError =
+                    SkillSetToolResolver.DescribeMissingRequiredArguments(descriptor: descriptor, arguments: parsed);
                 if (missingError != null)
                 {
                     error = missingError;
@@ -366,39 +565,77 @@ namespace CoreAI.Ai
                 // bind (PreflightFunction) with the very arguments the invocation will hand it, so a
                 // refusal here is a proof and never stricter than MEAI.
                 if (descriptor.PreflightFunction != null &&
-                    !LlmToolArgumentPreflight.TryBindArgumentsStructurally(descriptor.PreflightFunction,
-                        SkillSetToolResolver.CreateArguments(parsed), out string bindingError))
+                    !LlmToolArgumentPreflight.TryBindArgumentsStructurally(function: descriptor.PreflightFunction,
+                        normalized: SkillSetToolResolver.CreateArguments(args: parsed),
+                        bindingError: out string bindingError))
                 {
-                    error = SkillSetToolResolver.DescribeArgumentTypeMismatch(descriptor, bindingError);
+                    error = SkillSetToolResolver.DescribeArgumentTypeMismatch(descriptor: descriptor,
+                        bindingError: bindingError);
                     return false;
                 }
 
-                invocation = new ResolvedLlmToolInvocation(descriptor, parsed);
+                invocation = new ResolvedLlmToolInvocation(descriptor: descriptor, arguments: parsed);
                 return true;
+            }
+
+            /// <summary>
+            /// The arguments object after a repair: every untouched value keeps its original token (a nested object
+            /// stays an object for a JSON-invocable tool), a renamed one moves with its token, a coerced scalar is
+            /// written as its new value.
+            /// </summary>
+            private static JObject Rebuild(JObject original, IDictionary<string, object> repaired)
+            {
+                JObject result = new();
+                foreach (KeyValuePair<string, object> pair in repaired)
+                {
+                    JToken token = original.TryGetValue(propertyName: pair.Key, comparison: StringComparison.Ordinal,
+                                       value: out JToken same) &&
+                                   Equals(objA: LlmToolArgumentNormalizer.NormalizeValue(token: same), objB: pair.Value)
+                        ? same
+                        : FindMoved(original: original, repaired: repaired, value: pair.Value);
+                    result[propertyName: pair.Key] = token != null
+                        ? token.DeepClone()
+                        : pair.Value == null
+                            ? JValue.CreateNull()
+                            : new JValue(value: pair.Value);
+                }
+
+                return result;
+            }
+
+            private static JToken FindMoved(JObject original, IDictionary<string, object> repaired, object value)
+            {
+                foreach (JProperty property in original.Properties())
+                    if (!repaired.ContainsKey(key: property.Name) &&
+                        Equals(objA: LlmToolArgumentNormalizer.NormalizeValue(token: property.Value), objB: value))
+                        return property.Value;
+
+                return null;
             }
 
             private static bool TryReadString(IDictionary<string, object> arguments, string name, out string value)
             {
                 value = null;
-                if (arguments == null || !arguments.TryGetValue(name, out object raw))
-                {
-                    return false;
-                }
+                if (arguments == null || !arguments.TryGetValue(key: name, value: out object raw)) return false;
                 if (raw is string text)
                 {
                     value = text;
                     return true;
                 }
-                if (raw is System.Text.Json.JsonElement element && element.ValueKind == System.Text.Json.JsonValueKind.String)
+
+                if (raw is System.Text.Json.JsonElement element &&
+                    element.ValueKind == System.Text.Json.JsonValueKind.String)
                 {
                     value = element.GetString();
                     return true;
                 }
+
                 if (raw is JValue token && token.Type == JTokenType.String)
                 {
                     value = token.Value<string>();
                     return true;
                 }
+
                 return false;
             }
 
@@ -414,43 +651,52 @@ namespace CoreAI.Ai
             private SkillToolDescriptor ResolveDirectTool(string toolName)
             {
                 IReadOnlyList<ILlmTool> tools = _directToolsProvider?.Invoke();
-                if (tools == null || tools.Count == 0 || string.IsNullOrWhiteSpace(toolName))
-                {
-                    return null;
-                }
+                if (tools == null || tools.Count == 0 || string.IsNullOrWhiteSpace(value: toolName)) return null;
 
                 List<ILlmTool> candidates = new();
                 foreach (ILlmTool tool in tools)
-                {
                     if (tool != null && !(tool is ISkillSetMetaLlmTool))
-                    {
-                        candidates.Add(tool);
-                    }
-                }
+                        candidates.Add(item: tool);
 
-                foreach (SkillToolDescriptor descriptor in SkillSetToolResolver.BuildToolDescriptors(candidates))
+                foreach (SkillToolDescriptor descriptor in SkillSetToolResolver.BuildToolDescriptors(tools: candidates))
                 {
-                    if (descriptor == null)
-                    {
-                        continue;
-                    }
+                    if (descriptor == null) continue;
 
-                    if (!string.Equals(descriptor.Name, toolName, StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
+                    if (!string.Equals(a: descriptor.Name, b: toolName,
+                            comparisonType: StringComparison.OrdinalIgnoreCase)) continue;
 
-                    return IsAllowed(descriptor.Name, _allowedToolNames) ? descriptor : null;
+                    return IsAllowed(toolName: descriptor.Name, allowedToolNames: _allowedToolNames)
+                        ? descriptor
+                        : null;
                 }
 
+                return null;
+            }
+
+            /// <summary>
+            /// The current binding of <paramref name="toolName"/> among the role's own tools and the host skills of
+            /// this catalog, within the session allowlist; null when the role no longer has it.
+            /// </summary>
+            private SkillToolDescriptor ResolveGrantedTool(string toolName)
+            {
+                ILlmTool granted = ScopedSkillAuthoring.ResolveAuthorableTool(roleTools: _directToolsProvider?.Invoke(),
+                    skills: _skills, name: toolName);
+                if (granted == null) return null;
+                foreach (SkillToolDescriptor descriptor in
+                         SkillSetToolResolver.BuildToolDescriptors(tools: new[] { granted }))
+                    if (descriptor != null && string.Equals(a: descriptor.Name, b: toolName,
+                            comparisonType: StringComparison.OrdinalIgnoreCase))
+                        return IsAllowed(toolName: descriptor.Name, allowedToolNames: _allowedToolNames)
+                            ? descriptor
+                            : null;
                 return null;
             }
 
             public AIFunction CreateAIFunction()
             {
                 return _function ??= AIFunctionFactory.Create(
-                    (Func<string, string, CancellationToken, Task<string>>)ExecuteAsync,
-                    new AIFunctionFactoryOptions
+                    method: (Func<string, string, CancellationToken, Task<string>>)ExecuteAsync,
+                    options: new AIFunctionFactoryOptions
                     {
                         Name = Name,
                         Description = Description
@@ -458,25 +704,24 @@ namespace CoreAI.Ai
             }
 
             private async Task<string> ExecuteAsync(
-                [Description("Skill tool name returned by read_skill.")]
+                [Description(description: "Skill tool name returned by read_skill.")]
                 string tool_name,
-                [Description("JSON object string with the skill tool parameters.")]
+                [Description(description: "JSON object string with the skill tool parameters.")]
                 string arguments_json,
                 CancellationToken cancellationToken = default)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 Dictionary<string, object> arguments = new()
                 {
-                    ["tool_name"] = tool_name,
-                    ["arguments_json"] = arguments_json
+                    [key: "tool_name"] = tool_name,
+                    [key: "arguments_json"] = arguments_json
                 };
-                if (!TryResolveInvocation(arguments, out ResolvedLlmToolInvocation invocation, out string error))
-                {
-                    return SkillSetToolResolver.SerializeFailure(error, ResolveToolMap().Keys);
-                }
+                if (!TryResolveInvocation(arguments: arguments, invocation: out ResolvedLlmToolInvocation invocation,
+                        error: out string error))
+                    return SkillSetToolResolver.SerializeFailure(message: error, available: ResolveToolMap().Keys);
                 try
                 {
-                    return (await invocation.InvokeAsync(cancellationToken))?.ToString();
+                    return (await invocation.InvokeAsync(cancellationToken: cancellationToken))?.ToString();
                 }
                 catch (OperationCanceledException)
                 {
@@ -484,7 +729,8 @@ namespace CoreAI.Ai
                 }
                 catch (Exception ex)
                 {
-                    return SkillSetToolResolver.SerializeFailure($"Tool execution failed: {Unwrap(ex).Message}");
+                    return SkillSetToolResolver.SerializeFailure(
+                        message: $"Tool execution failed: {Unwrap(ex: ex).Message}");
                 }
             }
         }
@@ -494,34 +740,27 @@ namespace CoreAI.Ai
             IReadOnlyCollection<string> allowedToolNames,
             RoleBinding roleBinding = null)
         {
-            Dictionary<string, SkillToolDescriptor> toolsByName = new(StringComparer.OrdinalIgnoreCase);
+            Dictionary<string, SkillToolDescriptor> toolsByName = new(comparer: StringComparer.OrdinalIgnoreCase);
             IEnumerable<SkillToolDescriptor> descriptors = roleBinding == null
-                ? SkillSetToolResolver.BuildDescriptors(skills)
-                : roleBinding.GetCatalogDescriptors(skills);
+                ? SkillSetToolResolver.BuildDescriptors(skills: skills)
+                : roleBinding.GetCatalogDescriptors(skills: skills);
             foreach (SkillToolDescriptor descriptor in descriptors)
             {
-                if (descriptor == null || string.IsNullOrWhiteSpace(descriptor.Name))
-                {
-                    continue;
-                }
+                if (descriptor == null || string.IsNullOrWhiteSpace(value: descriptor.Name)) continue;
 
-                if (!IsAllowed(descriptor.Name, allowedToolNames))
-                {
-                    continue;
-                }
+                if (!IsAllowed(toolName: descriptor.Name, allowedToolNames: allowedToolNames)) continue;
 
                 // WHY: shared instances may belong to several skills, but different bindings must never shadow schemas.
-                if (toolsByName.TryGetValue(descriptor.Name, out SkillToolDescriptor existing))
+                if (toolsByName.TryGetValue(key: descriptor.Name, value: out SkillToolDescriptor existing))
                 {
-                    if (!ReferenceEquals(SkillSetToolResolver.BindingIdentity(existing.SourceTool),
-                        SkillSetToolResolver.BindingIdentity(descriptor.SourceTool)))
-                    {
-                        throw new InvalidOperationException($"Skill tool name '{descriptor.Name}' has conflicting bindings.");
-                    }
+                    if (!ReferenceEquals(objA: SkillSetToolResolver.BindingIdentity(tool: existing.SourceTool),
+                            objB: SkillSetToolResolver.BindingIdentity(tool: descriptor.SourceTool)))
+                        throw new InvalidOperationException(
+                            message: $"Skill tool name '{descriptor.Name}' has conflicting bindings.");
                     continue;
                 }
 
-                toolsByName[descriptor.Name] = descriptor;
+                toolsByName[key: descriptor.Name] = descriptor;
             }
 
             return toolsByName;
@@ -529,18 +768,11 @@ namespace CoreAI.Ai
 
         private static bool IsAllowed(string toolName, IReadOnlyCollection<string> allowedToolNames)
         {
-            if (allowedToolNames == null)
-            {
-                return true;
-            }
+            if (allowedToolNames == null) return true;
 
             foreach (string allowed in allowedToolNames)
-            {
-                if (string.Equals(allowed?.Trim(), toolName, StringComparison.OrdinalIgnoreCase))
-                {
+                if (string.Equals(a: allowed?.Trim(), b: toolName, comparisonType: StringComparison.OrdinalIgnoreCase))
                     return true;
-                }
-            }
 
             return false;
         }

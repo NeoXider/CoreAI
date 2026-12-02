@@ -10,7 +10,7 @@ namespace CoreAI.Infrastructure.Llm
     [CreateAssetMenu(menuName = "CoreAI/LLM/OpenAI-compatible HTTP", fileName = "OpenAiHttpLlmSettings")]
     public sealed class OpenAiHttpLlmSettings : ScriptableObject, IOpenAiHttpSettings
     {
-        [Tooltip("When enabled, this profile binds an HTTP OpenAI-compatible client instead of LLMUnity.")]
+        [Tooltip(tooltip: "When enabled, this profile binds an HTTP OpenAI-compatible client instead of LLMUnity.")]
         [SerializeField]
         private bool useOpenAiCompatibleHttp;
 
@@ -18,6 +18,7 @@ namespace CoreAI.Infrastructure.Llm
         private LlmExecutionMode executionMode = LlmExecutionMode.ClientOwnedApi;
 
         [Tooltip(
+            tooltip:
             "Base URL without trailing slash (e.g., https://api.openai.com/v1 or http://localhost:1234/v1 for LM Studio).")]
         [SerializeField]
         private string apiBaseUrl = OpenAiHttpConstants.DefaultApiBaseUrl;
@@ -26,40 +27,53 @@ namespace CoreAI.Infrastructure.Llm
         private string apiKey = "";
 
         [Tooltip(
-            "Provider model id. Required for client-owned modes - there is no built-in default. " +
-            "Leave empty under ServerManagedApi: the backend picks the model.")]
+            tooltip: "Provider model id. Required for client-owned modes - there is no built-in default. " +
+                     "Leave empty under ServerManagedApi: the backend picks the model.")]
         [SerializeField]
         private string model = "";
 
         [SerializeField]
-        [Range(0f, 2f)]
+        [Tooltip(tooltip: "This endpoint and model accept image input.")]
+        private bool supportsVision;
+
+        /// <inheritdoc />
+        public bool SupportsVision => supportsVision;
+
+        /// <summary>Sets image support for this route at runtime.</summary>
+        public void SetSupportsVision(bool enabled) => supportsVision = enabled;
+
+        [SerializeField]
+        [Range(min: 0f, max: 2f)]
         private float temperature = 0.2f;
 
         [SerializeField]
         private bool overrideTemperature = true;
 
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int requestTimeoutSeconds;
 
-        [Tooltip("Response wait in seconds. -1 inherits the global setting; zero disables it.")]
+        [Tooltip(tooltip: "Response wait in seconds. -1 inherits the global setting; zero disables it.")]
         [SerializeField]
         private int responseWaitTimeoutSeconds = -1;
 
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int maxTokens = 262144;
 
         [SerializeField]
         private bool overrideMaxTokens = true;
 
-        [Header("Provider-specific request body")]
-        [Tooltip("Raw JSON object merged into each OpenAI-compatible request body. Leave empty for standard requests.")]
+        [Header(header: "Provider-specific request body")]
+        [Tooltip(
+            tooltip:
+            "Raw JSON object merged into each OpenAI-compatible request body. Leave empty for standard requests.")]
         [SerializeField]
-        [TextArea(2, 6)]
+        [TextArea(minLines: 2, maxLines: 6)]
         private string extraBodyJson = "";
 
         [Tooltip(
+            tooltip:
             "Provider Default leaves request bodies unchanged. Disabled/Enabled sends provider-specific thinking controls.")]
         [SerializeField]
         private LlmReasoningMode reasoningMode = LlmReasoningMode.ProviderDefault;
@@ -70,30 +84,39 @@ namespace CoreAI.Infrastructure.Llm
         [SerializeField]
         private LlmReasoningDialect reasoningDialect = LlmReasoningDialect.Auto;
 
-        [Tooltip("Optional thinking budget for compatible providers. 0 = omit.")]
+        [Tooltip(
+            tooltip:
+            "HTTP API. Auto uses the declared or learned route for the endpoint and model.")]
         [SerializeField]
-        [Min(0)]
+        private LlmApiSurface apiSurface = LlmApiSurface.Auto;
+
+        [SerializeField] private LlmApiSurface declaredApiSurface;
+        [SerializeField] private AnthropicPromptCache anthropicPromptCache;
+
+        [Tooltip(tooltip: "Optional thinking budget for compatible providers. 0 = omit.")]
+        [SerializeField]
+        [Min(min: 0)]
         private int thinkingBudgetTokens;
 
-        [Header("Client limits")]
+        [Header(header: "Client limits")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int maxRequestsPerSession;
 
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int maxPromptChars;
 
-        [Header("🔧 Debug")]
-        [Tooltip("Log outbound prompts/tool definitions.")]
+        [Header(header: "🔧 Debug")]
+        [Tooltip(tooltip: "Log outbound prompts/tool definitions.")]
         [SerializeField]
         private bool logLlmInput = true;
 
-        [Tooltip("Log assistant payloads and aggregated tool summaries.")]
+        [Tooltip(tooltip: "Log assistant payloads and aggregated tool summaries.")]
         [SerializeField]
         private bool logLlmOutput = true;
 
-        [Tooltip("Dump raw HTTP JSON (development only).")]
+        [Tooltip(tooltip: "Dump raw HTTP JSON (development only).")]
         [SerializeField]
         private bool enableHttpDebugLogging = false;
 
@@ -101,11 +124,13 @@ namespace CoreAI.Infrastructure.Llm
         public bool UseOpenAiCompatibleHttp => useOpenAiCompatibleHttp;
 
         /// <summary>Product-facing execution mode for this HTTP profile.</summary>
-        public LlmExecutionMode ExecutionMode => NormalizeHttpMode(executionMode);
+        public LlmExecutionMode ExecutionMode => NormalizeHttpMode(mode: executionMode);
 
         /// <summary>Base API URL without a trailing slash.</summary>
         public string ApiBaseUrl =>
-            string.IsNullOrWhiteSpace(apiBaseUrl) ? OpenAiHttpConstants.DefaultApiBaseUrl : apiBaseUrl.TrimEnd('/');
+            string.IsNullOrWhiteSpace(value: apiBaseUrl)
+                ? OpenAiHttpConstants.DefaultApiBaseUrl
+                : apiBaseUrl.TrimEnd(trimChar: '/');
 
         /// <summary>Bearer token for provider-owned or backend-owned authorization.</summary>
         public string ApiKey => apiKey ?? "";
@@ -118,7 +143,7 @@ namespace CoreAI.Infrastructure.Llm
         /// <see cref="LlmExecutionMode.ServerManagedApi"/> the backend picks the model, in every other mode
         /// the request fails with a configuration error. No built-in model is substituted here.
         /// </summary>
-        public string Model => string.IsNullOrWhiteSpace(model) ? "" : model.Trim();
+        public string Model => string.IsNullOrWhiteSpace(value: model) ? "" : model.Trim();
 
         /// <summary>Sampling temperature.</summary>
         public float Temperature => temperature;
@@ -153,14 +178,14 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public void SetProviderBodyParameter(string key, JToken value)
         {
-            string normalized = OpenAiProviderBodyParameters.Set(extraBodyJson, key, value);
+            string normalized = OpenAiProviderBodyParameters.Set(extraBodyJson: extraBodyJson, key: key, value: value);
             extraBodyJson = normalized;
         }
 
         /// <summary>Safely removes a provider-specific request-body parameter.</summary>
         public void RemoveProviderBodyParameter(string key)
         {
-            string normalized = OpenAiProviderBodyParameters.Remove(extraBodyJson, key);
+            string normalized = OpenAiProviderBodyParameters.Remove(extraBodyJson: extraBodyJson, key: key);
             extraBodyJson = normalized;
         }
 
@@ -172,6 +197,20 @@ namespace CoreAI.Infrastructure.Llm
 
         /// <summary>Wire dialect used for provider reasoning controls.</summary>
         public LlmReasoningDialect ReasoningDialect => reasoningDialect;
+
+        /// <summary>HTTP API surface; read on every request, so <see cref="SetApiSurface"/> applies from the next one.</summary>
+        public LlmApiSurface ApiSurface => apiSurface;
+        public LlmApiSurface DeclaredApiSurface => declaredApiSurface;
+        public AnthropicPromptCache AnthropicPromptCache => anthropicPromptCache;
+
+        /// <summary>Applies the cache policy to subsequent Anthropic Messages requests.</summary>
+        public void SetAnthropicPromptCache(AnthropicPromptCache policy) => anthropicPromptCache = policy;
+
+        /// <summary>Changes the HTTP API surface at runtime; the next request uses it.</summary>
+        public void SetApiSurface(LlmApiSurface surface)
+        {
+            apiSurface = surface;
+        }
 
         /// <summary>Optional provider-side thinking budget in tokens.</summary>
         public int ThinkingBudgetTokens => thinkingBudgetTokens < 0 ? 0 : thinkingBudgetTokens;
@@ -206,6 +245,7 @@ namespace CoreAI.Infrastructure.Llm
                 ApiKey = ApiKey,
                 AuthorizationHeader = AuthorizationHeader,
                 Model = Model,
+                SupportsVision = SupportsVision,
                 Temperature = Temperature,
                 OverrideTemperature = OverrideTemperature,
                 RequestTimeoutSeconds = RequestTimeoutSeconds,
@@ -216,6 +256,9 @@ namespace CoreAI.Infrastructure.Llm
                 ReasoningMode = ReasoningMode,
                 ReasoningEffort = ReasoningEffort,
                 ReasoningDialect = ReasoningDialect,
+                ApiSurface = ApiSurface,
+                DeclaredApiSurface = DeclaredApiSurface,
+                AnthropicPromptCache = AnthropicPromptCache,
                 ThinkingBudgetTokens = ThinkingBudgetTokens,
                 MaxRequestsPerSession = MaxRequestsPerSession,
                 MaxPromptChars = MaxPromptChars,
@@ -231,21 +274,19 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public void ApplyOptions(OpenAiHttpOptions options)
         {
-            if (options == null)
-            {
-                return;
-            }
+            if (options == null) return;
 
             useOpenAiCompatibleHttp = options.UseOpenAiCompatibleHttp;
-            executionMode = NormalizeHttpMode(options.ExecutionMode);
-            apiBaseUrl = string.IsNullOrWhiteSpace(options.ApiBaseUrl)
+            executionMode = NormalizeHttpMode(mode: options.ExecutionMode);
+            apiBaseUrl = string.IsNullOrWhiteSpace(value: options.ApiBaseUrl)
                 ? OpenAiHttpConstants.DefaultApiBaseUrl
                 : options.ApiBaseUrl;
             apiKey = options.ApiKey ?? "";
+            supportsVision = options.SupportsVision;
             model = options.Model ?? "";
-            temperature = Mathf.Clamp(options.Temperature, 0f, 2f);
+            temperature = Mathf.Clamp(value: options.Temperature, min: 0f, max: 2f);
             overrideTemperature = options.OverrideTemperature;
-            requestTimeoutSeconds = System.Math.Max(0, options.RequestTimeoutSeconds);
+            requestTimeoutSeconds = System.Math.Max(val1: 0, val2: options.RequestTimeoutSeconds);
             responseWaitTimeoutSeconds = options.ResponseWaitTimeoutSeconds ?? -1;
             maxTokens = options.MaxTokens < 0 ? 262144 : options.MaxTokens;
             overrideMaxTokens = options.OverrideMaxTokens;
@@ -253,6 +294,9 @@ namespace CoreAI.Infrastructure.Llm
             reasoningMode = options.ReasoningMode;
             reasoningEffort = options.ReasoningEffort;
             reasoningDialect = options.ReasoningDialect;
+            apiSurface = options.ApiSurface;
+            declaredApiSurface = options.DeclaredApiSurface;
+            anthropicPromptCache = options.AnthropicPromptCache;
             thinkingBudgetTokens = options.ThinkingBudgetTokens < 0 ? 0 : options.ThinkingBudgetTokens;
             maxRequestsPerSession = options.MaxRequestsPerSession < 0 ? 0 : options.MaxRequestsPerSession;
             maxPromptChars = options.MaxPromptChars < 0 ? 0 : options.MaxPromptChars;
@@ -266,9 +310,12 @@ namespace CoreAI.Infrastructure.Llm
             string apiKey, string model, float temperature, int requestTimeoutSeconds, int maxTokens,
             LlmExecutionMode executionMode, int maxRequestsPerSession, int maxPromptChars)
         {
-            SetRuntimeConfiguration(useOpenAiCompatibleHttp, apiBaseUrl, apiKey, model, temperature,
-                requestTimeoutSeconds, maxTokens, executionMode, maxRequestsPerSession, maxPromptChars,
-                LlmReasoningEffort.Default, LlmReasoningDialect.Auto, true, true);
+            SetRuntimeConfiguration(useOpenAiCompatibleHttp: useOpenAiCompatibleHttp, apiBaseUrl: apiBaseUrl,
+                apiKey: apiKey, model: model, temperature: temperature,
+                requestTimeoutSeconds: requestTimeoutSeconds, maxTokens: maxTokens, executionMode: executionMode,
+                maxRequestsPerSession: maxRequestsPerSession, maxPromptChars: maxPromptChars,
+                reasoningEffort: LlmReasoningEffort.Default, reasoningDialect: LlmReasoningDialect.Auto,
+                overrideTemperature: true, overrideMaxTokens: true);
         }
 
         /// <summary>
@@ -291,15 +338,15 @@ namespace CoreAI.Infrastructure.Llm
             bool overrideMaxTokens = true)
         {
             this.useOpenAiCompatibleHttp = useOpenAiCompatibleHttp;
-            this.executionMode = NormalizeHttpMode(executionMode);
-            this.apiBaseUrl = string.IsNullOrWhiteSpace(apiBaseUrl)
+            this.executionMode = NormalizeHttpMode(mode: executionMode);
+            this.apiBaseUrl = string.IsNullOrWhiteSpace(value: apiBaseUrl)
                 ? OpenAiHttpConstants.DefaultApiBaseUrl
                 : apiBaseUrl;
             this.apiKey = apiKey ?? "";
             this.model = model ?? "";
             this.temperature = temperature;
             this.overrideTemperature = overrideTemperature;
-            this.requestTimeoutSeconds = System.Math.Max(0, requestTimeoutSeconds);
+            this.requestTimeoutSeconds = System.Math.Max(val1: 0, val2: requestTimeoutSeconds);
             this.maxTokens = maxTokens < 0 ? 262144 : maxTokens;
             this.overrideMaxTokens = overrideMaxTokens;
             this.reasoningEffort = reasoningEffort;

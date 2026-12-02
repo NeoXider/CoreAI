@@ -9,54 +9,61 @@ namespace CoreAI.Tests.EditMode
         public void TryPrepareJsonObject_StripsJsonFence()
         {
             const string raw = "```json\n{\"a\":1}\n```";
-            Assert.IsTrue(LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw, out string j));
-            Assert.AreEqual("{\"a\":1}", j);
+            Assert.IsTrue(
+                condition: LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw: raw, jsonObject: out string j));
+            Assert.AreEqual(expected: "{\"a\":1}", actual: j);
         }
 
         [Test]
         public void TryPrepareJsonObject_BalancedInsideStringWithBraces()
         {
             const string raw = "{\"x\":\"}\"}";
-            Assert.IsTrue(LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw, out string j));
-            Assert.AreEqual(raw, j);
+            Assert.IsTrue(
+                condition: LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw: raw, jsonObject: out string j));
+            Assert.AreEqual(expected: raw, actual: j);
         }
 
         [Test]
         public void TryPrepareJsonObject_PreambleBeforeObject()
         {
             const string raw = "Here you go:\n{\"ok\":true}";
-            Assert.IsTrue(LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw, out string j));
-            Assert.AreEqual("{\"ok\":true}", j);
+            Assert.IsTrue(
+                condition: LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw: raw, jsonObject: out string j));
+            Assert.AreEqual(expected: "{\"ok\":true}", actual: j);
         }
 
         [Test]
         public void TryPrepareJsonObject_DoubleFence()
         {
             const string raw = "```\n```json\n{\"n\":2}\n```\n```";
-            Assert.IsTrue(LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw, out string j));
-            Assert.AreEqual("{\"n\":2}", j);
+            Assert.IsTrue(
+                condition: LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw: raw, jsonObject: out string j));
+            Assert.AreEqual(expected: "{\"n\":2}", actual: j);
         }
 
         [Test]
         public void TryPrepareJsonObject_NoJson_ReturnsFalse()
         {
-            Assert.IsFalse(LlmStructuredPayloadSanitizer.TryPrepareJsonObject("no braces here", out _));
-            Assert.IsFalse(LlmStructuredPayloadSanitizer.TryPrepareJsonObject(null, out _));
+            Assert.IsFalse(
+                condition: LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw: "no braces here",
+                    jsonObject: out _));
+            Assert.IsFalse(condition: LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw: null, jsonObject: out _));
         }
 
         [Test]
         public void TryPrepareJsonObject_FirstObjectWhenTwoSequential()
         {
             const string raw = "{\"a\":1}{\"b\":2}";
-            Assert.IsTrue(LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw, out string j));
-            Assert.AreEqual("{\"a\":1}", j);
+            Assert.IsTrue(
+                condition: LlmStructuredPayloadSanitizer.TryPrepareJsonObject(raw: raw, jsonObject: out string j));
+            Assert.AreEqual(expected: "{\"a\":1}", actual: j);
         }
 
         [Test]
         public void StripMarkdownCodeFence_NoFence_Unchanged()
         {
             const string raw = "{\"x\":1}";
-            Assert.AreEqual(raw, LlmStructuredPayloadSanitizer.StripMarkdownCodeFences(raw));
+            Assert.AreEqual(expected: raw, actual: LlmStructuredPayloadSanitizer.StripMarkdownCodeFences(s: raw));
         }
     }
 }

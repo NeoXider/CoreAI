@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
 using CoreAI.Ai;
+using CoreAI.Ai.SubAgents;
 using CoreAI.Authority;
 using CoreAI.Diagnostics;
 using CoreAI.Editor.Diagnostics;
@@ -27,7 +28,7 @@ namespace CoreAI.Tests.EditMode
             };
 
             AgentPromptsDefinition prompts = new();
-            prompts.CustomAgents.Add(new AgentPromptEntryDefinition
+            prompts.CustomAgents.Add(item: new AgentPromptEntryDefinition
             {
                 RoleId = "Teacher",
                 SystemPrompt = "Base teacher prompt.",
@@ -36,51 +37,54 @@ namespace CoreAI.Tests.EditMode
             });
 
             AgentMemoryPolicy policy = new();
-            policy.ConfigureChatHistory("Teacher", true, 4096, true, 12);
-            policy.SetMaxOutputTokens("Teacher", 512);
-            policy.SetAdditionalSystemPrompt("Teacher", "Additional teacher prompt.");
+            policy.ConfigureChatHistory(roleId: "Teacher", enabled: true, tokens: 4096, persist: true,
+                maxChatHistoryMessages: 12);
+            policy.SetMaxOutputTokens(roleId: "Teacher", maxOutputTokens: 512);
+            policy.SetAdditionalSystemPrompt(roleId: "Teacher", prompt: "Additional teacher prompt.");
 
-            ReadOnlyMemoryStore memoryStore = new("Remember the student likes examples.");
+            ReadOnlyMemoryStore memoryStore = new(memory: "Remember the student likes examples.");
 
             AgentSessionSnapshot snapshot = AgentSessionInspector.InspectSerializedInputs(
-                "Teacher",
-                settings,
-                prompts,
-                policy,
-                memoryStore);
+                roleId: "Teacher",
+                settings: settings,
+                promptsDefinition: prompts,
+                memoryPolicy: policy,
+                memoryStore: memoryStore);
 
-            Assert.AreEqual("edit-mode (serialized scene)", snapshot.SnapshotSource);
-            Assert.AreEqual("Teacher", snapshot.RoleId);
-            Assert.IsTrue(snapshot.RoleIsExplicitlyConfigured);
-            Assert.AreEqual("Universal prefix.", snapshot.UniversalSystemPromptPrefix);
-            Assert.AreEqual("Base teacher prompt.", snapshot.BaseSystemPrompt);
-            Assert.AreEqual("Additional teacher prompt.", snapshot.AdditionalSystemPrompt);
-            StringAssert.Contains("Universal prefix.", snapshot.ResolvedSystemPrompt);
-            StringAssert.Contains("Base teacher prompt.", snapshot.ResolvedSystemPrompt);
-            StringAssert.Contains("Additional teacher prompt.", snapshot.ResolvedSystemPrompt);
-            StringAssert.Contains("Remember the student likes examples.", snapshot.MemoryText);
+            Assert.AreEqual(expected: "edit-mode (serialized scene)", actual: snapshot.SnapshotSource);
+            Assert.AreEqual(expected: "Teacher", actual: snapshot.RoleId);
+            Assert.IsTrue(condition: snapshot.RoleIsExplicitlyConfigured);
+            Assert.AreEqual(expected: "Universal prefix.", actual: snapshot.UniversalSystemPromptPrefix);
+            Assert.AreEqual(expected: "Base teacher prompt.", actual: snapshot.BaseSystemPrompt);
+            Assert.AreEqual(expected: "Additional teacher prompt.", actual: snapshot.AdditionalSystemPrompt);
+            StringAssert.Contains(expected: "Universal prefix.", actual: snapshot.ResolvedSystemPrompt);
+            StringAssert.Contains(expected: "Base teacher prompt.", actual: snapshot.ResolvedSystemPrompt);
+            StringAssert.Contains(expected: "Additional teacher prompt.", actual: snapshot.ResolvedSystemPrompt);
+            StringAssert.Contains(expected: "Remember the student likes examples.", actual: snapshot.MemoryText);
 
-            Assert.IsTrue(snapshot.RoleConfig.WithChatHistory);
-            Assert.IsTrue(snapshot.RoleConfig.PersistChatHistory);
-            Assert.AreEqual(4096, snapshot.RoleConfig.ContextTokens);
-            Assert.AreEqual(12, snapshot.RoleConfig.MaxChatHistoryMessages);
-            Assert.AreEqual(512, snapshot.RoleConfig.MaxOutputTokens);
-            Assert.AreEqual(ToolResultMemoryPolicy.CompactSummary, snapshot.RoleConfig.ToolResultMemory);
-            Assert.AreEqual(4096, snapshot.Budget.ContextWindowTokens);
-            Assert.AreEqual(512, snapshot.Budget.ReservedForCompletionTokens);
-            Assert.Greater(snapshot.Budget.EstimatedSystemTokens, 0);
-            Assert.Greater(snapshot.Budget.HistoryTokenBudget, 0);
+            Assert.IsTrue(condition: snapshot.RoleConfig.WithChatHistory);
+            Assert.IsTrue(condition: snapshot.RoleConfig.PersistChatHistory);
+            Assert.AreEqual(expected: 4096, actual: snapshot.RoleConfig.ContextTokens);
+            Assert.AreEqual(expected: 12, actual: snapshot.RoleConfig.MaxChatHistoryMessages);
+            Assert.AreEqual(expected: 512, actual: snapshot.RoleConfig.MaxOutputTokens);
+            Assert.AreEqual(expected: ToolResultMemoryPolicy.Full,
+                actual: snapshot.RoleConfig.ToolResultMemory);
+            Assert.AreEqual(expected: 4096, actual: snapshot.Budget.ContextWindowTokens);
+            Assert.AreEqual(expected: 512, actual: snapshot.Budget.ReservedForCompletionTokens);
+            Assert.Greater(arg1: snapshot.Budget.EstimatedSystemTokens, arg2: 0);
+            Assert.Greater(arg1: snapshot.Budget.HistoryTokenBudget, arg2: 0);
 
-            Assert.AreEqual(AgentSessionSnapshot.UnavailableInEditMode,
-                snapshot.ResolvedSystemPromptWithRuntimeContext);
-            Assert.AreEqual(AgentSessionSnapshot.UnavailableInEditMode,
-                snapshot.UserPayloadEstimate);
-            Assert.AreEqual(1, snapshot.EstimatedRequestChatHistory.Count);
-            Assert.AreEqual(AgentSessionSnapshot.UnavailableInEditMode,
-                snapshot.EstimatedRequestChatHistory[0].Content);
+            Assert.AreEqual(expected: AgentSessionSnapshot.UnavailableInEditMode,
+                actual: snapshot.ResolvedSystemPromptWithRuntimeContext);
+            Assert.AreEqual(expected: AgentSessionSnapshot.UnavailableInEditMode,
+                actual: snapshot.UserPayloadEstimate);
+            Assert.AreEqual(expected: 1, actual: snapshot.EstimatedRequestChatHistory.Count);
+            Assert.AreEqual(expected: AgentSessionSnapshot.UnavailableInEditMode,
+                actual: snapshot.EstimatedRequestChatHistory[index: 0].Content);
 
-            StringAssert.Contains("Source: edit-mode (serialized scene)", snapshot.ToStatsText());
-            StringAssert.Contains(AgentSessionSnapshot.UnavailableInEditMode, snapshot.ToSessionText());
+            StringAssert.Contains(expected: "Source: edit-mode (serialized scene)", actual: snapshot.ToStatsText());
+            StringAssert.Contains(expected: AgentSessionSnapshot.UnavailableInEditMode,
+                actual: snapshot.ToSessionText());
         }
 
         [Test]
@@ -119,27 +123,28 @@ namespace CoreAI.Tests.EditMode
                     EstimatedUserTokens = 16
                 }
             };
-            snapshot.Tools.Add(new AgentSessionToolSnapshot
+            snapshot.Tools.Add(item: new AgentSessionToolSnapshot
             {
                 Name = "memory",
                 Description = "Memory tool",
                 ParametersSchema = "{}",
                 AllowDuplicates = false
             });
-            snapshot.ChatHistory.Add(new AgentSessionChatMessageSnapshot
+            snapshot.ChatHistory.Add(item: new AgentSessionChatMessageSnapshot
             {
                 Role = "user",
                 Content = "Can you explain loops?",
                 Timestamp = 123
             });
 
-            string json = AgentSessionInspectorWindow.SerializeSnapshotToJson(snapshot);
-            JObject parsed = JObject.Parse(json);
+            string json = AgentSessionInspectorWindow.SerializeSnapshotToJson(snapshot: snapshot);
+            JObject parsed = JObject.Parse(json: json);
 
-            Assert.IsNotEmpty(json);
-            StringAssert.Contains("\n  \"RoleId\"", json);
-            Assert.AreEqual("Teacher", parsed.Value<string>("RoleId"));
-            Assert.AreEqual("Append", parsed["RoleConfig"]?.Value<string>("DefaultAction"));
+            Assert.IsNotEmpty(aString: json);
+            StringAssert.Contains(expected: "\n  \"RoleId\"", actual: json);
+            Assert.AreEqual(expected: "Teacher", actual: parsed.Value<string>(key: "RoleId"));
+            Assert.AreEqual(expected: "Append",
+                actual: parsed[propertyName: "RoleConfig"]?.Value<string>(key: "DefaultAction"));
         }
 
         [Test]
@@ -155,19 +160,19 @@ namespace CoreAI.Tests.EditMode
                 RoleConfig = new AgentSessionRoleConfigSnapshot(),
                 Budget = new AgentSessionBudgetSnapshot()
             };
-            snapshot.ChatHistory.Add(new AgentSessionChatMessageSnapshot
+            snapshot.ChatHistory.Add(item: new AgentSessionChatMessageSnapshot
             {
                 Role = "user",
                 Content = "Can you explain loops?",
                 Timestamp = 123
             });
-            snapshot.EstimatedRequestChatHistory.Add(new AgentSessionChatMessageSnapshot
+            snapshot.EstimatedRequestChatHistory.Add(item: new AgentSessionChatMessageSnapshot
             {
                 Role = "system",
                 Content = "## Memory\nStudent likes examples.",
                 Timestamp = 0
             });
-            snapshot.EstimatedRequestChatHistory.Add(new AgentSessionChatMessageSnapshot
+            snapshot.EstimatedRequestChatHistory.Add(item: new AgentSessionChatMessageSnapshot
             {
                 Role = "assistant",
                 Content = "Loops repeat a block.",
@@ -177,13 +182,13 @@ namespace CoreAI.Tests.EditMode
             string systemText = snapshot.ToSystemPromptText();
             string historyText = snapshot.ToHistoryText();
 
-            StringAssert.Contains("Resolved teacher prompt.", systemText);
-            StringAssert.DoesNotContain("Can you explain loops?", systemText);
+            StringAssert.Contains(expected: "Resolved teacher prompt.", actual: systemText);
+            StringAssert.DoesNotContain(expected: "Can you explain loops?", actual: systemText);
 
-            StringAssert.Contains("Can you explain loops?", historyText);
-            StringAssert.Contains("Loops repeat a block.", historyText);
-            StringAssert.DoesNotContain("Resolved teacher prompt.", historyText);
-            StringAssert.DoesNotContain("Student likes examples.", historyText);
+            StringAssert.Contains(expected: "Can you explain loops?", actual: historyText);
+            StringAssert.Contains(expected: "Loops repeat a block.", actual: historyText);
+            StringAssert.DoesNotContain(expected: "Resolved teacher prompt.", actual: historyText);
+            StringAssert.DoesNotContain(expected: "Student likes examples.", actual: historyText);
         }
 
         [Test]
@@ -194,48 +199,48 @@ namespace CoreAI.Tests.EditMode
                 UniversalSystemPromptPrefix = "Universal prefix."
             };
             AgentPromptsDefinition prompts = new();
-            prompts.CustomAgents.Add(new AgentPromptEntryDefinition
+            prompts.CustomAgents.Add(item: new AgentPromptEntryDefinition
             {
                 RoleId = "Teacher",
                 SystemPrompt = "Teacher prompt."
             });
 
             IAgentSystemPromptProvider systemProvider = new ChainedAgentSystemPromptProvider(
-                new IAgentSystemPromptProvider[]
+                chain: new IAgentSystemPromptProvider[]
                 {
-                    new ManifestAgentSystemPromptProvider(prompts),
+                    new ManifestAgentSystemPromptProvider(definition: prompts),
                     new BuiltInDefaultAgentSystemPromptProvider()
                 });
             AgentMemoryPolicy policy = new();
             AgentSessionInspector inspector = new(
-                new AiPromptComposer(
-                    systemProvider,
-                    new NoAgentUserPromptTemplateProvider(),
-                    new NullLuaScriptVersionStore(),
-                    null,
-                    policy,
-                    settings),
-                systemProvider,
-                null,
-                null,
-                policy,
-                settings);
+                promptComposer: new AiPromptComposer(
+                    systemPrompts: systemProvider,
+                    userTemplates: new NoAgentUserPromptTemplateProvider(),
+                    luaScriptVersions: new NullLuaScriptVersionStore(),
+                    dataOverlayVersions: null,
+                    memoryPolicy: policy,
+                    settings: settings),
+                systemPrompts: systemProvider,
+                memoryStore: null,
+                summaryStore: null,
+                memoryPolicy: policy,
+                settings: settings);
 
-            CollectionAssert.Contains(inspector.GetKnownRoleIds(), "Teacher");
+            CollectionAssert.Contains(collection: inspector.GetKnownRoleIds(), actual: "Teacher");
         }
 
         [Test]
         public void InspectorCandidateScore_PrefersRicherProjectScope()
         {
-            AgentSessionInspector coreInspector = CreateInspectorWithPromptRole(null);
-            AgentSessionInspector gameInspector = CreateInspectorWithPromptRole("Teacher");
+            AgentSessionInspector coreInspector = CreateInspectorWithPromptRole(roleId: null);
+            AgentSessionInspector gameInspector = CreateInspectorWithPromptRole(roleId: "Teacher");
 
-            int coreScore = InvokeCandidateScore(coreInspector, 2);
-            int gameScore = InvokeCandidateScore(gameInspector, 3);
-            int deeperCoreScore = InvokeCandidateScore(coreInspector, 3);
+            int coreScore = InvokeCandidateScore(inspector: coreInspector, scopeDepth: 2);
+            int gameScore = InvokeCandidateScore(inspector: gameInspector, scopeDepth: 3);
+            int deeperCoreScore = InvokeCandidateScore(inspector: coreInspector, scopeDepth: 3);
 
-            Assert.Greater(gameScore, coreScore);
-            Assert.Greater(deeperCoreScore, coreScore);
+            Assert.Greater(arg1: gameScore, arg2: coreScore);
+            Assert.Greater(arg1: deeperCoreScore, arg2: coreScore);
         }
 
         [Test]
@@ -243,12 +248,12 @@ namespace CoreAI.Tests.EditMode
         {
             CapturingRuntimeContextProvider provider = new();
             AgentMemoryPolicy policy = new();
-            policy.SetRuntimeContextProvider("Teacher", provider);
+            policy.SetRuntimeContextProvider(roleId: "Teacher", provider: provider);
 
             AiPromptComposer composer;
-            AgentSessionInspector inspector = CreateInspector(policy, out composer);
+            AgentSessionInspector inspector = CreateInspector(policy: policy, composer: out composer);
 
-            ActorContext actor = CreateActorContext("teacher-actor", "teacher-session");
+            ActorContext actor = CreateActorContext(actorId: "teacher-actor", sessionId: "teacher-session");
             AiTaskRequest request = new()
             {
                 RoleId = "Teacher",
@@ -261,16 +266,17 @@ namespace CoreAI.Tests.EditMode
                 AllowTextShapedToolCallsOnNativeEndpoint = true
             };
 
-            AgentSessionSnapshot snapshot = inspector.Inspect("Teacher", request);
+            AgentSessionSnapshot snapshot = inspector.Inspect(roleId: "Teacher", request: request);
 
-            Assert.IsTrue(provider.WasCalled, "The role runtime-context provider must run during inspection.");
-            Assert.AreEqual("teacher-session", provider.SessionId);
-            Assert.AreEqual("school-local", provider.RoutingProfileId);
-            Assert.AreEqual("Request-scoped teacher prompt.", provider.SystemPrompt);
-            Assert.AreEqual("Teacher runtime context captured.", provider.RequestSystemInstructions);
-            Assert.AreEqual(3, provider.MaxToolCallRoundtrips);
-            Assert.AreEqual(true, provider.AllowTextShapedToolCallsOnNativeEndpoint);
-            Assert.AreEqual("Teacher", snapshot.RoleId);
+            Assert.IsTrue(condition: provider.WasCalled,
+                message: "The role runtime-context provider must run during inspection.");
+            Assert.AreEqual(expected: "teacher-session", actual: provider.SessionId);
+            Assert.AreEqual(expected: "school-local", actual: provider.RoutingProfileId);
+            Assert.AreEqual(expected: "Request-scoped teacher prompt.", actual: provider.SystemPrompt);
+            Assert.AreEqual(expected: "Teacher runtime context captured.", actual: provider.RequestSystemInstructions);
+            Assert.AreEqual(expected: 3, actual: provider.MaxToolCallRoundtrips);
+            Assert.AreEqual(expected: true, actual: provider.AllowTextShapedToolCallsOnNativeEndpoint);
+            Assert.AreEqual(expected: "Teacher", actual: snapshot.RoleId);
         }
 
         [Test]
@@ -278,7 +284,7 @@ namespace CoreAI.Tests.EditMode
         {
             AgentMemoryPolicy policy = new();
             AiPromptComposer composer;
-            AgentSessionInspector inspector = CreateInspector(policy, out composer);
+            AgentSessionInspector inspector = CreateInspector(policy: policy, composer: out composer);
 
             AiTaskRequest request = new()
             {
@@ -286,13 +292,13 @@ namespace CoreAI.Tests.EditMode
                 SystemPrompt = "Request-scoped teacher prompt."
             };
 
-            AgentSessionSnapshot snapshot = inspector.Inspect("Teacher", request);
+            AgentSessionSnapshot snapshot = inspector.Inspect(roleId: "Teacher", request: request);
 
             Assert.AreEqual(
-                composer.GetSystemPrompt("Teacher", request.SystemPrompt),
-                snapshot.ResolvedSystemPrompt);
-            StringAssert.Contains("Request-scoped teacher prompt.", snapshot.ResolvedSystemPrompt);
-            StringAssert.DoesNotContain("Base teacher prompt.", snapshot.ResolvedSystemPrompt);
+                expected: composer.GetSystemPrompt(roleId: "Teacher", overrideBasePrompt: request.SystemPrompt),
+                actual: snapshot.ResolvedSystemPrompt);
+            StringAssert.Contains(expected: "Request-scoped teacher prompt.", actual: snapshot.ResolvedSystemPrompt);
+            StringAssert.DoesNotContain(expected: "Base teacher prompt.", actual: snapshot.ResolvedSystemPrompt);
         }
 
         [Test]
@@ -301,32 +307,31 @@ namespace CoreAI.Tests.EditMode
             using CancellationTokenSource cts = new();
 
             PropertyInfo[] writable = Array.FindAll(
-                typeof(AiTaskRequest).GetProperties(BindingFlags.Public | BindingFlags.Instance),
+                array: typeof(AiTaskRequest).GetProperties(bindingAttr: BindingFlags.Public | BindingFlags.Instance),
                 static property => property.CanWrite && property.GetIndexParameters().Length == 0);
 
-            Assert.IsNotEmpty(writable, "AiTaskRequest must expose writable request-scoped properties.");
+            Assert.IsNotEmpty(collection: writable,
+                message: "AiTaskRequest must expose writable request-scoped properties.");
 
             List<string> uncopied = new();
             for (int i = 0; i < writable.Length; i++)
             {
                 PropertyInfo property = writable[i];
-                object probe = CreateProbeValue(property, i, cts);
+                object probe = CreateProbeValue(property: property, index: i, cts: cts);
                 AiTaskRequest source = new();
-                property.SetValue(source, probe);
+                property.SetValue(obj: source, value: probe);
 
                 AiTaskRequest clone = source.Clone();
-                object copied = property.GetValue(clone);
+                object copied = property.GetValue(obj: clone);
 
-                if (!ProbeMatches(property, probe, copied))
-                {
-                    uncopied.Add(property.Name);
-                }
+                if (!ProbeMatches(property: property, probe: probe, copied: copied)) uncopied.Add(item: property.Name);
             }
 
             CollectionAssert.IsEmpty(
-                uncopied,
-                "AiTaskRequest.Clone() must copy every public settable property; add the new field to it, " +
-                "or inspection and retries will silently lose it: " + string.Join(", ", uncopied));
+                collection: uncopied,
+                message: "AiTaskRequest.Clone() must copy every public settable property; add the new field to it, " +
+                         "or inspection and retries will silently lose it: " +
+                         string.Join(separator: ", ", values: uncopied));
         }
 
         private static AgentSessionInspector CreateInspector(AgentMemoryPolicy policy, out AiPromptComposer composer)
@@ -338,130 +343,142 @@ namespace CoreAI.Tests.EditMode
             };
 
             AgentPromptsDefinition prompts = new();
-            prompts.CustomAgents.Add(new AgentPromptEntryDefinition
+            prompts.CustomAgents.Add(item: new AgentPromptEntryDefinition
             {
                 RoleId = "Teacher",
                 SystemPrompt = "Base teacher prompt."
             });
 
             IAgentSystemPromptProvider systemProvider = new ChainedAgentSystemPromptProvider(
-                new IAgentSystemPromptProvider[]
+                chain: new IAgentSystemPromptProvider[]
                 {
-                    new ManifestAgentSystemPromptProvider(prompts),
+                    new ManifestAgentSystemPromptProvider(definition: prompts),
                     new BuiltInDefaultAgentSystemPromptProvider()
                 });
 
             composer = new AiPromptComposer(
-                systemProvider,
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore(),
-                null,
-                policy,
-                settings);
+                systemPrompts: systemProvider,
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore(),
+                dataOverlayVersions: null,
+                memoryPolicy: policy,
+                settings: settings);
 
             return new AgentSessionInspector(
-                composer,
-                systemProvider,
-                null,
-                null,
-                policy,
-                settings);
+                promptComposer: composer,
+                systemPrompts: systemProvider,
+                memoryStore: null,
+                summaryStore: null,
+                memoryPolicy: policy,
+                settings: settings);
         }
 
         private static ActorContext CreateActorContext(string actorId, string sessionId)
         {
             return new LocalActorIdentityProvider(
-                    actorId,
-                    sessionId,
-                    "world",
-                    ActorGrantSet.None,
-                    AgentMemoryScope.Empty)
-                .GetActorContext("Teacher");
+                    actorId: actorId,
+                    sessionId: sessionId,
+                    worldId: "world",
+                    grants: ActorGrantSet.None,
+                    memoryScope: AgentMemoryScope.Empty)
+                .GetActorContext(roleId: "Teacher");
         }
 
         private static object CreateProbeValue(PropertyInfo property, int index, CancellationTokenSource cts)
         {
-            Type type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
-            if (type == typeof(string))
-            {
-                return "probe-" + property.Name;
-            }
+            Type type = Nullable.GetUnderlyingType(nullableType: property.PropertyType) ?? property.PropertyType;
+            if (type == typeof(string)) return "probe-" + property.Name;
 
-            if (type == typeof(int))
-            {
-                return 4242 + index;
-            }
+            if (type == typeof(int)) return 4242 + index;
 
-            if (type == typeof(float))
-            {
-                return 0.375f;
-            }
+            if (type == typeof(ulong)) return 123456789012345UL + (ulong)index;
+
+            if (type == typeof(float)) return 0.375f;
 
             if (type == typeof(LlmReasoningOptions))
-            {
-                return new LlmReasoningOptions(LlmReasoningEffort.High, 2048 + index);
-            }
+                return new LlmReasoningOptions(effort: LlmReasoningEffort.High, budgetTokens: 2048 + index);
 
             if (type == typeof(LlmSamplingOptions))
-            {
                 return new LlmSamplingOptions
                 {
                     TopP = 0.75f, Seed = 42, Stop = new[] { "probe-stop" },
                     FrequencyPenalty = 0.25f, PresencePenalty = 0.5f
                 };
-            }
 
-            if (type == typeof(bool))
-            {
-                return true;
-            }
+            if (type == typeof(bool)) return true;
 
             if (type.IsEnum)
             {
-                object defaultValue = Activator.CreateInstance(type);
-                foreach (object candidate in Enum.GetValues(type))
-                {
-                    if (!Equals(candidate, defaultValue))
-                    {
+                object defaultValue = Activator.CreateInstance(type: type);
+                foreach (object candidate in Enum.GetValues(enumType: type))
+                    if (!Equals(objA: candidate, objB: defaultValue))
                         return candidate;
-                    }
-                }
             }
 
-            if (type == typeof(CancellationToken))
-            {
-                return cts.Token;
-            }
+            if (type == typeof(CancellationToken)) return cts.Token;
 
-            if (type == typeof(string[]))
-            {
-                return new[] { "probe-" + property.Name };
-            }
+            if (type == typeof(string[])) return new[] { "probe-" + property.Name };
 
             if (type == typeof(ActorContext))
-            {
-                return CreateActorContext("probe-actor", "probe-session");
-            }
+                return CreateActorContext(actorId: "probe-actor", sessionId: "probe-session");
 
-            if (type == typeof(IReadOnlyList<AiAttachment>))
-            {
-                return new List<AiAttachment>();
-            }
+            if (type == typeof(IReadOnlyList<AiAttachment>)) return new List<AiAttachment>();
 
-            Assert.Fail("AiTaskRequest." + property.Name + " has type " + type.FullName +
-                        ", which the clone guard does not know how to probe. Extend CreateProbeValue.");
+            if (type == typeof(IReadOnlyList<ILlmTool>)) return new List<ILlmTool>();
+
+            if (type == typeof(LlmRequestProgress)) return new LlmRequestProgress();
+
+            if (type == typeof(LlmTurnInbox)) return new LlmTurnInbox();
+
+            if (type == typeof(IReadOnlyList<string>)) return new List<string> { "probe-" + property.Name };
+
+            if (type == typeof(ILlmToolCallGate)) return new ProbeToolCallGate();
+
+            if (type == typeof(SubAgentTokenBudget))
+                return new OrchestrationBudgetLedger(budget: new OrchestrationBudget(
+                    maxSubAgentCalls: 1, maxTotalTokens: 4096, maxParallelSubAgents: 1)).BeginStep();
+
+            if (type == typeof(IReadOnlyList<ChatMessage>)) return new[] { new ChatMessage("user", "snapshot probe") };
+
+            if (type == typeof(IAiTurnCommitGuard)) return new ActiveCommitGuard();
+
+            if (type == typeof(Action<LlmToolSchemaSnapshot>))
+                return (Action<LlmToolSchemaSnapshot>)(_ => { });
+
+            if (type == typeof(LlmToolSchemaSnapshot))
+                return new LlmToolSchemaSnapshot(
+                    declarations: Array.Empty<Microsoft.Extensions.AI.AIFunctionDeclaration>(),
+                    toolMode: LlmToolChoiceMode.Auto);
+
+            Assert.Fail(message: "AiTaskRequest." + property.Name + " has type " + type.FullName +
+                                 ", which the clone guard does not know how to probe. Extend CreateProbeValue.");
             return null;
+        }
+
+        private sealed class ActiveCommitGuard : IAiTurnCommitGuard
+        {
+            public bool TryCommit(Action commit)
+            {
+                commit();
+                return true;
+            }
         }
 
         private static bool ProbeMatches(PropertyInfo property, object probe, object copied)
         {
-            Type type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
-            if (type == typeof(string) || type.IsValueType)
-            {
-                return Equals(probe, copied);
-            }
+            Type type = Nullable.GetUnderlyingType(nullableType: property.PropertyType) ?? property.PropertyType;
+            if (type == typeof(string) || type.IsValueType) return Equals(objA: probe, objB: copied);
 
-            return ReferenceEquals(probe, copied);
+            return ReferenceEquals(objA: probe, objB: copied);
+        }
+
+        /// <summary>A call gate the clone guard can tell apart by reference; it lets every call run.</summary>
+        private sealed class ProbeToolCallGate : ILlmToolCallGate
+        {
+            public LlmToolCallRefusal Check(string toolName)
+            {
+                return null;
+            }
         }
 
         /// <summary>
@@ -486,11 +503,9 @@ namespace CoreAI.Tests.EditMode
 
             public string BuildContext(AiTaskRequest request, string roleId, string traceId)
             {
-                if (request == null || string.IsNullOrWhiteSpace(request.RequestSystemInstructions))
-                {
+                if (request == null || string.IsNullOrWhiteSpace(value: request.RequestSystemInstructions))
                     throw new InvalidOperationException(
-                        "Teacher runtime context must be captured before orchestration starts");
-                }
+                        message: "Teacher runtime context must be captured before orchestration starts");
 
                 WasCalled = true;
                 SessionId = request.ActorContext?.SessionId ?? "";
@@ -510,44 +525,42 @@ namespace CoreAI.Tests.EditMode
                 UniversalSystemPromptPrefix = "Universal prefix."
             };
             AgentPromptsDefinition prompts = new();
-            if (!string.IsNullOrWhiteSpace(roleId))
-            {
-                prompts.CustomAgents.Add(new AgentPromptEntryDefinition
+            if (!string.IsNullOrWhiteSpace(value: roleId))
+                prompts.CustomAgents.Add(item: new AgentPromptEntryDefinition
                 {
                     RoleId = roleId,
                     SystemPrompt = roleId + " prompt."
                 });
-            }
 
             IAgentSystemPromptProvider systemProvider = new ChainedAgentSystemPromptProvider(
-                new IAgentSystemPromptProvider[]
+                chain: new IAgentSystemPromptProvider[]
                 {
-                    new ManifestAgentSystemPromptProvider(prompts),
+                    new ManifestAgentSystemPromptProvider(definition: prompts),
                     new BuiltInDefaultAgentSystemPromptProvider()
                 });
             AgentMemoryPolicy policy = new();
             return new AgentSessionInspector(
-                new AiPromptComposer(
-                    systemProvider,
-                    new NoAgentUserPromptTemplateProvider(),
-                    new NullLuaScriptVersionStore(),
-                    null,
-                    policy,
-                    settings),
-                systemProvider,
-                null,
-                null,
-                policy,
-                settings);
+                promptComposer: new AiPromptComposer(
+                    systemPrompts: systemProvider,
+                    userTemplates: new NoAgentUserPromptTemplateProvider(),
+                    luaScriptVersions: new NullLuaScriptVersionStore(),
+                    dataOverlayVersions: null,
+                    memoryPolicy: policy,
+                    settings: settings),
+                systemPrompts: systemProvider,
+                memoryStore: null,
+                summaryStore: null,
+                memoryPolicy: policy,
+                settings: settings);
         }
 
         private static int InvokeCandidateScore(AgentSessionInspector inspector, int scopeDepth)
         {
-            System.Reflection.MethodInfo method = typeof(AgentSessionInspectorWindow).GetMethod(
-                "ComputeInspectorCandidateScore",
-                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
-            Assert.IsNotNull(method);
-            return (int)method.Invoke(null, new object[] { inspector, scopeDepth });
+            MethodInfo method = typeof(AgentSessionInspectorWindow).GetMethod(
+                name: "ComputeInspectorCandidateScore",
+                bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: method);
+            return (int)method.Invoke(obj: null, parameters: new object[] { inspector, scopeDepth });
         }
 
         private sealed class ReadOnlyMemoryStore : IAgentMemoryStore
@@ -573,28 +586,28 @@ namespace CoreAI.Tests.EditMode
             {
                 return new[]
                 {
-                    new ChatMessage("user", "Can you explain loops?")
+                    new ChatMessage(role: "user", content: "Can you explain loops?")
                 };
             }
 
             public void Save(string roleId, AgentMemoryState state)
             {
-                throw new AssertionException("Inspector must not save memory.");
+                throw new AssertionException(message: "Inspector must not save memory.");
             }
 
             public void Clear(string roleId)
             {
-                throw new AssertionException("Inspector must not clear memory.");
+                throw new AssertionException(message: "Inspector must not clear memory.");
             }
 
             public void ClearChatHistory(string roleId)
             {
-                throw new AssertionException("Inspector must not clear chat history.");
+                throw new AssertionException(message: "Inspector must not clear chat history.");
             }
 
             public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
             {
-                throw new AssertionException("Inspector must not append chat history.");
+                throw new AssertionException(message: "Inspector must not append chat history.");
             }
         }
     }

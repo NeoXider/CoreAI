@@ -11,10 +11,13 @@
     <ui:VisualElement class="coreai-card coreai-card--essentials">
       <ui:Label text="Essentials" class="coreai-section-label coreai-section-label--essentials"/>
 
-      <uie:PropertyField binding-path="backendType" label="LLM Backend"
-                         tooltip="Auto = pick the best available; HTTP API = LM Studio / OpenAI / etc.; LLMUnity = local GGUF; Offline = stub"/>
-      <uie:PropertyField binding-path="executionMode" label="LLM Mode"
-                         tooltip="Public runtime mode. Use Auto to preserve legacy backend selection."/>
+      <uie:PropertyField binding-path="executionMode" name="execution-mode-field" label="LLM Mode"
+                         tooltip="Active selector: Auto, LocalModel, ClientOwnedApi, ClientLimited, ServerManagedApi or Offline. Every non-Auto mode overrides the legacy LLM Backend below."/>
+      <uie:PropertyField binding-path="backendType" name="backend-type-field" label="Legacy LLM Backend"
+                         tooltip="Only used while LLM Mode is Auto: picks the default that Auto resolves to."
+                         class="coreai-dynamic"/>
+      <ui:HelpBox name="legacy-backend-hint" message-type="Info" class="coreai-dynamic"
+                  text="LLM Mode is the active selector. Legacy LLM Backend only applies while LLM Mode is Auto."/>
       <ui:HelpBox name="production-warning" message-type="Warning" class="coreai-dynamic"/>
 
       <ui:Label text="Streaming" class="coreai-mini-label"/>
@@ -189,28 +192,26 @@
           <ui:Tab label="Memory">
             <ui:VisualElement class="coreai-tab-content">
               <uie:PropertyField binding-path="enableConversationHistorySummarization"
-                                 label="Enable history summarization"
-                                 tooltip="When off, the full loaded transcript is kept in the chat tail without rolling older turns into ## Conversation Summary (risk of context overflow)."/>
-              <uie:PropertyField binding-path="conversationHistoryRecentTokenBudgetOverride"
-                                 label="Recent history token budget override"
-                                 tooltip="0 = automatic from context window. When set, caps the verbatim tail to this many estimated tokens; older lines roll into the summary when summarization is on."/>
-              <uie:PropertyField binding-path="conversationRolledSummaryMaxTokens"
-                                 label="Max rolled summary (tokens)"
-                                 tooltip="0 = no explicit cap on the stored summary; the request copy still fits the conversation budget. Positive values cap persisted summary tokens after each rollup."/>
+                                 label="Automatic compaction"
+                                 tooltip="The history only grows at its end; at the threshold one summarizing request turns it into a frozen summary. Off: the fallback applies at the threshold. /compact works either way."/>
               <uie:PropertyField binding-path="conversationCompactionTriggerRatio"
-                                 label="Compaction trigger ratio"
-                                 tooltip="Roadmap §2. Summarize older turns only when estimated history tokens reach this fraction of the history budget. Invalid values fall back to the CoreAI default."/>
-              <uie:PropertyField binding-path="enableContextPruning" label="Enable context pruning"
-                                 tooltip="Roadmap §7. Prunes duplicate/stale prompt-history entries before summarization, only from the in-memory request copy; stored chat history remains intact."/>
-              <uie:PropertyField binding-path="maxRetainedToolResultMessages" label="Max retained tool results"
-                                 tooltip="Newest durable ## Tool Results messages retained in the prompt history copy before compaction. Older tool observations are superseded and omitted from the request."/>
-              <uie:PropertyField binding-path="enableLlmContextCompaction"
-                                 label="Enable LLM context compaction (global)"
-                                 tooltip="When on, roles with UseLlmContextCompaction may call an auxiliary LLM to fold long transcripts. When off, only deterministic bullet rollup runs."/>
+                                 label="Compaction threshold (share of the window)"
+                                 tooltip="Share of the context window the next request may reach before compaction; also the in-turn tool loop's threshold."/>
+              <uie:PropertyField binding-path="conversationRolledSummaryMaxTokens"
+                                 label="Summary budget (tokens)"
+                                 tooltip="Output cap of the summarizing request; the summary is cut to it once, when written. 0 derives it from the window."/>
+              <uie:PropertyField binding-path="conversationCompactionRoutingProfileId"
+                                 label="Compaction routing profile"
+                                 tooltip="Empty uses the session's own route (reads the conversation's prompt cache)."/>
+              <uie:PropertyField binding-path="conversationCompactionFallback"
+                                 label="When compaction fails"
+                                 tooltip="DropOldest drops the oldest messages since the summary in one step (warning; the next compaction summarizes them). None sends the whole history."/>
+              <uie:PropertyField binding-path="enableContextPruning" label="Skip exact duplicate messages"
+                                 tooltip="Leaves exact consecutive duplicates out of the prompt copy; the stored history is untouched."/>
               <uie:PropertyField binding-path="enableTokenCalibration" label="Enable token calibration"
                                  tooltip="When true, pre-flight token estimates are nudged toward observed real prompt tokens. The script-aware base estimate always applies."/>
               <ui:HelpBox message-type="None"
-                          text="Per-role compaction is still controlled by AgentBuilder / AgentMemoryPolicy (UseLlmContextCompaction)."/>
+                          text="A role can opt out of automatic compaction (AgentBuilder.WithLlmContextCompaction(false)) and set its own threshold and message limit."/>
             </ui:VisualElement>
           </ui:Tab>
 
@@ -256,13 +257,16 @@
 
               <ui:Label text="Retry limits" class="coreai-mini-label"/>
               <uie:PropertyField binding-path="maxLuaRepairRetries" label="Lua Repair Retries"
-                                 tooltip="Maximum Lua repair attempts for the Programmer role."/>
+                                 tooltip="Maximum Lua repair attempts for the Agent role."/>
               <uie:PropertyField binding-path="maxToolCallRetries" label="Tool Call Retries"
                                  tooltip="Maximum consecutive failed tool calls before stopping."/>
               <uie:PropertyField binding-path="maxToolCallRoundtrips" label="Max Tool Call Roundtrips"
                                  tooltip="Global tool-call roundtrip cap. 0 = unlimited. Per-call, per-agent and role policy overrides take priority."/>
               <uie:PropertyField binding-path="maxContextOverflowRetries" label="Context Overflow Retries"
                                  tooltip="Max bounded retries after a provider context-length-exceeded error; each retry drops ~25% more of the oldest history. 0 disables overflow recovery."/>
+              <uie:PropertyField binding-path="toolResultWarnChars" label="Tool Result Warning (chars)"/>
+              <uie:PropertyField binding-path="toolResultHardCapChars" label="Tool Result Hard Cap (chars)"/>
+              <uie:PropertyField binding-path="assumedContextWindowTokens" label="Assumed Tool Result Context Window (tokens)"/>
             </ui:VisualElement>
           </ui:Tab>
 
@@ -274,10 +278,10 @@
                 <uie:PropertyField binding-path="offlineCustomResponse" label="Response Text"
                                    tooltip="Assistant text returned for matched offline roles."/>
                 <uie:PropertyField binding-path="offlineCustomResponseRoles" label="Roles"
-                                   tooltip="Comma-separated role ids. * = all roles. Example: Creator,Programmer."/>
+                                   tooltip="Comma-separated role ids. * = all roles. Example: Creator,Agent."/>
               </ui:VisualElement>
               <ui:HelpBox name="offline-default-info" message-type="Info" class="coreai-dynamic"
-                          text="Default offline mode returns role-specific stubs (ProgrammerLua, CreatorJSON, Chat echo)."/>
+                          text="Default offline mode returns role-specific stubs (AgentLua, CreatorJSON, Chat echo)."/>
             </ui:VisualElement>
           </ui:Tab>
 
@@ -298,6 +302,8 @@
                                  tooltip="Serialize tool-call results into logs."/>
               <uie:PropertyField binding-path="logMeaiToolCallingSteps" label="Log MEAI Steps"
                                  tooltip="Trace FunctionInvokingChatClient tool-calling iterations and retries."/>
+              <uie:PropertyField binding-path="traceReasoningMaxChars" label="Reasoning kept in diagnostics"
+                                 tooltip="Characters of a turn's reasoning the turn trace and agent_session keep (the end). 0 keeps only its length. Reasoning never goes back to the model."/>
 
               <ui:Label text="Transport / orchestration" class="coreai-mini-label"/>
               <uie:PropertyField binding-path="enableHttpDebugLogging" label="HTTP Debug Logging"

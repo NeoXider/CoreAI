@@ -1,59 +1,88 @@
 namespace CoreAI.Ai
 {
-    /// <summary>Optional build parameters for <see cref="IConversationContextManager"/> (per orchestrator request).</summary>
+    /// <summary>
+    /// Per-request inputs of <see cref="IConversationContextManager"/>: the size of everything the request sends besides
+    /// the conversation, the window it must fit, the compaction rules in force for this request, and the summarizer.
+    /// The orchestrator fills them from the settings and the role on every request, so a runtime change applies to the
+    /// next one.
+    /// </summary>
     public sealed class ConversationContextBuildArgs
     {
-        /// <summary>Maximum estimated tokens for recent chat messages after compaction.</summary>
-        public int HistoryTokenBudget { get; set; }
+        /// <summary>
+        /// The context window the request must fit, in tokens (role, routed endpoint, reported limit or settings, the
+        /// smallest that applies); 0 or less means unknown, and only the message limit and an explicit request compact.
+        /// </summary>
+        public int ContextWindowTokens { get; set; }
 
-        /// <summary>Filled before snapshot build for telemetry / tracing.</summary>
+        /// <summary>
+        /// Estimated tokens of everything the request carries besides the conversation (system prompt, tools, the
+        /// per-turn tail, the user payload) plus the output reserve.
+        /// </summary>
+        public int FixedPromptTokens { get; set; }
+
+        /// <summary>Filled before the snapshot is built, for telemetry and tracing.</summary>
         public ContextBudget? SourceBudget { get; set; }
 
         /// <summary>
-        /// When true (and the host registered an LLM-assisted pipeline), evicted history may be summarized via an auxiliary LLM call.
-        /// Set from <see cref="ICoreAISettings.EnableLlmContextCompaction"/> and <see cref="AgentMemoryPolicy.RoleMemoryConfig.UseLlmContextCompaction"/>.
-        /// </summary>
-        public bool UseLlmContextCompaction { get; set; }
-
-        /// <summary>
-        /// Estimated tokens reserved for the rolling summary in the outgoing request, on top of
-        /// <see cref="HistoryTokenBudget"/> (which bounds the recent tail only). Zero when the caller reserved
-        /// nothing. WHY the manager does NOT apply this: it bounds what is STORED, and the store must keep
-        /// the whole retelling; the ORCHESTRATOR applies this reserve to the copy it sends.
-        /// </summary>
-        public int SummaryTokenBudget { get; set; }
-
-        /// <summary>
-        /// When greater than zero, an explicit cap on rolled summary text (estimated tokens) before persistence.
-        /// Zero means "no explicit cap" for the STORED summary, and the manager honours that literally.
-        /// It does not mean the request is unbounded: the orchestrator bounds the copy it sends to
-        /// <see cref="SummaryTokenBudget"/>, leaving the stored text whole.
-        /// </summary>
-        public int MaxRolledSummaryTokens { get; set; }
-
-        /// <summary>
-        /// Compaction (summarization of older turns) only triggers once estimated history tokens reach this
-        /// fraction of the history budget; below it, all turns are kept verbatim and the stored summary is left untouched.
-        /// Roadmap §2. Invalid values fall back to <see cref="CoreAISettings.DefaultConversationCompactionTriggerRatio"/>.
+        /// Share of <see cref="ContextWindowTokens"/> the next request may reach before the history is compacted
+        /// (<see cref="ICoreAISettings.ConversationCompactionTriggerRatio"/>, or the role's own). Invalid values use
+        /// <see cref="CoreAISettings.DefaultConversationCompactionTriggerRatio"/>.
         /// </summary>
         public float CompactionTriggerRatio { get; set; }
 
         /// <summary>
-        /// When true, roadmap §7 context editing prunes stale prompt-history entries on the emitted recent
-        /// tail AFTER budget partitioning and compaction — never before. Compaction must fold the full
-        /// prefix, including messages the pruner would discard, or they would vanish from every future
-        /// prompt without a trace.
+        /// Messages since the checkpoint that make a compaction due on their own (the role's
+        /// <see cref="AgentMemoryPolicy.RoleMemoryConfig.MaxChatHistoryMessages"/>); 0 compacts by tokens only.
+        /// </summary>
+        public int MaxMessagesBeforeCompaction { get; set; }
+
+        /// <summary>
+        /// True when a due compaction writes a summary through <see cref="Summarizer"/>
+        /// (<see cref="ICoreAISettings.EnableConversationHistorySummarization"/> and the role's
+        /// <see cref="AgentMemoryPolicy.RoleMemoryConfig.UseLlmContextCompaction"/>); false goes straight to the fallback.
+        /// </summary>
+        public bool AutoCompaction { get; set; } = true;
+
+        /// <summary>What a due compaction that cannot write a summary does.</summary>
+        public ConversationCompactionFallback Fallback { get; set; } = ConversationCompactionFallback.DropOldest;
+
+        /// <summary>Compact now whatever the threshold says (<c>/compact</c>, the runtime API).</summary>
+        public bool ForceCompaction { get; set; }
+
+        /// <summary>What the summary should keep in particular; may be empty.</summary>
+        public string CompactionInstruction { get; set; } = "";
+
+        /// <summary>
+        /// The summary budget in tokens (<see cref="ICoreAISettings.ConversationRolledSummaryMaxTokens"/>); 0 derives it
+        /// from the window. The summary is cut to it once, when it is written.
+        /// </summary>
+        public int MaxSummaryTokens { get; set; }
+
+        /// <summary>Writes the summary; null leaves only the fallback.</summary>
+        public ConversationSummarizer Summarizer { get; set; }
+
+        /// <summary>
+        /// Context-overflow retry pass of this request (0 on the first build). Pass 1 compacts whatever the threshold
+        /// says; later passes and a failed compaction drop in steps that shrink with the pass.
+        /// </summary>
+        public int ContextRetryLevel { get; set; }
+
+        /// <summary>
+        /// When true, exact consecutive duplicates (same role, same trimmed text) are left out of the prompt copy. The
+        /// decision for a message depends only on the one before it, so it never changes once made and the history
+        /// still only grows at its end (<see cref="ICoreAISettings.EnableContextPruning"/>).
         /// </summary>
         public bool EnableContextPruning { get; set; }
 
         /// <summary>
-        /// Maximum newest durable <c>tool</c> / <c>## Tool Results</c> messages retained in the prompt history copy.
+        /// True when the history's last message is the turn's own payload (a resend of an unanswered user message): the
+        /// turn sends it after the conversation, so a compaction leaves it out of the summary and anchors before it.
         /// </summary>
-        public int MaxRetainedToolResultMessages { get; set; }
+        public bool HistoryEndsWithLivePayload { get; set; }
 
         /// <summary>
-        /// Defers summary persistence to the snapshot owner. The owner must commit old-history summaries
-        /// before provider dispatch or any history mutation that could discard their source messages.
+        /// Defers persistence of a new checkpoint to the snapshot owner, who must commit it before the provider request
+        /// and before any history append that could evict the messages it covers.
         /// </summary>
         public bool DeferSummaryPersistence { get; set; }
     }

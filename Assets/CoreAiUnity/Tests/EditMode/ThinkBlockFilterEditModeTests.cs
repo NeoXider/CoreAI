@@ -32,47 +32,47 @@ namespace CoreAI.Tests.EditMode
         public void StripThinkBlocks_RemovesSimpleBlock()
         {
             string input = "<think>reasoning here</think>Visible text.";
-            string result = CoreAiChatPanel.StripThinkBlocks(input);
-            Assert.AreEqual("Visible text.", result);
+            string result = CoreAiChatPanel.StripThinkBlocks(text: input);
+            Assert.AreEqual(expected: "Visible text.", actual: result);
         }
 
         [Test]
         public void StripThinkBlocks_RemovesMultilineBlock()
         {
             string input = "<think>\nLine 1\nLine 2\n</think>\nVisible.";
-            string result = CoreAiChatPanel.StripThinkBlocks(input);
-            Assert.AreEqual("Visible.", result);
+            string result = CoreAiChatPanel.StripThinkBlocks(text: input);
+            Assert.AreEqual(expected: "Visible.", actual: result);
         }
 
         [Test]
         public void StripThinkBlocks_RemovesMultipleBlocks()
         {
             string input = "<think>a</think>Hello <think>b</think>World";
-            string result = CoreAiChatPanel.StripThinkBlocks(input);
-            Assert.AreEqual("Hello World", result);
+            string result = CoreAiChatPanel.StripThinkBlocks(text: input);
+            Assert.AreEqual(expected: "Hello World", actual: result);
         }
 
         [Test]
         public void StripThinkBlocks_CaseInsensitive()
         {
             string input = "<THINK>hidden</THINK>Visible";
-            string result = CoreAiChatPanel.StripThinkBlocks(input);
-            Assert.AreEqual("Visible", result);
+            string result = CoreAiChatPanel.StripThinkBlocks(text: input);
+            Assert.AreEqual(expected: "Visible", actual: result);
         }
 
         [Test]
         public void StripThinkBlocks_NoThinkBlock_Unchanged()
         {
             string input = "Just normal text.";
-            string result = CoreAiChatPanel.StripThinkBlocks(input);
-            Assert.AreEqual("Just normal text.", result);
+            string result = CoreAiChatPanel.StripThinkBlocks(text: input);
+            Assert.AreEqual(expected: "Just normal text.", actual: result);
         }
 
         [Test]
         public void StripThinkBlocks_EmptyInput()
         {
-            Assert.AreEqual("", CoreAiChatPanel.StripThinkBlocks(""));
-            Assert.IsNull(CoreAiChatPanel.StripThinkBlocks(null));
+            Assert.AreEqual(expected: "", actual: CoreAiChatPanel.StripThinkBlocks(text: ""));
+            Assert.IsNull(anObject: CoreAiChatPanel.StripThinkBlocks(text: null));
         }
 
         /// <summary>
@@ -82,7 +82,7 @@ namespace CoreAI.Tests.EditMode
         public void StripThinkBlocks_CyrillicAndComparisonOperator_KeepsVisibleText()
         {
             string input = "<think>сначала подумаю</think>Верно: 2 < 3 и 5 > 4.";
-            Assert.AreEqual("Верно: 2 < 3 и 5 > 4.", CoreAiChatPanel.StripThinkBlocks(input));
+            Assert.AreEqual(expected: "Верно: 2 < 3 и 5 > 4.", actual: CoreAiChatPanel.StripThinkBlocks(text: input));
         }
 
         // ===================== Streaming path: the tail at the end of the stream =====================
@@ -97,14 +97,21 @@ namespace CoreAI.Tests.EditMode
         public async Task Streaming_AnswerEndsWithLoneLessThan_LastCharacterReachesBubbleAndResponse()
         {
             using PanelCtx ctx = NewPanel();
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions { RoleId = "SmartChat" });
+            // WHY: the first submit hydrates the startup transcript. Welcome and persisted-session rows are
+            // decoration, not streaming bubbles, so suppress them to keep the bubble count strict.
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
+            {
+                RoleId = "SmartChat",
+                WelcomeMessage = "",
+                LoadPersistedChatOnStartup = false
+            });
 
             ScrollView scroll = new();
-            SetField(ctx.Panel, "MessageScroll", scroll);
-            SetField(ctx.Panel, "ChatContainer", scroll);
+            SetField(panel: ctx.Panel, fieldName: "MessageScroll", value: scroll);
+            SetField(panel: ctx.Panel, fieldName: "ChatContainer", value: scroll);
 
             ctx.Panel.ChatService = new CoreAiChatService(
-                new FakeStreamingOrchestrator(new[]
+                orchestrator: new FakeStreamingOrchestrator(chunks: new[]
                 {
                     new LlmStreamChunk { Text = "Оператор сравнения: " },
                     new LlmStreamChunk { Text = "<" },
@@ -113,16 +120,18 @@ namespace CoreAI.Tests.EditMode
                 settings: new StubSettings { EnableStreaming = true });
 
             string response = await ctx.Panel.SubmitMessageFromExternalAsync(
-                "какой оператор?",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "какой оператор?",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-            Assert.AreEqual("Оператор сравнения: <", response,
+            Assert.AreEqual(expected: "Оператор сравнения: <", actual: response,
+                message:
                 "The full answer goes into the history and to the handlers, so the last character has to be inside it.");
 
-            List<Label> aiLabels = scroll.contentContainer.Query<Label>().Class("coreai-ai-message").ToList();
-            Assert.AreEqual(1, aiLabels.Count);
-            Assert.AreEqual("Оператор сравнения: <", aiLabels[0].text,
-                "The held tail is appended to the same bubble; it is neither lost nor given a new one.");
+            List<Label> aiLabels =
+                scroll.contentContainer.Query<Label>().Class(classname: "coreai-ai-message").ToList();
+            Assert.AreEqual(expected: 1, actual: aiLabels.Count);
+            Assert.AreEqual(expected: "Оператор сравнения: <", actual: aiLabels[index: 0].text,
+                message: "The held tail is appended to the same bubble; it is neither lost nor given a new one.");
         }
 
         /// <summary>
@@ -134,14 +143,21 @@ namespace CoreAI.Tests.EditMode
         public async Task Streaming_LessThanThatBecomesThinkTag_HidesReasoningKeepsAnswer()
         {
             using PanelCtx ctx = NewPanel();
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions { RoleId = "SmartChat" });
+            // WHY: the first submit hydrates the startup transcript. Welcome and persisted-session rows are
+            // decoration, not streaming bubbles, so suppress them to keep the bubble count strict.
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
+            {
+                RoleId = "SmartChat",
+                WelcomeMessage = "",
+                LoadPersistedChatOnStartup = false
+            });
 
             ScrollView scroll = new();
-            SetField(ctx.Panel, "MessageScroll", scroll);
-            SetField(ctx.Panel, "ChatContainer", scroll);
+            SetField(panel: ctx.Panel, fieldName: "MessageScroll", value: scroll);
+            SetField(panel: ctx.Panel, fieldName: "ChatContainer", value: scroll);
 
             ctx.Panel.ChatService = new CoreAiChatService(
-                new FakeStreamingOrchestrator(new[]
+                orchestrator: new FakeStreamingOrchestrator(chunks: new[]
                 {
                     new LlmStreamChunk { Text = "Привет!<" },
                     new LlmStreamChunk { Text = "think>думаю</think>Ответ: 2 < 3" },
@@ -150,13 +166,14 @@ namespace CoreAI.Tests.EditMode
                 settings: new StubSettings { EnableStreaming = true });
 
             string response = await ctx.Panel.SubmitMessageFromExternalAsync(
-                "привет",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "привет",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-            Assert.AreEqual("Привет!Ответ: 2 < 3", response);
-            List<Label> aiLabels = scroll.contentContainer.Query<Label>().Class("coreai-ai-message").ToList();
-            Assert.AreEqual(1, aiLabels.Count);
-            Assert.AreEqual("Привет!Ответ: 2 < 3", aiLabels[0].text);
+            Assert.AreEqual(expected: "Привет!Ответ: 2 < 3", actual: response);
+            List<Label> aiLabels =
+                scroll.contentContainer.Query<Label>().Class(classname: "coreai-ai-message").ToList();
+            Assert.AreEqual(expected: 1, actual: aiLabels.Count);
+            Assert.AreEqual(expected: "Привет!Ответ: 2 < 3", actual: aiLabels[index: 0].text);
         }
 
         // ---------- helpers ----------
@@ -174,26 +191,27 @@ namespace CoreAI.Tests.EditMode
 
             public void Dispose()
             {
-                Object.DestroyImmediate(Go);
+                Object.DestroyImmediate(obj: Go);
             }
         }
 
         private static PanelCtx NewPanel()
         {
-            GameObject go = new("CoreAiChatPanel_ThinkBlockFilter_Test");
+            GameObject go = new(name: "CoreAiChatPanel_ThinkBlockFilter_Test");
             CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-            panel.SetActorIdentityProvider(new LocalActorIdentityProvider("think-block-filter-panel-test"));
+            panel.SetActorIdentityProvider(
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "think-block-filter-panel-test"));
             // WHY: EditMode does not fire MonoBehaviour lifecycle callbacks, so "the panel is enabled" is modelled
             // explicitly, without weakening the production lifecycle guard.
-            SetField(panel, "_lifecycleActive", true);
-            return new PanelCtx(go, panel);
+            SetField(panel: panel, fieldName: "_lifecycleActive", value: true);
+            return new PanelCtx(go: go, panel: panel);
         }
 
         private static void SetField(CoreAiChatPanel panel, string fieldName, object value)
         {
             typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(panel, value);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(obj: panel, value: value);
         }
 
         private sealed class StubSettings : ICoreAISettings
@@ -224,12 +242,12 @@ namespace CoreAI.Tests.EditMode
 
             public FakeStreamingOrchestrator(IEnumerable<LlmStreamChunk> chunks)
             {
-                _chunks = new Queue<LlmStreamChunk>(chunks);
+                _chunks = new Queue<LlmStreamChunk>(collection: chunks);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
@@ -21,14 +22,15 @@ namespace CoreAI.Ai
             bool supportsNativeToolCalling = false)
         {
             return AppendToolContractCore(
-                system,
-                tools,
-                task,
-                settings,
-                supportsNativeToolCalling,
-                !supportsNativeToolCalling,
-                true,
-                "Available tools:");
+                system: system,
+                tools: tools,
+                task: task,
+                settings: settings,
+                supportsNativeToolCalling: supportsNativeToolCalling,
+                includeFullDefinitions: !supportsNativeToolCalling,
+                includeRequestGuidance: true,
+                definitionsHeading: "Available tools:",
+                requestToolNames: null);
         }
 
         /// <summary>
@@ -47,17 +49,19 @@ namespace CoreAI.Ai
             string system,
             IReadOnlyList<ILlmTool> roleTools,
             ICoreAISettings settings,
-            bool supportsNativeToolCalling = false)
+            bool supportsNativeToolCalling = false,
+            IReadOnlyCollection<string> requestToolNames = null)
         {
             return AppendToolContractCore(
-                system,
-                roleTools,
-                null,
-                settings,
-                supportsNativeToolCalling,
-                !supportsNativeToolCalling,
-                false,
-                "Role tool definitions:");
+                system: system,
+                tools: roleTools,
+                task: null,
+                settings: settings,
+                supportsNativeToolCalling: supportsNativeToolCalling,
+                includeFullDefinitions: !supportsNativeToolCalling,
+                includeRequestGuidance: false,
+                definitionsHeading: "Role tool definitions:",
+                requestToolNames: requestToolNames);
         }
 
         /// <summary>
@@ -65,59 +69,58 @@ namespace CoreAI.Ai
         /// </summary>
         public static string BuildRequestToolAvailabilityMessage(
             IReadOnlyList<ILlmTool> requestTools,
-            AiTaskRequest task)
+            AiTaskRequest task,
+            IReadOnlyCollection<string> requestToolNames = null)
         {
             bool hasTools = requestTools != null && requestTools.Count > 0;
             bool hasPerRequestPolicy = task != null &&
                                        (task.AllowedToolNames != null ||
-                                        task.ForcedToolMode != LlmToolChoiceMode.Auto ||
-                                        !string.IsNullOrWhiteSpace(task.RequiredToolName));
-            if (!hasTools && !hasPerRequestPolicy)
-            {
-                return "";
-            }
+                                        task.EffectiveToolMode != LlmToolChoiceMode.Auto ||
+                                        !string.IsNullOrWhiteSpace(value: task.RequiredToolName));
+            if (!hasTools && !hasPerRequestPolicy) return "";
 
             StringBuilder sb = new();
-            sb.AppendLine("## Tool Availability (current request)");
-            sb.AppendLine("Available tools:");
-            AppendCanonicalToolNames(sb, requestTools);
+            sb.AppendLine(value: "## Tool Availability (current request)");
+            sb.AppendLine(value: "Available tools:");
+            AppendCanonicalToolNames(sb: sb, tools: requestTools, requestToolNames: requestToolNames);
 
             if (task?.AllowedToolNames != null)
             {
-                sb.AppendLine("Request allowlist entries:");
-                AppendCanonicalNames(sb, task.AllowedToolNames);
+                sb.AppendLine(value: "Request allowlist entries:");
+                AppendCanonicalNames(sb: sb, names: task.AllowedToolNames);
             }
 
-            LlmToolChoiceMode mode = task?.ForcedToolMode ?? LlmToolChoiceMode.Auto;
+            LlmToolChoiceMode mode = task?.EffectiveToolMode ?? LlmToolChoiceMode.Auto;
+            if (mode == LlmToolChoiceMode.None && task?.FinishTask != null &&
+                task?.IsEphemeralTurn != true && requestTools.Contains(value: task.FinishTask))
+                mode = LlmToolChoiceMode.Auto;
             switch (mode)
             {
                 case LlmToolChoiceMode.None:
-                    sb.AppendLine("Tool selection mode: none. Do not emit a tool call.");
+                    sb.AppendLine(value: "Tool selection mode: none. Do not emit a tool call.");
                     break;
                 case LlmToolChoiceMode.RequireAny:
-                    sb.AppendLine("Tool selection mode: require any. Call at least one available tool.");
+                    sb.AppendLine(value: "Tool selection mode: require any. Call at least one available tool.");
                     break;
                 case LlmToolChoiceMode.RequireSpecific:
-                    sb.AppendLine("Tool selection mode: require specific.");
-                    if (!string.IsNullOrWhiteSpace(task?.RequiredToolName))
-                    {
-                        sb.Append("Required tool: '").Append(task.RequiredToolName.Trim()).AppendLine("'.");
-                    }
+                    sb.AppendLine(value: "Tool selection mode: require specific.");
+                    if (!string.IsNullOrWhiteSpace(value: task?.RequiredToolName))
+                        sb.Append(value: "Required tool: '").Append(value: task.RequiredToolName.Trim())
+                            .AppendLine(value: "'.");
 
                     break;
                 default:
-                    sb.AppendLine("Tool selection mode: auto.");
-                    if (!string.IsNullOrWhiteSpace(task?.RequiredToolName))
-                    {
-                        sb.Append("Inactive required-tool value: '")
-                            .Append(task.RequiredToolName.Trim())
-                            .AppendLine("'.");
-                    }
+                    sb.AppendLine(value: "Tool selection mode: auto.");
+                    if (!string.IsNullOrWhiteSpace(value: task?.RequiredToolName))
+                        sb.Append(value: "Inactive required-tool value: '")
+                            .Append(value: task.RequiredToolName.Trim())
+                            .AppendLine(value: "'.");
 
                     break;
             }
 
             sb.AppendLine(
+                value:
                 "Do not call any tool not listed under Available tools, even if it appears in the shared role contract.");
             return sb.ToString().TrimEnd();
         }
@@ -130,92 +133,77 @@ namespace CoreAI.Ai
             bool supportsNativeToolCalling,
             bool includeFullDefinitions,
             bool includeRequestGuidance,
-            string definitionsHeading)
+            string definitionsHeading,
+            IReadOnlyCollection<string> requestToolNames)
         {
-            if (tools == null || tools.Count == 0)
-            {
-                return system;
-            }
+            if (tools == null || tools.Count == 0) return system;
 
             StringBuilder sb = new();
-            sb.Append(string.IsNullOrWhiteSpace(system) ? "" : system.Trim());
+            sb.Append(value: string.IsNullOrWhiteSpace(value: system) ? "" : system.Trim());
             sb.AppendLine();
             sb.AppendLine();
             if (supportsNativeToolCalling)
-            {
-                AiOrchestratorToolContractDefaults.AppendNativeSection(sb);
-            }
+                AiOrchestratorToolContractDefaults.AppendNativeSection(sb: sb);
             else
-            {
-                AiOrchestratorToolContractDefaults.AppendStandardSection(sb);
-            }
+                AiOrchestratorToolContractDefaults.AppendStandardSection(sb: sb);
 
             string extra = settings?.ToolContractAdditionalInstructions?.Trim();
-            if (!string.IsNullOrEmpty(extra))
-            {
-                sb.AppendLine(extra);
-            }
+            if (!string.IsNullOrEmpty(value: extra)) sb.AppendLine(value: extra);
 
-            IReadOnlyList<ILlmTool> canonicalTools = AiToolOrder.Canonical(tools);
+            IReadOnlyList<ILlmTool> canonicalTools = AiToolOrder.Of(tools: tools, requestToolNames: requestToolNames);
             bool hasMemoryTool = false;
             foreach (ILlmTool tool in canonicalTools)
-            {
                 if (tool != null &&
-                    string.Equals(tool.Name?.Trim(), "memory", StringComparison.OrdinalIgnoreCase))
+                    string.Equals(a: tool.Name?.Trim(), b: "memory",
+                        comparisonType: StringComparison.OrdinalIgnoreCase))
                 {
                     hasMemoryTool = true;
                     break;
                 }
-            }
 
             // WHY: Positive memory trigger — applies to BOTH native and text-shaped tool-calling. Without it a role
             // whose base prompt never mentions memory (e.g. Creator) silently ignores "remember the ..." because
             // nothing maps that soft verb to the memory tool. This guidance previously lived only AFTER the
             // native early-return below, so native tool-calling roles received no memory instruction at all.
             if (hasMemoryTool)
-            {
                 sb.AppendLine(
+                    value:
                     "Memory: when memory is listed as available for the current request and the task asks you to " +
                     "remember, save, note, record, or persist something, you MUST " +
                     "call the memory tool (action \"append\") to persist it before answering — prose or " +
                     "reasoning alone never saves anything.");
-            }
 
             if (!supportsNativeToolCalling && hasMemoryTool)
-            {
                 sb.AppendLine(
+                    value:
                     "Example memory tool call for text-shaped backends: {\"name\":\"memory\",\"arguments\":{\"action\":\"append\",\"content\":\"fact to remember\"}}");
-            }
 
-            if (includeRequestGuidance)
-            {
-                AppendForcedToolInstruction(sb, task);
-            }
+            if (includeRequestGuidance) AppendForcedToolInstruction(sb: sb, task: task);
 
             if (includeFullDefinitions)
             {
-                sb.AppendLine(definitionsHeading);
+                sb.AppendLine(value: definitionsHeading);
                 foreach (ILlmTool tool in canonicalTools)
                 {
-                    if (tool == null || string.IsNullOrWhiteSpace(tool.Name))
-                    {
-                        continue;
-                    }
+                    if (tool == null || string.IsNullOrWhiteSpace(value: tool.Name)) continue;
 
-                    sb.Append("- ");
-                    sb.Append(tool.Name.Trim());
-                    if (!string.IsNullOrWhiteSpace(tool.Description))
+                    sb.Append(value: "- ");
+                    sb.Append(value: tool.Name.Trim());
+                    if (!string.IsNullOrWhiteSpace(value: tool.Description))
                     {
-                        sb.Append(": ");
-                        sb.Append(ClipToolDescription(tool.Name.Trim(), tool.Description));
+                        sb.Append(value: ": ");
+                        sb.Append(value: ClipToolDescription(toolName: tool.Name.Trim(),
+                            description: tool.Description));
                     }
 
                     sb.AppendLine();
 
-                    if (!string.IsNullOrWhiteSpace(tool.ParametersSchema) && tool.ParametersSchema.Trim() != "{}")
+                    if (!string.IsNullOrWhiteSpace(value: tool.ParametersSchema) &&
+                        tool.ParametersSchema.Trim() != "{}")
                     {
-                        sb.Append("  schema: ");
-                        sb.AppendLine(SingleLine(CanonicalizeSchemaOrRaw(tool.ParametersSchema), 0));
+                        sb.Append(value: "  schema: ");
+                        sb.AppendLine(value: SingleLine(value: CanonicalizeSchemaOrRaw(schema: tool.ParametersSchema),
+                            maxChars: 0));
                     }
                 }
             }
@@ -223,31 +211,25 @@ namespace CoreAI.Ai
             return sb.ToString();
         }
 
-        private static void AppendCanonicalToolNames(StringBuilder sb, IReadOnlyList<ILlmTool> tools)
+        private static void AppendCanonicalToolNames(StringBuilder sb, IReadOnlyList<ILlmTool> tools,
+            IReadOnlyCollection<string> requestToolNames = null)
         {
             if (tools == null || tools.Count == 0)
             {
-                sb.AppendLine("- (none)");
+                sb.AppendLine(value: "- (none)");
                 return;
             }
 
-            HashSet<string> seen = new(StringComparer.Ordinal);
-            foreach (ILlmTool tool in AiToolOrder.Canonical(tools))
+            HashSet<string> seen = new(comparer: StringComparer.Ordinal);
+            foreach (ILlmTool tool in AiToolOrder.Of(tools: tools, requestToolNames: requestToolNames))
+            foreach (string listed in ListedToolNames(tool: tool))
             {
-                foreach (string listed in ListedToolNames(tool))
-                {
-                    string name = listed?.Trim();
-                    if (!string.IsNullOrEmpty(name) && seen.Add(name))
-                    {
-                        sb.Append("- ").AppendLine(name);
-                    }
-                }
+                string name = listed?.Trim();
+                if (!string.IsNullOrEmpty(value: name) && seen.Add(item: name))
+                    sb.Append(value: "- ").AppendLine(value: name);
             }
 
-            if (seen.Count == 0)
-            {
-                sb.AppendLine("- (none)");
-            }
+            if (seen.Count == 0) sb.AppendLine(value: "- (none)");
         }
 
         /// <summary>
@@ -262,50 +244,38 @@ namespace CoreAI.Ai
         private static IEnumerable<string> ListedToolNames(ILlmTool tool)
         {
             return tool is IAIFunctionsLlmTool
-                ? SkillSetToolResolver.GetCallableToolNames(tool)
+                ? SkillSetToolResolver.GetCallableToolNames(tool: tool)
                 : new[] { tool?.Name };
         }
 
         private static void AppendCanonicalNames(StringBuilder sb, IReadOnlyList<string> names)
         {
             List<string> canonical = new();
-            HashSet<string> seen = new(StringComparer.Ordinal);
+            HashSet<string> seen = new(comparer: StringComparer.Ordinal);
             if (names != null)
-            {
                 for (int i = 0; i < names.Count; i++)
                 {
-                    string name = names[i]?.Trim();
-                    if (!string.IsNullOrEmpty(name) && seen.Add(name))
-                    {
-                        canonical.Add(name);
-                    }
+                    string name = names[index: i]?.Trim();
+                    if (!string.IsNullOrEmpty(value: name) && seen.Add(item: name)) canonical.Add(item: name);
                 }
-            }
 
-            canonical.Sort(StringComparer.Ordinal);
+            canonical.Sort(comparer: StringComparer.Ordinal);
             if (canonical.Count == 0)
             {
-                sb.AppendLine("- (none)");
+                sb.AppendLine(value: "- (none)");
                 return;
             }
 
-            for (int i = 0; i < canonical.Count; i++)
-            {
-                sb.Append("- ").AppendLine(canonical[i]);
-            }
+            for (int i = 0; i < canonical.Count; i++) sb.Append(value: "- ").AppendLine(value: canonical[index: i]);
         }
 
         private static void AppendForcedToolInstruction(StringBuilder sb, AiTaskRequest task)
         {
             if (task != null && task.ForcedToolMode == LlmToolChoiceMode.RequireSpecific &&
-                !string.IsNullOrWhiteSpace(task.RequiredToolName))
-            {
-                sb.AppendLine($"This request requires calling tool '{task.RequiredToolName.Trim()}'.");
-            }
+                !string.IsNullOrWhiteSpace(value: task.RequiredToolName))
+                sb.AppendLine(value: $"This request requires calling tool '{task.RequiredToolName.Trim()}'.");
             else if (task != null && task.ForcedToolMode == LlmToolChoiceMode.RequireAny)
-            {
-                sb.AppendLine("This request requires calling at least one available tool.");
-            }
+                sb.AppendLine(value: "This request requires calling at least one available tool.");
         }
 
         /// <summary>Longest tool description the tool contract carries.</summary>
@@ -317,33 +287,28 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string ClipToolDescription(string toolName, string description)
         {
-            string line = SingleLine(description, 0);
-            string clipped = TruncationMarker.ClipPrefix(line, ToolDescriptionMaxChars, out int dropped);
+            string line = SingleLine(value: description, maxChars: 0);
+            string clipped = TruncationMarker.ClipPrefix(text: line, maxChars: ToolDescriptionMaxChars,
+                droppedChars: out int dropped);
             if (dropped > 0)
-            {
-                TruncationMarker.LogOnce(null, $"tool-description|{toolName}|{line.Length}",
+                TruncationMarker.LogOnce(log: null, key: $"tool-description|{toolName}|{line.Length}",
+                    message:
                     $"[AiToolContractPromptFormatter] Tool '{toolName}' description clipped in the tool contract: " +
                     $"{line.Length} chars total -> {line.Length - dropped} shown, {dropped} dropped " +
                     $"(limit {ToolDescriptionMaxChars}). Logged once per description.");
-            }
 
             return clipped;
         }
 
         private static string SingleLine(string value, int maxChars)
         {
-            if (string.IsNullOrEmpty(value))
-            {
-                return "";
-            }
+            if (string.IsNullOrEmpty(value: value)) return "";
 
-            string normalized = value.Replace('\r', ' ').Replace('\n', ' ').Trim();
-            while (normalized.Contains("  ", StringComparison.Ordinal))
-            {
-                normalized = normalized.Replace("  ", " ");
-            }
+            string normalized = value.Replace(oldChar: '\r', newChar: ' ').Replace(oldChar: '\n', newChar: ' ').Trim();
+            while (normalized.Contains(value: "  ", comparisonType: StringComparison.Ordinal))
+                normalized = normalized.Replace(oldValue: "  ", newValue: " ");
 
-            return TruncationMarker.ClipPrefix(normalized, maxChars, out _);
+            return TruncationMarker.ClipPrefix(text: normalized, maxChars: maxChars, droppedChars: out _);
         }
 
         /// <summary>Upper bound on memoized canonical schemas; the table is cleared when reached.</summary>
@@ -352,7 +317,7 @@ namespace CoreAI.Ai
         private static readonly object CanonicalSchemaGate = new();
 
         private static readonly Dictionary<string, string> CanonicalSchemaCache =
-            new(StringComparer.Ordinal);
+            new(comparer: StringComparer.Ordinal);
 
         /// <summary>
         /// Key-sorted compact JSON of a tool schema, memoized by the schema text.
@@ -365,28 +330,19 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string CanonicalizeSchemaOrRaw(string schema)
         {
-            if (string.IsNullOrWhiteSpace(schema))
-            {
-                return schema ?? "";
-            }
+            if (string.IsNullOrWhiteSpace(value: schema)) return schema ?? "";
 
             lock (CanonicalSchemaGate)
             {
-                if (CanonicalSchemaCache.TryGetValue(schema, out string cached))
-                {
-                    return cached;
-                }
+                if (CanonicalSchemaCache.TryGetValue(key: schema, value: out string cached)) return cached;
             }
 
-            string canonical = CanonicalizeSchemaOrRawUncached(schema);
+            string canonical = CanonicalizeSchemaOrRawUncached(schema: schema);
             lock (CanonicalSchemaGate)
             {
-                if (CanonicalSchemaCache.Count >= CanonicalSchemaCacheCapacity)
-                {
-                    CanonicalSchemaCache.Clear();
-                }
+                if (CanonicalSchemaCache.Count >= CanonicalSchemaCacheCapacity) CanonicalSchemaCache.Clear();
 
-                CanonicalSchemaCache[schema] = canonical;
+                CanonicalSchemaCache[key: schema] = canonical;
             }
 
             return canonical;
@@ -396,16 +352,16 @@ namespace CoreAI.Ai
         {
             try
             {
-                JToken token = JToken.Parse(schema);
-                JToken sorted = SortObjectKeys(token);
-                using StringWriter stringWriter = new(CultureInfo.InvariantCulture);
-                using JsonTextWriter jsonWriter = new(stringWriter)
+                JToken token = JToken.Parse(json: schema);
+                JToken sorted = SortObjectKeys(token: token);
+                using StringWriter stringWriter = new(formatProvider: CultureInfo.InvariantCulture);
+                using JsonTextWriter jsonWriter = new(textWriter: stringWriter)
                 {
                     Formatting = Formatting.None,
                     Culture = CultureInfo.InvariantCulture
                 };
 
-                sorted.WriteTo(jsonWriter);
+                sorted.WriteTo(writer: jsonWriter);
                 return stringWriter.ToString();
             }
             catch
@@ -421,22 +377,17 @@ namespace CoreAI.Ai
                 case JObject obj:
                 {
                     JObject sorted = new();
-                    List<JProperty> properties = new(obj.Properties());
-                    properties.Sort((a, b) => StringComparer.Ordinal.Compare(a.Name, b.Name));
+                    List<JProperty> properties = new(collection: obj.Properties());
+                    properties.Sort((a, b) => StringComparer.Ordinal.Compare(x: a.Name, y: b.Name));
                     foreach (JProperty property in properties)
-                    {
-                        sorted.Add(property.Name, SortObjectKeys(property.Value));
-                    }
+                        sorted.Add(propertyName: property.Name, value: SortObjectKeys(token: property.Value));
 
                     return sorted;
                 }
                 case JArray array:
                 {
                     JArray sorted = new();
-                    foreach (JToken item in array)
-                    {
-                        sorted.Add(SortObjectKeys(item));
-                    }
+                    foreach (JToken item in array) sorted.Add(item: SortObjectKeys(token: item));
 
                     return sorted;
                 }

@@ -24,11 +24,11 @@ namespace CoreAI.Infrastructure.Llm
 
     /// <summary>
     /// Vision / multimodal capability gate for the configured model. Controls whether CoreAI attaches
-    /// images to user messages and registers the <c>capture_camera</c> tool.
+    /// images to user messages and registers the <c>camera</c> tool.
     /// </summary>
     public enum VisionSupportMode
     {
-        /// <summary>Infer vision support from the model name heuristic (see <see cref="VisionCapability"/>).</summary>
+        /// <summary>Require capability information from the selected route.</summary>
         Auto = 0,
 
         /// <summary>Force vision on (model is known to be multimodal).</summary>
@@ -52,7 +52,7 @@ namespace CoreAI.Infrastructure.Llm
     /// ScriptableObject implementation of CoreAI runtime and LLM settings.
     /// </summary>
     [CreateAssetMenu(menuName = "CoreAI/CoreAI Settings", fileName = "CoreAISettings")]
-    public sealed class CoreAISettingsAsset : ScriptableObject, ICoreAISettings
+    public sealed class CoreAISettingsAsset : ScriptableObject, ICoreAISettings, ISerializationCallbackReceiver
     {
         #region Singleton
 
@@ -63,10 +63,7 @@ namespace CoreAI.Infrastructure.Llm
         {
             get
             {
-                if (_instance == null)
-                {
-                    _instance = Resources.Load<CoreAISettingsAsset>("CoreAISettings");
-                }
+                if (_instance == null) _instance = Resources.Load<CoreAISettingsAsset>(path: "CoreAISettings");
 
                 return _instance;
             }
@@ -88,511 +85,578 @@ namespace CoreAI.Infrastructure.Llm
 
         #region LLM settings
 
-        [Header("LLM Backend")]
-        [Tooltip("Runtime backend preset: Auto, LLMUnity, HTTP API, or Offline.")]
+        [Header(header: "LLM Backend")]
+        [Tooltip(tooltip: "Runtime backend preset: Auto, LLMUnity, HTTP API, or Offline.")]
         [SerializeField]
         private LlmBackendType backendType = LlmBackendType.Auto;
 
-        [Tooltip("Product-facing LLM mode. Auto preserves legacy backend selection.")]
+        [Tooltip(tooltip: "Product-facing LLM mode. Auto preserves legacy backend selection.")]
         [SerializeField]
         private LlmExecutionMode executionMode = LlmExecutionMode.Auto;
 
-        [Tooltip("When backend is Auto, prefer LLMUnity or HTTP API first.")]
+        [Tooltip(tooltip: "When backend is Auto, prefer LLMUnity or HTTP API first.")]
         [SerializeField]
         private LlmAutoPriority autoPriority = LlmAutoPriority.LlmUnityFirst;
 
-        [Header("HTTP API (OpenAI-compatible)")]
+        [Header(header: "HTTP API (OpenAI-compatible)")]
         [Tooltip(
+            tooltip:
             "Base URL without trailing slash (e.g., https://api.openai.com/v1 or http://localhost:1234/v1 for LM Studio).")]
         [SerializeField]
         private string apiBaseUrl = "http://localhost:1234/v1";
 
-        [Tooltip("Bearer/API key - required for hosted providers; empty for many local gateways.")]
+        [Tooltip(tooltip: "Bearer/API key - required for hosted providers; empty for many local gateways.")]
         [SerializeField]
         private string apiKey = "";
 
         [Tooltip(
-            "Model identifier passed to OpenAI-compatible servers (gpt-4o-mini, qwen3.5-4b, etc.). " +
-            "Required for every client-owned mode - there is no built-in default. " +
-            "Leave empty under ServerManagedApi: the backend picks the model.")]
+            tooltip: "Model identifier passed to OpenAI-compatible servers (gpt-4o-mini, qwen3.5-4b, etc.). " +
+                     "Required for every client-owned mode - there is no built-in default. " +
+                     "Leave empty under ServerManagedApi: the backend picks the model.")]
         [SerializeField]
         private string modelName = "";
 
         [Tooltip(
-            "Vision / multimodal capability of the configured model.\n" +
-            "Auto: infer from the model name (gpt-4o, gpt-4.1, o4, *vision*, *vl*, gemini, claude-3+, llava, etc.).\n" +
-            "On: force-enable image attachments + the capture_camera tool.\n" +
-            "Off: never attach images and never register vision tools (text-only model).")]
+            tooltip: "Vision / multimodal capability of the configured model.\n" +
+                     "Auto: use route capability when available. Unknown routes stay text-only.\n" +
+                     "On: force-enable image attachments + the camera tool.\n" +
+                     "Off: never attach images and never register vision tools (text-only model).")]
         [SerializeField]
         private VisionSupportMode visionSupport = VisionSupportMode.Auto;
 
         [Tooltip(
+            tooltip:
             "When enabled, the Temperature value below is sent to OpenAI-compatible HTTP APIs and LLMUnity (MEAI). " +
             "When disabled, sampling temperature is omitted so each backend uses its own default.")]
         [SerializeField]
-        [FormerlySerializedAs("overrideTemperature")]
+        [FormerlySerializedAs(oldName: "overrideTemperature")]
         private bool enableTemperatureOverriding;
 
         [Tooltip(
+            tooltip:
             "Sampling temperature (0.0 = deterministic, 2.0 = creative). Used only when temperature override is on.")]
         [SerializeField]
-        [Range(0f, 2f)]
+        [Range(min: 0f, max: 2f)]
         private float temperature = 0.1f;
 
         [Tooltip(
+            tooltip:
             "When enabled, the Max Tokens value below caps completions (max_completion_tokens for the OpenAi dialect; max_tokens otherwise). " +
             "When disabled, no output cap is sent and the provider decides.")]
         [SerializeField]
         private bool enableMaxTokensOverriding;
 
         [Tooltip(
-            "Max tokens per completion across HTTP + LLMUnity when no per-call override. " +
-            "Used only when max tokens overriding is enabled.")]
+            tooltip: "Max tokens per completion across HTTP + LLMUnity when no per-call override. " +
+                     "Used only when max tokens overriding is enabled.")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int maxTokens = 262144;
 
-        [Header("Client limits")]
+        [Header(header: "Client limits")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int maxClientLimitedRequestsPerSession;
 
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int maxClientLimitedPromptChars;
 
-        [Tooltip("Total HTTP timeout seconds. Zero disables the ceiling.")]
+        [Tooltip(tooltip: "Total HTTP timeout seconds. Zero disables the ceiling.")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int requestTimeoutSeconds = 0;
 
-        [Header("Fallback Backend (secondary)")]
+        [Header(header: "Fallback Backend (secondary)")]
         [Tooltip(
-            "When enabled and secondary URL/model are set, requests that fail on the primary backend " +
-            "are automatically retried on the secondary. Useful for local model + cloud fallback.")]
+            tooltip: "When enabled and secondary URL/model are set, requests that fail on the primary backend " +
+                     "are automatically retried on the secondary. Useful for local model + cloud fallback.")]
         [SerializeField]
         private bool enableFallbackBackend;
 
-        [Tooltip("Secondary backend base URL (e.g., https://api.openai.com/v1).")]
+        [Tooltip(tooltip: "Secondary backend base URL (e.g., https://api.openai.com/v1).")]
         [SerializeField]
         private string secondaryApiBaseUrl = "";
 
-        [Tooltip("Secondary backend API key.")]
+        [Tooltip(tooltip: "Secondary backend API key.")]
         [SerializeField]
         private string secondaryApiKey = "";
 
-        [Tooltip("Secondary backend model name (e.g., gpt-4o-mini).")]
+        [Tooltip(tooltip: "Secondary backend model name (e.g., gpt-4o-mini).")]
         [SerializeField]
         private string secondaryModelName = "";
 
-        [Tooltip("Secondary provider reasoning effort. Default uses its own legacy mode or provider default.")]
+        [Tooltip(tooltip: "Secondary provider reasoning effort. Default uses its own legacy mode or provider default.")]
         [SerializeField]
         private LlmReasoningEffort secondaryReasoningEffort = LlmReasoningEffort.Default;
 
-        [Tooltip("Secondary provider reasoning wire format. Auto resolves from the secondary endpoint.")]
+        [Tooltip(tooltip: "Secondary provider reasoning wire format. Auto resolves from the secondary endpoint.")]
         [SerializeField]
         private LlmReasoningDialect secondaryReasoningDialect = LlmReasoningDialect.Auto;
 
-        [Tooltip("Legacy reasoning controls for the secondary provider only.")]
+        [Tooltip(tooltip: "Legacy reasoning controls for the secondary provider only.")]
         [SerializeField]
         private LlmReasoningMode secondaryReasoningMode = LlmReasoningMode.ProviderDefault;
 
-        [Tooltip("Optional secondary provider thinking budget. 0 = omit.")]
+        [Tooltip(tooltip: "Optional secondary provider thinking budget. 0 = omit.")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int secondaryThinkingBudgetTokens;
 
-        [Tooltip("Optional JSON object merged into the secondary provider request body only.")]
-        [TextArea(2, 6)]
+        [Tooltip(tooltip: "Optional JSON object merged into the secondary provider request body only.")]
+        [TextArea(minLines: 2, maxLines: 6)]
         [SerializeField]
         private string secondaryExtraBodyJson = "";
 
-        [Header("LLMUnity (local model)")]
-        [Tooltip("GameObject hosting LLMAgent; empty auto-detects.")]
+        [Header(header: "LLMUnity (local model)")]
+        [Tooltip(tooltip: "GameObject hosting LLMAgent; empty auto-detects.")]
         [SerializeField]
         private string llmUnityAgentName = "";
 
         [Tooltip(
+            tooltip:
             "When no LLMAgent exists in loaded scenes, spawn a hidden LLM+LLMAgent host (see Runtime host name). " +
             "Disable if you always place LLMAgent in the scene manually.")]
         [SerializeField]
         private bool llmUnityAutoCreateRuntimeHost = true;
 
-        [Tooltip("GameObject name for the auto-created LLMUnity host. Empty = CoreAI_LLMUnity_Runtime.")]
+        [Tooltip(tooltip: "GameObject name for the auto-created LLMUnity host. Empty = CoreAI_LLMUnity_Runtime.")]
         [SerializeField]
         private string llmUnityRuntimeHostObjectName = "";
 
         [Tooltip(
-            "After play starts, warm up the local llama.cpp server so the first chat request is faster. " +
-            "Uses Startup Timeout from this asset. Disable to defer load until the first LLM call.")]
+            tooltip: "After play starts, warm up the local llama.cpp server so the first chat request is faster. " +
+                     "Uses Startup Timeout from this asset. Disable to defer load until the first LLM call.")]
         [SerializeField]
         private bool llmUnityAutostartLocalServer = true;
 
-        [Tooltip("Relative GGUF path; falls back to LLMUnity model manager hints when empty.")]
+        [Tooltip(tooltip: "Relative GGUF path; falls back to LLMUnity model manager hints when empty.")]
         [SerializeField]
         private string ggufModelPath = "Qwen3.5-2B-Q4_K_M.gguf";
 
-        [Tooltip("Keep LLMAgent alive across loads (persist service).")]
+        [Tooltip(tooltip: "Keep LLMAgent alive across loads (persist service).")]
         [SerializeField]
         private bool llmUnityDontDestroyOnLoad = true;
 
-        [Tooltip("Seconds to wait for LLMUnity service startup.")]
+        [Tooltip(tooltip: "Seconds to wait for LLMUnity service startup.")]
         [SerializeField]
-        [Min(5f)]
+        [Min(min: 5f)]
         private float llmUnityStartupTimeoutSeconds = 120f;
 
-        [Tooltip("Delay after local model server reports ready.")]
+        [Tooltip(tooltip: "Delay after local model server reports ready.")]
         [SerializeField]
-        [Min(0f)]
+        [Min(min: 0f)]
         private float llmUnityStartupDelaySeconds = 1f;
 
-        [Tooltip("Keep LLMUnity server warm between turns (faster tests).")]
+        [Tooltip(tooltip: "Keep LLMUnity server warm between turns (faster tests).")]
         [SerializeField]
         private bool llmUnityKeepAlive = false;
 
         [Tooltip(
+            tooltip:
             "Legacy controls used when typed reasoning effort is Default. Provider Default omits legacy controls; Disabled/Enabled maps to the selected provider dialect.")]
         [SerializeField]
         private LlmReasoningMode reasoningMode = LlmReasoningMode.ProviderDefault;
 
-        [Tooltip("Typed reasoning effort. Default preserves legacy controls and provider defaults.")]
+        [Tooltip(tooltip: "Typed reasoning effort. Default preserves legacy controls and provider defaults.")]
         [SerializeField]
         private LlmReasoningEffort reasoningEffort = LlmReasoningEffort.Default;
 
-        [Tooltip("Reasoning wire format. Auto resolves from the endpoint; LLMUnity uses Qwen Template.")]
+        [Tooltip(tooltip: "Reasoning wire format. Auto resolves from the endpoint; LLMUnity uses Qwen Template.")]
         [SerializeField]
         private LlmReasoningDialect reasoningDialect = LlmReasoningDialect.Auto;
 
         [Tooltip(
-            "Optional thinking budget for compatible OpenAI-style providers. 0 = omit. " +
-            "When reasoning is enabled, the selected dialect maps this budget to its provider-specific field.")]
+            tooltip: "Optional thinking budget for compatible OpenAI-style providers. 0 = omit. " +
+                     "When reasoning is enabled, the selected dialect maps this budget to its provider-specific field.")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int thinkingBudgetTokens;
 
         [Tooltip(
+            tooltip:
             "Optional JSON object merged into OpenAI-compatible HTTP request bodies. Leave empty for provider default.")]
-        [TextArea(2, 6)]
+        [TextArea(minLines: 2, maxLines: 6)]
         [SerializeField]
         private string extraBodyJson = "";
 
-        [Tooltip("Concurrent LLMUnity chat sessions (1 = strictly serial).")]
+        [Tooltip(tooltip: "Concurrent LLMUnity chat sessions (1 = strictly serial).")]
         [SerializeField]
-        [Min(1)]
+        [Min(min: 1)]
         private int llmUnityMaxConcurrentChats = 1;
 
-        [Tooltip("GPU offload depth (0 = CPU only, 99 = all layers, LM Studio style).")]
+        [Tooltip(tooltip: "GPU offload depth (0 = CPU only, 99 = all layers, LM Studio style).")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int llmUnityNumGPULayers = 99;
 
         [Tooltip(
+            tooltip:
             "TCP port for the LLMUnity built-in OpenAI-compatible server. CoreAI runs the local model as this " +
             "server and drives it through the native HTTP tool-calling pipeline (same as LM Studio). Default 13333.")]
         [SerializeField]
-        [Range(1024, 65535)]
+        [Range(min: 1024, max: 65535)]
         private int llmUnityServerPort = 13333;
 
         [Tooltip(
-            "Tool-call channel of the LLMUnity built-in server. Auto = native: the bundled LlamaLib v2.0.5 " +
-            "server accepts `tools` and returns `tool_calls` (its llama.cpp runs jinja templates by default). " +
-            "Text = the server rejects `tools` (llama.cpp without --jinja), so CoreAI reads tool calls from " +
-            "the model's prose. The legacy backend builds the client before the server exists, so it cannot " +
-            "probe; runtime endpoints (LlmEndpointDescriptor.ToolChannel) probe the server on activation.")]
+            tooltip: "Tool-call channel of the LLMUnity built-in server. Auto = native: the bundled LlamaLib v2.0.5 " +
+                     "server accepts `tools` and returns `tool_calls` (its llama.cpp runs jinja templates by default). " +
+                     "Text = the server rejects `tools` (llama.cpp without --jinja), so CoreAI reads tool calls from " +
+                     "the model's prose. The legacy backend builds the client before the server exists, so it cannot " +
+                     "probe; runtime endpoints (LlmEndpointDescriptor.ToolChannel) probe the server on activation.")]
         [SerializeField]
         private LlmToolChannel llmUnityToolChannel = LlmToolChannel.Auto;
 
-        [Header("Shared agent defaults")]
+        [Header(header: "Shared agent defaults")]
         [Tooltip(
-            "Universal system prefix prepended before every agent-specific system prompt.")]
-        [TextArea(3, 6)]
+            tooltip:
+            "Universal system prefix prepended before every agent-specific system prompt. New assets start with " +
+            "the package default (the CRITICAL RULES block); clear it to send no prefix.")]
+        [TextArea(minLines: 3, maxLines: 6)]
         [SerializeField]
-        private string universalSystemPromptPrefix = "Respond concisely and to the point. Avoid unnecessary verbosity.";
+        private string universalSystemPromptPrefix = CoreAISettings.DefaultUniversalSystemPromptPrefix;
 
         [Tooltip(
+            tooltip:
             "Optional lines appended after the built-in ## Tool Contract block when a role has tools (before the tool list). Leave empty to use only default guidance.")]
-        [TextArea(2, 8)]
+        [TextArea(minLines: 2, maxLines: 8)]
         [SerializeField]
         private string toolContractAdditionalInstructions = "";
 
         [Tooltip(
-            "Max Programmer Lua auto-repair attempts before aborting the repair loop (resets after success).")]
+            tooltip: "Max Agent Lua auto-repair attempts before aborting the repair loop (resets after success).")]
         [SerializeField]
-        [Min(1)]
+        [Min(min: 1)]
         private int maxLuaRepairRetries = 3;
 
-        [Tooltip("Max consecutive tool-call failures before stopping the agent turn (resets after success).")]
+        [Tooltip(tooltip: "Max consecutive tool-call failures before stopping the agent turn (resets after success).")]
         [SerializeField]
-        [Min(1)]
+        [Min(min: 1)]
         private int maxToolCallRetries = 3;
 
-        [Tooltip("Allow identical tool+args invocations back-to-back (needed for intentional repeats).")]
+        [Tooltip(tooltip: "Allow identical tool+args invocations back-to-back (needed for intentional repeats).")]
         [SerializeField]
         private bool allowDuplicateToolCalls = false;
 
         [Tooltip(
+            tooltip:
             "Transport-level retries after HTTP 429 / 5xx (and equivalent failed completions). Each retry waits Retry-After or 2s, 4s, etc. (capped).")]
         [SerializeField]
-        [Min(1)]
+        [Min(min: 1)]
         private int maxLlmRequestRetries = 1;
 
         [Tooltip(
+            tooltip:
             "Max bounded retries after a provider context-length-exceeded error; each retry drops ~25% more of the oldest history (roadmap §5). 0 disables overflow recovery.")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int maxContextOverflowRetries = 3;
 
         [Tooltip(
-            "When enabled, the Context Window value below bounds client-side history budgeting/compaction. " +
-            "When disabled, no client-side window is assumed and the provider enforces its own real limit " +
-            "(context-overflow retries still recover from provider errors).")]
+            tooltip: "When enabled, the Context Window value below bounds client-side history budgeting/compaction. " +
+                     "When disabled, no client-side window is assumed and the provider enforces its own real limit " +
+                     "(context-overflow retries still recover from provider errors).")]
         [SerializeField]
         private bool enableContextWindowOverriding;
 
-        [Tooltip("Context-window hint in tokens. Used only when context window overriding is enabled.")]
+        [Tooltip(tooltip: "Context-window hint in tokens. Used only when context window overriding is enabled.")]
         [SerializeField]
-        [Min(256)]
+        [Min(min: 256)]
         private int contextWindowTokens = CoreAISettings.DefaultContextWindowTokens;
 
-        [Header("Resilience & Safety")]
+        [Header(header: "Resilience & Safety")]
         [Tooltip(
-            "Max chars per tool result before soft-truncation with ellipsis. Prevents a single tool from overflowing the context. " +
-            "0 = no truncation. Default 8000 (~2000 tokens).")]
+            tooltip: "Complete results above this size get a cost advisory. Skill reads only log a diagnostic. " +
+                     "0 = disable the advisory. Default 32000.")]
         [SerializeField]
-        [Min(0)]
-        private int maxToolResultChars = 8000;
+        [Min(min: 0)]
+        private int toolResultWarnChars = CoreAISettings.DefaultToolResultWarnChars;
+
+        [Tooltip(tooltip: "Optional hard cap on tool result characters. 0 = off. Skill reads are exempt.")]
+        [SerializeField]
+        [Min(min: 0)]
+        private int toolResultHardCapChars;
+
+        [Tooltip(tooltip: "Used when tool delivery receives zero or the unlimited sentinel. Unreported routes usually arrive with the 131,072-token default. Set to 0 to skip the assumption.")]
+        [SerializeField]
+        [Min(min: 0)]
+        private int assumedContextWindowTokens = CoreAISettings.DefaultAssumedContextWindowTokens;
+
+        [SerializeField, HideInInspector]
+        private int maxToolResultChars;
 
         [Tooltip(
-            "Per-tool execution timeout in milliseconds. If a tool body hangs (e.g. HTTP to a dead server), " +
-            "it is cancelled after this duration. 0 = no per-tool timeout (relies on outer orchestrator timeout). Default 30000 (30s).")]
+            tooltip: "Per-tool execution timeout in milliseconds. If a tool body hangs (e.g. HTTP to a dead server), " +
+                     "it is cancelled after this duration. 0 = no per-tool timeout (relies on outer orchestrator timeout). Default 30000 (30s).")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int defaultToolTimeoutMs = 30000;
 
         [Tooltip(
+            tooltip:
             "Max total response characters from the model before soft-truncation. Prevents runaway generation. " +
             "0 = disabled (no limit). Default 0.")]
         [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int maxResponseChars;
 
         [Tooltip(
-            "Max tool-call roundtrips per single request. Each roundtrip = one LLM call + tool execution. " +
-            "Prevents infinite tool-calling loops. Default 20. Set to 0 to DISABLE the cap (unlimited). " +
-            "Per-agent (AgentBuilder.WithMaxToolCallRoundtrips) and per-call (AiTaskRequest) overrides win.")]
+            tooltip: "Max tool-call roundtrips per single request. Each roundtrip = one LLM call + tool execution. " +
+                     "Prevents infinite tool-calling loops. Default 20. Set to 0 to DISABLE the cap (unlimited). " +
+                     "Per-agent (AgentBuilder.WithMaxToolCallRoundtrips) and per-call (AiTaskRequest) overrides win.")]
         [SerializeField]
-        [Min(0)]
-        private int maxToolCallRoundtrips = 20;
+        [Min(min: 0)]
+        private int maxToolCallRoundtrips;
 
         [Tooltip(
-            "Max tool call history messages retained in the MEAI message list during a single request's tool-calling loop. " +
-            "Default 20: bounds context growth on long tool-calling sessions in BOTH the streaming and non-streaming " +
-            "loops (oldest resolved tool exchanges are dropped first; system + original user messages are always kept " +
-            "and assistant/tool pairs are removed whole). Set to 0 to explicitly opt out (unlimited: the model keeps " +
-            "full sight of everything it did this turn - useful for long free-build sessions).")]
+            tooltip: "Max tool calls within a single LLM turn (batch) that may execute concurrently. " +
+                     "1 = strictly sequential (original behavior). State-mutating built-ins (memory, manage_mods, manage_skills, world_command, " +
+                     "component_command, execute_lua, call_skill_tool) " +
+                     "are always serialized relative to each other; independent/read tools run in parallel. Result order is " +
+                     "always preserved. Default 4.")]
         [SerializeField]
-        [Min(0)]
-        private int maxToolCallHistoryMessages = 20;
-
-        [Tooltip(
-            "Max tool calls within a single LLM turn (batch) that may execute concurrently. " +
-            "1 = strictly sequential (original behavior). State-mutating built-ins (memory, manage_mods, manage_skills, world_command, " +
-            "component_command, execute_lua, call_skill_tool) " +
-            "are always serialized relative to each other; independent/read tools run in parallel. Result order is " +
-            "always preserved. Default 4.")]
-        [SerializeField]
-        [Range(1, 16)]
+        [Range(min: 1, max: 16)]
         private int maxParallelToolCalls = 4;
 
-        [Header("World Commands")]
+        [Header(header: "World Commands")]
         [Tooltip(
-            "When on, the world_command 'spawn' action can create built-in Unity primitives " +
-            "(cube, sphere, cylinder, capsule, plane, empty) directly when the prefabKey is not a " +
-            "registered prefab — so the world tool works out of the box with no prefab registry. " +
-            "When off, spawn is restricted to registered prefab keys. Default: on.")]
+            tooltip: "When on, the world_command 'spawn' action can create built-in Unity primitives " +
+                     "(cube, sphere, cylinder, capsule, plane, empty) directly when the prefabKey is not a " +
+                     "registered prefab — so the world tool works out of the box with no prefab registry. " +
+                     "When off, spawn is restricted to registered prefab keys. Default: on.")]
         [SerializeField]
         private bool allowWorldPrimitives = true;
 
-        [Header("Streaming")]
+        [Header(header: "Streaming")]
         [Tooltip(
+            tooltip:
             "Global streaming preference (SSE/LLMUnity). Override per-role via AgentBuilder/policy or CoreAiChatConfig in UI. " +
             "Shown at the top of the CoreAI Settings custom inspector (Essentials). Default: on.")]
         [SerializeField]
         private bool enableStreaming = true;
 
-        [Header("WebGL (player)")]
+        [Header(header: "WebGL (player)")]
         [Tooltip(
+            tooltip:
             "WebGL only: route streaming HTTP through the native fetch + ReadableStream bridge (CoreAiSseFetch.jslib) " +
             "instead of UnityWebRequest. Requires the .jslib plugin and a CORS-permitted backend that does not buffer SSE.")]
         [SerializeField]
         private bool webGlNativeStreaming = true;
 
-        [Tooltip("WebGL-only: run the Lua sandbox on the WebGL player. On by default; " +
-                 "requires link.xml stripping protection in the build (shipped). No Lua runtime reads this flag yet, " +
-                 "so turning it off does not stop Lua on WebGL. The Full unity_* tier has no WebGL-specific block: " +
-                 "only 'Enable Full Lua Access' on CoreAiModsLifetimeScope grants it, on WebGL as on every player.")]
+        // WHY kept serialized but hidden: existing settings assets carry the value; the setting itself is obsolete
+        // (see EnableLuaOnWebGl) and showing a switch that does nothing in the inspector misled every reader.
+        [HideInInspector]
         [SerializeField]
         private bool enableLuaOnWebGl = true;
 
         [Tooltip(
+            tooltip:
+            "Folder for new mods the AI creates without one (for example AI or AI/Made); the tool writes it into the " +
+            "mod's header as its category line. Empty keeps them at the top level with their source untouched.")]
+        [SerializeField]
+        private string aiModsDefaultFolder = "";
+
+        [Tooltip(
+            tooltip:
             "WebGL only: fetch credentials mode. When true -> credentials: 'same-origin' (cookies on same host). " +
             "When false -> 'omit' (default): Bearer keys still work; required for many APIs that return CORS " +
             "Access-Control-Allow-Origin: * (e.g. OpenRouter). Turn on only if you need same-origin cookie behavior.")]
         [SerializeField]
         private bool sameOriginCredentials = false;
 
-        [Header("Chat history summarization")]
+        [Header(header: "Conversation history and compaction")]
         [Tooltip(
-            "When off, the full loaded chat transcript is sent in the MEAI tail without rolling prefix into ## Conversation Summary (may exceed model context).")]
+            tooltip:
+            "Automatic compaction. The history sent to the model only grows at its end; when the next request would " +
+            "reach the trigger share of the context window (or the role's message limit), one summarizing request " +
+            "turns it into a frozen summary and the conversation continues from it. Off: no summarizing request; the " +
+            "fallback below applies at the threshold. /compact works either way.")]
         [SerializeField]
         private bool enableConversationHistorySummarization = true;
 
         [Tooltip(
-            "When greater than zero, overrides the orchestrator's computed recent-history token budget (heuristic). Zero keeps automatic budgeting from context window minus system/tools.")]
+            tooltip:
+            "Summary budget in estimated tokens: the output cap of the summarizing request. The summary is cut to it " +
+            "once, when written, and sent unchanged afterwards. 0 derives it from the context window (an eighth, " +
+            "256 to 8192 tokens; 2048 when the window is unknown).")]
         [SerializeField]
-        [Min(0)]
-        private int conversationHistoryRecentTokenBudgetOverride;
-
-        [Tooltip(
-            "When greater than zero, truncates the persisted rolling summary to roughly this many estimated tokens after each rollup.")]
-        [SerializeField]
-        [Min(0)]
+        [Min(min: 0)]
         private int conversationRolledSummaryMaxTokens;
 
         [Tooltip(
-            "Roadmap §2: compaction only triggers once estimated history tokens reach this fraction of the history budget. Below it, all turns stay verbatim and the stored summary is left untouched. Invalid values fall back to the CoreAI default.")]
+            tooltip:
+            "Share of the context window the next request may reach before the history is compacted (also the " +
+            "in-turn tool loop's threshold). Invalid values fall back to the CoreAI default (0.8).")]
         [SerializeField]
-        [Range(0f, 1f)]
+        [Range(min: 0f, max: 1f)]
         private float conversationCompactionTriggerRatio = CoreAISettings.DefaultConversationCompactionTriggerRatio;
 
         [Tooltip(
-            "Roadmap §7: prune stale/superseded prompt-history entries before compaction. Operates only on the in-memory request copy; durable chat history on disk is untouched.")]
+            tooltip:
+            "Routing profile for the summarizing request. Empty (default) uses the session's own route, which also " +
+            "lets the provider serve the conversation from its prompt cache.")]
+        [SerializeField]
+        private string conversationCompactionRoutingProfileId = "";
+
+        [Tooltip(
+            tooltip:
+            "When no summary can be written at the threshold: DropOldest drops the oldest messages since the last " +
+            "summary in one large step (a warning; the next compaction still summarizes them), None sends the whole " +
+            "history and leaves an oversized request to the context-overflow retry.")]
+        [SerializeField]
+        private ConversationCompactionFallback conversationCompactionFallback = ConversationCompactionFallback.DropOldest;
+
+        [Tooltip(
+            tooltip:
+            "Leave exact consecutive duplicate messages out of the prompt copy of the history. The durable history " +
+            "is untouched, and the decision never changes once made, so the prompt still only grows at its end.")]
         [SerializeField]
         private bool enableContextPruning = CoreAISettings.DefaultEnableContextPruning;
 
         [Tooltip(
-            "Roadmap §7: newest durable tool-result messages (role 'tool', headed ## Tool Results) retained in the prompt history copy before compaction.")]
-        [SerializeField]
-        [Min(0)]
-        private int maxRetainedToolResultMessages = CoreAISettings.DefaultMaxRetainedToolResultMessages;
-
-        [Tooltip(
-            "Optional auxiliary LLM to fold evicted transcript (costlier than deterministic rollup; off by default). Still requires per-role UseLlmContextCompaction.")]
-        [SerializeField]
-        private bool enableLlmContextCompaction = false;
-
-        [Tooltip(
+            tooltip:
             "When true, the pre-flight token estimate is nudged toward observed real prompt tokens (bounded). The script-aware base estimate always applies.")]
         [SerializeField]
         private bool enableTokenCalibration = CoreAISettings.DefaultEnableTokenCalibration;
 
-        [Header("Offline mode")]
-        [Tooltip("Serve a fixed string instead of per-role stubs when Offline mode is active.")]
+        [Header(header: "Offline mode")]
+        [Tooltip(tooltip: "Serve a fixed string instead of per-role stubs when Offline mode is active.")]
         [SerializeField]
         private bool offlineUseCustomResponse = false;
 
-        [Tooltip("Replacement assistant text returned for matched offline roles.")]
+        [Tooltip(tooltip: "Replacement assistant text returned for matched offline roles.")]
         [SerializeField]
-        [TextArea(3, 8)]
+        [TextArea(minLines: 3, maxLines: 8)]
         private string offlineCustomResponse = "Offline mode: LLM unavailable";
 
-        [Tooltip("Comma-separated role ids (or * for everyone) that receive OfflineCustomResponse.")]
+        [Tooltip(tooltip: "Comma-separated role ids (or * for everyone) that receive OfflineCustomResponse.")]
         [SerializeField]
         private string offlineCustomResponseRoles = "*";
 
-        [Header("Debug")]
-        [Tooltip("Verbose MEAI diagnostics (requests/responses).")]
+        [Header(header: "Debug")]
+        [Tooltip(tooltip: "Verbose MEAI diagnostics (requests/responses).")]
         [SerializeField]
         private bool enableMeaiDebugLogging = false;
 
-        [Tooltip("Dump raw HTTP bodies (noisy; dev only).")]
+        [Tooltip(tooltip: "Dump raw HTTP bodies (noisy; dev only).")]
         [SerializeField]
         private bool enableHttpDebugLogging = false;
 
-        [Tooltip("Log composed prompts / tool definitions before dispatch.")]
+        [Tooltip(tooltip: "Log composed prompts / tool definitions before dispatch.")]
         [SerializeField]
         private bool logLlmInput = true;
 
-        [Tooltip("Log assistant completions and aggregated tool summaries.")]
+        [Tooltip(tooltip: "Log assistant completions and aggregated tool summaries.")]
         [SerializeField]
         private bool logLlmOutput = true;
 
-        [Tooltip("Emit usage.prompt / usage.completion totals when backends provide them.")]
+        [Tooltip(tooltip: "Emit usage.prompt / usage.completion totals when backends provide them.")]
         [SerializeField]
         private bool logTokenUsage = true;
 
-        [Tooltip("Log measured LLM latency in milliseconds.")]
+        [Tooltip(tooltip: "Log measured LLM latency in milliseconds.")]
         [SerializeField]
         private bool logLlmLatency = true;
 
-        [Tooltip("Log transport failures (timeouts, unreachable hosts).")]
+        [Tooltip(tooltip: "Log transport failures (timeouts, unreachable hosts).")]
         [SerializeField]
         private bool logLlmConnectionErrors = true;
 
-        [Header("Tool Call Logging")]
-        [Tooltip("Emit a line whenever a native tool executes.")]
+        [Header(header: "Tool Call Logging")]
+        [Tooltip(tooltip: "Emit a line whenever a native tool executes.")]
         [SerializeField]
         private bool logToolCalls = true;
 
-        [Tooltip("Serialize tool arguments into logs.")]
+        [Tooltip(tooltip: "Serialize tool arguments into logs.")]
         [SerializeField]
         private bool logToolCallArguments = true;
 
-        [Tooltip("Serialize tool outputs into logs.")]
+        [Tooltip(tooltip: "Serialize tool outputs into logs.")]
         [SerializeField]
         private bool logToolCallResults = true;
 
-        [Tooltip("Trace MEAI function-calling iterations / inner retries.")]
+        [Tooltip(tooltip: "Trace MEAI function-calling iterations / inner retries.")]
         [SerializeField]
         private bool logMeaiToolCallingSteps = true;
 
         [Tooltip(
+            tooltip:
+            "How much of a turn's reasoning the diagnostics keep (turn trace, request journal, agent_session), in " +
+            "characters, the end kept. 0 keeps only its length. Reasoning never goes back to the model either way.")]
+        [SerializeField]
+        [Min(min: 0)]
+        private int traceReasoningMaxChars = ICoreAISettings.DefaultTraceReasoningMaxChars;
+
+        [Tooltip(
+            tooltip:
             "Total LLM cancel-after seconds. Zero disables the ceiling; orchestration idle limits remain separate.")]
         [SerializeField]
-        [Min(0f)]
+        [Min(min: 0f)]
         private float llmRequestTimeoutSeconds = 0f;
 
-        [Tooltip("Maximum wait for the first model delta or between model deltas. Reasoning and tool deltas count; SSE comments do not. Zero disables it.")]
+        [Tooltip(
+            tooltip:
+            "Maximum wait for the first model delta or between model deltas. Reasoning and tool deltas count; SSE comments do not. Zero disables it.")]
         [SerializeField]
-        [Min(0f)]
+        [Min(min: 0f)]
         private float llmResponseWaitTimeoutSeconds = 180f;
 
-        [Tooltip("Concurrent orchestrator runs allowed by CoreAILifetimeScope.")]
+        [Tooltip(tooltip: "Optional cap on orchestrator runs at the same time; 0 (the default) is no cap. Set 1 for an " +
+                          "endpoint that answers one request at a time, such as a one-slot local server.")]
         [SerializeField]
-        [Min(1)]
-        private int maxConcurrentOrchestrations = 2;
+        [Min(min: 0)]
+        private int maxConcurrentOrchestrations;
 
-        [Tooltip("Emit orchestrator timing / counters to the Unity log.")]
+        [Tooltip(
+            tooltip: "Orchestrator mode (on by default): the chat agent may hand big jobs to background sub-agents " +
+                     "and keeps talking meanwhile. Off registers nothing; while the game runs the player's switch " +
+                     "turns it off and on.")]
+        [SerializeField]
+        private bool enableOrchestratorMode = true;
+
+        [Tooltip(tooltip: "Emit orchestrator timing / counters to the Unity log.")]
         [SerializeField]
         private bool logOrchestrationMetrics = false;
 
-        [Header("Token Budget Diagnostics")]
-        [Tooltip("USD price per 1K prompt/input tokens for the token-budget overlay. 0 = unset (tokens only).")]
+        [Header(header: "Token Budget Diagnostics")]
+        [Tooltip(
+            tooltip: "USD price per 1K prompt/input tokens for the token-budget overlay. 0 = unset (tokens only).")]
         [SerializeField]
-        [Min(0f)]
+        [Min(min: 0f)]
         private float inputTokenPricePer1KUsd = 0f;
 
-        [Tooltip("USD price per 1K completion/output tokens for the token-budget overlay. 0 = unset (tokens only).")]
+        [Tooltip(
+            tooltip:
+            "USD price per 1K completion/output tokens for the token-budget overlay. 0 = unset (tokens only).")]
         [SerializeField]
-        [Min(0f)]
+        [Min(min: 0f)]
         private float outputTokenPricePer1KUsd = 0f;
 
         #endregion
 
         #region Properties
 
-        /// <summary>Serialized legacy backend enum.</summary>
-        public LlmBackendType BackendType => backendType;
+        /// <summary>Legacy backend enum (the session override when <see cref="HasSessionOverrides"/>).</summary>
+        public LlmBackendType BackendType => ActiveSession?.BackendType ?? backendType;
 
         /// <summary>Product-facing LLM execution mode.</summary>
-        public LlmExecutionMode ExecutionMode => ResolveExecutionMode(executionMode, backendType);
+        public LlmExecutionMode ExecutionMode
+        {
+            get
+            {
+                BackendState session = ActiveSession;
+                return session != null
+                    ? ResolveExecutionMode(mode: session.ExecutionMode, legacyBackend: session.BackendType)
+                    : ResolveExecutionMode(mode: executionMode, legacyBackend: backendType);
+            }
+        }
 
         /// <summary>True when current mode routes through OpenAI-compatible HTTP.</summary>
         public bool UseHttpApi =>
             ExecutionMode == LlmExecutionMode.ClientOwnedApi ||
             ExecutionMode == LlmExecutionMode.ClientLimited ||
             ExecutionMode == LlmExecutionMode.ServerManagedApi ||
-            backendType == LlmBackendType.OpenAiHttp;
+            BackendType == LlmBackendType.OpenAiHttp;
 
         /// <summary>True when Auto/LocalModel may bind LLMUnity.</summary>
         public bool UseLlmUnity =>
@@ -614,53 +678,61 @@ namespace CoreAI.Infrastructure.Llm
         public LlmAutoPriority AutoPriority => autoPriority;
 
         /// <summary>Whether offline replies use <see cref="OfflineCustomResponse"/>.</summary>
-        public bool OfflineUseCustomResponse => offlineUseCustomResponse;
+        public bool OfflineUseCustomResponse => ActiveSession?.OfflineUseCustomResponse ?? offlineUseCustomResponse;
 
         /// <summary>Fallback/custom assistant line for offline flows.</summary>
-        public string OfflineCustomResponse => string.IsNullOrWhiteSpace(offlineCustomResponse)
-            ? "Offline mode: LLM unavailable"
-            : offlineCustomResponse;
+        public string OfflineCustomResponse
+        {
+            get
+            {
+                string raw = ActiveSession != null ? ActiveSession.OfflineCustomResponse : offlineCustomResponse;
+                return string.IsNullOrWhiteSpace(value: raw) ? "Offline mode: LLM unavailable" : raw;
+            }
+        }
 
         /// <summary>Role filter list or <c>*</c> wildcard.</summary>
-        public string OfflineCustomResponseRoles =>
-            string.IsNullOrWhiteSpace(offlineCustomResponseRoles) ? "*" : offlineCustomResponseRoles;
+        public string OfflineCustomResponseRoles
+        {
+            get
+            {
+                string raw = ActiveSession != null
+                    ? ActiveSession.OfflineCustomResponseRoles
+                    : offlineCustomResponseRoles;
+                return string.IsNullOrWhiteSpace(value: raw) ? "*" : raw;
+            }
+        }
 
         /// <summary>Returns true when <paramref name="roleId"/> should receive custom offline copy.</summary>
         public bool ShouldUseOfflineCustomResponse(string roleId)
         {
-            if (!offlineUseCustomResponse)
-            {
-                return false;
-            }
+            BackendState session = ActiveSession;
+            string configuredRoles = session != null ? session.OfflineCustomResponseRoles : offlineCustomResponseRoles;
+            if (!(session?.OfflineUseCustomResponse ?? offlineUseCustomResponse)) return false;
 
-            if (offlineCustomResponseRoles == "*")
-            {
-                return true;
-            }
+            if (configuredRoles == "*") return true;
 
-            if (string.IsNullOrEmpty(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: roleId) || configuredRoles == null) return false;
 
-            string[] roles = offlineCustomResponseRoles.Split(',');
+            string[] roles = configuredRoles.Split(separator: ',');
             foreach (string r in roles)
-            {
-                if (r.Trim().Equals(roleId, System.StringComparison.OrdinalIgnoreCase))
-                {
+                if (r.Trim().Equals(value: roleId, comparisonType: System.StringComparison.OrdinalIgnoreCase))
                     return true;
-                }
-            }
 
             return false;
         }
 
         /// <summary>OpenAI-compatible base URL without trailing slash.</summary>
-        public string ApiBaseUrl =>
-            string.IsNullOrWhiteSpace(apiBaseUrl) ? "http://localhost:1234/v1" : apiBaseUrl.TrimEnd('/');
+        public string ApiBaseUrl
+        {
+            get
+            {
+                string raw = ActiveSession != null ? ActiveSession.ApiBaseUrl : apiBaseUrl;
+                return string.IsNullOrWhiteSpace(value: raw) ? "http://localhost:1234/v1" : raw.TrimEnd(trimChar: '/');
+            }
+        }
 
-        /// <summary>Bearer-style API credential.</summary>
-        public string ApiKey => apiKey ?? "";
+        /// <summary>Bearer-style API credential (the session override when <see cref="HasSessionOverrides"/>).</summary>
+        public string ApiKey => (ActiveSession != null ? ActiveSession.ApiKey : apiKey) ?? "";
 
 
         /// <summary>Whether fallback to secondary backend is enabled.</summary>
@@ -668,7 +740,7 @@ namespace CoreAI.Infrastructure.Llm
 
         /// <summary>Secondary backend base URL.</summary>
         public string SecondaryApiBaseUrl =>
-            string.IsNullOrWhiteSpace(secondaryApiBaseUrl) ? "" : secondaryApiBaseUrl.TrimEnd('/');
+            string.IsNullOrWhiteSpace(value: secondaryApiBaseUrl) ? "" : secondaryApiBaseUrl.TrimEnd(trimChar: '/');
 
         /// <summary>Secondary backend API key.</summary>
         public string SecondaryApiKey => secondaryApiKey ?? "";
@@ -679,8 +751,8 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>True when fallback is enabled and secondary URL + model are both configured.</summary>
         public bool HasValidFallbackBackend =>
             enableFallbackBackend &&
-            !string.IsNullOrWhiteSpace(secondaryApiBaseUrl) &&
-            !string.IsNullOrWhiteSpace(secondaryModelName);
+            !string.IsNullOrWhiteSpace(value: secondaryApiBaseUrl) &&
+            !string.IsNullOrWhiteSpace(value: secondaryModelName);
 
         /// <summary>
         /// Provider model identifier (HTTP) or GGUF hint (LLMUnity fallback).
@@ -696,17 +768,14 @@ namespace CoreAI.Infrastructure.Llm
         {
             get
             {
-                if (!string.IsNullOrWhiteSpace(modelName))
-                {
-                    return modelName.Trim();
-                }
+                BackendState session = ActiveSession;
+                string model = session != null ? session.ModelName : modelName;
+                if (!string.IsNullOrWhiteSpace(value: model)) return model.Trim();
 
                 if (ExecutionMode == LlmExecutionMode.LocalModel || ExecutionMode == LlmExecutionMode.Auto)
                 {
-                    if (!string.IsNullOrWhiteSpace(ggufModelPath))
-                    {
-                        return ggufModelPath;
-                    }
+                    string gguf = session != null ? session.GgufModelPath : ggufModelPath;
+                    if (!string.IsNullOrWhiteSpace(value: gguf)) return gguf;
                 }
 
                 return "";
@@ -714,31 +783,40 @@ namespace CoreAI.Infrastructure.Llm
         }
 
         /// <summary>Serialized vision capability mode (Auto / On / Off).</summary>
-        public VisionSupportMode VisionSupport => visionSupport;
+        public VisionSupportMode VisionSupport => ActiveSession?.VisionSupport ?? visionSupport;
 
-        /// <summary>
-        /// Whether the configured model can receive images. <see cref="VisionSupportMode.On"/> /
-        /// <see cref="VisionSupportMode.Off"/> are explicit; <see cref="VisionSupportMode.Auto"/> defaults
-        /// to ON and only treats obvious utility models (embeddings/audio/rerank) as text-only
-        /// (<see cref="VisionCapability.AutoAssumesVisionCapable"/>). Both the host send path
-        /// (<c>CoreAiChatService.AskWithCameraAsync</c>) and gated tool registration check this.
-        /// </summary>
-        public bool IsVisionEnabled => VisionCapability.IsEnabled(visionSupport, ModelName);
+        /// <summary>Whether the default route explicitly allows image input.</summary>
+        public bool IsVisionEnabled => VisionSupport switch
+        {
+            VisionSupportMode.On => true,
+            VisionSupportMode.Off => false,
+            _ => LlmConnectionCheck.KnownModelVision(baseUrl: ApiBaseUrl, model: ModelName) ??
+                 (Vision.VisionSelfProbe.TryReadDefault(origin: ApiBaseUrl, model: ModelName, visionOk: out bool cached) && cached)
+        };
 
-        /// <summary>Serialized temperature (used when <see cref="OverrideTemperature"/> is true).</summary>
-        public float Temperature => temperature;
+        /// <summary>Sampling temperature (used when <see cref="OverrideTemperature"/> is true).</summary>
+        public float Temperature => ActiveSession?.Temperature ?? temperature;
 
         /// <summary>When true, <see cref="Temperature"/> is sent on LLM requests; when false, backends use default sampling temperature.</summary>
-        public bool OverrideTemperature => enableTemperatureOverriding;
+        public bool OverrideTemperature => ActiveSession?.EnableTemperatureOverriding ?? enableTemperatureOverriding;
 
         /// <summary>When true, <see cref="MaxTokens"/> caps completions; when false, no output cap is sent.</summary>
-        public bool OverrideMaxTokens => enableMaxTokensOverriding;
+        public bool OverrideMaxTokens => ActiveSession?.EnableMaxTokensOverriding ?? enableMaxTokensOverriding;
 
         /// <summary>
         /// Global max-output cap (tokens). <c>0</c> = no cap sent (provider decides); returned whenever
         /// max-tokens overriding is disabled.
         /// </summary>
-        public int MaxTokens => enableMaxTokensOverriding && maxTokens > 0 ? maxTokens : 0;
+        public int MaxTokens
+        {
+            get
+            {
+                BackendState session = ActiveSession;
+                bool enabled = session?.EnableMaxTokensOverriding ?? enableMaxTokensOverriding;
+                int cap = session?.MaxTokens ?? maxTokens;
+                return enabled && cap > 0 ? cap : 0;
+            }
+        }
 
         /// <summary>Maximum client-limited requests allowed in the current session; zero disables this limit.</summary>
         public int MaxClientLimitedRequestsPerSession =>
@@ -749,7 +827,8 @@ namespace CoreAI.Infrastructure.Llm
             maxClientLimitedPromptChars < 0 ? 0 : maxClientLimitedPromptChars;
 
         /// <summary>HTTP adapter timeout backing field.</summary>
-        public int RequestTimeoutSeconds => System.Math.Max(0, requestTimeoutSeconds);
+        public int RequestTimeoutSeconds =>
+            System.Math.Max(val1: 0, val2: ActiveSession?.RequestTimeoutSeconds ?? requestTimeoutSeconds);
 
         /// <summary>
         /// Single-request HTTP limit aligned with <see cref="LlmRequestTimeoutSeconds"/> so the transport
@@ -761,18 +840,15 @@ namespace CoreAI.Infrastructure.Llm
             {
                 int http = RequestTimeoutSeconds;
                 float llm = LlmRequestTimeoutSeconds;
-                if (llm <= 0f)
-                {
-                    return http;
-                }
+                if (llm <= 0f) return http;
 
-                int orchestratorCap = System.Math.Max(1, (int)System.Math.Ceiling(llm));
-                return http > 0 ? System.Math.Min(http, orchestratorCap) : orchestratorCap;
+                int orchestratorCap = System.Math.Max(val1: 1, val2: (int)System.Math.Ceiling(a: llm));
+                return http > 0 ? System.Math.Min(val1: http, val2: orchestratorCap) : orchestratorCap;
             }
         }
 
         /// <summary>Optional LLMAgent GameObject identifier.</summary>
-        public string LlmUnityAgentName => llmUnityAgentName;
+        public string LlmUnityAgentName => ActiveSession != null ? ActiveSession.LlmUnityAgentName : llmUnityAgentName;
 
         /// <summary>Spawn LLM+LLMAgent at runtime when none exists in scenes.</summary>
         public bool LlmUnityAutoCreateRuntimeHost => llmUnityAutoCreateRuntimeHost;
@@ -784,26 +860,42 @@ namespace CoreAI.Infrastructure.Llm
         public bool LlmUnityAutostartLocalServer => llmUnityAutostartLocalServer;
 
         /// <summary>Relative GGUF location for LLMUnity.</summary>
-        public string GgufModelPath => ggufModelPath ?? "";
+        public string GgufModelPath => (ActiveSession != null ? ActiveSession.GgufModelPath : ggufModelPath) ?? "";
 
         /// <summary>Persist LLMUnity host GameObject.</summary>
-        public bool LlmUnityDontDestroyOnLoad => llmUnityDontDestroyOnLoad;
+        public bool LlmUnityDontDestroyOnLoad => ActiveSession?.LlmUnityDontDestroyOnLoad ?? llmUnityDontDestroyOnLoad;
 
         /// <summary>Local model readiness timeout.</summary>
-        public float LlmUnityStartupTimeoutSeconds =>
-            llmUnityStartupTimeoutSeconds < 5f ? 120f : llmUnityStartupTimeoutSeconds;
+        public float LlmUnityStartupTimeoutSeconds
+        {
+            get
+            {
+                float seconds = ActiveSession?.LlmUnityStartupTimeoutSeconds ?? llmUnityStartupTimeoutSeconds;
+                return seconds < 5f ? 120f : seconds;
+            }
+        }
 
         /// <summary>Cooldown after daemon ready signal.</summary>
-        public float LlmUnityStartupDelaySeconds => llmUnityStartupDelaySeconds;
+        public float LlmUnityStartupDelaySeconds =>
+            ActiveSession?.LlmUnityStartupDelaySeconds ?? llmUnityStartupDelaySeconds;
 
         /// <summary>Hold LLMUnity server between prompts.</summary>
-        public bool LlmUnityKeepAlive => llmUnityKeepAlive;
+        public bool LlmUnityKeepAlive => ActiveSession?.LlmUnityKeepAlive ?? llmUnityKeepAlive;
 
         /// <summary>Provider-specific HTTP reasoning mode.</summary>
-        public LlmReasoningMode ReasoningMode => reasoningMode;
+        public LlmReasoningMode ReasoningMode => ActiveNotes?.Thinking.HasValue == true
+            ? LlmReasoningMode.ProviderDefault
+            : reasoningMode;
 
-        /// <summary>Primary reasoning effort; Default preserves legacy reasoning controls.</summary>
-        public LlmReasoningEffort ReasoningEffort => reasoningEffort;
+        /// <summary>Primary effort; unconfigured values resolve to Medium while explicit Off and legacy switches survive.</summary>
+        public LlmReasoningEffort ReasoningEffort => LlmReasoningDialectResolver.ResolveEffort(
+            effort: ActiveNotes?.Thinking ?? reasoningEffort, legacyMode: ReasoningMode);
+
+        /// <summary>Changes reasoning for this session without writing serialized settings or reconnecting.</summary>
+        public void SetSessionThinking(LlmReasoningEffort effort)
+        {
+            WritableNotes().Thinking = effort;
+        }
 
         /// <summary>Primary provider reasoning wire format.</summary>
         public LlmReasoningDialect ReasoningDialect => reasoningDialect;
@@ -818,13 +910,14 @@ namespace CoreAI.Infrastructure.Llm
         public LlmReasoningMode SecondaryReasoningMode => secondaryReasoningMode;
 
         /// <summary>Secondary provider thinking budget; zero omits the budget.</summary>
-        public int SecondaryThinkingBudgetTokens => System.Math.Max(0, secondaryThinkingBudgetTokens);
+        public int SecondaryThinkingBudgetTokens => System.Math.Max(val1: 0, val2: secondaryThinkingBudgetTokens);
 
         /// <summary>Optional secondary provider request body JSON.</summary>
         public string SecondaryExtraBodyJson => secondaryExtraBodyJson ?? "";
 
         /// <summary>Configures typed reasoning controls for the primary endpoint.</summary>
-        public void ConfigureReasoning(LlmReasoningEffort effort, LlmReasoningDialect dialect = LlmReasoningDialect.Auto)
+        public void ConfigureReasoning(LlmReasoningEffort effort,
+            LlmReasoningDialect dialect = LlmReasoningDialect.Auto)
         {
             reasoningEffort = effort;
             reasoningDialect = dialect;
@@ -839,7 +932,7 @@ namespace CoreAI.Infrastructure.Llm
             secondaryReasoningEffort = effort;
             secondaryReasoningDialect = dialect;
             secondaryReasoningMode = mode;
-            secondaryThinkingBudgetTokens = System.Math.Max(0, thinkingBudget);
+            secondaryThinkingBudgetTokens = System.Math.Max(val1: 0, val2: thinkingBudget);
             secondaryExtraBodyJson = extraBody ?? "";
         }
 
@@ -856,14 +949,14 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public void SetProviderBodyParameter(string key, JToken value)
         {
-            string normalized = OpenAiProviderBodyParameters.Set(extraBodyJson, key, value);
+            string normalized = OpenAiProviderBodyParameters.Set(extraBodyJson: extraBodyJson, key: key, value: value);
             extraBodyJson = normalized;
         }
 
         /// <summary>Safely removes a provider-specific OpenAI-compatible request-body parameter.</summary>
         public void RemoveProviderBodyParameter(string key)
         {
-            string normalized = OpenAiProviderBodyParameters.Remove(extraBodyJson, key);
+            string normalized = OpenAiProviderBodyParameters.Remove(extraBodyJson: extraBodyJson, key: key);
             extraBodyJson = normalized;
         }
 
@@ -871,7 +964,14 @@ namespace CoreAI.Infrastructure.Llm
         public int LlmUnityMaxConcurrentChats => llmUnityMaxConcurrentChats < 1 ? 1 : llmUnityMaxConcurrentChats;
 
         /// <summary>Exported GPU offload depth.</summary>
-        public int NumGPULayers => llmUnityNumGPULayers < 0 ? 0 : llmUnityNumGPULayers;
+        public int NumGPULayers
+        {
+            get
+            {
+                int layers = ActiveSession?.LlmUnityNumGpuLayers ?? llmUnityNumGPULayers;
+                return layers < 0 ? 0 : layers;
+            }
+        }
 
         /// <summary>
         /// Port for the LLMUnity built-in OpenAI server that CoreAI drives the local model through
@@ -893,7 +993,7 @@ namespace CoreAI.Infrastructure.Llm
         /// <inheritdoc cref="ICoreAISettings.ToolContractAdditionalInstructions"/>
         public string ToolContractAdditionalInstructions => toolContractAdditionalInstructions ?? "";
 
-        /// <summary>Clamp for Programmer Lua retries.</summary>
+        /// <summary>Clamp for Agent Lua retries.</summary>
         public int MaxLuaRepairRetries => maxLuaRepairRetries < 1 ? 3 : maxLuaRepairRetries;
 
         /// <summary>Clamp for consecutive failing tool executions.</summary>
@@ -931,13 +1031,16 @@ namespace CoreAI.Infrastructure.Llm
         public bool WebGlNativeStreaming => webGlNativeStreaming;
 
         /// <inheritdoc cref="ICoreAISettings.EnableLuaOnWebGl"/>
+        [System.Obsolete(
+            message:
+            "Read by nothing: Lua-CSharp runs on the WebGL player like on every other one, so there is no WebGL Lua switch. To ship a build without Lua, leave CoreAiModsLifetimeScope out of the scene (or build without the COREAI_LUA define); to keep mods but not AI-written Lua, leave the lua-builder tool profile off the roles.")]
         public bool EnableLuaOnWebGl => enableLuaOnWebGl;
+
+        /// <inheritdoc cref="ICoreAISettings.AiModsDefaultFolder"/>
+        public string AiModsDefaultFolder => aiModsDefaultFolder ?? "";
 
         /// <summary>WebGL-only: true sends same-origin credentials; false omits credentials.</summary>
         public bool SameOriginCredentials => sameOriginCredentials;
-
-        /// <summary>Optional LLM-assisted memory compaction flag.</summary>
-        public bool EnableLlmContextCompaction => enableLlmContextCompaction;
 
         /// <inheritdoc cref="ICoreAISettings.EnableTokenCalibration"/>
         public bool EnableTokenCalibration => enableTokenCalibration;
@@ -945,16 +1048,18 @@ namespace CoreAI.Infrastructure.Llm
         /// <inheritdoc cref="ICoreAISettings.TokenCalibrationModelKey"/>
         public string TokenCalibrationModelKey => ModelName;
 
-        /// <summary>When false, skip rolling history partition into summary + recent tail.</summary>
+        /// <inheritdoc cref="ICoreAISettings.EnableConversationHistorySummarization"/>
         public bool EnableConversationHistorySummarization => enableConversationHistorySummarization;
 
-        /// <summary>Zero = use automatic history budget; positive = override recent tail token budget.</summary>
-        public int ConversationHistoryRecentTokenBudgetOverride =>
-            conversationHistoryRecentTokenBudgetOverride < 0 ? 0 : conversationHistoryRecentTokenBudgetOverride;
-
-        /// <summary>Zero = do not truncate rolled summary; positive = cap estimated tokens.</summary>
+        /// <inheritdoc cref="ICoreAISettings.ConversationRolledSummaryMaxTokens"/>
         public int ConversationRolledSummaryMaxTokens =>
             conversationRolledSummaryMaxTokens < 0 ? 0 : conversationRolledSummaryMaxTokens;
+
+        /// <inheritdoc cref="ICoreAISettings.ConversationCompactionRoutingProfileId"/>
+        public string ConversationCompactionRoutingProfileId => conversationCompactionRoutingProfileId ?? "";
+
+        /// <inheritdoc cref="ICoreAISettings.ConversationCompactionFallback"/>
+        public ConversationCompactionFallback ConversationCompactionFallback => conversationCompactionFallback;
 
         /// <inheritdoc cref="ICoreAISettings.ConversationCompactionTriggerRatio"/>
         public float ConversationCompactionTriggerRatio => conversationCompactionTriggerRatio;
@@ -962,12 +1067,26 @@ namespace CoreAI.Infrastructure.Llm
         /// <inheritdoc cref="ICoreAISettings.EnableContextPruning"/>
         public bool EnableContextPruning => enableContextPruning;
 
-        /// <inheritdoc cref="ICoreAISettings.MaxRetainedToolResultMessages"/>
-        public int MaxRetainedToolResultMessages =>
-            maxRetainedToolResultMessages < 0 ? 0 : maxRetainedToolResultMessages;
-
         /// <summary>Max chars per tool result before truncation. 0 = no truncation.</summary>
-        public int MaxToolResultChars => maxToolResultChars < 0 ? 0 : maxToolResultChars;
+        public int MaxToolResultChars
+        {
+            get => System.Math.Max(val1: 0, val2: toolResultHardCapChars);
+            set => toolResultHardCapChars = System.Math.Max(val1: 0, val2: value);
+        }
+
+        /// <inheritdoc />
+        public int ToolResultWarnChars
+        {
+            get => System.Math.Max(val1: 0, val2: toolResultWarnChars);
+            set => toolResultWarnChars = System.Math.Max(val1: 0, val2: value);
+        }
+
+        /// <summary>The assumed tool result context window for routes with no known window.</summary>
+        public int AssumedContextWindowTokens
+        {
+            get => System.Math.Max(val1: 0, val2: assumedContextWindowTokens);
+            set => assumedContextWindowTokens = System.Math.Max(val1: 0, val2: value);
+        }
 
         /// <summary>Per-tool execution timeout (ms). 0 = no per-tool timeout.</summary>
         public int DefaultToolTimeoutMs => defaultToolTimeoutMs < 0 ? 0 : defaultToolTimeoutMs;
@@ -977,16 +1096,8 @@ namespace CoreAI.Infrastructure.Llm
 
         /// <summary>Max tool-call roundtrips per request.</summary>
         // 0 is a VALID value here (= unlimited, mirrors ICoreAISettings); only a negative (corrupt) value
-        // falls back to the default 20.
-        public int MaxToolCallRoundtrips => maxToolCallRoundtrips < 0 ? 20 : maxToolCallRoundtrips;
-
-        /// <summary>
-        /// Max tool call history messages in the MEAI message list. Default 20; <c>0</c> is an
-        /// EXPLICIT opt-out meaning unlimited (no trimming). Assets serialized before the default
-        /// changed may carry <c>0</c> - they intentionally keep unlimited history.
-        /// </summary>
-        // A negative (corrupt) value falls back to the default 20; 0 is a valid value meaning unlimited.
-        public int MaxToolCallHistoryMessages => maxToolCallHistoryMessages < 0 ? 20 : maxToolCallHistoryMessages;
+        // falls back to the default 0.
+        public int MaxToolCallRoundtrips => System.Math.Max(val1: 0, val2: maxToolCallRoundtrips);
 
         /// <summary>Max concurrent tool calls within one batch. 1 = sequential. Default 4.</summary>
         public int MaxParallelToolCalls => maxParallelToolCalls < 1 ? 1 : maxParallelToolCalls;
@@ -1007,7 +1118,16 @@ namespace CoreAI.Infrastructure.Llm
         public float LlmResponseWaitTimeoutSeconds => llmResponseWaitTimeoutSeconds;
 
         /// <summary>Parallel orchestrator task ceiling.</summary>
-        public int MaxConcurrentOrchestrations => maxConcurrentOrchestrations < 1 ? 2 : maxConcurrentOrchestrations;
+        public int MaxConcurrentOrchestrations => maxConcurrentOrchestrations < 0 ? 0 : maxConcurrentOrchestrations;
+
+        /// <summary>
+        /// Whether <c>CoreAILifetimeScope</c> registers orchestrator mode (the chat agent may hand big jobs to
+        /// background sub-agents). On by default, so a ready-to-play scope delegates; the bare core
+        /// (<c>OrchestratorModeOptions</c>) stays off. Off registers nothing. A scope's own
+        /// <c>CoreAILifetimeScope.OrchestratorMode</c> options take precedence; at runtime
+        /// <c>OrchestratorChatDriver.IsActive</c> (the chat's switch) turns a registered mode off and on.
+        /// </summary>
+        public bool EnableOrchestratorMode => enableOrchestratorMode;
 
         /// <summary>Orchestrator metrics logging toggle.</summary>
         public bool LogOrchestrationMetrics => logOrchestrationMetrics;
@@ -1039,6 +1159,9 @@ namespace CoreAI.Infrastructure.Llm
         /// <inheritdoc />
         public bool LogMeaiToolCallingSteps => logMeaiToolCallingSteps;
 
+        /// <inheritdoc cref="ICoreAISettings.TraceReasoningMaxChars"/>
+        public int TraceReasoningMaxChars => traceReasoningMaxChars < 0 ? 0 : traceReasoningMaxChars;
+
         /// <inheritdoc cref="ICoreAISettings.InputTokenPricePer1KUsd"/>
         public float InputTokenPricePer1KUsd => inputTokenPricePer1KUsd < 0f ? 0f : inputTokenPricePer1KUsd;
 
@@ -1054,7 +1177,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public CoreAISettingsOptions ToOptions()
         {
-            return CoreAISettingsOptions.From(this);
+            return CoreAISettingsOptions.From(source: this);
         }
 
         /// <summary>
@@ -1063,15 +1186,12 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public void ApplyOptions(ICoreAISettings options)
         {
-            if (options == null)
-            {
-                return;
-            }
+            if (options == null) return;
 
             maxLuaRepairRetries = options.MaxLuaRepairRetries < 1 ? 3 : options.MaxLuaRepairRetries;
             enableMeaiDebugLogging = options.EnableMeaiDebugLogging;
-            llmRequestTimeoutSeconds = System.Math.Max(0f, options.LlmRequestTimeoutSeconds);
-            llmResponseWaitTimeoutSeconds = System.Math.Max(0f, options.LlmResponseWaitTimeoutSeconds);
+            llmRequestTimeoutSeconds = System.Math.Max(val1: 0f, val2: options.LlmRequestTimeoutSeconds);
+            llmResponseWaitTimeoutSeconds = System.Math.Max(val1: 0f, val2: options.LlmResponseWaitTimeoutSeconds);
             maxLlmRequestRetries = options.MaxLlmRequestRetries < 1 ? 1 : options.MaxLlmRequestRetries;
             maxContextOverflowRetries =
                 options.MaxContextOverflowRetries < 0 ? 0 : options.MaxContextOverflowRetries;
@@ -1094,8 +1214,17 @@ namespace CoreAI.Infrastructure.Llm
 
             universalSystemPromptPrefix = options.UniversalSystemPromptPrefix ?? "";
             toolContractAdditionalInstructions = options.ToolContractAdditionalInstructions ?? "";
-            temperature = Mathf.Clamp(options.Temperature, 0f, 2f);
-            enableTemperatureOverriding = options.OverrideTemperature;
+            float optionsTemperature = Mathf.Clamp(value: options.Temperature, min: 0f, max: 2f);
+            bool optionsOverrideTemperature = options.OverrideTemperature;
+            int optionsMaxTokens = options.MaxTokens;
+            MutateBackend(sessionOnly: false, state =>
+            {
+                state.Temperature = optionsTemperature;
+                state.EnableTemperatureOverriding = optionsOverrideTemperature;
+                // Resolved MaxTokens: 0 = no cap (override off); positive = explicit cap (override on).
+                state.EnableMaxTokensOverriding = optionsMaxTokens > 0;
+                if (optionsMaxTokens > 0) state.MaxTokens = optionsMaxTokens;
+            });
             reasoningEffort = options.ReasoningEffort;
             reasoningDialect = options.ReasoningDialect;
             secondaryReasoningEffort = options.SecondaryReasoningEffort;
@@ -1105,37 +1234,27 @@ namespace CoreAI.Infrastructure.Llm
             logToolCallArguments = options.LogToolCallArguments;
             logToolCallResults = options.LogToolCallResults;
             logMeaiToolCallingSteps = options.LogMeaiToolCallingSteps;
+            traceReasoningMaxChars = options.TraceReasoningMaxChars < 0 ? 0 : options.TraceReasoningMaxChars;
             allowDuplicateToolCalls = options.AllowDuplicateToolCalls;
             enableStreaming = options.EnableStreaming;
-            // Resolved MaxTokens: 0 = no cap (override off); positive = explicit cap (override on).
-            enableMaxTokensOverriding = options.MaxTokens > 0;
-            if (options.MaxTokens > 0)
-            {
-                maxTokens = options.MaxTokens;
-            }
-
-            enableLlmContextCompaction = options.EnableLlmContextCompaction;
             enableTokenCalibration = options.EnableTokenCalibration;
             enableConversationHistorySummarization = options.EnableConversationHistorySummarization;
-            conversationHistoryRecentTokenBudgetOverride =
-                options.ConversationHistoryRecentTokenBudgetOverride < 0
-                    ? 0
-                    : options.ConversationHistoryRecentTokenBudgetOverride;
             conversationRolledSummaryMaxTokens =
                 options.ConversationRolledSummaryMaxTokens < 0 ? 0 : options.ConversationRolledSummaryMaxTokens;
             conversationCompactionTriggerRatio =
                 options.ConversationCompactionTriggerRatio > 1f ? 1f : options.ConversationCompactionTriggerRatio;
+            conversationCompactionRoutingProfileId = options.ConversationCompactionRoutingProfileId ?? "";
+            conversationCompactionFallback = options.ConversationCompactionFallback;
             enableContextPruning = options.EnableContextPruning;
-            maxRetainedToolResultMessages =
-                options.MaxRetainedToolResultMessages < 0 ? 0 : options.MaxRetainedToolResultMessages;
-            maxToolResultChars = options.MaxToolResultChars < 0 ? 0 : options.MaxToolResultChars;
+            MaxToolResultChars = options.MaxToolResultChars;
+            ToolResultWarnChars = options.ToolResultWarnChars;
+            AssumedContextWindowTokens = options.AssumedContextWindowTokens;
             defaultToolTimeoutMs = options.DefaultToolTimeoutMs < 0 ? 0 : options.DefaultToolTimeoutMs;
             maxResponseChars = options.MaxResponseChars < 0 ? 0 : options.MaxResponseChars;
-            maxToolCallRoundtrips = options.MaxToolCallRoundtrips < 0 ? 20 : options.MaxToolCallRoundtrips;
-            maxToolCallHistoryMessages =
-                options.MaxToolCallHistoryMessages < 0 ? 20 : options.MaxToolCallHistoryMessages;
+            maxToolCallRoundtrips = System.Math.Max(val1: 0, val2: options.MaxToolCallRoundtrips);
             maxParallelToolCalls = options.MaxParallelToolCalls < 1 ? 1 : options.MaxParallelToolCalls;
             allowWorldPrimitives = options.AllowWorldPrimitives;
+            aiModsDefaultFolder = options.AiModsDefaultFolder ?? "";
         }
 
         #endregion
@@ -1146,8 +1265,9 @@ namespace CoreAI.Infrastructure.Llm
         public void ConfigureHttpApi(string baseUrl, string key, string model, float temperature,
             int timeoutSeconds, int maxTokens, bool overrideTemperature)
         {
-            ConfigureHttpApi(baseUrl, key, model, (float?)temperature, (int?)timeoutSeconds,
-                (int?)maxTokens, (bool?)overrideTemperature);
+            ConfigureHttpApi(baseUrl: baseUrl, key: key, model: model, temperature: (float?)temperature,
+                timeoutSeconds: (int?)timeoutSeconds,
+                maxTokens: (int?)maxTokens, overrideTemperature: (bool?)overrideTemperature);
         }
 
         /// <summary>
@@ -1155,6 +1275,10 @@ namespace CoreAI.Infrastructure.Llm
         /// as empty — <see cref="ConfigureServerManagedApi"/> relies on that to hand the choice to the
         /// backend, and every other mode then fails with an explicit configuration error instead of
         /// silently calling a built-in default model.
+        /// <para>
+        /// Writes the asset itself (and an active session override, so the latest write wins). Runtime switches
+        /// that must not outlive the session go through <c>CoreAiBackend</c>, which writes only the session.
+        /// </para>
         /// </summary>
         public void ConfigureHttpApi(
             string baseUrl,
@@ -1165,42 +1289,19 @@ namespace CoreAI.Infrastructure.Llm
             int? maxTokens = null,
             bool? overrideTemperature = null)
         {
-            backendType = LlmBackendType.OpenAiHttp;
-            executionMode = LlmExecutionMode.ClientOwnedApi;
-            apiBaseUrl = string.IsNullOrWhiteSpace(baseUrl) ? "http://localhost:1234/v1" : baseUrl;
-            apiKey = key ?? "";
-            modelName = model ?? "";
-            if (temperature.HasValue)
-            {
-                this.temperature = Mathf.Clamp(temperature.Value, 0f, 2f);
-            }
-
-            if (overrideTemperature.HasValue)
-            {
-                enableTemperatureOverriding = overrideTemperature.Value;
-            }
-
-            if (timeoutSeconds.HasValue)
-            {
-                requestTimeoutSeconds = System.Math.Max(0, timeoutSeconds.Value);
-            }
-
-            if (maxTokens.HasValue)
-            {
-                enableMaxTokensOverriding = maxTokens.Value > 0;
-                if (maxTokens.Value > 0)
-                {
-                    this.maxTokens = maxTokens.Value;
-                }
-            }
+            MutateBackend(sessionOnly: false, state => ApplyHttp(state: state, mode: LlmExecutionMode.ClientOwnedApi,
+                baseUrl: baseUrl, key: key, model: model,
+                temperature: temperature, timeoutSeconds: timeoutSeconds, maxTokens: maxTokens,
+                overrideTemperature: overrideTemperature));
         }
 
         /// <summary>Preserves the original full-parameter API and applies each explicit request setting.</summary>
         public void ConfigureClientOwnedApi(string baseUrl, string key, string model, float temperature,
             int timeoutSeconds, int maxTokens, bool overrideTemperature)
         {
-            ConfigureClientOwnedApi(baseUrl, key, model, (float?)temperature, (int?)timeoutSeconds,
-                (int?)maxTokens, (bool?)overrideTemperature);
+            ConfigureClientOwnedApi(baseUrl: baseUrl, key: key, model: model, temperature: (float?)temperature,
+                timeoutSeconds: (int?)timeoutSeconds,
+                maxTokens: (int?)maxTokens, overrideTemperature: (bool?)overrideTemperature);
         }
 
         /// <summary>
@@ -1215,16 +1316,18 @@ namespace CoreAI.Infrastructure.Llm
             int? maxTokens = null,
             bool? overrideTemperature = null)
         {
-            ConfigureHttpApi(baseUrl, key, model, temperature, timeoutSeconds, maxTokens, overrideTemperature);
-            executionMode = LlmExecutionMode.ClientOwnedApi;
+            ConfigureHttpApi(baseUrl: baseUrl, key: key, model: model, temperature: temperature,
+                timeoutSeconds: timeoutSeconds, maxTokens: maxTokens, overrideTemperature: overrideTemperature);
         }
 
         /// <summary>Preserves the original full-parameter API and applies each explicit request setting.</summary>
         public void ConfigureClientLimited(string baseUrl, string key, string model, int maxRequestsPerSession,
             int maxPromptChars, float temperature, int timeoutSeconds, int maxTokens, bool overrideTemperature)
         {
-            ConfigureClientLimited(baseUrl, key, model, maxRequestsPerSession, maxPromptChars,
-                (float?)temperature, (int?)timeoutSeconds, (int?)maxTokens, (bool?)overrideTemperature);
+            ConfigureClientLimited(baseUrl: baseUrl, key: key, model: model,
+                maxRequestsPerSession: maxRequestsPerSession, maxPromptChars: maxPromptChars,
+                temperature: (float?)temperature, timeoutSeconds: (int?)timeoutSeconds, maxTokens: (int?)maxTokens,
+                overrideTemperature: (bool?)overrideTemperature);
         }
 
         /// <summary>
@@ -1241,18 +1344,23 @@ namespace CoreAI.Infrastructure.Llm
             int? maxTokens = null,
             bool? overrideTemperature = null)
         {
-            ConfigureHttpApi(baseUrl, key, model, temperature, timeoutSeconds, maxTokens, overrideTemperature);
-            executionMode = LlmExecutionMode.ClientLimited;
+            MutateBackend(sessionOnly: false, state => ApplyHttp(state: state, mode: LlmExecutionMode.ClientLimited,
+                baseUrl: baseUrl, key: key, model: model,
+                temperature: temperature, timeoutSeconds: timeoutSeconds, maxTokens: maxTokens,
+                overrideTemperature: overrideTemperature));
             maxClientLimitedRequestsPerSession = maxRequestsPerSession < 0 ? 0 : maxRequestsPerSession;
             maxClientLimitedPromptChars = maxPromptChars < 0 ? 0 : maxPromptChars;
         }
 
         /// <summary>Preserves the original full-parameter API and applies each explicit request setting.</summary>
-        public void ConfigureServerManagedApi(string backendBaseUrl, string model, string backendAuthToken, float temperature,
+        public void ConfigureServerManagedApi(string backendBaseUrl, string model, string backendAuthToken,
+            float temperature,
             int timeoutSeconds, int maxTokens, bool overrideTemperature)
         {
-            ConfigureServerManagedApi(backendBaseUrl, model, backendAuthToken, (float?)temperature,
-                (int?)timeoutSeconds, (int?)maxTokens, (bool?)overrideTemperature);
+            ConfigureServerManagedApi(backendBaseUrl: backendBaseUrl, model: model, backendAuthToken: backendAuthToken,
+                temperature: (float?)temperature,
+                timeoutSeconds: (int?)timeoutSeconds, maxTokens: (int?)maxTokens,
+                overrideTemperature: (bool?)overrideTemperature);
         }
 
         /// <summary>
@@ -1267,9 +1375,10 @@ namespace CoreAI.Infrastructure.Llm
             int? maxTokens = null,
             bool? overrideTemperature = null)
         {
-            ConfigureHttpApi(backendBaseUrl, backendAuthToken, model, temperature, timeoutSeconds, maxTokens,
-                overrideTemperature);
-            executionMode = LlmExecutionMode.ServerManagedApi;
+            MutateBackend(sessionOnly: false, state => ApplyHttp(state: state, mode: LlmExecutionMode.ServerManagedApi,
+                baseUrl: backendBaseUrl,
+                key: backendAuthToken, model: model, temperature: temperature, timeoutSeconds: timeoutSeconds,
+                maxTokens: maxTokens, overrideTemperature: overrideTemperature));
         }
 
         /// <summary>Force local GGUF routing via LLMUnity.</summary>
@@ -1282,38 +1391,23 @@ namespace CoreAI.Infrastructure.Llm
             bool dontDestroyOnLoad = true,
             int numGpuLayers = 99)
         {
-            backendType = LlmBackendType.LlmUnity;
-            executionMode = LlmExecutionMode.LocalModel;
-            llmUnityAgentName = agentName ?? "";
-            ggufModelPath = string.IsNullOrWhiteSpace(ggufPath) ? "Qwen3.5-2B-Q4_K_M.gguf" : ggufPath;
-            llmUnityKeepAlive = keepAlive;
-            llmUnityStartupTimeoutSeconds = startupTimeout < 5f ? 120f : startupTimeout;
-            llmUnityStartupDelaySeconds = startupDelay;
-            llmUnityDontDestroyOnLoad = dontDestroyOnLoad;
-            llmUnityNumGPULayers = numGpuLayers < 0 ? 0 : numGpuLayers;
+            MutateBackend(sessionOnly: false, state => ApplyLlmUnity(state: state, agentName: agentName,
+                ggufPath: ggufPath, keepAlive: keepAlive, startupTimeout: startupTimeout,
+                startupDelay: startupDelay, dontDestroyOnLoad: dontDestroyOnLoad, numGpuLayers: numGpuLayers));
         }
 
         /// <summary>Disable networked LLMs (offline/stub).</summary>
         public void ConfigureOffline()
         {
-            ConfigureOffline(false);
+            ConfigureOffline(useCustomResponse: false);
         }
 
         /// <summary>Disable networked LLMs and optionally serve a fixed custom response for matched roles.</summary>
         public void ConfigureOffline(bool useCustomResponse, string customResponse = null, string roles = null)
         {
-            backendType = LlmBackendType.Offline;
-            executionMode = LlmExecutionMode.Offline;
-            offlineUseCustomResponse = useCustomResponse;
-            if (customResponse != null)
-            {
-                offlineCustomResponse = customResponse;
-            }
-
-            if (roles != null)
-            {
-                offlineCustomResponseRoles = roles;
-            }
+            MutateBackend(sessionOnly: false,
+                state => ApplyOffline(state: state, useCustomResponse: useCustomResponse,
+                    customResponse: customResponse, roles: roles));
         }
 
         /// <summary>Enable/disable the secondary fallback backend and set its URL/model/key.</summary>
@@ -1337,47 +1431,92 @@ namespace CoreAI.Infrastructure.Llm
 
         /// <summary>
         /// Programmatic override for the per-request tool-call roundtrip cap (tests/bootstrap).
-        /// <c>0</c> is kept as-is (= unlimited); only a negative value resets to the default 20.
+        /// <c>0</c> is kept as-is (= unlimited); only a negative value resets to the default 0.
         /// </summary>
         public void SetMaxToolCallRoundtrips(int value)
         {
-            maxToolCallRoundtrips = value < 0 ? 20 : value;
+            maxToolCallRoundtrips = System.Math.Max(val1: 0, val2: value);
+        }
+
+        /// <summary>Runtime switch for <see cref="ICoreAISettings.EnableConversationHistorySummarization"/>; read on the next request.</summary>
+        public void SetEnableConversationHistorySummarization(bool value)
+        {
+            enableConversationHistorySummarization = value;
+        }
+
+        /// <summary>Runtime value for <see cref="ICoreAISettings.TraceReasoningMaxChars"/>; a negative value becomes 0.</summary>
+        public void SetTraceReasoningMaxChars(int value)
+        {
+            traceReasoningMaxChars = value < 0 ? 0 : value;
+        }
+
+        /// <summary>Runtime value for <see cref="ICoreAISettings.ConversationRolledSummaryMaxTokens"/>; a negative value becomes 0.</summary>
+        public void SetConversationRolledSummaryMaxTokens(int value)
+        {
+            conversationRolledSummaryMaxTokens = value < 0 ? 0 : value;
+        }
+
+        /// <summary>Runtime value for <see cref="ICoreAISettings.ConversationCompactionTriggerRatio"/>, clamped to [0, 1].</summary>
+        public void SetConversationCompactionTriggerRatio(float value)
+        {
+            conversationCompactionTriggerRatio = value < 0f ? 0f : value > 1f ? 1f : value;
+        }
+
+        /// <summary>Runtime value for <see cref="ICoreAISettings.ConversationCompactionRoutingProfileId"/>; empty uses the session's route.</summary>
+        public void SetConversationCompactionRoutingProfileId(string profileId)
+        {
+            conversationCompactionRoutingProfileId = profileId?.Trim() ?? "";
+        }
+
+        /// <summary>Runtime value for <see cref="ICoreAISettings.ConversationCompactionFallback"/>; read on the next request.</summary>
+        public void SetConversationCompactionFallback(ConversationCompactionFallback fallback)
+        {
+            conversationCompactionFallback = fallback;
+        }
+
+        /// <summary>Runtime switch for <see cref="ICoreAISettings.EnableContextPruning"/>; read on the next request.</summary>
+        public void SetEnableContextPruning(bool value)
+        {
+            enableContextPruning = value;
         }
 
         /// <summary>
-        /// Programmatic override for the tool-call history cap (tests/bootstrap). <c>0</c> = UNLIMITED (keep
-        /// the whole tool-call history so a long build is never forgotten); a negative value resets to 20.
+        /// Sets the OpenAI-compatible base URL on the asset without normalization (callers may pass raw values).
+        /// For a runtime change that must not be saved into the asset use <c>CoreAiBackend.SetApiBaseUrl</c>.
         /// </summary>
-        public void SetMaxToolCallHistoryMessages(int value)
-        {
-            maxToolCallHistoryMessages = value < 0 ? 20 : value;
-        }
-
-        /// <summary>Sets the OpenAI-compatible base URL without normalization (callers may pass raw values).</summary>
         public void SetApiBaseUrl(string baseUrl)
         {
-            apiBaseUrl = baseUrl;
+            MutateBackend(sessionOnly: false, state => state.ApiBaseUrl = baseUrl);
         }
 
-        /// <summary>Sets the HTTP API key for the primary backend (runtime reconfiguration).</summary>
+        /// <summary>
+        /// Sets the HTTP API key for the primary backend on the asset. A key supplied at runtime belongs in
+        /// <c>CoreAiBackend.SetApiKey</c>, which keeps it out of the asset (and out of a Resources build).
+        /// </summary>
         public void SetApiKey(string key)
         {
-            apiKey = key ?? "";
+            MutateBackend(sessionOnly: false, state => state.ApiKey = key ?? "");
         }
 
-        /// <summary>Sets the model identifier for the primary backend (runtime reconfiguration).</summary>
+        /// <summary>
+        /// Sets the model identifier for the primary backend on the asset; <c>CoreAiBackend.SetModel</c> is the
+        /// session-only runtime counterpart.
+        /// </summary>
         public void SetModelName(string model)
         {
-            modelName = model ?? "";
+            MutateBackend(sessionOnly: false, state => state.ModelName = model ?? "");
         }
 
         /// <summary>
         /// Sets the vision/multimodal gate (runtime reconfiguration). Use <see cref="VisionSupportMode.On"/>
-        /// to force-enable vision on a multimodal model the name heuristic does not recognise.
+        /// to declare that the currently configured default endpoint and model accept images.
         /// </summary>
         public void SetVisionSupport(VisionSupportMode mode)
         {
-            visionSupport = mode;
+            BackendState session = ActiveSession;
+            if (session == null || VisionRoute(state: session) == VisionRoute(state: CaptureSerializedBackend()))
+                visionSupport = mode;
+            if (session != null) session.VisionSupport = mode;
         }
 
         /// <summary>Sets execution mode, legacy backend, and model identifiers for backend/model resolution.</summary>
@@ -1387,17 +1526,395 @@ namespace CoreAI.Infrastructure.Llm
             string model,
             string ggufPath)
         {
-            executionMode = mode;
-            backendType = backend;
-            modelName = model;
-            ggufModelPath = ggufPath;
+            MutateBackend(sessionOnly: false, state =>
+            {
+                state.ExecutionMode = mode;
+                state.BackendType = backend;
+                state.ModelName = model;
+                state.GgufModelPath = ggufPath;
+            });
         }
 
         /// <summary>Use automatic backend resolution (respects routing manifest + priority).</summary>
         public void ConfigureAuto()
         {
-            backendType = LlmBackendType.Auto;
-            executionMode = LlmExecutionMode.Auto;
+            MutateBackend(sessionOnly: false, mutate: ApplyAuto);
+        }
+
+        #endregion
+
+        #region Session overrides
+
+        /// <summary>
+        /// The backend fields a runtime switch may change: mode, endpoint, key, model, sampling caps, the offline
+        /// reply and the local-model host. One instance mirrors the serialized fields for a write to the asset; a
+        /// second, non-serialized one is the session override.
+        /// </summary>
+        private sealed class BackendState
+        {
+            public int Generation;
+            public bool ExplicitOffline;
+            public LlmBackendType BackendType;
+            public LlmExecutionMode ExecutionMode;
+            public string ApiBaseUrl;
+            public string ApiKey;
+            public string ModelName;
+            public VisionSupportMode VisionSupport;
+
+            public float Temperature;
+            public bool EnableTemperatureOverriding;
+            public int MaxTokens;
+            public bool EnableMaxTokensOverriding;
+            public int RequestTimeoutSeconds;
+            public bool OfflineUseCustomResponse;
+            public string OfflineCustomResponse;
+            public string OfflineCustomResponseRoles;
+            public string LlmUnityAgentName;
+            public string GgufModelPath;
+            public bool LlmUnityKeepAlive;
+            public float LlmUnityStartupTimeoutSeconds;
+            public float LlmUnityStartupDelaySeconds;
+            public bool LlmUnityDontDestroyOnLoad;
+            public int LlmUnityNumGpuLayers;
+        }
+
+        private static int s_sessionGeneration;
+
+        [System.NonSerialized]
+        private BackendState _session;
+
+        /// <summary>
+        /// True while runtime backend switches (<c>CoreAiBackend.ApplyHttpApi</c>, <c>SetApiKey</c>, ...) shadow the
+        /// asset's backend fields for this session. Those switches never write the asset, so a key supplied at
+        /// runtime neither outlives Play Mode nor reaches a build. The shadow ends with
+        /// <see cref="ClearSessionOverrides"/>, at Play Mode entry and exit, and at every domain reload. While it is
+        /// active the inspector still edits the asset, but the session values are the ones in use.
+        /// </summary>
+        public bool HasSessionOverrides => ActiveSession != null;
+
+        internal bool HasExplicitOfflineSession => ActiveSession?.ExplicitOffline == true;
+
+        /// <summary>Drops the session override, so the asset's own backend fields apply again.</summary>
+        public void ClearSessionOverrides()
+        {
+            _session = null;
+        }
+
+        private BackendState ActiveSession =>
+            _session != null && _session.Generation == s_sessionGeneration ? _session : null;
+
+        /// <summary>What a host told players for this session; not a backend value, so a switch keeps it.</summary>
+        private sealed class SessionNotes
+        {
+            public int Generation;
+            public string ModelSetupHint = "";
+            public LlmRememberedBackend PendingKeyBackend;
+            public LlmReasoningEffort? Thinking;
+        }
+
+        [System.NonSerialized]
+        private SessionNotes _notes;
+
+        private SessionNotes ActiveNotes =>
+            _notes != null && _notes.Generation == s_sessionGeneration ? _notes : null;
+
+        private SessionNotes WritableNotes()
+        {
+            SessionNotes notes = ActiveNotes;
+            if (notes == null)
+            {
+                notes = new SessionNotes { Generation = s_sessionGeneration };
+                _notes = notes;
+            }
+
+            return notes;
+        }
+
+        /// <summary>
+        /// The sentence that tells a player of this scene where a model is set up, used by the offline Agent
+        /// reply in place of its generic second sentence (for example "Press F2 to open the AI settings, choose a
+        /// model, then ask again."). Empty unless a host set one for this session; it ends with the session, as
+        /// runtime switches do, and a backend switch keeps it.
+        /// </summary>
+        public string ModelSetupHint => ActiveNotes?.ModelSetupHint ?? "";
+
+        /// <summary>Sets <see cref="ModelSetupHint"/> for this session; null or empty restores the generic sentence.</summary>
+        public void SetSessionModelSetupHint(string hint)
+        {
+            WritableNotes().ModelSetupHint = (hint ?? "").Trim();
+        }
+
+        /// <summary>
+        /// The remembered model server this session could not use because its key is not kept between starts; null
+        /// when there is none. A settings page fills its fields from it so the player only enters the key.
+        /// </summary>
+        public LlmRememberedBackend PendingKeyBackend => ActiveNotes?.PendingKeyBackend;
+
+        /// <summary>Sets or clears (null) <see cref="PendingKeyBackend"/> for this session.</summary>
+        internal void SetSessionPendingKeyBackend(LlmRememberedBackend backend)
+        {
+            WritableNotes().PendingKeyBackend = backend;
+        }
+
+        /// <summary>
+        /// Ends every asset's session override at once: Play Mode entry (also with Domain Reload off) and, in the
+        /// Editor, Play Mode exit, so a runtime key never lingers into edit mode or a build.
+        /// </summary>
+        internal static void BeginNewSession()
+        {
+            s_sessionGeneration++;
+        }
+
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetSessionOverridesOnPlayModeEntry()
+        {
+            BeginNewSession();
+        }
+
+#if UNITY_EDITOR
+        [UnityEditor.InitializeOnLoadMethod]
+        private static void ResetSessionOverridesOnPlayModeExit()
+        {
+            UnityEditor.EditorApplication.playModeStateChanged += change =>
+            {
+                if (change == UnityEditor.PlayModeStateChange.EnteredEditMode) BeginNewSession();
+            };
+        }
+#endif
+
+        /// <summary>
+        /// Session-only HTTP switch used by <c>CoreAiBackend</c>: same normalization as
+        /// <see cref="ConfigureHttpApi(string,string,string,float?,int?,int?,bool?)"/>, but the asset stays untouched.
+        /// </summary>
+        internal void ApplySessionHttpApi(
+            LlmExecutionMode mode,
+            string baseUrl,
+            string key,
+            string model,
+            float? temperature,
+            int? timeoutSeconds,
+            int? maxTokens,
+            bool? overrideTemperature)
+        {
+            MutateBackend(sessionOnly: true, state => ApplyHttp(state: state, mode: mode, baseUrl: baseUrl, key: key,
+                model: model, temperature: temperature, timeoutSeconds: timeoutSeconds,
+                maxTokens: maxTokens, overrideTemperature: overrideTemperature));
+        }
+
+        /// <summary>Session-only counterpart of <see cref="ConfigureLlmUnity"/>.</summary>
+        internal void ApplySessionLlmUnity(
+            string agentName,
+            string ggufPath,
+            bool keepAlive,
+            float startupTimeout,
+            float startupDelay,
+            bool dontDestroyOnLoad,
+            int numGpuLayers)
+        {
+            MutateBackend(sessionOnly: true, state => ApplyLlmUnity(state: state, agentName: agentName,
+                ggufPath: ggufPath, keepAlive: keepAlive, startupTimeout: startupTimeout,
+                startupDelay: startupDelay, dontDestroyOnLoad: dontDestroyOnLoad, numGpuLayers: numGpuLayers));
+        }
+
+        /// <summary>Session-only counterpart of <see cref="ConfigureOffline(bool,string,string)"/>.</summary>
+        internal void ApplySessionOffline(bool useCustomResponse, string customResponse, string roles)
+        {
+            MutateBackend(sessionOnly: true,
+                state => ApplyOffline(state: state, useCustomResponse: useCustomResponse,
+                    customResponse: customResponse, roles: roles));
+        }
+
+        /// <summary>Session-only counterpart of <see cref="ConfigureAuto"/>.</summary>
+        internal void ApplySessionAuto()
+        {
+            MutateBackend(sessionOnly: true, mutate: ApplyAuto);
+        }
+
+        /// <summary>Session-only counterpart of <see cref="SetApiBaseUrl"/>.</summary>
+        internal void SetSessionApiBaseUrl(string baseUrl)
+        {
+            MutateBackend(sessionOnly: true, state => state.ApiBaseUrl = baseUrl);
+        }
+
+        /// <summary>Session-only counterpart of <see cref="SetApiKey"/>.</summary>
+        internal void SetSessionApiKey(string key)
+        {
+            MutateBackend(sessionOnly: true, state => state.ApiKey = key ?? "");
+        }
+
+        /// <summary>Session-only counterpart of <see cref="SetModelName"/>.</summary>
+        internal void SetSessionModelName(string model)
+        {
+            MutateBackend(sessionOnly: true, state => state.ModelName = model ?? "");
+        }
+
+        /// <summary>
+        /// Applies one backend mutation. <paramref name="sessionOnly"/>: to the session override alone (created from
+        /// the asset's values on first use). Otherwise: to the asset, and to an active session override too, so the
+        /// latest explicit write wins over an earlier runtime switch of the same field.
+        /// </summary>
+        private void MutateBackend(bool sessionOnly, System.Action<BackendState> mutate)
+        {
+            BackendState session = ActiveSession;
+            if (sessionOnly)
+            {
+                if (session == null)
+                {
+                    session = CaptureSerializedBackend();
+                    _session = session;
+                }
+
+                ApplyBackendMutation(state: session, mutate: mutate);
+                return;
+            }
+
+            BackendState serialized = CaptureSerializedBackend();
+            ApplyBackendMutation(state: serialized, mutate: mutate);
+            StoreSerializedBackend(state: serialized);
+            if (session != null) ApplyBackendMutation(state: session, mutate: mutate);
+        }
+
+        private static void ApplyBackendMutation(BackendState state, System.Action<BackendState> mutate)
+        {
+            if (state.VisionSupport == VisionSupportMode.Auto)
+            {
+                mutate(obj: state);
+                return;
+            }
+
+            (LlmExecutionMode, LlmBackendType, string, string, string, string) route = VisionRoute(state: state);
+            mutate(obj: state);
+            if (route != VisionRoute(state: state)) state.VisionSupport = VisionSupportMode.Auto;
+        }
+
+        private static (LlmExecutionMode, LlmBackendType, string, string, string, string) VisionRoute(BackendState state) =>
+            (state.ExecutionMode, state.BackendType, state.ApiBaseUrl, state.ModelName,
+                state.GgufModelPath, state.LlmUnityAgentName);
+
+        private BackendState CaptureSerializedBackend()
+        {
+            return new BackendState
+            {
+                Generation = s_sessionGeneration,
+                BackendType = backendType,
+                ExecutionMode = executionMode,
+                ApiBaseUrl = apiBaseUrl,
+                ApiKey = apiKey,
+                ModelName = modelName,
+                VisionSupport = visionSupport,
+                Temperature = temperature,
+                EnableTemperatureOverriding = enableTemperatureOverriding,
+                MaxTokens = maxTokens,
+                EnableMaxTokensOverriding = enableMaxTokensOverriding,
+                RequestTimeoutSeconds = requestTimeoutSeconds,
+                OfflineUseCustomResponse = offlineUseCustomResponse,
+                OfflineCustomResponse = offlineCustomResponse,
+                OfflineCustomResponseRoles = offlineCustomResponseRoles,
+                LlmUnityAgentName = llmUnityAgentName,
+                GgufModelPath = ggufModelPath,
+                LlmUnityKeepAlive = llmUnityKeepAlive,
+                LlmUnityStartupTimeoutSeconds = llmUnityStartupTimeoutSeconds,
+                LlmUnityStartupDelaySeconds = llmUnityStartupDelaySeconds,
+                LlmUnityDontDestroyOnLoad = llmUnityDontDestroyOnLoad,
+                LlmUnityNumGpuLayers = llmUnityNumGPULayers
+            };
+        }
+
+        private void StoreSerializedBackend(BackendState state)
+        {
+            backendType = state.BackendType;
+            executionMode = state.ExecutionMode;
+            apiBaseUrl = state.ApiBaseUrl;
+            apiKey = state.ApiKey;
+            modelName = state.ModelName;
+            visionSupport = state.VisionSupport;
+            temperature = state.Temperature;
+            enableTemperatureOverriding = state.EnableTemperatureOverriding;
+            maxTokens = state.MaxTokens;
+            enableMaxTokensOverriding = state.EnableMaxTokensOverriding;
+            requestTimeoutSeconds = state.RequestTimeoutSeconds;
+            offlineUseCustomResponse = state.OfflineUseCustomResponse;
+            offlineCustomResponse = state.OfflineCustomResponse;
+            offlineCustomResponseRoles = state.OfflineCustomResponseRoles;
+            llmUnityAgentName = state.LlmUnityAgentName;
+            ggufModelPath = state.GgufModelPath;
+            llmUnityKeepAlive = state.LlmUnityKeepAlive;
+            llmUnityStartupTimeoutSeconds = state.LlmUnityStartupTimeoutSeconds;
+            llmUnityStartupDelaySeconds = state.LlmUnityStartupDelaySeconds;
+            llmUnityDontDestroyOnLoad = state.LlmUnityDontDestroyOnLoad;
+            llmUnityNumGPULayers = state.LlmUnityNumGpuLayers;
+        }
+
+        private static void ApplyHttp(
+            BackendState state,
+            LlmExecutionMode mode,
+            string baseUrl,
+            string key,
+            string model,
+            float? temperature,
+            int? timeoutSeconds,
+            int? maxTokens,
+            bool? overrideTemperature)
+        {
+            state.BackendType = LlmBackendType.OpenAiHttp;
+            state.ExecutionMode = mode;
+            state.ExplicitOffline = false;
+            state.ApiBaseUrl = string.IsNullOrWhiteSpace(value: baseUrl) ? "http://localhost:1234/v1" : baseUrl;
+            state.ApiKey = key ?? "";
+            state.ModelName = model ?? "";
+            if (temperature.HasValue) state.Temperature = Mathf.Clamp(value: temperature.Value, min: 0f, max: 2f);
+
+            if (overrideTemperature.HasValue) state.EnableTemperatureOverriding = overrideTemperature.Value;
+
+            if (timeoutSeconds.HasValue)
+                state.RequestTimeoutSeconds = System.Math.Max(val1: 0, val2: timeoutSeconds.Value);
+
+            if (maxTokens.HasValue)
+            {
+                state.EnableMaxTokensOverriding = maxTokens.Value > 0;
+                if (maxTokens.Value > 0) state.MaxTokens = maxTokens.Value;
+            }
+        }
+
+        private static void ApplyLlmUnity(
+            BackendState state,
+            string agentName,
+            string ggufPath,
+            bool keepAlive,
+            float startupTimeout,
+            float startupDelay,
+            bool dontDestroyOnLoad,
+            int numGpuLayers)
+        {
+            state.BackendType = LlmBackendType.LlmUnity;
+            state.ExecutionMode = LlmExecutionMode.LocalModel;
+            state.ExplicitOffline = false;
+            state.LlmUnityAgentName = agentName ?? "";
+            state.GgufModelPath = string.IsNullOrWhiteSpace(value: ggufPath) ? "Qwen3.5-2B-Q4_K_M.gguf" : ggufPath;
+            state.LlmUnityKeepAlive = keepAlive;
+            state.LlmUnityStartupTimeoutSeconds = startupTimeout < 5f ? 120f : startupTimeout;
+            state.LlmUnityStartupDelaySeconds = startupDelay;
+            state.LlmUnityDontDestroyOnLoad = dontDestroyOnLoad;
+            state.LlmUnityNumGpuLayers = numGpuLayers < 0 ? 0 : numGpuLayers;
+        }
+
+        private static void ApplyOffline(BackendState state, bool useCustomResponse, string customResponse,
+            string roles)
+        {
+            state.BackendType = LlmBackendType.Offline;
+            state.ExecutionMode = LlmExecutionMode.Offline;
+            state.ExplicitOffline = true;
+            state.OfflineUseCustomResponse = useCustomResponse;
+            if (customResponse != null) state.OfflineCustomResponse = customResponse;
+
+            if (roles != null) state.OfflineCustomResponseRoles = roles;
+        }
+
+        private static void ApplyAuto(BackendState state)
+        {
+            state.BackendType = LlmBackendType.Auto;
+            state.ExecutionMode = LlmExecutionMode.Auto;
+            state.ExplicitOffline = false;
         }
 
         /// <summary>
@@ -1405,10 +1922,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static LlmExecutionMode ResolveExecutionMode(LlmExecutionMode mode, LlmBackendType legacyBackend)
         {
-            if (mode != LlmExecutionMode.Auto)
-            {
-                return mode;
-            }
+            if (mode != LlmExecutionMode.Auto) return mode;
 
             switch (legacyBackend)
             {
@@ -1425,6 +1939,16 @@ namespace CoreAI.Infrastructure.Llm
 
         #endregion
 
+        void ISerializationCallbackReceiver.OnBeforeSerialize() { }
+
+        void ISerializationCallbackReceiver.OnAfterDeserialize()
+        {
+            // WHY: 8000 was serialized even for hosts that never opted into a cap.
+            if (maxToolResultChars > 0 && maxToolResultChars != 8000)
+                MaxToolResultChars = maxToolResultChars;
+            maxToolResultChars = 0;
+        }
+
         #region Unity Editor Helpers
 
 #if UNITY_EDITOR
@@ -1440,133 +1964,54 @@ namespace CoreAI.Infrastructure.Llm
 
         private void OnValidate()
         {
-            if (requestTimeoutSeconds < 0)
-            {
-                requestTimeoutSeconds = 0;
-            }
+            if (requestTimeoutSeconds < 0) requestTimeoutSeconds = 0;
 
-            if (maxLuaRepairRetries < 1)
-            {
-                maxLuaRepairRetries = 3;
-            }
+            if (maxLuaRepairRetries < 1) maxLuaRepairRetries = 3;
 
-            if (maxToolCallRetries < 1)
-            {
-                maxToolCallRetries = 3;
-            }
+            if (maxToolCallRetries < 1) maxToolCallRetries = 3;
 
-            if (maxLlmRequestRetries < 1)
-            {
-                maxLlmRequestRetries = 1;
-            }
+            if (maxLlmRequestRetries < 1) maxLlmRequestRetries = 1;
 
-            if (contextWindowTokens < 256)
-            {
-                contextWindowTokens = CoreAISettings.DefaultContextWindowTokens;
-            }
+            if (contextWindowTokens < 256) contextWindowTokens = CoreAISettings.DefaultContextWindowTokens;
 
-            if (maxTokens < 0)
-            {
-                maxTokens = 0;
-            }
+            if (maxTokens < 0) maxTokens = 0;
 
-            if (maxConcurrentOrchestrations < 1)
-            {
-                maxConcurrentOrchestrations = 2;
-            }
+            if (maxConcurrentOrchestrations < 0) maxConcurrentOrchestrations = 0;
 
-            if (maxClientLimitedRequestsPerSession < 0)
-            {
-                maxClientLimitedRequestsPerSession = 0;
-            }
+            if (maxClientLimitedRequestsPerSession < 0) maxClientLimitedRequestsPerSession = 0;
 
-            if (maxClientLimitedPromptChars < 0)
-            {
-                maxClientLimitedPromptChars = 0;
-            }
+            if (maxClientLimitedPromptChars < 0) maxClientLimitedPromptChars = 0;
 
-            if (conversationHistoryRecentTokenBudgetOverride < 0)
-            {
-                conversationHistoryRecentTokenBudgetOverride = 0;
-            }
+            if (conversationRolledSummaryMaxTokens < 0) conversationRolledSummaryMaxTokens = 0;
 
-            if (conversationRolledSummaryMaxTokens < 0)
-            {
-                conversationRolledSummaryMaxTokens = 0;
-            }
+            if (conversationCompactionTriggerRatio > 1f) conversationCompactionTriggerRatio = 1f;
 
-            if (conversationCompactionTriggerRatio > 1f)
-            {
-                conversationCompactionTriggerRatio = 1f;
-            }
+            llmResponseWaitTimeoutSeconds = System.Math.Max(val1: 0f, val2: llmResponseWaitTimeoutSeconds);
 
-            if (maxRetainedToolResultMessages < 0)
-            {
-                maxRetainedToolResultMessages = CoreAISettings.DefaultMaxRetainedToolResultMessages;
-            }
+            if (llmRequestTimeoutSeconds < 0f) llmRequestTimeoutSeconds = 0f;
 
-            llmResponseWaitTimeoutSeconds = System.Math.Max(0f, llmResponseWaitTimeoutSeconds);
+            if (llmUnityStartupTimeoutSeconds < 5f) llmUnityStartupTimeoutSeconds = 120f;
 
-            if (llmRequestTimeoutSeconds < 0f)
-            {
-                llmRequestTimeoutSeconds = 0f;
-            }
+            if (llmUnityStartupDelaySeconds < 0f) llmUnityStartupDelaySeconds = 1f;
 
-            if (llmUnityStartupTimeoutSeconds < 5f)
-            {
-                llmUnityStartupTimeoutSeconds = 120f;
-            }
+            if (llmUnityMaxConcurrentChats < 1) llmUnityMaxConcurrentChats = 1;
 
-            if (llmUnityStartupDelaySeconds < 0f)
-            {
-                llmUnityStartupDelaySeconds = 1f;
-            }
+            if (llmUnityNumGPULayers < 0) llmUnityNumGPULayers = 0;
 
-            if (llmUnityMaxConcurrentChats < 1)
-            {
-                llmUnityMaxConcurrentChats = 1;
-            }
+            if (thinkingBudgetTokens < 0) thinkingBudgetTokens = 0;
 
-            if (llmUnityNumGPULayers < 0)
-            {
-                llmUnityNumGPULayers = 0;
-            }
+            if (toolResultHardCapChars < 0) toolResultHardCapChars = 0;
+            if (toolResultWarnChars < 0) toolResultWarnChars = 0;
+            if (assumedContextWindowTokens < 0) assumedContextWindowTokens = 0;
 
-            if (thinkingBudgetTokens < 0)
-            {
-                thinkingBudgetTokens = 0;
-            }
+            if (defaultToolTimeoutMs < 0) defaultToolTimeoutMs = 0;
 
-            if (maxToolResultChars < 0)
-            {
-                maxToolResultChars = 0;
-            }
-
-            if (defaultToolTimeoutMs < 0)
-            {
-                defaultToolTimeoutMs = 0;
-            }
-
-            if (maxResponseChars < 0)
-            {
-                maxResponseChars = 0;
-            }
+            if (maxResponseChars < 0) maxResponseChars = 0;
 
             // 0 = unlimited is a valid choice; only clamp away negative (corrupt) values.
-            if (maxToolCallRoundtrips < 0)
-            {
-                maxToolCallRoundtrips = 20;
-            }
+            maxToolCallRoundtrips = System.Math.Max(val1: 0, val2: maxToolCallRoundtrips);
 
-            if (maxToolCallHistoryMessages < 0)
-            {
-                maxToolCallHistoryMessages = 20;
-            }
-
-            if (maxParallelToolCalls < 1)
-            {
-                maxParallelToolCalls = 1;
-            }
+            if (maxParallelToolCalls < 1) maxParallelToolCalls = 1;
         }
 #endif
 

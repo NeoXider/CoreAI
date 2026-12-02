@@ -1,0 +1,76 @@
+.coreai-anchored-menu {
+  position: absolute;
+  opacity: 0;
+  overflow: hidden;
+  background-color: rgb(16, 30, 46);
+  border-color: rgba(77, 208, 225, 0.55);
+  border-width: 1px;
+  border-radius: 6px;
+}
+
+.coreai-anchored-menu--placed {
+  opacity: 1;
+}
+
+.coreai-anchored-menu-scroll {
+  flex-grow: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.coreai-anchored-menu-scroll .unity-scroll-view__content-container,
+.coreai-anchored-menu-scroll .unity-scroll-view__content-viewport {
+  min-width: 0;
+}
+
+.coreai-anchored-menu .coreai-anchored-menu-row {
+  flex-direction: row;
+  flex-shrink: 0;
+  align-items: center;
+  min-width: 0;
+  height: 34px;
+  margin: 0;
+  padding: 0 9px;
+  border-width: 0;
+  border-radius: 0;
+  background-color: rgb(16, 30, 46);
+  color: rgb(232, 242, 250);
+  font-size: 13px;
+  -unity-font-style: normal;
+  white-space: nowrap;
+}
+
+.coreai-anchored-menu .coreai-anchored-menu-row:hover,
+.coreai-anchored-menu .coreai-anchored-menu-row:focus,
+.coreai-anchored-menu .coreai-anchored-menu-row--selected {
+  background-color: rgb(30, 63, 83);
+}
+
+.coreai-anchored-menu-check,
+.coreai-anchored-menu-title,
+.coreai-anchored-menu-status {
+  margin: 0;
+  padding: 0;
+  white-space: nowrap;
+}
+
+.coreai-anchored-menu-check {
+  width: 15px;
+  margin-right: 5px;
+  flex-shrink: 0;
+  color: rgb(115, 226, 232);
+}
+
+.coreai-anchored-menu-title {
+  flex-grow: 1;
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.coreai-anchored-menu-status {
+  margin-left: 10px;
+  flex-shrink: 0;
+  color: rgb(168, 199, 216);
+}

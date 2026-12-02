@@ -1,29 +1,53 @@
 # 🛠️ MEAI Tool Calling — Architecture
 
-**Microsoft.Extensions.AI (MEAI)** is a unified pipeline for tool calling across all backends. The **OpenAI-compatible HTTP** `IChatClient` (`MeaiOpenAiChatClient`) lives in the portable **`com.neoxider.coreai`** assembly; Unity wires **`MeaiLlmClient`**, decorators, and **`MessagePipeToolCallEventPublisher`** in **`com.neoxider.coreaiunity`**. See [`README.md`](README.md) for the full portable-doc map.
+**Microsoft.Extensions.AI (MEAI)** is a unified pipeline for tool calling across all backends. The **OpenAI-compatible
+HTTP** `IChatClient` (`MeaiOpenAiChatClient`) lives in the portable **`com.neoxider.coreai`** assembly; Unity wires
+**`MeaiLlmClient`**, decorators, and **`MessagePipeToolCallEventPublisher`** in **`com.neoxider.coreaiunity`**. See [
+`README.md`](README.md) for the full portable-doc map.
 
-> 💡 Tools can be organized into **SkillSets** — named groups with per-skill prompt instructions. See [AGENT_BUILDER.md — Skills](AGENT_BUILDER.md#skills). The MEAI pipeline handles skill tools identically — `DelegateLlmTool` and `AIFunctionFactory` work the same way regardless of whether the tool was registered directly or through a `SkillSet`.
+> 💡 Tools can be organized into **SkillSets** — named groups with per-skill prompt instructions.
+> See [AGENT_BUILDER.md — Skills](AGENT_BUILDER.md#skills). The MEAI pipeline handles skill tools identically —
+> `DelegateLlmTool` and `AIFunctionFactory` work the same way regardless of whether the tool was registered directly or
+> through a `SkillSet`.
 
 ---
 
 ## 📌 The MEAI version is fixed at 9.10.2
 
-CoreAI is written against **Microsoft.Extensions.AI 9.10.2** and builds against it here, in its own repository. That is not a stale pin waiting to be bumped — it is the version the Unity consumer can actually load:
+CoreAI is written against **Microsoft.Extensions.AI 9.10.2** and builds against it here, in its own repository. That is
+not a stale pin waiting to be bumped — it is the version the Unity consumer can actually load:
 
-- Unity ships its **own `System.Text.Json`** (assembly version `8.0.0.0`) in the editor's BCL extensions and substitutes it for whatever copy the project restored.
-- Every MEAI **10.x** assembly is built against `System.Text.Json 10.0.0.0`. Under Unity it therefore fails to load — at the first call into MEAI, not at compile time.
+- Unity ships its **own `System.Text.Json`** (assembly version `8.0.0.0`) in the editor's BCL extensions and substitutes
+  it for whatever copy the project restored.
+- Every MEAI **10.x** assembly is built against `System.Text.Json 10.0.0.0`. Under Unity it therefore fails to load — at
+  the first call into MEAI, not at compile time.
 - 9.10.2 is the newest release on the `8.0.0.0` line.
 
-**The rule:** what CoreAI compiles against equals what the consumer can load. Keeping them equal is what turns "the consumer cannot upgrade" into a build failure here — on `dotnet build tools/portable/CoreAI.Core.csproj` and in the license-free `portable-core` CI job — instead of a surprise during integration. Three places state the version: `Assets/packages.config`, the vendored `Assets/Packages/Microsoft.Extensions.AI*` folders, and `tools/portable/CoreAI.Core.csproj`. `MeaiVersionFloorEditModeTests` fails as soon as any of them disagrees.
+**The rule:** what CoreAI compiles against equals what the consumer can load. Keeping them equal is what turns "the
+consumer cannot upgrade" into a build failure here — on `dotnet build tools/portable/CoreAI.Core.csproj` and in the
+license-free `portable-core` CI job — instead of a surprise during integration. Three places state the version:
+`Assets/packages.config`, the vendored `Assets/Packages/Microsoft.Extensions.AI*` folders, and
+`tools/portable/CoreAI.Core.csproj`. `MeaiVersionFloorEditModeTests` fails as soon as any of them disagrees.
 
 Four consequences worth knowing before porting code from a MEAI 10.x sample:
 
-- The user-approval content type is **`FunctionApprovalRequestContent`** (10.x merged it with the MCP variant under the name `ToolApprovalRequestContent`), and it — like `ApprovalRequiredAIFunction` — is marked `[Experimental("MEAI001")]`. `SmartToolCallingChatClient` suppresses `MEAI001` around exactly those uses, never file-wide.
-- `FunctionCallContent.InformationalOnly` does not exist. Calls the service already resolved are recognised by their paired `FunctionResultContent` instead.
-- **`FunctionInvoker` results are wrapped, not passed through.** Whatever the delegate returns becomes the *value inside* the `FunctionResultContent` MEAI builds. Returning a ready-made `FunctionResultContent` (10.x unwraps it) would show the model the string `Microsoft.Extensions.AI.FunctionResultContent`. `SmartToolCallingChatClient` returns the payload and lets MEAI own the pairing.
-- **`AdditionalTools` is read once per request**, before the first provider call, so a tool registered after the model names it is never consulted — MEAI answers `Requested function "…" not found.` itself and CoreAI policy never sees the failure. Unknown names are therefore resolved inside `NativePolicyClient`, where the name is first known, so they still count towards `maxConsecutiveErrors`.
+- The user-approval content type is **`FunctionApprovalRequestContent`** (10.x merged it with the MCP variant under the
+  name `ToolApprovalRequestContent`), and it — like `ApprovalRequiredAIFunction` — is marked
+  `[Experimental("MEAI001")]`. `SmartToolCallingChatClient` suppresses `MEAI001` around exactly those uses, never
+  file-wide.
+- `FunctionCallContent.InformationalOnly` does not exist. Calls the service already resolved are recognised by their
+  paired `FunctionResultContent` instead.
+- **`FunctionInvoker` results are wrapped, not passed through.** Whatever the delegate returns becomes the *value
+  inside* the `FunctionResultContent` MEAI builds. Returning a ready-made `FunctionResultContent` (10.x unwraps it)
+  would show the model the string `Microsoft.Extensions.AI.FunctionResultContent`. `SmartToolCallingChatClient` returns
+  the payload and lets MEAI own the pairing.
+- **`AdditionalTools` is read once per request**, before the first provider call, so a tool registered after the model
+  names it is never consulted — MEAI answers `Requested function "…" not found.` itself and CoreAI policy never sees the
+  failure. Unknown names are therefore resolved inside `NativePolicyClient`, where the name is first known, so they
+  still count towards `maxConsecutiveErrors`.
 
-Raising the version is allowed only once the engine can load the newer assemblies: change the pins together, then update the game.
+Raising the version is allowed only once the engine can load the newer assemblies: change the pins together, then update
+the game.
 
 ---
 
@@ -199,31 +223,31 @@ models the same explicit behavioral guidance that production integrations expect
 
 ### Core (`com.neoxider.coreai`)
 
-| File | Purpose |
-|------|-----------|
-| `ILlmTool.cs` | `ILlmTool`, `IAIFunctionLlmTool`, `IAIFunctionsLlmTool`, `IJsonInvocableLlmTool`, `LlmToolBase` |
-| `DelegateLlmTool.cs` | A tool built from a C# delegate |
-| `MemoryTool.cs` / `MemoryLlmTool.cs` | AIFunction for memory, and its declarative tool bound to the role's store |
-| `InventoryTool.cs` / `InventoryLlmTool.cs` | AIFunction for `get_inventory`, and its tool |
-| `GameConfigTool.cs` / `GameConfigLlmTool.cs` | AIFunction for `game_config`, and its tool |
-| `MeaiOpenAiChatClient.cs` | OpenAI-compatible `IChatClient` (HTTP + SSE) |
+| File                                         | Purpose                                                                                         |
+|----------------------------------------------|-------------------------------------------------------------------------------------------------|
+| `ILlmTool.cs`                                | `ILlmTool`, `IAIFunctionLlmTool`, `IAIFunctionsLlmTool`, `IJsonInvocableLlmTool`, `LlmToolBase` |
+| `DelegateLlmTool.cs`                         | A tool built from a C# delegate                                                                 |
+| `MemoryTool.cs` / `MemoryLlmTool.cs`         | AIFunction for memory, and its declarative tool bound to the role's store                       |
+| `InventoryTool.cs` / `InventoryLlmTool.cs`   | AIFunction for `get_inventory`, and its tool                                                    |
+| `GameConfigTool.cs` / `GameConfigLlmTool.cs` | AIFunction for `game_config`, and its tool                                                      |
+| `MeaiOpenAiChatClient.cs`                    | OpenAI-compatible `IChatClient` (HTTP + SSE)                                                    |
 
 ### Mods (`com.neoxider.coreaimods`)
 
-| File | Purpose |
-|------|-----------|
+| File                           | Purpose                                    |
+|--------------------------------|--------------------------------------------|
 | `LuaTool.cs` / `LuaLlmTool.cs` | AIFunction for `execute_lua`, and its tool |
-| `LuaModsLlmTool.cs` | `manage_mods` |
+| `LuaModsLlmTool.cs`            | `manage_mods`                              |
 
 ### Unity layer (CoreAiUnity)
 
-| File | Purpose |
-|------|------------|
-| `MeaiLlmClient.cs` | Shared `ILlmClient` adapter: tool binding, regular response and streaming |
+| File                          | Purpose                                                                               |
+|-------------------------------|---------------------------------------------------------------------------------------|
+| `MeaiLlmClient.cs`            | Shared `ILlmClient` adapter: tool binding, regular response and streaming             |
 | `LlmEndpointClientFactory.cs` | HTTP/LLMUnity activation after readiness and `Auto`/`Native`/`Text` channel selection |
-| `OpenAiChatLlmClient.cs` | Synchronous HTTP composition with a mandatory explicit channel |
-| `CoreAISettingsAsset.cs` | Unity host settings |
-| `WorldLlmTool.cs` | `world_command` (binds its own AIFunction over `ICoreAiWorldCommandExecutor`) |
+| `OpenAiChatLlmClient.cs`      | Synchronous HTTP composition with a mandatory explicit channel                        |
+| `CoreAISettingsAsset.cs`      | Unity host settings                                                                   |
+| `WorldLlmTool.cs`             | `world_command` (binds its own AIFunction over `ICoreAiWorldCommandExecutor`)         |
 
 `MeaiOpenAiChatClient.cs` lives in **CoreAI.Core**, not in the Unity layer, and compiles when `COREAI_LLM`
 is defined (the portable DLL defines it). It implements `Microsoft.Extensions.AI.IChatClient` on top of
@@ -251,10 +275,10 @@ OpenAiChatLlmClient client = new(httpSettings, coreSettings, logger,
 
 LlmCompletionResult result = await client.CompleteAsync(new LlmCompletionRequest
 {
-    AgentRoleId = "Creator",
+    AgentRoleId = BuiltInAgentRoleIds.Agent,
     SystemPrompt = "...",
     UserPayload = "Craft an Iron Sword",
-    Tools = policy.GetToolsForRole("Creator")
+    Tools = policy.GetToolsForRole(BuiltInAgentRoleIds.Agent)
 }, cancellationToken);
 ```
 
@@ -270,7 +294,8 @@ replacing it with the MEAI loop requires separate in-browser verification of con
 These are composition limits, not different formats or separate tool implementations.
 
 Text parsing is allowed only on a `Text` endpoint or with an explicit
-`AllowTextShapedToolCallsOnNativeEndpoint = true` in the request. In this mode, only declared names are recognized and removed
+`AllowTextShapedToolCallsOnNativeEndpoint = true` in the request. In this mode, only declared names are recognized and
+removed
 from the visible response. On `Native`, plain JSON stays as illustrative text,
 even if an individual tool failed to bind. An optional unavailable tool yields
 diagnostics; `RequireAny` without executable tools and `RequireSpecific` without the named binding
@@ -281,7 +306,9 @@ but the outgoing HTTP contains no `tools`, `tool_choice`, `parallel_tool_calls`,
 
 ## 🎯 Forced Tool Mode
 
-Sometimes the model “forgets” to call a tool even when it clearly should (e.g. the user asked for a list quiz and the LLM replies in text that it ran the test). `AiTaskRequest` and `LlmCompletionRequest` include `ForcedToolMode` (enum `LlmToolChoiceMode`) for **deterministic** tool-choice behavior per request — default is `Auto`.
+Sometimes the model “forgets” to call a tool even when it clearly should (e.g. the user asked for a list quiz and the
+LLM replies in text that it ran the test). `AiTaskRequest` and `LlmCompletionRequest` include `ForcedToolMode` (enum
+`LlmToolChoiceMode`) for **deterministic** tool-choice behavior per request — default is `Auto`.
 
 ### API
 
@@ -320,25 +347,32 @@ await orch.RunTaskAsync(new AiTaskRequest
 
 `MeaiLlmClient.ApplyForcedToolMode` maps the values onto `ChatOptions`:
 
-| `LlmToolChoiceMode` | MEAI `ChatOptions` | Provider semantics |
-|---|---|---|
-| `Auto` | `ToolMode` left unset | OpenAI: `tool_choice: "auto"` (default) |
-| `RequireAny` | `ChatToolMode.RequireAny` | OpenAI: `tool_choice: "required"` |
-| `RequireSpecific` | `ChatToolMode.RequireAny` with `ChatOptions.Tools` narrowed to the named function (the full set is restored after the first tool call) | OpenAI: `tool_choice: "required"` — accepted by llama.cpp / LM Studio too, which reject the specific-function form with HTTP 400 |
-| `None` | `ChatToolMode.None` | OpenAI: `tool_choice: "none"` |
+| `LlmToolChoiceMode` | MEAI `ChatOptions`                                                                                                                     | Provider semantics                                                                                                               |
+|---------------------|----------------------------------------------------------------------------------------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------|
+| `Auto`              | `ToolMode` left unset                                                                                                                  | OpenAI: `tool_choice: "auto"` (default)                                                                                          |
+| `RequireAny`        | `ChatToolMode.RequireAny`                                                                                                              | OpenAI: `tool_choice: "required"`                                                                                                |
+| `RequireSpecific`   | `ChatToolMode.RequireAny` with `ChatOptions.Tools` narrowed to the named function (the full set is restored after the first tool call) | OpenAI: `tool_choice: "required"` — accepted by llama.cpp / LM Studio too, which reject the specific-function form with HTTP 400 |
+| `None`              | `ChatToolMode.None`                                                                                                                    | OpenAI: `tool_choice: "none"`                                                                                                    |
 
-If `RequireSpecific` has no `RequiredToolName`, or the named tool has no bound `AIFunction` for the request, the call fails with `LlmErrorCode.InvalidRequest` before the provider is contacted; `RequireAny` with no callable tool fails the same way.
+If `RequireSpecific` has no `RequiredToolName`, or the named tool has no bound `AIFunction` for the request, the call
+fails with `LlmErrorCode.InvalidRequest` before the provider is contacted; `RequireAny` with no callable tool fails the
+same way.
 
 ### Streaming + ForcedToolMode
 
-In `MeaiLlmClient.CompleteStreamingAsync`, forced mode applies **only on the first iteration** of the tool loop. After we feed the model the tool result, options are cloned with `ChatToolMode.Auto` via `CloneOptionsWithAutoToolMode` — otherwise the model would stay locked in an infinite tool-call loop (each round would be forced again).
+In `MeaiLlmClient.CompleteStreamingAsync`, forced mode applies **only on the first iteration** of the tool loop. After
+we feed the model the tool result, options are cloned with `ChatToolMode.Auto` via `CloneOptionsWithAutoToolMode` —
+otherwise the model would stay locked in an infinite tool-call loop (each round would be forced again).
 
 ### When to use
 
 - **`Auto` (default).** Most cases. In `ToolsAndChat`, the model usually picks tools well on its own.
-- **`RequireAny`.** When you know deterministically that a tool is needed but not which one. E.g. an intent classifier detected “wants to test knowledge” — some interactive evaluation tool must run, not plain text.
-- **`RequireSpecific`.** Narrow integrations: rerun fixes, Lua repair, forcing a specific workflow. Use sparingly — forcing tool choice too often hurts dialogue naturalness.
-- **`None`.** Tools are registered for the role, but for this turn they must not run (e.g. post-tool reflection / summarization).
+- **`RequireAny`.** When you know deterministically that a tool is needed but not which one. E.g. an intent classifier
+  detected “wants to test knowledge” — some interactive evaluation tool must run, not plain text.
+- **`RequireSpecific`.** Narrow integrations: rerun fixes, Lua repair, forcing a specific workflow. Use sparingly —
+  forcing tool choice too often hurts dialogue naturalness.
+- **`None`.** Tools are registered for the role, but for this turn they must not run (e.g. post-tool reflection /
+  summarization).
 
 ### Tests
 
@@ -351,7 +385,9 @@ See `Assets/CoreAiUnity/Tests/EditMode/ForcedToolModeEditModeTests.cs`.
 - [Microsoft.Extensions.AI Docs](https://learn.microsoft.com/en-us/dotnet/ai/microsoft-extensions-ai)
 - [FunctionInvokingChatClient](https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.ai.functioninvokingchatclient)
 - [AIFunctionFactory](https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.ai.aifunctionfactory)
-- [MEAI_TOKENS_FACT_VS_ESTIMATE.md](MEAI_TOKENS_FACT_VS_ESTIMATE.md) — provider `usage` vs pre-request estimates; `stream_options` / SSE usage; orchestrator vs HTTP timeouts; streaming timeout vs cancel; `MessagePipeToolCallEventPublisher` (Unity) for tool lifecycle diagnostics
+- [MEAI_TOKENS_FACT_VS_ESTIMATE.md](MEAI_TOKENS_FACT_VS_ESTIMATE.md) — provider `usage` vs pre-request estimates;
+  `stream_options` / SSE usage; orchestrator vs HTTP timeouts; streaming timeout vs cancel;
+  `MessagePipeToolCallEventPublisher` (Unity) for tool lifecycle diagnostics
 - [LLM_ROUTING.md](LLM_ROUTING.md) — portable routing modes and policy contracts
 - [README.md](README.md) — index of all files in this `Docs` folder
 - [ChatToolMode](https://learn.microsoft.com/en-us/dotnet/api/microsoft.extensions.ai.chattoolmode)

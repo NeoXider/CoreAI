@@ -37,13 +37,12 @@ namespace CoreAI.Ai
         public bool TryGetSystemPrompt(string roleId, out string systemPrompt)
         {
             foreach (IAgentSystemPromptProvider p in _chain)
-            {
-                if (p.TryGetSystemPrompt(roleId, out string s) && !string.IsNullOrWhiteSpace(s))
+                if (p.TryGetSystemPrompt(roleId: roleId, systemPrompt: out string s) &&
+                    !string.IsNullOrWhiteSpace(value: s))
                 {
                     systemPrompt = s.Trim();
                     return true;
                 }
-            }
 
             systemPrompt = null;
             return false;
@@ -55,21 +54,12 @@ namespace CoreAI.Ai
             List<string> roleIds = new();
             foreach (IAgentSystemPromptProvider provider in _chain)
             {
-                if (provider is not IAgentRoleIdProvider roleIdProvider)
-                {
-                    continue;
-                }
+                if (provider is not IAgentRoleIdProvider roleIdProvider) continue;
 
                 IReadOnlyList<string> known = roleIdProvider.GetKnownRoleIds();
-                if (known == null)
-                {
-                    continue;
-                }
+                if (known == null) continue;
 
-                for (int i = 0; i < known.Count; i++)
-                {
-                    AddUnique(roleIds, known[i]);
-                }
+                for (int i = 0; i < known.Count; i++) AddUnique(values: roleIds, value: known[index: i]);
             }
 
             return roleIds;
@@ -77,26 +67,20 @@ namespace CoreAI.Ai
 
         private static void AddUnique(List<string> values, string value)
         {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: value)) return;
 
             string trimmed = value.Trim();
             for (int i = 0; i < values.Count; i++)
-            {
-                if (values[i] == trimmed)
-                {
+                if (values[index: i] == trimmed)
                     return;
-                }
-            }
 
-            values.Add(trimmed);
+            values.Add(item: trimmed);
         }
     }
 
     /// <summary>
-    /// Built-in fallback system prompt provider for known CoreAI roles.
+    /// Built-in fallback system prompt provider for known CoreAI roles and the example roles
+    /// (<see cref="ExampleAgentRolePrompts"/>), so a manifest or Resources override of either keeps winning.
     /// </summary>
     public sealed class BuiltInDefaultAgentSystemPromptProvider : IAgentSystemPromptProvider, IAgentRoleIdProvider
     {
@@ -105,17 +89,13 @@ namespace CoreAI.Ai
         {
             string basePrompt = roleId switch
             {
-                BuiltInAgentRoleIds.Creator => BuiltInAgentSystemPromptTexts.Creator,
-                BuiltInAgentRoleIds.Builder => BuiltInAgentSystemPromptTexts.Builder,
+                ExampleAgentRoleIds.Creator => ExampleAgentRolePrompts.Creator,
                 BuiltInAgentRoleIds.Analyzer => BuiltInAgentSystemPromptTexts.Analyzer,
-                BuiltInAgentRoleIds.Programmer => BuiltInAgentSystemPromptTexts.Programmer,
+                BuiltInAgentRoleIds.Agent => BuiltInAgentSystemPromptTexts.Agent,
                 BuiltInAgentRoleIds.AiNpc => BuiltInAgentSystemPromptTexts.AiNpc,
-                BuiltInAgentRoleIds.CoreMechanic => BuiltInAgentSystemPromptTexts.CoreMechanic,
                 BuiltInAgentRoleIds.PlainChat => BuiltInAgentSystemPromptTexts.PlainChat,
                 BuiltInAgentRoleIds.SmartChat => BuiltInAgentSystemPromptTexts.SmartChat,
-                BuiltInAgentRoleIds.Merchant => BuiltInAgentSystemPromptTexts.Merchant,
-                _ =>
-                    $"You are agent \"{roleId}\" in CoreAI. Follow the user message and any session hints; prefer structured output when the game requests it."
+                _ => FallbackPrompt(roleId: roleId)
             };
             // or every orchestrator request duplicates it (built-in strings are raw role prompts).
             systemPrompt = basePrompt;
@@ -126,6 +106,18 @@ namespace CoreAI.Ai
         public IReadOnlyList<string> GetKnownRoleIds()
         {
             return BuiltInAgentRoleIds.AllBuiltInRoles;
+        }
+
+        /// <summary>True when <paramref name="prompt"/> is the generic text this provider writes for an undefined role.</summary>
+        public static bool IsFallbackPrompt(string roleId, string prompt)
+        {
+            return string.Equals(a: prompt?.Trim(), b: FallbackPrompt(roleId: roleId?.Trim()),
+                comparisonType: System.StringComparison.Ordinal);
+        }
+
+        private static string FallbackPrompt(string roleId)
+        {
+            return $"You are agent \"{roleId}\" in CoreAI. Follow the user message and any session hints; prefer structured output when the game requests it.";
         }
     }
 }

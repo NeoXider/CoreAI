@@ -212,7 +212,7 @@ namespace CoreAI.Tests.PlayMode
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Merchant,
+                RoleId = "Merchant",
                 Hint = playerMessage,
                 MaxOutputTokens = LiveModelMaxOutputTokens
             }, cts.Token));
@@ -248,7 +248,7 @@ namespace CoreAI.Tests.PlayMode
             IAiGameCommandSink sink,
             InventoryTool.IInventoryProvider inventoryProvider)
         {
-            new AgentBuilder(BuiltInAgentRoleIds.Merchant)
+            new AgentBuilder("Merchant")
                 .WithMode(AgentMode.ToolsAndChat)
                 .WithMemory(MemoryToolAction.Append)
                 .WithTool(new InventoryLlmTool(inventoryProvider))

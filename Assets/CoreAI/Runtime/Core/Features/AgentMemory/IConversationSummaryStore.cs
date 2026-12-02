@@ -55,35 +55,43 @@ namespace CoreAI.Ai
         /// <summary>Creates an explicit sync-to-async bridge over <paramref name="inner"/>.</summary>
         public BlockingSyncSummaryStoreAsyncAdapter(IConversationSummaryStore inner)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
         }
 
-        public string LoadSummary(string roleId) => _inner.LoadSummary(roleId);
-        public void SaveSummary(string roleId, string summary) => _inner.SaveSummary(roleId, summary);
-        public void ClearSummary(string roleId) => _inner.ClearSummary(roleId);
+        public string LoadSummary(string roleId)
+        {
+            return _inner.LoadSummary(roleId: roleId);
+        }
+
+        public void SaveSummary(string roleId, string summary)
+        {
+            _inner.SaveSummary(roleId: roleId, summary: summary);
+        }
+
+        public void ClearSummary(string roleId)
+        {
+            _inner.ClearSummary(roleId: roleId);
+        }
 
         /// <inheritdoc />
         public Task<string> LoadSummaryAsync(string roleId, CancellationToken cancellationToken = default)
         {
             if (_inner is IAsyncConversationSummaryStore asyncInner)
-            {
-                return asyncInner.LoadSummaryAsync(roleId, cancellationToken);
-            }
+                return asyncInner.LoadSummaryAsync(roleId: roleId, cancellationToken: cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(_inner.LoadSummary(roleId));
+            return Task.FromResult(result: _inner.LoadSummary(roleId: roleId));
         }
 
         /// <inheritdoc />
         public Task SaveSummaryAsync(string roleId, string summary, CancellationToken cancellationToken = default)
         {
             if (_inner is IAsyncConversationSummaryStore asyncInner)
-            {
-                return asyncInner.SaveSummaryAsync(roleId, summary, cancellationToken);
-            }
+                return asyncInner.SaveSummaryAsync(roleId: roleId, summary: summary,
+                    cancellationToken: cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
-            _inner.SaveSummary(roleId, summary);
+            _inner.SaveSummary(roleId: roleId, summary: summary);
             return Task.CompletedTask;
         }
 
@@ -91,12 +99,10 @@ namespace CoreAI.Ai
         public Task ClearSummaryAsync(string roleId, CancellationToken cancellationToken = default)
         {
             if (_inner is IAsyncConversationSummaryStore asyncInner)
-            {
-                return asyncInner.ClearSummaryAsync(roleId, cancellationToken);
-            }
+                return asyncInner.ClearSummaryAsync(roleId: roleId, cancellationToken: cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
-            _inner.ClearSummary(roleId);
+            _inner.ClearSummary(roleId: roleId);
             return Task.CompletedTask;
         }
     }

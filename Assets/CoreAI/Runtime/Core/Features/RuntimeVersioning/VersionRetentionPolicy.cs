@@ -30,41 +30,35 @@ namespace CoreAI.Ai
             int maxIntermediateRevisions = DefaultMaxIntermediateRevisions,
             long maxTotalBytes = DefaultMaxTotalBytes)
         {
-            if (history == null || history.Count <= 2)
-            {
-                return;
-            }
+            if (history == null || history.Count <= 2) return;
 
             int middleCount = history.Count - 2;
             if (middleCount > maxIntermediateRevisions)
             {
                 int removeCount = middleCount - maxIntermediateRevisions;
-                history.RemoveRange(1, removeCount);
+                history.RemoveRange(index: 1, count: removeCount);
             }
 
-            long total = TotalBytes(history);
+            long total = TotalBytes(history: history);
             int i = 1;
             while (total > maxTotalBytes && history.Count > 2 && i < history.Count - 1)
             {
-                total -= ByteSize(history[i].Source);
-                history.RemoveAt(i);
+                total -= ByteSize(s: history[index: i].Source);
+                history.RemoveAt(index: i);
             }
         }
 
         private static long TotalBytes(List<LuaScriptRevision> history)
         {
             long total = 0;
-            for (int i = 0; i < history.Count; i++)
-            {
-                total += ByteSize(history[i].Source);
-            }
+            for (int i = 0; i < history.Count; i++) total += ByteSize(s: history[index: i].Source);
 
             return total;
         }
 
         private static long ByteSize(string s)
         {
-            return string.IsNullOrEmpty(s) ? 0 : Encoding.UTF8.GetByteCount(s);
+            return string.IsNullOrEmpty(value: s) ? 0 : Encoding.UTF8.GetByteCount(s: s);
         }
     }
 }

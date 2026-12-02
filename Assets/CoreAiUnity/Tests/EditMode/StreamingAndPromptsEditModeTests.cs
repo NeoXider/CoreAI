@@ -18,29 +18,34 @@ namespace CoreAI.Tests.EditMode
         public void AiPromptComposer_GetSystemPrompt_Combines3Layers()
         {
             // Arrange
-            TestSystemPromptProvider provider = new("Teacher", "Ты учитель.");
+            TestSystemPromptProvider provider = new(roleId: "Teacher", prompt: "Ты учитель.");
             AgentMemoryPolicy policy = new();
-            policy.SetAdditionalSystemPrompt("Teacher", "Используй аналогии из игр.");
+            policy.SetAdditionalSystemPrompt(roleId: "Teacher", prompt: "Используй аналогии из игр.");
 
             TestCoreAISettings settings = new() { UniversalSystemPromptPrefix = "Отвечай кратко." };
 
-            AiPromptComposer composer = new(provider, new NullUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore(), null, policy, settings);
+            AiPromptComposer composer = new(systemPrompts: provider,
+                userTemplates: new NullUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore(), dataOverlayVersions: null, memoryPolicy: policy,
+                settings: settings);
 
             // Act
-            string result = composer.GetSystemPrompt("Teacher");
+            string result = composer.GetSystemPrompt(roleId: "Teacher");
 
             // Assert
-            Assert.That(result, Does.Contain("Отвечай кратко."), "Layer 1: universalPrefix");
-            Assert.That(result, Does.Contain("Ты учитель."), "Layer 2: base from provider");
-            Assert.That(result, Does.Contain("Используй аналогии из игр."), "Layer 3: additional from AgentBuilder");
+            Assert.That(actual: result, expression: Does.Contain(expected: "Отвечай кратко."),
+                message: "Layer 1: universalPrefix");
+            Assert.That(actual: result, expression: Does.Contain(expected: "Ты учитель."),
+                message: "Layer 2: base from provider");
+            Assert.That(actual: result, expression: Does.Contain(expected: "Используй аналогии из игр."),
+                message: "Layer 3: additional from AgentBuilder");
 
             // Order: prefix -> base -> additional
-            int prefixIdx = result.IndexOf("Отвечай кратко.");
-            int baseIdx = result.IndexOf("Ты учитель.");
-            int additionalIdx = result.IndexOf("Используй аналогии из игр.");
-            Assert.Less(prefixIdx, baseIdx, "Prefix should come before base");
-            Assert.Less(baseIdx, additionalIdx, "Base should come before additional");
+            int prefixIdx = result.IndexOf(value: "Отвечай кратко.");
+            int baseIdx = result.IndexOf(value: "Ты учитель.");
+            int additionalIdx = result.IndexOf(value: "Используй аналогии из игр.");
+            Assert.Less(arg1: prefixIdx, arg2: baseIdx, message: "Prefix should come before base");
+            Assert.Less(arg1: baseIdx, arg2: additionalIdx, message: "Base should come before additional");
         }
 
         [Test]
@@ -48,59 +53,68 @@ namespace CoreAI.Tests.EditMode
         {
             BuiltInDefaultAgentSystemPromptProvider provider = new();
             TestCoreAISettings settings = new() { UniversalSystemPromptPrefix = "UNIQUE_PREFIX_LINE." };
-            AiPromptComposer composer = new(provider, new NullUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore(), null, null, settings);
+            AiPromptComposer composer = new(systemPrompts: provider,
+                userTemplates: new NullUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore(), dataOverlayVersions: null, memoryPolicy: null,
+                settings: settings);
 
-            string result = composer.GetSystemPrompt(BuiltInAgentRoleIds.SmartChat);
+            string result = composer.GetSystemPrompt(roleId: BuiltInAgentRoleIds.SmartChat);
 
             int idx = 0;
             int count = 0;
-            while ((idx = result.IndexOf("UNIQUE_PREFIX_LINE.", idx, System.StringComparison.Ordinal)) >= 0)
+            while ((idx = result.IndexOf(value: "UNIQUE_PREFIX_LINE.", startIndex: idx,
+                       comparisonType: System.StringComparison.Ordinal)) >= 0)
             {
                 count++;
                 idx++;
             }
 
-            Assert.AreEqual(1, count,
-                "Built-in provider must return raw role text; composer adds universal prefix once.");
+            Assert.AreEqual(expected: 1, actual: count,
+                message: "Built-in provider must return raw role text; composer adds universal prefix once.");
         }
 
         [Test]
         public void AiPromptComposer_GetSystemPrompt_WorksWithoutPolicy()
         {
             // No policy, no settings — should still return base prompt
-            TestSystemPromptProvider provider = new("Creator", "Ты создатель.");
-            AiPromptComposer composer = new(provider, new NullUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+            TestSystemPromptProvider provider = new(roleId: "Creator", prompt: "Ты создатель.");
+            AiPromptComposer composer = new(systemPrompts: provider,
+                userTemplates: new NullUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
 
-            string result = composer.GetSystemPrompt("Creator");
-            Assert.That(result, Does.Contain("Ты создатель."));
+            string result = composer.GetSystemPrompt(roleId: "Creator");
+            Assert.That(actual: result, expression: Does.Contain(expected: "Ты создатель."));
         }
 
         [Test]
         public void AiPromptComposer_GetSystemPrompt_FallbackForUnknownRole()
         {
-            TestSystemPromptProvider provider = new("Known", "Known prompt.");
-            AiPromptComposer composer = new(provider, new NullUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+            TestSystemPromptProvider provider = new(roleId: "Known", prompt: "Known prompt.");
+            AiPromptComposer composer = new(systemPrompts: provider,
+                userTemplates: new NullUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
 
-            string result = composer.GetSystemPrompt("UnknownRole");
-            Assert.That(result, Does.Contain("You are agent \"UnknownRole\""));
+            string result = composer.GetSystemPrompt(roleId: "UnknownRole");
+            Assert.That(actual: result, expression: Does.Contain(expected: "You are agent \"UnknownRole\""));
         }
 
         [Test]
         public void AiPromptComposer_GetSystemPrompt_UniversalPrefixAppliedToAllRoles()
         {
-            TestSystemPromptProvider provider = new("RoleA", "Base A.");
+            TestSystemPromptProvider provider = new(roleId: "RoleA", prompt: "Base A.");
             TestCoreAISettings settings = new() { UniversalSystemPromptPrefix = "GLOBAL RULES" };
-            AiPromptComposer composer = new(provider, new NullUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore(), null, null, settings);
+            AiPromptComposer composer = new(systemPrompts: provider,
+                userTemplates: new NullUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore(), dataOverlayVersions: null, memoryPolicy: null,
+                settings: settings);
 
-            string resultA = composer.GetSystemPrompt("RoleA");
-            string resultB = composer.GetSystemPrompt("RoleB"); // unknown role
+            string resultA = composer.GetSystemPrompt(roleId: "RoleA");
+            string resultB = composer.GetSystemPrompt(roleId: "RoleB"); // unknown role
 
-            Assert.That(resultA, Does.Contain("GLOBAL RULES"), "Prefix applied to known role");
-            Assert.That(resultB, Does.Contain("GLOBAL RULES"), "Prefix applied to unknown role too");
+            Assert.That(actual: resultA, expression: Does.Contain(expected: "GLOBAL RULES"),
+                message: "Prefix applied to known role");
+            Assert.That(actual: resultB, expression: Does.Contain(expected: "GLOBAL RULES"),
+                message: "Prefix applied to unknown role too");
         }
 
         // ===================== AgentMemoryPolicy — Additional Prompts =====================
@@ -111,36 +125,36 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
 
             // Initially empty
-            Assert.False(policy.TryGetAdditionalSystemPrompt("Teacher", out _));
+            Assert.False(condition: policy.TryGetAdditionalSystemPrompt(roleId: "Teacher", prompt: out _));
 
             // Set
-            policy.SetAdditionalSystemPrompt("Teacher", "Be creative.");
-            Assert.True(policy.TryGetAdditionalSystemPrompt("Teacher", out string prompt));
-            Assert.AreEqual("Be creative.", prompt);
+            policy.SetAdditionalSystemPrompt(roleId: "Teacher", prompt: "Be creative.");
+            Assert.True(condition: policy.TryGetAdditionalSystemPrompt(roleId: "Teacher", prompt: out string prompt));
+            Assert.AreEqual(expected: "Be creative.", actual: prompt);
 
             // Clear
-            policy.SetAdditionalSystemPrompt("Teacher", null);
-            Assert.False(policy.TryGetAdditionalSystemPrompt("Teacher", out _));
+            policy.SetAdditionalSystemPrompt(roleId: "Teacher", prompt: null);
+            Assert.False(condition: policy.TryGetAdditionalSystemPrompt(roleId: "Teacher", prompt: out _));
         }
 
         [Test]
         public void AgentMemoryPolicy_AdditionalPrompts_TrimsWhitespace()
         {
             AgentMemoryPolicy policy = new();
-            policy.SetAdditionalSystemPrompt("  Teacher  ", "  Trimmed prompt  ");
+            policy.SetAdditionalSystemPrompt(roleId: "  Teacher  ", prompt: "  Trimmed prompt  ");
 
-            Assert.True(policy.TryGetAdditionalSystemPrompt("Teacher", out string prompt));
-            Assert.AreEqual("Trimmed prompt", prompt);
+            Assert.True(condition: policy.TryGetAdditionalSystemPrompt(roleId: "Teacher", prompt: out string prompt));
+            Assert.AreEqual(expected: "Trimmed prompt", actual: prompt);
         }
 
         [Test]
         public void AgentMemoryPolicy_AdditionalPrompts_EmptyStringClears()
         {
             AgentMemoryPolicy policy = new();
-            policy.SetAdditionalSystemPrompt("Teacher", "Something");
-            policy.SetAdditionalSystemPrompt("Teacher", "   ");
+            policy.SetAdditionalSystemPrompt(roleId: "Teacher", prompt: "Something");
+            policy.SetAdditionalSystemPrompt(roleId: "Teacher", prompt: "   ");
 
-            Assert.False(policy.TryGetAdditionalSystemPrompt("Teacher", out _));
+            Assert.False(condition: policy.TryGetAdditionalSystemPrompt(roleId: "Teacher", prompt: out _));
         }
 
         // ===================== AgentConfig.ApplyToPolicy — Registers Prompt =====================
@@ -148,33 +162,33 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void AgentConfig_ApplyToPolicy_RegistersAdditionalPrompt()
         {
-            AgentBuilder builder = new AgentBuilder("TestRole")
-                .WithSystemPrompt("My custom prompt.")
-                .WithMode(AgentMode.ChatOnly);
+            AgentBuilder builder = new AgentBuilder(roleId: "TestRole")
+                .WithSystemPrompt(prompt: "My custom prompt.")
+                .WithMode(mode: AgentMode.ChatOnly);
 
             AgentConfig config = builder.Build();
             AgentMemoryPolicy policy = new();
 
-            config.ApplyToPolicy(policy);
+            config.ApplyToPolicy(policy: policy);
 
-            Assert.True(policy.TryGetAdditionalSystemPrompt("TestRole", out string prompt));
-            Assert.AreEqual("My custom prompt.", prompt);
+            Assert.True(condition: policy.TryGetAdditionalSystemPrompt(roleId: "TestRole", prompt: out string prompt));
+            Assert.AreEqual(expected: "My custom prompt.", actual: prompt);
         }
 
         [Test]
         public void AgentConfig_ApplyToPolicy_NoPrompt_DoesNotRegister()
         {
-            AgentBuilder builder = new AgentBuilder("NoPromptRole")
+            AgentBuilder builder = new AgentBuilder(roleId: "NoPromptRole")
             {
                 SuppressBuildWarnings = true
-            }.WithMode(AgentMode.ChatOnly);
+            }.WithMode(mode: AgentMode.ChatOnly);
 
             AgentConfig config = builder.Build();
             AgentMemoryPolicy policy = new();
 
-            config.ApplyToPolicy(policy);
+            config.ApplyToPolicy(policy: policy);
 
-            Assert.False(policy.TryGetAdditionalSystemPrompt("NoPromptRole", out _));
+            Assert.False(condition: policy.TryGetAdditionalSystemPrompt(roleId: "NoPromptRole", prompt: out _));
         }
 
         [Test]
@@ -184,13 +198,13 @@ namespace CoreAI.Tests.EditMode
             CoreAISettings.ResetOverrides();
 
             TestCoreAISettings settings = new() { UniversalSystemPromptPrefix = "PREFIX:" };
-            AgentBuilder builder = new AgentBuilder("TestRole", settings)
-                .WithSystemPrompt("My prompt");
+            AgentBuilder builder = new AgentBuilder(roleId: "TestRole", settings: settings)
+                .WithSystemPrompt(prompt: "My prompt");
 
             AgentConfig config = builder.Build();
 
-            Assert.AreEqual("My prompt", config.SystemPrompt,
-                "Build should NOT prepend universalPrefix — composer handles it");
+            Assert.AreEqual(expected: "My prompt", actual: config.SystemPrompt,
+                message: "Build should NOT prepend universalPrefix — composer handles it");
         }
 
         // ===================== LlmStreamChunk =====================
@@ -199,19 +213,19 @@ namespace CoreAI.Tests.EditMode
         public void LlmStreamChunk_DefaultValues()
         {
             LlmStreamChunk chunk = new();
-            Assert.AreEqual("", chunk.Text, "Default Text should be empty string");
-            Assert.IsFalse(chunk.IsDone);
-            Assert.IsNull(chunk.Error);
-            Assert.IsFalse(chunk.BufferedStreamingNoToolBinding);
-            Assert.IsFalse(chunk.BufferedStreamingUseToolProgressHint);
+            Assert.AreEqual(expected: "", actual: chunk.Text, message: "Default Text should be empty string");
+            Assert.IsFalse(condition: chunk.IsDone);
+            Assert.IsNull(anObject: chunk.Error);
+            Assert.IsFalse(condition: chunk.BufferedStreamingNoToolBinding);
+            Assert.IsFalse(condition: chunk.BufferedStreamingUseToolProgressHint);
         }
 
         [Test]
         public void LlmStreamChunk_FinalChunk()
         {
             LlmStreamChunk chunk = new() { IsDone = true, Text = "" };
-            Assert.IsTrue(chunk.IsDone);
-            Assert.AreEqual("", chunk.Text);
+            Assert.IsTrue(condition: chunk.IsDone);
+            Assert.AreEqual(expected: "", actual: chunk.Text);
         }
 
         // ===================== ILlmClient.CompleteStreamingAsync — Default Fallback =====================
@@ -219,21 +233,20 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task ILlmClient_DefaultStreamingFallback_ReturnsSingleChunk()
         {
-            ILlmClient client = new FakeLlmClient("Hello, world!");
+            ILlmClient client = new FakeLlmClient(response: "Hello, world!");
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(
-                               new LlmCompletionRequest { UserPayload = "test" }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { UserPayload = "test" },
+                               cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
             // Default fallback: first chunk with text, then done chunk
-            Assert.GreaterOrEqual(chunks.Count, 1);
-            Assert.That(chunks[0].Text, Does.Contain("Hello, world!"));
+            Assert.GreaterOrEqual(arg1: chunks.Count, arg2: 1);
+            Assert.That(actual: chunks[index: 0].Text, expression: Does.Contain(expected: "Hello, world!"));
 
             // Last chunk should be done
-            Assert.IsTrue(chunks[chunks.Count - 1].IsDone);
+            Assert.IsTrue(condition: chunks[index: chunks.Count - 1].IsDone);
         }
 
         // ===================== Streaming Toggle =====================
@@ -245,7 +258,7 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             TestCoreAISettings settings = new() { EnableStreaming = true };
 
-            Assert.IsTrue(policy.IsStreamingEnabled("AnyRole", settings));
+            Assert.IsTrue(condition: policy.IsStreamingEnabled(roleId: "AnyRole", globalFallback: settings));
         }
 
         [Test]
@@ -255,7 +268,7 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             TestCoreAISettings settings = new() { EnableStreaming = false };
 
-            Assert.IsFalse(policy.IsStreamingEnabled("AnyRole", settings));
+            Assert.IsFalse(condition: policy.IsStreamingEnabled(roleId: "AnyRole", globalFallback: settings));
         }
 
         [Test]
@@ -265,12 +278,12 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             TestCoreAISettings settings = new() { EnableStreaming = false };
 
-            policy.SetStreamingEnabled("FastChat", true);
+            policy.SetStreamingEnabled(roleId: "FastChat", enabled: true);
 
-            Assert.IsTrue(policy.IsStreamingEnabled("FastChat", settings),
-                "Per-role override must win over global settings");
-            Assert.IsFalse(policy.IsStreamingEnabled("OtherRole", settings),
-                "Other roles should follow global");
+            Assert.IsTrue(condition: policy.IsStreamingEnabled(roleId: "FastChat", globalFallback: settings),
+                message: "Per-role override must win over global settings");
+            Assert.IsFalse(condition: policy.IsStreamingEnabled(roleId: "OtherRole", globalFallback: settings),
+                message: "Other roles should follow global");
         }
 
         [Test]
@@ -280,10 +293,10 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             TestCoreAISettings settings = new() { EnableStreaming = true };
 
-            policy.SetStreamingEnabled("StrictJsonRole", false);
+            policy.SetStreamingEnabled(roleId: "StrictJsonRole", enabled: false);
 
-            Assert.IsFalse(policy.IsStreamingEnabled("StrictJsonRole", settings));
-            Assert.IsTrue(policy.IsStreamingEnabled("AnyOther", settings));
+            Assert.IsFalse(condition: policy.IsStreamingEnabled(roleId: "StrictJsonRole", globalFallback: settings));
+            Assert.IsTrue(condition: policy.IsStreamingEnabled(roleId: "AnyOther", globalFallback: settings));
         }
 
         [Test]
@@ -293,12 +306,12 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             TestCoreAISettings settings = new() { EnableStreaming = true };
 
-            policy.SetStreamingEnabled("Role", false);
-            Assert.IsFalse(policy.IsStreamingEnabled("Role", settings));
+            policy.SetStreamingEnabled(roleId: "Role", enabled: false);
+            Assert.IsFalse(condition: policy.IsStreamingEnabled(roleId: "Role", globalFallback: settings));
 
-            policy.SetStreamingEnabled("Role", null);
-            Assert.IsTrue(policy.IsStreamingEnabled("Role", settings),
-                "null override should clear the per-role value");
+            policy.SetStreamingEnabled(roleId: "Role", enabled: null);
+            Assert.IsTrue(condition: policy.IsStreamingEnabled(roleId: "Role", globalFallback: settings),
+                message: "null override should clear the per-role value");
         }
 
         [Test]
@@ -308,17 +321,17 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             TestCoreAISettings settings = new() { EnableStreaming = true };
 
-            new AgentBuilder("SilentRole") { SuppressBuildWarnings = true }
-                .WithStreaming(false)
+            new AgentBuilder(roleId: "SilentRole") { SuppressBuildWarnings = true }
+                .WithStreaming(enabled: false)
                 .Build()
-                .ApplyToPolicy(policy);
-            new AgentBuilder("NoisyRole") { SuppressBuildWarnings = true }
-                .WithStreaming(true)
+                .ApplyToPolicy(policy: policy);
+            new AgentBuilder(roleId: "NoisyRole") { SuppressBuildWarnings = true }
+                .WithStreaming(enabled: true)
                 .Build()
-                .ApplyToPolicy(policy);
+                .ApplyToPolicy(policy: policy);
 
-            Assert.IsFalse(policy.IsStreamingEnabled("SilentRole", settings));
-            Assert.IsTrue(policy.IsStreamingEnabled("NoisyRole", settings));
+            Assert.IsFalse(condition: policy.IsStreamingEnabled(roleId: "SilentRole", globalFallback: settings));
+            Assert.IsTrue(condition: policy.IsStreamingEnabled(roleId: "NoisyRole", globalFallback: settings));
         }
 
         [Test]
@@ -327,30 +340,29 @@ namespace CoreAI.Tests.EditMode
             CoreAISettings.ResetOverrides();
             CoreAISettings.Instance = null;
 
-            Assert.IsTrue(CoreAISettings.EnableStreaming, "Default should be true");
+            Assert.IsTrue(condition: CoreAISettings.EnableStreaming, message: "Default should be true");
 
             CoreAISettings.EnableStreaming = false;
-            Assert.IsFalse(CoreAISettings.EnableStreaming);
+            Assert.IsFalse(condition: CoreAISettings.EnableStreaming);
 
             CoreAISettings.ResetOverrides();
-            Assert.IsTrue(CoreAISettings.EnableStreaming, "ResetOverrides should restore default");
+            Assert.IsTrue(condition: CoreAISettings.EnableStreaming, message: "ResetOverrides should restore default");
         }
 
         [Test]
         public async Task ILlmClient_DefaultStreamingFallback_Error_ReturnsErrorChunk()
         {
-            ILlmClient client = new FakeLlmClient(null, "Connection failed");
+            ILlmClient client = new FakeLlmClient(response: null, error: "Connection failed");
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(
-                               new LlmCompletionRequest { UserPayload = "test" }, CancellationToken.None))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { UserPayload = "test" },
+                               cancellationToken: CancellationToken.None))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.IsTrue(chunks[0].IsDone);
-            Assert.AreEqual("Connection failed", chunks[0].Error);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.IsTrue(condition: chunks[index: 0].IsDone);
+            Assert.AreEqual(expected: "Connection failed", actual: chunks[index: 0].Error);
         }
 
         // ===================== Test Helpers =====================
@@ -425,11 +437,9 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken ct = default)
             {
                 if (_error != null)
-                {
-                    return Task.FromResult(new LlmCompletionResult { Ok = false, Error = _error });
-                }
+                    return Task.FromResult(result: new LlmCompletionResult { Ok = false, Error = _error });
 
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = _response });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = _response });
             }
 
             public void SetTools(IReadOnlyList<ILlmTool> tools)

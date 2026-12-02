@@ -1,4 +1,5 @@
 using System;
+using CoreAI.Localization;
 
 namespace CoreAI.Hub
 {
@@ -10,6 +11,8 @@ namespace CoreAI.Hub
     /// </summary>
     public abstract class HubPageBase : IHubPage
     {
+        private LocalizedCaption _caption;
+
         protected HubPageBase(string pageId, string displayName, int order)
         {
             PageId = pageId;
@@ -17,11 +20,21 @@ namespace CoreAI.Hub
             Order = order;
         }
 
+        /// <summary>
+        /// Makes the default display name follow the host's active locale; an explicit name passed by
+        /// the host stays fixed. Call once from the page constructor.
+        /// </summary>
+        protected void BindDisplayName(string key, string fallback)
+        {
+            _caption?.Dispose();
+            _caption = new LocalizedCaption(key: key, fallback: fallback, apply: text => DisplayName = text);
+        }
+
         /// <inheritdoc />
         public string PageId { get; }
 
         /// <inheritdoc />
-        public string DisplayName { get; }
+        public string DisplayName { get; private set; }
 
         /// <inheritdoc />
         public int Order { get; }
@@ -42,6 +55,8 @@ namespace CoreAI.Hub
         /// <inheritdoc />
         public virtual void OnDestroyed()
         {
+            _caption?.Dispose();
+            _caption = null;
         }
     }
 }

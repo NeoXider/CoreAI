@@ -22,15 +22,18 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         private readonly ILlmEntitlementPolicy? _policy;
         private readonly ILlmUsageSink? _sink;
         private readonly IGatewayAuthRefresher? _refresher;
-        private readonly Func<IReadOnlyList<MEAI.ChatMessage>, MEAI.ChatOptions?, GatewayRequestContext> _contextFactory;
+
+        private readonly Func<IReadOnlyList<MEAI.ChatMessage>, MEAI.ChatOptions?, GatewayRequestContext>
+            _contextFactory;
+
         private readonly ILog _log;
         private readonly ILlmAsyncMarshaler _marshaler;
         private readonly IDisposable? _ownedService;
         private readonly CancellationTokenSource _lifetime;
         private readonly CancellationToken _stop;
         private readonly SemaphoreSlim _usageSlots;
-        private readonly object _usageGate = new object();
-        private readonly HashSet<Task> _pendingUsage = new HashSet<Task>();
+        private readonly object _usageGate = new();
+        private readonly HashSet<Task> _pendingUsage = new();
         private int _disposed;
 
         /// <summary>The inner client must be a raw model adapter; tool execution stays outside this middleware.</summary>
@@ -41,24 +44,24 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             ILog? log = null, ILlmAsyncMarshaler? asyncMarshaler = null, IDisposable? ownedService = null,
             CancellationToken hostLifetime = default)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-            _options = (options ?? throw new ArgumentNullException(nameof(options))).Snapshot();
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
+            _settings = settings ?? throw new ArgumentNullException(paramName: nameof(settings));
+            _options = (options ?? throw new ArgumentNullException(paramName: nameof(options))).Snapshot();
             _policy = entitlementPolicy;
             _sink = usageSink;
             _refresher = authRefresher;
             if (_options.EnableClientPreflight && _policy == null)
-                throw new ArgumentException("Enabled gateway preflight requires a policy.");
+                throw new ArgumentException(message: "Enabled gateway preflight requires a policy.");
             if (_options.ReportUsageToGateway && _sink == null)
-                throw new ArgumentException("Enabled gateway telemetry requires a sink.");
+                throw new ArgumentException(message: "Enabled gateway telemetry requires a sink.");
             _contextFactory = contextFactory ?? GatewayRequestContext.FromMessages;
             _log = log ?? NullLog.Instance;
             _marshaler = asyncMarshaler ?? PassThroughLlmAsyncMarshaler.Instance;
             _ownedService = ownedService;
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(hostLifetime);
             _stop = _lifetime.Token;
-            _usageSlots = new SemaphoreSlim(_options.MaxConcurrentUsageReports,
-                _options.MaxConcurrentUsageReports);
+            _usageSlots = new SemaphoreSlim(initialCount: _options.MaxConcurrentUsageReports,
+                maxCount: _options.MaxConcurrentUsageReports);
         }
 
         public async Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> messages,
@@ -67,14 +70,14 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
             _stop.ThrowIfCancellationRequested();
-            MEAI.ChatMessage[] materialized = Materialize(messages);
-            GatewayRequestContext context = Context(materialized, options);
+            MEAI.ChatMessage[] materialized = Materialize(messages: messages);
+            GatewayRequestContext context = Context(messages: materialized, options: options);
             using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken, _stop);
-            using IDisposable headers = _settings.BeginRequest(context);
-            BindInvocation(context);
-            using LlmRequestContext.Scope correlation = Correlation(context);
-            await PreflightAsync(context, linked.Token);
+                token1: cancellationToken, token2: _stop);
+            using IDisposable headers = _settings.BeginRequest(context: context);
+            BindInvocation(context: context);
+            using LlmRequestContext.Scope correlation = Correlation(context: context);
+            await PreflightAsync(context: context, token: linked.Token);
             MEAI.UsageDetails? measured = null;
             string model = "";
             bool success = false;
@@ -83,16 +86,19 @@ namespace CoreAI.Infrastructure.Llm.Gateway
                 MEAI.ChatResponse response;
                 try
                 {
-                    response = await _inner.GetResponseAsync(materialized, options, linked.Token);
+                    response = await _inner.GetResponseAsync(messages: materialized, options: options,
+                        cancellationToken: linked.Token);
                 }
                 catch (LlmClientException failure) when (failure.ErrorCode == LlmErrorCode.AuthExpired)
                 {
                     linked.Token.ThrowIfCancellationRequested();
                     if (context.Request.ProviderResponseState?.RetrySuppressed == true ||
-                        !await TryRefreshAsync(linked.Token))
+                        !await TryRefreshAsync(token: linked.Token))
                         throw;
-                    response = await _inner.GetResponseAsync(materialized, options, linked.Token);
+                    response = await _inner.GetResponseAsync(messages: materialized, options: options,
+                        cancellationToken: linked.Token);
                 }
+
                 linked.Token.ThrowIfCancellationRequested();
                 measured = response.Usage;
                 model = response.ModelId ?? "";
@@ -101,25 +107,27 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             }
             finally
             {
-                await ReportUsageAsync(context, measured, model, false, success, linked.Token);
+                await ReportUsageAsync(context: context, usage: measured, model: model, streaming: false,
+                    success: success, token: linked.Token);
             }
         }
 
         public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
             IEnumerable<MEAI.ChatMessage> messages, MEAI.ChatOptions? options = null,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+            [EnumeratorCancellation]
+            CancellationToken cancellationToken = default)
         {
             ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
             _stop.ThrowIfCancellationRequested();
-            MEAI.ChatMessage[] materialized = Materialize(messages);
-            GatewayRequestContext context = Context(materialized, options);
+            MEAI.ChatMessage[] materialized = Materialize(messages: messages);
+            GatewayRequestContext context = Context(messages: materialized, options: options);
             using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(
-                cancellationToken, _stop);
-            using IDisposable headers = _settings.BeginRequest(context);
-            BindInvocation(context);
-            using LlmRequestContext.Scope correlation = Correlation(context);
-            await PreflightAsync(context, linked.Token);
+                token1: cancellationToken, token2: _stop);
+            using IDisposable headers = _settings.BeginRequest(context: context);
+            BindInvocation(context: context);
+            using LlmRequestContext.Scope correlation = Correlation(context: context);
+            await PreflightAsync(context: context, token: linked.Token);
             MEAI.UsageDetails? measured = null;
             string model = "";
             bool committed = false;
@@ -132,8 +140,9 @@ namespace CoreAI.Infrastructure.Llm.Gateway
                     bool retry = false;
                     bool completedAttempt = false;
                     IAsyncEnumerator<MEAI.ChatResponseUpdate> stream =
-                        _inner.GetStreamingResponseAsync(materialized, options, linked.Token)
-                            .GetAsyncEnumerator(linked.Token);
+                        _inner.GetStreamingResponseAsync(messages: materialized, options: options,
+                                cancellationToken: linked.Token)
+                            .GetAsyncEnumerator(cancellationToken: linked.Token);
                     try
                     {
                         while (true)
@@ -148,33 +157,32 @@ namespace CoreAI.Infrastructure.Llm.Gateway
                                 linked.Token.ThrowIfCancellationRequested();
                                 if (attempt == 0 && !committed &&
                                     context.Request.ProviderResponseState?.RetrySuppressed != true &&
-                                    await TryRefreshAsync(linked.Token))
+                                    await TryRefreshAsync(token: linked.Token))
                                 {
                                     retry = true;
                                     attempt++;
                                     break;
                                 }
+
                                 throw;
                             }
+
                             linked.Token.ThrowIfCancellationRequested();
                             if (!hasNext)
                             {
                                 completedAttempt = true;
                                 break;
                             }
+
                             MEAI.ChatResponseUpdate update = stream.Current;
-                            if (!string.IsNullOrEmpty(update.ModelId)) model = update.ModelId;
+                            if (!string.IsNullOrEmpty(value: update.ModelId)) model = update.ModelId;
                             foreach (MEAI.AIContent content in update.Contents)
-                            {
                                 if (content is MEAI.UsageContent usage && usage.Details != null)
-                                {
-                                    measured = LlmUsageAccumulator.Accumulate(measured, usage.Details);
-                                }
-                                else if (content is not MEAI.TextContent text || !string.IsNullOrEmpty(text.Text))
-                                {
+                                    measured = LlmUsageAccumulator.Accumulate(total: measured, add: usage.Details);
+                                else if (content is not MEAI.TextContent text ||
+                                         !string.IsNullOrEmpty(value: text.Text))
                                     committed = true;
-                                }
-                            }
+
                             yield return update;
                         }
                     }
@@ -182,6 +190,7 @@ namespace CoreAI.Infrastructure.Llm.Gateway
                     {
                         await stream.DisposeAsync();
                     }
+
                     if (!retry)
                     {
                         success = completedAttempt;
@@ -191,34 +200,45 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             }
             finally
             {
-                await ReportUsageAsync(context, measured, model, true, success, linked.Token);
+                await ReportUsageAsync(context: context, usage: measured, model: model, streaming: true,
+                    success: success, token: linked.Token);
             }
         }
 
         public object? GetService(Type serviceType, object? serviceKey = null)
         {
-            if (serviceType == null) throw new ArgumentNullException(nameof(serviceType));
-            if (serviceKey == null && serviceType.IsInstanceOfType(this)) return this;
-            return _inner.GetService(serviceType, serviceKey);
+            if (serviceType == null) throw new ArgumentNullException(paramName: nameof(serviceType));
+            if (serviceKey == null && serviceType.IsInstanceOfType(o: this)) return this;
+            return _inner.GetService(serviceType: serviceType, serviceKey: serviceKey);
         }
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            Cancel(_lifetime);
-            try { _inner.Dispose(); }
+            if (Interlocked.Exchange(location1: ref _disposed, value: 1) != 0) return;
+            Cancel(source: _lifetime);
+            try
+            {
+                _inner.Dispose();
+            }
             finally
             {
-                try { _ownedService?.Dispose(); }
-                finally { _lifetime.Dispose(); }
+                try
+                {
+                    _ownedService?.Dispose();
+                }
+                finally
+                {
+                    _lifetime.Dispose();
+                }
             }
         }
 
         private GatewayRequestContext Context(IReadOnlyList<MEAI.ChatMessage> messages, MEAI.ChatOptions? options)
         {
-            GatewayRequestContext context = _contextFactory(messages, options) ??
-                throw new InvalidOperationException("Gateway context factory returned no context.");
-            return context.Snapshot(messages);
+            GatewayRequestContext context = _contextFactory(arg1: messages, arg2: options) ??
+                                            throw new InvalidOperationException(
+                                                message: "Gateway context factory returned no context.");
+            return context.Snapshot(messages: messages);
         }
 
         private void BindInvocation(GatewayRequestContext context)
@@ -228,12 +248,16 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             context.Profile.Model = _settings.Model ?? "";
         }
 
-        private static MEAI.ChatMessage[] Materialize(IEnumerable<MEAI.ChatMessage> messages) =>
-            (messages ?? throw new ArgumentNullException(nameof(messages))).ToArray();
+        private static MEAI.ChatMessage[] Materialize(IEnumerable<MEAI.ChatMessage> messages)
+        {
+            return (messages ?? throw new ArgumentNullException(paramName: nameof(messages))).ToArray();
+        }
 
-        private static LlmRequestContext.Scope Correlation(GatewayRequestContext context) =>
-            LlmRequestContext.Begin(context.Request.AgentRoleId, context.Request.TraceId,
-                context.Request.IdempotencyKey, context.Request.ActorId);
+        private static LlmRequestContext.Scope Correlation(GatewayRequestContext context)
+        {
+            return LlmRequestContext.Begin(agentRoleId: context.Request.AgentRoleId, traceId: context.Request.TraceId,
+                idempotencyKey: context.Request.IdempotencyKey, actorId: context.Request.ActorId);
+        }
 
         private async Task PreflightAsync(GatewayRequestContext context, CancellationToken token)
         {
@@ -243,7 +267,8 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             LlmClientException? unavailableFailure = null;
             try
             {
-                decision = await _policy!.CheckAsync(context.Request, context.Profile, token);
+                decision = await _policy!.CheckAsync(request: context.Request, profile: context.Profile,
+                    cancellationToken: token);
             }
             catch (OperationCanceledException)
             {
@@ -258,28 +283,31 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             catch (Exception)
             {
                 token.ThrowIfCancellationRequested();
-                Warn("Gateway preflight failed; the configured availability policy was applied.");
+                Warn(message: "Gateway preflight failed; the configured availability policy was applied.");
                 decision = null;
             }
+
             token.ThrowIfCancellationRequested();
             if (decision?.IsAllowed == true) return;
             if (decision == null && _options.PreflightUnavailablePolicy == GatewayPreflightUnavailablePolicy.Allow)
                 return;
             if (decision == null)
-                throw new LlmClientException("Gateway preflight is unavailable.", LlmErrorCode.BackendUnavailable,
-                    unavailableFailure?.HttpStatus, unavailableFailure?.RetryAfterSeconds);
+                throw new LlmClientException(message: "Gateway preflight is unavailable.",
+                    errorCode: LlmErrorCode.BackendUnavailable,
+                    httpStatus: unavailableFailure?.HttpStatus,
+                    retryAfterSeconds: unavailableFailure?.RetryAfterSeconds);
             LlmErrorCode code = decision.ToProviderError().ErrorCode;
             if (code == LlmErrorCode.None || code == LlmErrorCode.ProviderError ||
                 code == LlmErrorCode.BackendUnavailable || code == LlmErrorCode.RateLimited ||
                 code == LlmErrorCode.Timeout || code == LlmErrorCode.ContextLengthExceeded)
                 code = LlmErrorCode.PermanentProviderError;
-            throw new LlmClientException("Gateway preflight denied this request.", code,
+            throw new LlmClientException(message: "Gateway preflight denied this request.", errorCode: code,
                 retryAfterSeconds: decision.RetryAfterSeconds,
-                providerErrorBody: JsonConvert.SerializeObject(new Dictionary<string, object?>
+                providerErrorBody: JsonConvert.SerializeObject(value: new Dictionary<string, object?>
                 {
-                    ["reason_code"] = decision.ReasonCode,
-                    ["message"] = decision.Message,
-                    ["retry_after_seconds"] = decision.RetryAfterSeconds
+                    [key: "reason_code"] = decision.ReasonCode,
+                    [key: "message"] = decision.Message,
+                    [key: "retry_after_seconds"] = decision.RetryAfterSeconds
                 }));
         }
 
@@ -289,15 +317,18 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             if (_refresher == null) return false;
             try
             {
-                bool refreshed = await _refresher.RefreshAsync(token);
+                bool refreshed = await _refresher.RefreshAsync(cancellationToken: token);
                 token.ThrowIfCancellationRequested();
                 return refreshed;
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception)
             {
                 token.ThrowIfCancellationRequested();
-                Warn("Gateway credential refresh failed.");
+                Warn(message: "Gateway credential refresh failed.");
                 return false;
             }
         }
@@ -305,8 +336,15 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         private async Task ReportUsageAsync(GatewayRequestContext context, MEAI.UsageDetails? usage,
             string model, bool streaming, bool success, CancellationToken token)
         {
-            try { await ReportUsageCoreAsync(context, usage, model, streaming, success, token); }
-            catch (Exception) { Warn("Gateway telemetry failed; the primary outcome was preserved."); }
+            try
+            {
+                await ReportUsageCoreAsync(context: context, usage: usage, model: model, streaming: streaming,
+                    success: success, token: token);
+            }
+            catch (Exception)
+            {
+                Warn(message: "Gateway telemetry failed; the primary outcome was preserved.");
+            }
         }
 
         private async Task ReportUsageCoreAsync(GatewayRequestContext context, MEAI.UsageDetails? usage,
@@ -314,70 +352,96 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         {
             if (!_options.ReportUsageToGateway || usage == null || token.IsCancellationRequested ||
                 _stop.IsCancellationRequested) return;
-            if (!await _usageSlots.WaitAsync(0))
+            if (!await _usageSlots.WaitAsync(millisecondsTimeout: 0))
             {
-                Warn("Gateway telemetry admission is full; the optional report was skipped.");
+                Warn(message: "Gateway telemetry admission is full; the optional report was skipped.");
                 return;
             }
-            CancellationTokenSource operationStop = CancellationTokenSource.CreateLinkedTokenSource(token, _stop);
+
+            CancellationTokenSource operationStop =
+                CancellationTokenSource.CreateLinkedTokenSource(token1: token, token2: _stop);
             Task operation;
             try
             {
                 operationStop.Token.ThrowIfCancellationRequested();
-                operation = _sink!.RecordAsync(new LlmUsageRecord
+                operation = _sink!.RecordAsync(record: new LlmUsageRecord
                 {
                     TraceId = context.Request.TraceId, RoleId = context.Request.AgentRoleId,
                     RoutingProfileId = context.Request.RoutingProfileId,
                     ExecutionMode = LlmExecutionMode.ServerManagedApi, Model = model,
-                    PromptTokens = Count(usage.InputTokenCount), CompletionTokens = Count(usage.OutputTokenCount),
-                    TotalTokens = Count(usage.TotalTokenCount), Streaming = streaming, Success = success,
-                    ReasoningTokens = Additional(usage, "completion_tokens_details.reasoning_tokens"),
-                    CacheReadTokens = Additional(usage, "prompt_tokens_details.cached_tokens"),
-                    CacheWriteTokens = Additional(usage, "prompt_tokens_details.cache_write_tokens")
-                }, operationStop.Token);
+                    PromptTokens = Count(count: usage.InputTokenCount),
+                    CompletionTokens = Count(count: usage.OutputTokenCount),
+                    TotalTokens = Count(count: usage.TotalTokenCount), Streaming = streaming, Success = success,
+                    ReasoningTokens = Additional(usage: usage, key: "completion_tokens_details.reasoning_tokens"),
+                    CacheReadTokens = Additional(usage: usage, key: "prompt_tokens_details.cached_tokens"),
+                    CacheWriteTokens = Additional(usage: usage, key: "prompt_tokens_details.cache_write_tokens")
+                }, cancellationToken: operationStop.Token);
             }
             catch (Exception)
             {
                 operationStop.Dispose();
                 _usageSlots.Release();
-                Warn("Gateway telemetry failed; the primary outcome was preserved.");
+                Warn(message: "Gateway telemetry failed; the primary outcome was preserved.");
                 return;
             }
-            lock (_usageGate) _pendingUsage.Add(operation);
-            Task observed = ObserveUsageAsync(operation, operationStop);
+
+            lock (_usageGate)
+            {
+                _pendingUsage.Add(item: operation);
+            }
+
+            Task observed = ObserveUsageAsync(operation: operation, operationStop: operationStop);
             using CancellationTokenSource deadlineStop = CancellationTokenSource.CreateLinkedTokenSource(_stop);
-            Task deadline = _marshaler.DelayAsync(_options.UsageTimeoutMilliseconds, deadlineStop.Token);
+            Task deadline = _marshaler.DelayAsync(milliseconds: _options.UsageTimeoutMilliseconds,
+                cancellationToken: deadlineStop.Token);
             Task finished = await Task.WhenAny(observed, deadline);
             if (finished != observed)
             {
-                Cancel(operationStop);
-                Warn("Gateway telemetry deadline expired; the primary outcome was preserved.");
+                Cancel(source: operationStop);
+                Warn(message: "Gateway telemetry deadline expired; the primary outcome was preserved.");
             }
             else
             {
                 await observed;
             }
-            Cancel(deadlineStop);
+
+            Cancel(source: deadlineStop);
         }
 
         private async Task ObserveUsageAsync(Task operation, CancellationTokenSource operationStop)
         {
-            try { await operation; }
-            catch (OperationCanceledException) { }
-            catch (Exception) { Warn("Gateway telemetry failed; the primary outcome was preserved."); }
+            try
+            {
+                await operation;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (Exception)
+            {
+                Warn(message: "Gateway telemetry failed; the primary outcome was preserved.");
+            }
             finally
             {
-                lock (_usageGate) _pendingUsage.Remove(operation);
+                lock (_usageGate)
+                {
+                    _pendingUsage.Remove(item: operation);
+                }
+
                 operationStop.Dispose();
                 _usageSlots.Release();
             }
         }
 
-        private static int Count(long? count) =>
-            (int)Math.Max(0, Math.Min(int.MaxValue, count ?? 0));
+        private static int Count(long? count)
+        {
+            return (int)Math.Max(val1: 0, val2: Math.Min(val1: int.MaxValue, val2: count ?? 0));
+        }
 
-        private static int Additional(MEAI.UsageDetails usage, string key) =>
-            Count(AdditionalCount(usage, key));
+        private static int Additional(MEAI.UsageDetails usage, string key)
+        {
+            return Count(count: AdditionalCount(usage: usage, requested: key));
+        }
 
         private static long AdditionalCount(MEAI.UsageDetails usage, string requested)
         {
@@ -387,36 +451,52 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             {
                 string key = count.Key ?? "";
                 bool matches = requested == "completion_tokens_details.reasoning_tokens"
-                    ? key.Equals("reasoning_tokens", StringComparison.OrdinalIgnoreCase) ||
-                      key.EndsWith(".reasoning_tokens", StringComparison.OrdinalIgnoreCase)
-                    : key.IndexOf("cache", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                    ? key.Equals(value: "reasoning_tokens", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                      key.EndsWith(value: ".reasoning_tokens", comparisonType: StringComparison.OrdinalIgnoreCase)
+                    : key.IndexOf(value: "cache", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 &&
                       (requested == "prompt_tokens_details.cached_tokens"
-                          ? key.IndexOf("read", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            key.IndexOf("cached", StringComparison.OrdinalIgnoreCase) >= 0
-                          : key.IndexOf("write", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            key.IndexOf("creation", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            key.IndexOf("create", StringComparison.OrdinalIgnoreCase) >= 0);
-                if (matches) total = Math.Min(int.MaxValue, total + Math.Min(int.MaxValue, Math.Max(0, count.Value)));
+                          ? key.IndexOf(value: "read", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            key.IndexOf(value: "cached", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0
+                          : key.IndexOf(value: "write", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            key.IndexOf(value: "creation", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 ||
+                            key.IndexOf(value: "create", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0);
+                if (matches)
+                    total = Math.Min(val1: int.MaxValue,
+                        val2: total + Math.Min(val1: int.MaxValue, val2: Math.Max(val1: 0, val2: count.Value)));
             }
+
             return total;
         }
 
         private void Warn(string message)
         {
-            try { _log.Warn(message, LogTag.Llm); }
-            catch { }
+            try
+            {
+                _log.Warn(message: message, tag: LogTag.Llm);
+            }
+            catch
+            {
+            }
         }
 
         private static void Cancel(CancellationTokenSource source)
         {
-            try { source.Cancel(); }
-            catch (ObjectDisposedException) { }
-            catch (AggregateException) { }
+            try
+            {
+                source.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (AggregateException)
+            {
+            }
         }
 
         private void ThrowIfDisposed()
         {
-            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(GatewayChatClient));
+            if (Volatile.Read(location: ref _disposed) != 0)
+                throw new ObjectDisposedException(objectName: nameof(GatewayChatClient));
         }
     }
 }

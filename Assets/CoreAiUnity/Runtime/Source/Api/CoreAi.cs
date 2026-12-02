@@ -36,6 +36,17 @@ namespace CoreAI
     ///     Debug.Log(chunk.Text);
     /// </code>
     /// <para>
+    /// <b>Failures.</b> A string-returning call never hands a failure back as the reply: a provider error, a
+    /// missing backend or an empty completion throws <see cref="LlmRequestFailedException"/> (an
+    /// <see cref="InvalidOperationException"/> carrying <see cref="LlmErrorCode"/>; pass its
+    /// <see cref="LlmRequestFailedException.Failure"/> to <see cref="LlmErrorPresentation.ToUserMessage(LlmClientException, string)"/>
+    /// for a player-facing sentence), a stopped turn throws <see cref="OperationCanceledException"/> and a library
+    /// timeout <see cref="LlmOperationTimeoutException"/>. The <c>*ResultAsync</c> twins return the same failure as an
+    /// <see cref="LlmCompletionResult"/> with <c>Ok = false</c> instead. With a host orchestrator that exposes no typed
+    /// results (not <see cref="IAiTaskResultService"/>) the buffered string calls return what that orchestrator
+    /// returns, because nothing else is known about the turn.
+    /// </para>
+    /// <para>
     /// Services resolve lazily from the first located <see cref="CoreAILifetimeScope"/>.
     /// Cached instances retire when the resolved scope disappears or its container changes.
     /// Use <see cref="Invalidate"/> for other host composition changes that require a fresh resolution.
@@ -50,15 +61,39 @@ namespace CoreAI
         private static IAiOrchestrationService? _orchestrator;
         private static Func<IAiOrchestrationService>? _orchestratorResolver;
         private static ICoreAISettings? _settings;
+        private static CoreAiAgent? _agent;
         private static readonly object ToolCallSyncRoot = new();
-        private static readonly InMemoryLlmToolCallHistory ToolCallHistory = new(512);
+        private static readonly InMemoryLlmToolCallHistory ToolCallHistory = new(capacity: 512);
         private static event Action<LlmToolCallRecord>? OnToolCallRecord;
 
         // Static facade: no DI scope is guaranteed here, so route through the shared fallback
         // game logger instead of UnityEngine.Debug (keeps feature filtering and sink routing).
         private static void LogFacadeWarning(string message)
         {
-            GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.Core, message);
+            GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.Core, message: message);
+        }
+
+        /// <summary>
+        /// The player's agent, the one the T overlay and the F2 chat talk to: the same role (the Agent), history and
+        /// orchestrator session, from code. Three lines get an answer in a scene with a CoreAI scope:
+        /// <code>
+        /// string answer = await CoreAi.Agent.AskAsync("Build a red tower next to me");
+        /// await foreach (string text in CoreAi.Agent.StreamAsync("Explain the last mod")) Debug.Log(text);
+        /// string idea = await CoreAi.Agent.AskAsync("Name this level", new AgentAskOptions { UseSession = false });
+        /// </code>
+        /// Without a configured model <see cref="CoreAiAgent.AskAsync"/> throws <see cref="AgentNotConfiguredException"/>
+        /// with what to set. The services are resolved on every call, so the same object follows scene changes.
+        /// </summary>
+        public static CoreAiAgent Agent
+        {
+            get
+            {
+                lock (SyncRoot)
+                {
+                    return _agent ??= new CoreAiAgent(port: new CoreAiChatServiceAgentPort(chat: RequireChatService,
+                        settings: () => GetSettings()!));
+                }
+            }
         }
 
         /// <summary>True when CoreAI services resolved successfully.</summary>
@@ -68,7 +103,7 @@ namespace CoreAI
             {
                 lock (SyncRoot)
                 {
-                    return TryResolve(out _, out _, out _);
+                    return TryResolve(chatService: out _, orchestrator: out _, settings: out _);
                 }
             }
         }
@@ -86,6 +121,7 @@ namespace CoreAI
                 _orchestrator = null;
                 _orchestratorResolver = null;
                 _settings = null;
+                _agent = null;
             }
 
             // CoreAI.Core is UnityEngine-free, so its static facade state is reset here to survive
@@ -101,10 +137,7 @@ namespace CoreAI
         /// </summary>
         public static void SetResolver(Func<IAiOrchestrationService> resolver)
         {
-            if (resolver == null)
-            {
-                throw new ArgumentNullException(nameof(resolver));
-            }
+            if (resolver == null) throw new ArgumentNullException(paramName: nameof(resolver));
 
             lock (SyncRoot)
             {
@@ -122,14 +155,75 @@ namespace CoreAI
         /// <paramref name="roleId"/> when ChatHistory is enabled.
         /// </summary>
         /// <remarks>Use <c>await</c> only; blocking the Unity main thread via <c>.Result</c>/<c>.Wait()</c> risks deadlocks with MEAI marshaling.</remarks>
+        /// <exception cref="LlmRequestFailedException">The turn failed (see the class summary).</exception>
         public static async Task<string?> AskAsync(
             string userMessage,
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
             CoreAiChatService svc = RequireChatService();
-            AiTaskRequest task = svc.CreateTaskRequest(userMessage, roleId);
-            return await svc.SendMessageAsync(task, cancellationToken);
+            return await SendTextAsync(svc: svc, task: svc.CreateTaskRequest(userText: userMessage, roleId: roleId),
+                operation: AskOperation,
+                cancellationToken: cancellationToken);
+        }
+
+        /// <summary>
+        /// <see cref="AskAsync(string, string, CancellationToken)"/> that returns the whole outcome: the reply, or
+        /// <c>Ok = false</c> with <see cref="LlmCompletionResult.ErrorCode"/>, the HTTP status and the error text,
+        /// plus usage. Never throws for a failed turn; a stopped turn throws <see cref="OperationCanceledException"/>.
+        /// Needs an orchestrator with typed results (every built-in composition).
+        /// </summary>
+        /// <exception cref="NotSupportedException">The host orchestrator exposes no typed task results.</exception>
+        public static Task<LlmCompletionResult> AskResultAsync(
+            string userMessage,
+            string roleId = BuiltInAgentRoleIds.SmartChat,
+            CancellationToken cancellationToken = default)
+        {
+            CoreAiChatService svc = RequireChatService();
+            return svc.SendMessageResultAsync(request: svc.CreateTaskRequest(userText: userMessage, roleId: roleId),
+                ct: cancellationToken);
+        }
+
+        /// <summary><see cref="AskResultAsync(string, string, CancellationToken)"/> with one attachment.</summary>
+        public static Task<LlmCompletionResult> AskResultAsync(
+            string userMessage,
+            AiAttachment attachment,
+            string roleId = BuiltInAgentRoleIds.SmartChat,
+            CancellationToken cancellationToken = default)
+        {
+            return AskResultAsync(userMessage: userMessage, attachments: AiAttachmentList.Of(attachment: attachment),
+                roleId: roleId, cancellationToken: cancellationToken);
+        }
+
+        /// <summary><see cref="AskResultAsync(string, string, CancellationToken)"/> with any number of attachments.</summary>
+        public static Task<LlmCompletionResult> AskResultAsync(
+            string userMessage,
+            IReadOnlyList<AiAttachment>? attachments,
+            string roleId = BuiltInAgentRoleIds.SmartChat,
+            CancellationToken cancellationToken = default)
+        {
+            CoreAiChatService svc = RequireChatService();
+            return svc.SendMessageResultAsync(
+                request: svc.CreateTaskRequest(userText: userMessage, roleId: roleId, attachments: attachments),
+                ct: cancellationToken);
+        }
+
+        private const string AskOperation = "CoreAi.AskAsync";
+
+        /// <summary>
+        /// The buffered string path: the typed result when the orchestrator has one (a failure throws), the legacy
+        /// string otherwise.
+        /// </summary>
+        private static async Task<string?> SendTextAsync(
+            CoreAiChatService svc,
+            AiTaskRequest task,
+            string operation,
+            CancellationToken cancellationToken)
+        {
+            if (!svc.SupportsTaskResults) return await svc.SendMessageAsync(request: task, ct: cancellationToken);
+
+            LlmCompletionResult result = await svc.SendMessageResultAsync(request: task, ct: cancellationToken);
+            return LlmTurnFailure.ContentOrThrow(result: result, operation: operation);
         }
 
         /// <summary>
@@ -146,7 +240,8 @@ namespace CoreAI
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return AskAsync(userMessage, AiAttachmentList.Of(attachment), roleId, cancellationToken);
+            return AskAsync(userMessage: userMessage, attachments: AiAttachmentList.Of(attachment: attachment),
+                roleId: roleId, cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -168,8 +263,10 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             CoreAiChatService svc = RequireChatService();
-            AiTaskRequest task = svc.CreateTaskRequest(userMessage, roleId, attachments);
-            return await svc.SendMessageAsync(task, cancellationToken);
+            return await SendTextAsync(svc: svc,
+                task: svc.CreateTaskRequest(userText: userMessage, roleId: roleId, attachments: attachments),
+                operation: AskOperation,
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -202,7 +299,8 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             return RequireChatService()
-                .AskWithCameraAsync(prompt, cameraName, roleId, width, height, cancellationToken);
+                .AskWithCameraAsync(prompt: prompt, cameraName: cameraName, roleId: roleId, width: width,
+                    height: height, ct: cancellationToken);
         }
 
         /// <summary>
@@ -217,56 +315,85 @@ namespace CoreAI
             int height = 512,
             CancellationToken cancellationToken = default)
         {
-            return RequireChatService().AskWithCameraAsync(prompt, camera, roleId, width, height, cancellationToken);
+            return RequireChatService().AskWithCameraAsync(prompt: prompt, camera: camera, roleId: roleId, width: width,
+                height: height, ct: cancellationToken);
         }
 
         /// <summary>
-        /// Registers the scene-camera tool <c>capture_camera</c> (<see cref="Infrastructure.World.CameraLlmTool"/>)
-        /// on <paramref name="roleId"/> so a vision-capable model can autonomously request a screenshot — but only
-        /// when <see cref="IsVisionEnabled"/> is <c>true</c>. For text-only models this is a no-op (the tool is
-        /// omitted), satisfying the capability gate on the tool-registration side. Returns whether the tool
-        /// was registered.
+        /// Registers the agent-vision <c>camera</c> tool (<see cref="Vision.CameraLlmTool"/>: <c>camera_capture</c>,
+        /// alias <c>screenshot</c>, <c>camera_look</c>, <c>camera_orbit</c>, <c>camera_list</c>) on
+        /// <paramref name="roleId"/> so a vision-capable model can request a screenshot — but only when
+        /// <see cref="IsVisionEnabled"/> is <c>true</c>. For text-only models this is a no-op. Returns whether the
+        /// role has the tool afterwards (it may already have had it).
         /// <para>
         /// Nothing else is needed to show the model the picture: the tool returns an <see cref="LlmToolImageResult"/>
         /// and the tool loop lifts the frame into a user image message before the next request, automatically.
-        /// Naming: <c>capture_camera</c> is this scene tool; <c>camera_capture</c> (alias <c>screenshot</c>) is the
-        /// agent-vision tool of <see cref="Vision.CameraLlmTool"/>, added per role by
-        /// <see cref="CoreAiChatService.TryEnsureCameraToolForRole"/> (the chat panel calls it). Both deliver their
-        /// frames the same way.
+        /// The older scene tool <c>camera_tool</c> (<c>capture_camera</c>) this method used to register was removed
+        /// after its release of aliasing; a request allowlist that still names it reaches the <c>camera</c> tool.
         /// </para>
         /// </summary>
         public static bool RegisterCameraVisionTool(string roleId = BuiltInAgentRoleIds.SmartChat)
         {
-            if (string.IsNullOrWhiteSpace(roleId) || !IsVisionEnabled())
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId) || !IsVisionEnabled()) return false;
 
             lock (SyncRoot)
             {
-                if (!TryResolve(out _, out _, out _) || _scope?.Container == null)
+                if (!TryResolve(chatService: out _, orchestrator: out _, settings: out _) || _scope?.Container == null)
                 {
-                    LogFacadeWarning("[CoreAi] RegisterCameraVisionTool: CoreAI services not resolved.");
+                    LogFacadeWarning(message: "[CoreAi] RegisterCameraVisionTool: CoreAI services not resolved.");
                     return false;
                 }
 
                 try
                 {
-                    AgentMemoryPolicy policy = (AgentMemoryPolicy)_scope.Container.Resolve(typeof(AgentMemoryPolicy));
-                    if (policy == null)
-                    {
-                        return false;
-                    }
+                    AgentMemoryPolicy policy =
+                        (AgentMemoryPolicy)_scope.Container.Resolve(type: typeof(AgentMemoryPolicy));
+                    if (policy == null) return false;
 
-                    policy.AddToolForRole(roleId.Trim(), new Infrastructure.World.CameraLlmTool());
-                    return true;
+                    Vision.IAgentCameraService cameraService = ResolveCameraServiceOrDefault();
+                    string role = roleId.Trim();
+                    return CoreAiChatCameraTools.TryAttachCameraTool(policy: policy, cameraService: cameraService,
+                               roleId: role, enabled: true) ||
+                           RoleHasTool(policy: policy, roleId: role, toolName: CoreAiChatCameraTools.CameraToolName);
                 }
                 catch (Exception ex)
                 {
-                    LogFacadeWarning($"[CoreAi] RegisterCameraVisionTool failed: {ex.Message}");
+                    LogFacadeWarning(message: $"[CoreAi] RegisterCameraVisionTool failed: {ex.Message}");
                     return false;
                 }
             }
+        }
+
+        /// <summary>
+        /// The scope's camera service, or a new <see cref="Vision.AgentCameraService"/> when the scope registers none
+        /// (a host without the world installer, which the removed scene tool served from <c>Camera.main</c>).
+        /// </summary>
+        private static Vision.IAgentCameraService ResolveCameraServiceOrDefault()
+        {
+            try
+            {
+                if (_scope.Container.Resolve(type: typeof(Vision.IAgentCameraService)) is Vision.IAgentCameraService
+                    service)
+                    return service;
+            }
+            catch (Exception ex)
+            {
+                LogFacadeWarning(
+                    message: $"[CoreAi] RegisterCameraVisionTool: no camera service registered ({ex.Message}); " +
+                             "the camera tool uses its own.");
+            }
+
+            return new Vision.AgentCameraService();
+        }
+
+        private static bool RoleHasTool(AgentMemoryPolicy policy, string roleId, string toolName)
+        {
+            foreach (ILlmTool tool in policy.GetToolsForRole(roleId: roleId))
+                if (tool != null && string.Equals(a: tool.Name, b: toolName,
+                        comparisonType: StringComparison.OrdinalIgnoreCase))
+                    return true;
+
+            return false;
         }
 
         /// <summary>
@@ -278,36 +405,31 @@ namespace CoreAI
         /// </summary>
         public static bool RegisterGameStateTool(string roleId = BuiltInAgentRoleIds.SmartChat)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             lock (SyncRoot)
             {
-                if (!TryResolve(out _, out _, out _) || _scope?.Container == null)
+                if (!TryResolve(chatService: out _, orchestrator: out _, settings: out _) || _scope?.Container == null)
                 {
-                    LogFacadeWarning("[CoreAi] RegisterGameStateTool: CoreAI services not resolved.");
+                    LogFacadeWarning(message: "[CoreAi] RegisterGameStateTool: CoreAI services not resolved.");
                     return false;
                 }
 
                 try
                 {
-                    AgentMemoryPolicy policy = (AgentMemoryPolicy)_scope.Container.Resolve(typeof(AgentMemoryPolicy));
+                    AgentMemoryPolicy policy =
+                        (AgentMemoryPolicy)_scope.Container.Resolve(type: typeof(AgentMemoryPolicy));
                     Session.ISessionTelemetryProvider telemetry =
                         (Session.ISessionTelemetryProvider)_scope.Container.Resolve(
-                            typeof(Session.ISessionTelemetryProvider));
-                    if (policy == null || telemetry == null)
-                    {
-                        return false;
-                    }
+                            type: typeof(Session.ISessionTelemetryProvider));
+                    if (policy == null || telemetry == null) return false;
 
-                    policy.AddToolForRole(roleId.Trim(), new GameStateLlmTool(telemetry));
+                    policy.AddToolForRole(roleId: roleId.Trim(), tool: new GameStateLlmTool(telemetry: telemetry));
                     return true;
                 }
                 catch (Exception ex)
                 {
-                    LogFacadeWarning($"[CoreAi] RegisterGameStateTool failed: {ex.Message}");
+                    LogFacadeWarning(message: $"[CoreAi] RegisterGameStateTool failed: {ex.Message}");
                     return false;
                 }
             }
@@ -323,33 +445,28 @@ namespace CoreAI
         /// </summary>
         public static bool AddSkillForRole(string roleId, SkillSet skill)
         {
-            if (string.IsNullOrWhiteSpace(roleId) || skill == null)
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId) || skill == null) return false;
 
             lock (SyncRoot)
             {
-                if (!TryResolve(out _, out _, out _) || _scope?.Container == null)
+                if (!TryResolve(chatService: out _, orchestrator: out _, settings: out _) || _scope?.Container == null)
                 {
-                    LogFacadeWarning("[CoreAi] AddSkillForRole: CoreAI services not resolved.");
+                    LogFacadeWarning(message: "[CoreAi] AddSkillForRole: CoreAI services not resolved.");
                     return false;
                 }
 
                 try
                 {
-                    AgentMemoryPolicy policy = (AgentMemoryPolicy)_scope.Container.Resolve(typeof(AgentMemoryPolicy));
-                    if (policy == null)
-                    {
-                        return false;
-                    }
+                    AgentMemoryPolicy policy =
+                        (AgentMemoryPolicy)_scope.Container.Resolve(type: typeof(AgentMemoryPolicy));
+                    if (policy == null) return false;
 
-                    policy.AddSkillForRole(roleId.Trim(), skill);
+                    policy.AddSkillForRole(roleId: roleId.Trim(), skill: skill);
                     return true;
                 }
                 catch (Exception ex)
                 {
-                    LogFacadeWarning($"[CoreAi] AddSkillForRole failed: {ex.Message}");
+                    LogFacadeWarning(message: $"[CoreAi] AddSkillForRole failed: {ex.Message}");
                     return false;
                 }
             }
@@ -374,7 +491,8 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             return RequireChatService()
-                .AskWithImageFollowUpAsync(followUpPrompt, captureCameraResultJson, roleId, cancellationToken);
+                .AskWithImageFollowUpAsync(followUpPrompt: followUpPrompt,
+                    captureCameraResultJson: captureCameraResultJson, roleId: roleId, ct: cancellationToken);
         }
 
         /// <summary>
@@ -397,7 +515,8 @@ namespace CoreAI
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return RequireChatService().AskWithImageFollowUpAsync(followUpPrompt, image, roleId, cancellationToken);
+            return RequireChatService().AskWithImageFollowUpAsync(followUpPrompt: followUpPrompt, image: image,
+                roleId: roleId, ct: cancellationToken);
         }
 
         /// <summary>
@@ -408,7 +527,8 @@ namespace CoreAI
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return StreamTextAsync(userMessage, null, roleId, cancellationToken);
+            return StreamTextAsync(userMessage: userMessage, attachments: null, roleId: roleId,
+                cancellationToken: cancellationToken);
         }
 
         /// <summary><see cref="StreamAsync(string, string, CancellationToken)"/> with one attachment (image or text file).</summary>
@@ -418,7 +538,8 @@ namespace CoreAI
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return StreamTextAsync(userMessage, AiAttachmentList.Of(attachment), roleId, cancellationToken);
+            return StreamTextAsync(userMessage: userMessage, attachments: AiAttachmentList.Of(attachment: attachment),
+                roleId: roleId, cancellationToken: cancellationToken);
         }
 
         /// <summary><see cref="StreamAsync(string, string, CancellationToken)"/> with any number of attachments.</summary>
@@ -428,7 +549,8 @@ namespace CoreAI
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return StreamTextAsync(userMessage, attachments, roleId, cancellationToken);
+            return StreamTextAsync(userMessage: userMessage, attachments: attachments, roleId: roleId,
+                cancellationToken: cancellationToken);
         }
 
         // WHY: one iterator behind the public overloads - the service is still resolved on the first MoveNextAsync,
@@ -442,23 +564,16 @@ namespace CoreAI
         {
             CoreAiChatService svc = RequireChatService();
             await foreach (LlmStreamChunk chunk in attachments == null
-                               ? svc.SendMessageStreamingAsync(userMessage, roleId, cancellationToken)
-                               : svc.SendMessageStreamingAsync(userMessage, attachments, roleId, cancellationToken))
+                               ? svc.SendMessageStreamingAsync(userText: userMessage, roleId: roleId,
+                                   ct: cancellationToken)
+                               : svc.SendMessageStreamingAsync(userText: userMessage, attachments: attachments,
+                                   roleId: roleId, ct: cancellationToken))
             {
-                if (!string.IsNullOrEmpty(chunk.Error))
-                {
-                    throw new InvalidOperationException($"CoreAi.StreamAsync failed: {chunk.Error}");
-                }
+                LlmTurnFailure.ThrowIfFailed(chunk: chunk, operation: "CoreAi.StreamAsync");
 
-                if (chunk.IsDone && string.IsNullOrEmpty(chunk.Text))
-                {
-                    yield break;
-                }
+                if (chunk.IsDone && string.IsNullOrEmpty(value: chunk.Text)) yield break;
 
-                if (!string.IsNullOrEmpty(chunk.Text))
-                {
-                    yield return chunk.Text;
-                }
+                if (!string.IsNullOrEmpty(value: chunk.Text)) yield return chunk.Text;
             }
         }
 
@@ -471,7 +586,7 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             CoreAiChatService svc = RequireChatService();
-            return svc.SendMessageStreamingAsync(userMessage, roleId, cancellationToken);
+            return svc.SendMessageStreamingAsync(userText: userMessage, roleId: roleId, ct: cancellationToken);
         }
 
         /// <summary><see cref="StreamChunksAsync(string, string, CancellationToken)"/> with one attachment.</summary>
@@ -481,7 +596,8 @@ namespace CoreAI
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken cancellationToken = default)
         {
-            return StreamChunksAsync(userMessage, AiAttachmentList.Of(attachment), roleId, cancellationToken);
+            return StreamChunksAsync(userMessage: userMessage, attachments: AiAttachmentList.Of(attachment: attachment),
+                roleId: roleId, cancellationToken: cancellationToken);
         }
 
         /// <summary><see cref="StreamChunksAsync(string, string, CancellationToken)"/> with any number of attachments.</summary>
@@ -492,7 +608,8 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             CoreAiChatService svc = RequireChatService();
-            return svc.SendMessageStreamingAsync(userMessage, attachments, roleId, cancellationToken);
+            return svc.SendMessageStreamingAsync(userText: userMessage, attachments: attachments, roleId: roleId,
+                ct: cancellationToken);
         }
 
         /// <summary>
@@ -508,13 +625,17 @@ namespace CoreAI
         {
             CoreAiChatService svc = RequireChatService();
             IAiOrchestrationService orchestrator = RequireOrchestrator();
-            return svc.SendMessageStreamingAsync(ResolveActorBeforeAdmission(orchestrator, task), cancellationToken);
+            return svc.SendMessageStreamingAsync(
+                request: ResolveActorBeforeAdmission(orchestrator: orchestrator, task: task), ct: cancellationToken);
         }
 
         /// <summary>
         /// Chooses streaming vs buffered mode using <see cref="CoreAiChatService.IsStreamingEnabled(string, bool?)"/>.
         /// Optional <paramref name="onChunk"/> receives live text fragments; returns the full concatenated string.
+        /// A stream that ends with an error throws like <see cref="StreamAsync(string, string, CancellationToken)"/>
+        /// (the fragments already delivered stay delivered); a failed buffered turn throws the same way.
         /// </summary>
+        /// <exception cref="LlmRequestFailedException">The turn failed (see the class summary).</exception>
         public static Task<string?> SmartAskAsync(
             string userMessage,
             string roleId = BuiltInAgentRoleIds.SmartChat,
@@ -523,8 +644,9 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             CoreAiChatService svc = RequireChatService();
-            return svc.SendMessageSmartAsync(userMessage, roleId, AdaptTextChunks(onChunk), uiStreamingOverride,
-                cancellationToken)!;
+            return svc.SendMessageSmartAsync(userText: userMessage, roleId: roleId,
+                onChunk: AdaptTextChunks(onChunk: onChunk), uiStreamingOverride: uiStreamingOverride,
+                ct: cancellationToken)!;
         }
 
         /// <summary><see cref="SmartAskAsync(string, string, Action{string}, bool?, CancellationToken)"/> with one attachment.</summary>
@@ -536,8 +658,9 @@ namespace CoreAI
             bool? uiStreamingOverride = null,
             CancellationToken cancellationToken = default)
         {
-            return SmartAskAsync(userMessage, AiAttachmentList.Of(attachment), roleId, onChunk, uiStreamingOverride,
-                cancellationToken);
+            return SmartAskAsync(userMessage: userMessage, attachments: AiAttachmentList.Of(attachment: attachment),
+                roleId: roleId, onChunk: onChunk, uiStreamingOverride: uiStreamingOverride,
+                cancellationToken: cancellationToken);
         }
 
         /// <summary><see cref="SmartAskAsync(string, string, Action{string}, bool?, CancellationToken)"/> with any number of attachments.</summary>
@@ -550,8 +673,58 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             CoreAiChatService svc = RequireChatService();
-            return svc.SendMessageSmartAsync(userMessage, attachments, roleId, AdaptTextChunks(onChunk),
-                uiStreamingOverride, cancellationToken)!;
+            return svc.SendMessageSmartAsync(userText: userMessage, attachments: attachments, roleId: roleId,
+                onChunk: AdaptTextChunks(onChunk: onChunk),
+                uiStreamingOverride: uiStreamingOverride, ct: cancellationToken)!;
+        }
+
+        /// <summary>
+        /// <see cref="SmartAskAsync(string, string, Action{string}, bool?, CancellationToken)"/> that returns the whole
+        /// outcome: <c>Ok = false</c> with the error category and the text streamed so far for a failed turn, instead
+        /// of an exception. A stopped turn throws <see cref="OperationCanceledException"/>.
+        /// </summary>
+        public static Task<LlmCompletionResult> SmartAskResultAsync(
+            string userMessage,
+            string roleId = BuiltInAgentRoleIds.SmartChat,
+            Action<string>? onChunk = null,
+            bool? uiStreamingOverride = null,
+            CancellationToken cancellationToken = default)
+        {
+            CoreAiChatService svc = RequireChatService();
+            return svc.SendMessageSmartResultAsync(
+                request: svc.CreateTaskRequest(userText: userMessage, roleId: roleId),
+                onChunk: AdaptTextChunks(onChunk: onChunk),
+                uiStreamingOverride: uiStreamingOverride, ct: cancellationToken);
+        }
+
+        /// <summary><see cref="SmartAskResultAsync(string, string, Action{string}, bool?, CancellationToken)"/> with one attachment.</summary>
+        public static Task<LlmCompletionResult> SmartAskResultAsync(
+            string userMessage,
+            AiAttachment attachment,
+            string roleId = BuiltInAgentRoleIds.SmartChat,
+            Action<string>? onChunk = null,
+            bool? uiStreamingOverride = null,
+            CancellationToken cancellationToken = default)
+        {
+            return SmartAskResultAsync(userMessage: userMessage,
+                attachments: AiAttachmentList.Of(attachment: attachment), roleId: roleId, onChunk: onChunk,
+                uiStreamingOverride: uiStreamingOverride, cancellationToken: cancellationToken);
+        }
+
+        /// <summary><see cref="SmartAskResultAsync(string, string, Action{string}, bool?, CancellationToken)"/> with any number of attachments.</summary>
+        public static Task<LlmCompletionResult> SmartAskResultAsync(
+            string userMessage,
+            IReadOnlyList<AiAttachment>? attachments,
+            string roleId = BuiltInAgentRoleIds.SmartChat,
+            Action<string>? onChunk = null,
+            bool? uiStreamingOverride = null,
+            CancellationToken cancellationToken = default)
+        {
+            CoreAiChatService svc = RequireChatService();
+            return svc.SendMessageSmartResultAsync(
+                request: svc.CreateTaskRequest(userText: userMessage, roleId: roleId, attachments: attachments),
+                onChunk: AdaptTextChunks(onChunk: onChunk), uiStreamingOverride: uiStreamingOverride,
+                ct: cancellationToken);
         }
 
         private static Action<LlmStreamChunk>? AdaptTextChunks(Action<string>? onChunk)
@@ -560,23 +733,55 @@ namespace CoreAI
                 ? null
                 : new Action<LlmStreamChunk>(chunk =>
                 {
-                    if (!string.IsNullOrEmpty(chunk.Text) && !chunk.IsDone)
-                    {
-                        onChunk(chunk.Text);
-                    }
+                    if (!string.IsNullOrEmpty(value: chunk.Text) && !chunk.IsDone) onChunk(obj: chunk.Text);
                 });
         }
 
         /// <summary>
         /// Full orchestrator pass: telemetry snapshot, prompt composition, authority, queued execution,
-        /// structured-response policy, <c>ApplyAiGameCommand</c> publication, metrics. Returns <c>null</c> when authority/validation blocks the turn.
+        /// structured-response policy, <c>ApplyAiGameCommand</c> publication, metrics. A turn that authority or
+        /// validation blocks, or that the provider fails, throws <see cref="LlmRequestFailedException"/> (the code
+        /// says which: <see cref="LlmErrorCode.InvalidRequest"/> for a blocked or invalid turn), never <c>null</c>
+        /// and never the error text. <see cref="OrchestrateResultAsync"/> returns the outcome without throwing.
         /// </summary>
+        /// <exception cref="LlmRequestFailedException">The turn failed (see the class summary).</exception>
         public static Task<string?> OrchestrateAsync(
             AiTaskRequest task,
             CancellationToken cancellationToken = default)
         {
             IAiOrchestrationService svc = RequireOrchestrator();
-            return svc.RunTaskAsync(ResolveActorBeforeAdmission(svc, task), cancellationToken)!;
+            AiTaskRequest admitted = ResolveActorBeforeAdmission(orchestrator: svc, task: task);
+            return svc is IAiTaskResultService typed && typed.SupportsTaskResults
+                ? OrchestrateTypedAsync(typed: typed, admitted: admitted, cancellationToken: cancellationToken)
+                : svc.RunTaskAsync(task: admitted, cancellationToken: cancellationToken)!;
+        }
+
+        private static async Task<string?> OrchestrateTypedAsync(
+            IAiTaskResultService typed,
+            AiTaskRequest admitted,
+            CancellationToken cancellationToken)
+        {
+            LlmCompletionResult result =
+                await typed.RunTaskResultAsync(task: admitted, cancellationToken: cancellationToken);
+            return LlmTurnFailure.ContentOrThrow(result: result, operation: "CoreAi.OrchestrateAsync");
+        }
+
+        /// <summary>
+        /// <see cref="OrchestrateAsync"/> that returns the whole outcome (<c>Ok = false</c> with the error category
+        /// for a blocked or failed turn) instead of throwing; a stopped turn throws
+        /// <see cref="OperationCanceledException"/>.
+        /// </summary>
+        /// <exception cref="NotSupportedException">The host orchestrator exposes no typed task results.</exception>
+        public static Task<LlmCompletionResult> OrchestrateResultAsync(
+            AiTaskRequest task,
+            CancellationToken cancellationToken = default)
+        {
+            IAiOrchestrationService svc = RequireOrchestrator();
+            if (svc is not IAiTaskResultService typed || !typed.SupportsTaskResults)
+                throw new NotSupportedException(message: "The orchestrator does not expose typed task results.");
+
+            return typed.RunTaskResultAsync(task: ResolveActorBeforeAdmission(orchestrator: svc, task: task),
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -588,7 +793,8 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             IAiOrchestrationService svc = RequireOrchestrator();
-            return svc.RunStreamingAsync(ResolveActorBeforeAdmission(svc, task), cancellationToken);
+            return svc.RunStreamingAsync(task: ResolveActorBeforeAdmission(orchestrator: svc, task: task),
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -600,22 +806,17 @@ namespace CoreAI
             CancellationToken cancellationToken = default)
         {
             StringBuilder sb = new();
-            await foreach (LlmStreamChunk chunk in OrchestrateStreamAsync(task, cancellationToken))
+            await foreach (LlmStreamChunk chunk in OrchestrateStreamAsync(task: task,
+                               cancellationToken: cancellationToken))
             {
-                if (!string.IsNullOrEmpty(chunk.Error))
-                {
-                    throw new InvalidOperationException($"CoreAi.OrchestrateStream failed: {chunk.Error}");
-                }
+                LlmTurnFailure.ThrowIfFailed(chunk: chunk, operation: "CoreAi.OrchestrateStream");
 
-                if (chunk.IsDone)
-                {
-                    break;
-                }
+                if (chunk.IsDone) break;
 
-                if (!string.IsNullOrEmpty(chunk.Text))
+                if (!string.IsNullOrEmpty(value: chunk.Text))
                 {
-                    sb.Append(chunk.Text);
-                    onChunk?.Invoke(chunk.Text);
+                    sb.Append(value: chunk.Text);
+                    onChunk?.Invoke(obj: chunk.Text);
                 }
             }
 
@@ -635,7 +836,8 @@ namespace CoreAI
         {
             lock (SyncRoot)
             {
-                if (!TryResolve(out chatService, out _, out _) || chatService == null)
+                if (!TryResolve(chatService: out chatService, orchestrator: out _, settings: out _) ||
+                    chatService == null)
                 {
                     chatService = null;
                     return false;
@@ -658,11 +860,8 @@ namespace CoreAI
         {
             lock (SyncRoot)
             {
-                TryResolve(out _, out orchestrator, out _);
-                if (orchestrator == null)
-                {
-                    return false;
-                }
+                TryResolve(chatService: out _, orchestrator: out orchestrator, settings: out _);
+                if (orchestrator == null) return false;
 
                 return true;
             }
@@ -673,7 +872,7 @@ namespace CoreAI
         {
             lock (SyncRoot)
             {
-                TryResolve(out _, out _, out ICoreAISettings? settings);
+                TryResolve(chatService: out _, orchestrator: out _, settings: out ICoreAISettings? settings);
                 return settings;
             }
         }
@@ -684,7 +883,7 @@ namespace CoreAI
         /// <param name="arguments">Model-provided arguments (optional).</param>
         /// <param name="result">
         /// The tool's own return value (optional). For a tool that shows the model images — the camera tools
-        /// <c>camera_capture</c>, <c>screenshot</c> and <c>capture_camera</c>, and any tool returning
+        /// <c>camera_capture</c> and <c>screenshot</c>, and any tool returning
         /// <see cref="LlmToolImageResult"/> — this is that <see cref="LlmToolImageResult"/>, not a JSON string: cast
         /// it and read <see cref="LlmToolImageResult.Images"/>; its <c>ToString()</c> is only the summary text
         /// (no <c>dataUrl</c>). The data-URL helpers (<c>CameraLlmTool.TryExtractImageContentFromResult</c>) apply to
@@ -728,10 +927,7 @@ namespace CoreAI
         /// <returns>Disposable subscription handle.</returns>
         public static IDisposable SubscribeToolCalls(Action<LlmToolCallRecord> handler, bool replayExisting = false)
         {
-            if (handler == null)
-            {
-                throw new ArgumentNullException(nameof(handler));
-            }
+            if (handler == null) throw new ArgumentNullException(paramName: nameof(handler));
 
             lock (ToolCallSyncRoot)
             {
@@ -739,12 +935,8 @@ namespace CoreAI
             }
 
             if (replayExisting)
-            {
                 foreach (LlmToolCallRecord record in GetToolCallHistorySnapshot())
-                {
-                    InvokeToolCallRecordHandler(handler, record);
-                }
-            }
+                    InvokeToolCallRecordHandler(handler: handler, record: record);
 
             return new DisposableAction(() =>
             {
@@ -772,58 +964,54 @@ namespace CoreAI
             object? result)
         {
             ToolExecutedHandler? handlers = OnToolExecuted;
-            if (handlers == null)
-            {
-                return;
-            }
+            if (handlers == null) return;
 
             foreach (Delegate handler in handlers.GetInvocationList())
-            {
                 try
                 {
-                    ((ToolExecutedHandler)handler).Invoke(roleId, toolName, arguments, result);
+                    ((ToolExecutedHandler)handler).Invoke(roleId: roleId, toolName: toolName, arguments: arguments,
+                        result: result);
                 }
                 catch (Exception ex)
                 {
-                    LogFacadeWarning($"[CoreAi] OnToolExecuted handler error: {ex.Message}");
+                    LogFacadeWarning(message: $"[CoreAi] OnToolExecuted handler error: {ex.Message}");
                 }
-            }
         }
 
         /// <summary>Internal hook for tool-call lifecycle publishers.</summary>
         internal static void NotifyToolCallStarted(LlmToolCallStarted evt)
         {
-            ToolCallHistory.RecordStarted(evt);
-            PublishToolCallRecord(new LlmToolCallRecord { Info = evt.Info, Status = "started" });
-            PublishToolCallEvent(OnToolCallStarted, evt, "OnToolCallStarted");
+            ToolCallHistory.RecordStarted(evt: evt);
+            PublishToolCallRecord(record: new LlmToolCallRecord { Info = evt.Info, Status = "started" });
+            PublishToolCallEvent(handlers: OnToolCallStarted, evt: evt, eventName: "OnToolCallStarted");
         }
 
         /// <summary>Internal hook for tool-call lifecycle publishers.</summary>
         internal static void NotifyToolCallCompleted(LlmToolCallCompleted evt)
         {
-            ToolCallHistory.RecordCompleted(evt);
-            PublishToolCallRecord(new LlmToolCallRecord
+            ToolCallHistory.RecordCompleted(evt: evt);
+            PublishToolCallRecord(record: new LlmToolCallRecord
             {
                 Info = evt.Info,
                 Status = "completed",
                 ResultJson = evt.ResultJson,
                 DurationMs = evt.DurationMs
             });
-            PublishToolCallEvent(OnToolCallCompleted, evt, "OnToolCallCompleted");
+            PublishToolCallEvent(handlers: OnToolCallCompleted, evt: evt, eventName: "OnToolCallCompleted");
         }
 
         /// <summary>Internal hook for tool-call lifecycle publishers.</summary>
         internal static void NotifyToolCallFailed(LlmToolCallFailed evt)
         {
-            ToolCallHistory.RecordFailed(evt);
-            PublishToolCallRecord(new LlmToolCallRecord
+            ToolCallHistory.RecordFailed(evt: evt);
+            PublishToolCallRecord(record: new LlmToolCallRecord
             {
                 Info = evt.Info,
                 Status = "failed",
                 Error = evt.Error,
                 DurationMs = evt.DurationMs
             });
-            PublishToolCallEvent(OnToolCallFailed, evt, "OnToolCallFailed");
+            PublishToolCallEvent(handlers: OnToolCallFailed, evt: evt, eventName: "OnToolCallFailed");
         }
 
         /// <summary>
@@ -832,31 +1020,47 @@ namespace CoreAI
         /// </summary>
         public static void StopAgent(string roleId)
         {
-            StopAgent(roleId, null);
+            StopAgent(roleId: roleId, actorContext: null);
         }
 
         public static void StopAgent(string roleId, ActorContext? actorContext)
         {
-            if (TryGetOrchestrator(out IAiOrchestrationService? orchestrator) && orchestrator != null)
+            if (TryGetOrchestrator(orchestrator: out IAiOrchestrationService? orchestrator) && orchestrator != null)
             {
                 if (orchestrator is IActorAiTaskCancellation actorCancellation)
                 {
                     ActorContext? actor = actorContext;
                     if (actor == null && orchestrator is IAiActorContextResolver resolver)
-                    {
-                        actor = resolver.ResolveActorContext(new AiTaskRequest { RoleId = roleId });
-                    }
+                        actor = resolver.ResolveActorContext(task: new AiTaskRequest { RoleId = roleId });
 
-                    if (actor != null)
-                    {
-                        actorCancellation.CancelActorTasks(actor.Value, roleId);
-                    }
+                    if (actor != null) actorCancellation.CancelActorTasks(actorContext: actor.Value, roleId: roleId);
                 }
                 else
                 {
-                    LogFacadeWarning("[CoreAi] Actor-specific cancellation is unsupported by this orchestrator.");
+                    LogFacadeWarning(
+                        message: "[CoreAi] Actor-specific cancellation is unsupported by this orchestrator.");
                 }
             }
+        }
+
+        /// <summary>
+        /// Compacts <paramref name="roleId"/>'s conversation now, like <c>/compact</c> in the chat: one summarizing
+        /// request turns the history since the last summary into a frozen summary the conversation continues from.
+        /// <paramref name="instruction"/> says what the summary should keep in particular; it may be empty. Works while
+        /// automatic compaction is off; without a scope the result is <see cref="ConversationCompactionOutcome.NotSupported"/>.
+        /// </summary>
+        public static Task<ConversationCompactionResult> CompactConversationAsync(string roleId,
+            string instruction = "", ActorContext? actorContext = null, CancellationToken cancellationToken = default)
+        {
+            if (!TryGetOrchestrator(orchestrator: out IAiOrchestrationService? orchestrator) || orchestrator == null)
+                return Task.FromResult(result: ConversationCompactionResult.NotSupported());
+
+            return orchestrator.CompactConversationAsync(request: new ConversationCompactionRequest
+            {
+                RoleId = roleId ?? "",
+                Instruction = instruction ?? "",
+                ActorContext = actorContext
+            }, cancellationToken: cancellationToken);
         }
 
         /// <summary>Clears chat history and/or long-term memory state for <paramref name="roleId"/>.</summary>
@@ -865,13 +1069,15 @@ namespace CoreAI
         /// <param name="clearLongTermMemory">Drop MemoryTool state / saved agent memory.</param>
         public static void ClearContext(string roleId, bool clearChatHistory = true, bool clearLongTermMemory = true)
         {
-            ClearContext(roleId, clearChatHistory, clearLongTermMemory, null);
+            ClearContext(roleId: roleId, clearChatHistory: clearChatHistory, clearLongTermMemory: clearLongTermMemory,
+                actorContext: null);
         }
 
         public static void ClearContext(string roleId, bool clearChatHistory, bool clearLongTermMemory,
             ActorContext? actorContext)
         {
-            ClearContextForActor(roleId, actorContext, clearChatHistory, clearLongTermMemory);
+            ClearContextForActor(roleId: roleId, actorContext: actorContext, clearChatHistory: clearChatHistory,
+                clearLongTermMemory: clearLongTermMemory);
         }
 
         public static void ClearContextForActor(string roleId, ActorContext? actorContext = null,
@@ -879,30 +1085,33 @@ namespace CoreAI
         {
             lock (SyncRoot)
             {
-                if (TryResolve(out _, out _, out _) && _scope?.Container != null)
-                {
+                if (TryResolve(chatService: out _, orchestrator: out _, settings: out _) && _scope?.Container != null)
                     try
                     {
                         IAgentMemoryStore? memStore =
-                            (IAgentMemoryStore)_scope.Container.Resolve(typeof(IAgentMemoryStore));
+                            (IAgentMemoryStore)_scope.Container.Resolve(type: typeof(IAgentMemoryStore));
                         IConversationSummaryStore? summaryStore = clearChatHistory
-                            ? (IConversationSummaryStore)_scope.Container.Resolve(typeof(IConversationSummaryStore))
+                            ? (IConversationSummaryStore)_scope.Container.Resolve(
+                                type: typeof(IConversationSummaryStore))
                             : null;
                         IAgentMemoryScopeProvider provider =
-                            (IAgentMemoryScopeProvider)_scope.Container.Resolve(typeof(IAgentMemoryScopeProvider));
+                            (IAgentMemoryScopeProvider)_scope.Container.Resolve(
+                                type: typeof(IAgentMemoryScopeProvider));
                         ActorContext actor = actorContext ??
-                            ((IActorIdentityProvider)_scope.Container.Resolve(typeof(IActorIdentityProvider)))
-                            .GetActorContext(roleId);
-                        using (AgentMemoryActorScope.Enter(actor, provider, roleId))
+                                             ((IActorIdentityProvider)_scope.Container.Resolve(
+                                                 type: typeof(IActorIdentityProvider)))
+                                             .GetActorContext(roleId: roleId);
+                        using (AgentMemoryActorScope.Enter(actorContext: actor, scopeProvider: provider,
+                                   roleId: roleId))
                         {
-                            ClearContextStores(memStore, summaryStore, roleId, clearChatHistory, clearLongTermMemory);
+                            ClearContextStores(memoryStore: memStore, summaryStore: summaryStore, roleId: roleId,
+                                clearChatHistory: clearChatHistory, clearLongTermMemory: clearLongTermMemory);
                         }
                     }
                     catch (Exception ex)
                     {
-                        LogFacadeWarning($"[CoreAi] ClearContext memory resolve: {ex.Message}");
+                        LogFacadeWarning(message: $"[CoreAi] ClearContext memory resolve: {ex.Message}");
                     }
-                }
             }
         }
 
@@ -913,18 +1122,15 @@ namespace CoreAI
             bool clearChatHistory,
             bool clearLongTermMemory)
         {
-            if (clearLongTermMemory)
-            {
-                memoryStore?.Clear(roleId);
-            }
+            if (clearLongTermMemory) memoryStore?.Clear(roleId: roleId);
 
             if (clearChatHistory)
             {
                 // WHY: The scope's resolved IAgentMemoryStore (ScopedAgentMemoryStoreDecorator) already drops
                 // the derived summary with the history; the explicit clear stays for a bare backing store
                 // handed in directly, and is idempotent when both apply.
-                memoryStore?.ClearChatHistory(roleId);
-                summaryStore?.ClearSummary(roleId);
+                memoryStore?.ClearChatHistory(roleId: roleId);
+                summaryStore?.ClearSummary(roleId: roleId);
             }
         }
 
@@ -940,36 +1146,34 @@ namespace CoreAI
         /// <param name="persistToDisk">Persist the appended history immediately (default true).</param>
         public static bool InjectSkillIntoHistory(string roleId, SkillSet skill, bool persistToDisk = true)
         {
-            if (skill == null)
-            {
-                return false;
-            }
+            if (skill == null) return false;
 
             lock (SyncRoot)
             {
-                if (!TryResolve(out _, out _, out _) || _scope?.Container == null)
+                if (!TryResolve(chatService: out _, orchestrator: out _, settings: out _) || _scope?.Container == null)
                 {
-                    LogFacadeWarning("[CoreAi] InjectSkillIntoHistory: CoreAI services not resolved.");
+                    LogFacadeWarning(message: "[CoreAi] InjectSkillIntoHistory: CoreAI services not resolved.");
                     return false;
                 }
 
                 try
                 {
                     IAgentMemoryStore memStore =
-                        (IAgentMemoryStore)_scope.Container.Resolve(typeof(IAgentMemoryStore));
+                        (IAgentMemoryStore)_scope.Container.Resolve(type: typeof(IAgentMemoryStore));
                     IAgentMemoryScopeProvider provider =
-                        (IAgentMemoryScopeProvider)_scope.Container.Resolve(typeof(IAgentMemoryScopeProvider));
+                        (IAgentMemoryScopeProvider)_scope.Container.Resolve(type: typeof(IAgentMemoryScopeProvider));
                     ActorContext actor =
-                        ((IActorIdentityProvider)_scope.Container.Resolve(typeof(IActorIdentityProvider)))
-                        .GetActorContext(roleId);
-                    using (AgentMemoryActorScope.Enter(actor, provider, roleId))
+                        ((IActorIdentityProvider)_scope.Container.Resolve(type: typeof(IActorIdentityProvider)))
+                        .GetActorContext(roleId: roleId);
+                    using (AgentMemoryActorScope.Enter(actorContext: actor, scopeProvider: provider, roleId: roleId))
                     {
-                        return AgentSkillInjection.InjectSkillIntoHistory(memStore, roleId, skill, persistToDisk);
+                        return AgentSkillInjection.InjectSkillIntoHistory(store: memStore, roleId: roleId, skill: skill,
+                            persistToDisk: persistToDisk);
                     }
                 }
                 catch (Exception ex)
                 {
-                    LogFacadeWarning($"[CoreAi] InjectSkillIntoHistory failed: {ex.Message}");
+                    LogFacadeWarning(message: $"[CoreAi] InjectSkillIntoHistory failed: {ex.Message}");
                     return false;
                 }
             }
@@ -979,12 +1183,11 @@ namespace CoreAI
         {
             lock (SyncRoot)
             {
-                if (!TryResolve(out CoreAiChatService? chatService, out _, out _) || chatService == null)
-                {
+                if (!TryResolve(chatService: out CoreAiChatService? chatService, orchestrator: out _,
+                        settings: out _) || chatService == null)
                     throw new InvalidOperationException(
-                        "CoreAi: CoreAILifetimeScope was not found or ILlmClient is not registered. " +
-                        "Add CoreAILifetimeScope to the scene or call CoreAi.Invalidate() after changing scenes.");
-                }
+                        message: "CoreAi: CoreAILifetimeScope was not found or ILlmClient is not registered. " +
+                                 "Add CoreAILifetimeScope to the scene or call CoreAi.Invalidate() after changing scenes.");
 
                 return chatService;
             }
@@ -994,19 +1197,14 @@ namespace CoreAI
             IAiOrchestrationService orchestrator,
             AiTaskRequest task)
         {
-            if (task == null)
-            {
-                throw new ArgumentNullException(nameof(task));
-            }
+            if (task == null) throw new ArgumentNullException(paramName: nameof(task));
 
             IAiActorContextResolver actorContextResolver = orchestrator as IAiActorContextResolver;
             if (actorContextResolver == null)
-            {
                 throw new InvalidOperationException(
-                    "CoreAi: the orchestration service does not support actor-aware admission.");
-            }
+                    message: "CoreAi: the orchestration service does not support actor-aware admission.");
 
-            actorContextResolver.ResolveActorContext(task);
+            actorContextResolver.ResolveActorContext(task: task);
             return task;
         }
 
@@ -1014,12 +1212,11 @@ namespace CoreAI
         {
             lock (SyncRoot)
             {
-                if (!TryResolve(out _, out IAiOrchestrationService? orchestrator, out _) || orchestrator == null)
-                {
+                if (!TryResolve(chatService: out _, orchestrator: out IAiOrchestrationService? orchestrator,
+                        settings: out _) || orchestrator == null)
                     throw new InvalidOperationException(
-                        "CoreAi: IAiOrchestrationService is not registered on CoreAILifetimeScope. " +
-                        "Ensure builder.RegisterCorePortable() runs inside Configure().");
-                }
+                        message: "CoreAi: IAiOrchestrationService is not registered on CoreAILifetimeScope. " +
+                                 "Ensure builder.RegisterCorePortable() runs inside Configure().");
 
                 return orchestrator;
             }
@@ -1042,7 +1239,8 @@ namespace CoreAI
                 }
                 catch (Exception ex)
                 {
-                    LogFacadeWarning($"[CoreAi] Resolve orchestrator from custom resolver failed: {ex.Message}");
+                    LogFacadeWarning(
+                        message: $"[CoreAi] Resolve orchestrator from custom resolver failed: {ex.Message}");
                 }
 
                 chatService = _chatService;
@@ -1057,15 +1255,13 @@ namespace CoreAI
                 _orchestrator = null;
                 _settings = null;
                 _resolvedContainer = null;
-                _scope = UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(FindObjectsInactive.Include);
+                _scope = UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(
+                    findObjectsInactive: FindObjectsInactive.Include);
             }
 
-            if (_scope == null || _scope.Container == null)
-            {
-                return false;
-            }
+            if (_scope == null || _scope.Container == null) return false;
 
-            if (!ReferenceEquals(_resolvedContainer, _scope.Container))
+            if (!ReferenceEquals(objA: _resolvedContainer, objB: _scope.Container))
             {
                 _chatService = null;
                 _orchestrator = null;
@@ -1075,32 +1271,26 @@ namespace CoreAI
 
             try
             {
-                orchestrator = (IAiOrchestrationService)_scope.Container.Resolve(typeof(IAiOrchestrationService));
+                orchestrator = (IAiOrchestrationService)_scope.Container.Resolve(type: typeof(IAiOrchestrationService));
             }
             catch (Exception ex)
             {
-                LogFacadeWarning($"[CoreAi] Resolve IAiOrchestrationService: {ex.Message}");
+                LogFacadeWarning(message: $"[CoreAi] Resolve IAiOrchestrationService: {ex.Message}");
             }
 
             try
             {
-                settings = (ICoreAISettings)_scope.Container.Resolve(typeof(ICoreAISettings));
+                settings = (ICoreAISettings)_scope.Container.Resolve(type: typeof(ICoreAISettings));
             }
             catch (Exception ex)
             {
-                LogFacadeWarning($"[CoreAi] Resolve ICoreAISettings: {ex.Message}");
+                LogFacadeWarning(message: $"[CoreAi] Resolve ICoreAISettings: {ex.Message}");
             }
 
-            if (_chatService == null)
-            {
-                _chatService = CoreAiChatService.TryCreateFromScope(_scope);
-            }
+            if (_chatService == null) _chatService = CoreAiChatService.TryCreateFromScope(scope: _scope);
 
             chatService = _chatService;
-            if (orchestrator != null)
-            {
-                _orchestrator = orchestrator;
-            }
+            if (orchestrator != null) _orchestrator = orchestrator;
 
             _settings = settings;
             return chatService != null || orchestrator != null;
@@ -1114,47 +1304,37 @@ namespace CoreAI
                 handlers = OnToolCallRecord;
             }
 
-            if (handlers == null)
-            {
-                return;
-            }
+            if (handlers == null) return;
 
             foreach (Delegate handler in handlers.GetInvocationList())
-            {
-                InvokeToolCallRecordHandler((Action<LlmToolCallRecord>)handler, record);
-            }
+                InvokeToolCallRecordHandler(handler: (Action<LlmToolCallRecord>)handler, record: record);
         }
 
         private static void InvokeToolCallRecordHandler(Action<LlmToolCallRecord> handler, LlmToolCallRecord record)
         {
             try
             {
-                handler(record);
+                handler(obj: record);
             }
             catch (Exception ex)
             {
-                LogFacadeWarning($"[CoreAi] Tool-call subscriber error: {ex.Message}");
+                LogFacadeWarning(message: $"[CoreAi] Tool-call subscriber error: {ex.Message}");
             }
         }
 
         private static void PublishToolCallEvent<T>(Action<T>? handlers, T evt, string eventName)
         {
-            if (handlers == null)
-            {
-                return;
-            }
+            if (handlers == null) return;
 
             foreach (Delegate handler in handlers.GetInvocationList())
-            {
                 try
                 {
-                    ((Action<T>)handler).Invoke(evt);
+                    ((Action<T>)handler).Invoke(obj: evt);
                 }
                 catch (Exception ex)
                 {
-                    LogFacadeWarning($"[CoreAi] {eventName} handler error: {ex.Message}");
+                    LogFacadeWarning(message: $"[CoreAi] {eventName} handler error: {ex.Message}");
                 }
-            }
         }
 
         private sealed class DisposableAction : IDisposable
@@ -1168,13 +1348,14 @@ namespace CoreAI
 
             public void Dispose()
             {
-                Interlocked.Exchange(ref _dispose, null)?.Invoke();
+                Interlocked.Exchange(location1: ref _dispose, value: null)?.Invoke();
             }
         }
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void ResetForSubsystemRegistration()
         {
+            CoreAI.Threading.UnityWorkScheduler.BeginSession();
             Invalidate();
 
             // Invalidate() resets the CoreAIAgent facade; clear the entry-point guard it depends on

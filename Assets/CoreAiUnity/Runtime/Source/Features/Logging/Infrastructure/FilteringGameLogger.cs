@@ -23,54 +23,44 @@ namespace CoreAI.Infrastructure.Logging
         /// <inheritdoc />
         public void LogDebug(GameLogFeature feature, string message, Object context = null)
         {
-            if (!_settings.ShouldLog(feature, GameLogLevel.Debug))
-            {
-                return;
-            }
+            if (!_settings.ShouldLog(feature: feature, level: GameLogLevel.Debug)) return;
 
-            _sink.Write(GameLogLevel.Debug, Format(feature, message), context);
+            _sink.Write(level: GameLogLevel.Debug, message: Format(feature: feature, message: message),
+                context: context);
         }
 
         /// <inheritdoc />
         public void LogInfo(GameLogFeature feature, string message, Object context = null)
         {
-            if (!_settings.ShouldLog(feature, GameLogLevel.Info))
-            {
-                return;
-            }
+            if (!_settings.ShouldLog(feature: feature, level: GameLogLevel.Info)) return;
 
-            _sink.Write(GameLogLevel.Info, Format(feature, message), context);
+            _sink.Write(level: GameLogLevel.Info, message: Format(feature: feature, message: message),
+                context: context);
         }
 
         /// <inheritdoc />
         public void LogWarning(GameLogFeature feature, string message, Object context = null)
         {
-            if (!_settings.ShouldLog(feature, GameLogLevel.Warning))
-            {
-                return;
-            }
+            if (!_settings.ShouldLog(feature: feature, level: GameLogLevel.Warning)) return;
 
-            _sink.Write(GameLogLevel.Warning, Format(feature, message), context);
+            _sink.Write(level: GameLogLevel.Warning, message: Format(feature: feature, message: message),
+                context: context);
         }
 
         /// <inheritdoc />
         public void LogError(GameLogFeature feature, string message, Object context = null)
         {
-            if (!_settings.ShouldLog(feature, GameLogLevel.Error))
-            {
-                return;
-            }
+            if (!_settings.ShouldLog(feature: feature, level: GameLogLevel.Error)) return;
 
-            _sink.Write(GameLogLevel.Error, Format(feature, message), context);
+            _sink.Write(level: GameLogLevel.Error, message: Format(feature: feature, message: message),
+                context: context);
         }
 
         private string Format(GameLogFeature feature, string message)
         {
             if (_settings is IGameLogFormattingSettings formattingSettings &&
                 !formattingSettings.IncludeFeaturePrefix)
-            {
                 return message;
-            }
 
             return $"[{feature}] {message}";
         }

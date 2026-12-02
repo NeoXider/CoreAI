@@ -3,7 +3,9 @@ using CoreAI.Infrastructure.Llm;
 using NUnit.Framework;
 using UnityEngine;
 using UnityEngine.TestTools;
+#if COREAI_HAS_LLMUNITY && !UNITY_WEBGL
 using LLMUnity;
+#endif
 
 namespace CoreAI.Tests.PlayMode
 {

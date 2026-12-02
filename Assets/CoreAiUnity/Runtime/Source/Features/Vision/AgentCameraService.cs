@@ -33,7 +33,10 @@ namespace CoreAI.Vision
         MovementDisabled,
 
         /// <summary>The camera is reserved for a different agent role.</summary>
-        WrongRole
+        WrongRole,
+
+        /// <summary>The free agent camera was asked for, but <see cref="AgentCameraOptions.AllowFreeCamera"/> is off.</summary>
+        FreeCameraDisabled
     }
 
     /// <summary>A camera pose snapshot (world position, Euler rotation, vertical FOV).</summary>
@@ -53,7 +56,7 @@ namespace CoreAI.Vision
         public static CameraPose FromCamera(Camera cam)
         {
             Transform t = cam.transform;
-            return new CameraPose(t.position, t.eulerAngles, cam.fieldOfView);
+            return new CameraPose(position: t.position, eulerRotation: t.eulerAngles, fieldOfView: cam.fieldOfView);
         }
     }
 
@@ -69,7 +72,7 @@ namespace CoreAI.Vision
         public CameraMoveDenialReason Reason { get; }
         public string Message { get; }
 
-        public static CameraMoveDenial Allowed => new(CameraMoveDenialReason.None, null);
+        public static CameraMoveDenial Allowed => new(reason: CameraMoveDenialReason.None, message: null);
     }
 
     /// <summary>Descriptor for one scene camera, evaluated for a specific agent role.</summary>
@@ -80,6 +83,9 @@ namespace CoreAI.Vision
         public bool IsMarked { get; set; }
         public bool Movable { get; set; }
         public CameraPose Pose { get; set; }
+
+        /// <summary>True for a free agent camera the service created on demand.</summary>
+        public bool IsFree { get; set; }
     }
 
     /// <summary>Outcome of a camera capture.</summary>
@@ -95,6 +101,15 @@ namespace CoreAI.Vision
         public string Format { get; set; }
         public byte[] Bytes { get; set; }
         public CameraPose Pose { get; set; }
+
+        /// <summary>Which readback path produced <see cref="Bytes"/>.</summary>
+        public CameraReadbackMode ReadbackMode { get; set; }
+
+        /// <summary>Main-thread render, readback and encoding time in milliseconds.</summary>
+        public double MainThreadMilliseconds { get; set; }
+
+        /// <summary>Failure detail when <see cref="Ok"/> is false; null otherwise.</summary>
+        public string Message { get; set; }
     }
 
     /// <summary>
@@ -113,6 +128,8 @@ namespace CoreAI.Vision
         /// Read-only capture-target resolution: explicit <paramref name="cameraName"/> →
         /// the agent's own marked camera → <see cref="Camera.main"/> → first active camera. Returns null
         /// when no camera exists. Capture never moves the camera, so this is always safe.
+        /// <see cref="AgentCameraService"/> also understands the reserved names <c>main</c>, <c>agent</c> and
+        /// <c>free</c>.
         /// </summary>
         Camera ResolveCaptureCamera(string cameraName, string agentRoleId, out bool isMain);
 
@@ -141,8 +158,35 @@ namespace CoreAI.Vision
             CancellationToken cancellationToken);
     }
 
+    /// <summary>A camera service that can capture the final display, including visible overlays.</summary>
+    public interface IAgentDisplayCapture : IAgentCameraService
+    {
+        /// <summary>Captures the composed player display with its visible UI.</summary>
+        UniTask<CameraCaptureResult> CaptureDisplayAsync(Camera playerCamera, int maxSize, CaptureImageFormat format,
+            CancellationToken cancellationToken);
+    }
+
     /// <inheritdoc cref="IAgentCameraService"/>
-    public sealed class AgentCameraService : IAgentCameraService
+    /// <remarks>
+    /// <para>
+    /// <b>Whose camera.</b> An agent's own camera is a camera a designer marked for it with
+    /// <see cref="CoreAiAgentCamera"/>, else its free camera: a camera this service creates on demand the first time
+    /// the agent asks to move its own camera (or names <c>agent</c>/<c>free</c>). The free camera starts at the main
+    /// camera's pose and settings, stays disabled so it never draws to the screen and never becomes
+    /// <see cref="Camera.main"/>, is scoped to the role, and is destroyed by <see cref="Dispose"/>. A camera nobody
+    /// marked, the player's included, can be captured but never moved.
+    /// </para>
+    /// <para>
+    /// <b>Reserved names.</b> <c>main</c> is <see cref="Camera.main"/>; <c>agent</c> is the agent's own camera
+    /// (a marked one, else the free camera); <c>free</c> is always the free camera. An empty name means the own
+    /// camera when one exists, else the main camera for a capture and the free camera for a move.
+    /// </para>
+    /// <para>
+    /// Frames go through <see cref="ICameraFrameReadback"/> (async GPU readback where the platform has it), and
+    /// look/orbit go through <see cref="IAgentCameraRig"/>; both are replaceable through the constructor.
+    /// </para>
+    /// </remarks>
+    public sealed class AgentCameraService : IAgentDisplayCapture, IAgentCameraRig, ICameraToolSpace, IDisposable
     {
         /// <summary>Default long-edge capture size in pixels.</summary>
         public const int DefaultMaxSize = 512;
@@ -156,25 +200,67 @@ namespace CoreAI.Vision
         /// <summary>Default minimum seconds between captures per agent.</summary>
         public const double DefaultMinCaptureIntervalSeconds = 1.0;
 
+        /// <summary>Reserved camera name for <see cref="Camera.main"/>.</summary>
+        public const string MainCameraAlias = "main";
+
+        /// <summary>Reserved camera name for the agent's own camera (a marked camera, else the free camera).</summary>
+        public const string AgentCameraAlias = "agent";
+
+        /// <summary>Reserved camera name for the free agent camera, created on demand.</summary>
+        public const string FreeCameraAlias = "free";
+
         private const int JpegQuality = 75;
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private static bool _captureInProgress;
+#endif
 
         private readonly Func<double> _clockSeconds;
-        private readonly double _minCaptureIntervalSeconds;
+        private readonly AgentCameraOptions _options;
+        private readonly ICameraFrameReadback _readback;
+        private readonly IAgentCameraRig _rig;
         private readonly object _lock = new();
-        private readonly Dictionary<string, double> _lastCaptureAtSeconds = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, double> _lastCaptureAtSeconds = new(comparer: StringComparer.Ordinal);
+        private readonly Dictionary<string, Camera> _freeCameras = new(comparer: StringComparer.OrdinalIgnoreCase);
 
         /// <summary>Production constructor: monotonic <see cref="System.Diagnostics.Stopwatch"/> clock, 1s rate limit.</summary>
         public AgentCameraService()
-            : this(DefaultStopwatchClock, DefaultMinCaptureIntervalSeconds)
+            : this(options: null, readback: null, rig: null, clockSeconds: null)
         {
         }
 
         /// <summary>Test/config constructor: inject a clock (seconds) and rate-limit interval.</summary>
         public AgentCameraService(Func<double> clockSeconds, double minCaptureIntervalSeconds)
+            : this(options: new AgentCameraOptions { MinCaptureIntervalSeconds = minCaptureIntervalSeconds },
+                readback: null, rig: null,
+                clockSeconds: clockSeconds)
         {
-            _clockSeconds = clockSeconds ?? DefaultStopwatchClock;
-            _minCaptureIntervalSeconds = minCaptureIntervalSeconds < 0 ? 0 : minCaptureIntervalSeconds;
         }
+
+        /// <summary>The given rules with the default readback, rig and clock.</summary>
+        public AgentCameraService(AgentCameraOptions options)
+            : this(options: options, readback: null, rig: null, clockSeconds: null)
+        {
+        }
+
+        /// <summary>
+        /// Every block injectable; null picks the default: <see cref="AgentCameraOptions.CreateDefault"/>,
+        /// <see cref="CameraFrameReadback.CreateDefault"/>, an <see cref="AgentCameraRig"/> over the same options,
+        /// and a monotonic clock in seconds.
+        /// </summary>
+        public AgentCameraService(AgentCameraOptions options, ICameraFrameReadback readback, IAgentCameraRig rig,
+            Func<double> clockSeconds)
+        {
+            _options = options ?? AgentCameraOptions.CreateDefault();
+            _readback = readback ?? CameraFrameReadback.CreateDefault();
+            _rig = rig ?? new AgentCameraRig(options: _options, targets: new SceneCameraTargetResolver());
+            _clockSeconds = clockSeconds ?? DefaultStopwatchClock;
+        }
+
+        /// <summary>The rules this service applies; changes take effect on the next call.</summary>
+        public AgentCameraOptions Options => _options;
+
+        /// <inheritdoc />
+        public float MetersPerStud => (_rig as ICameraToolSpace)?.MetersPerStud ?? CameraPoseMath.DefaultMetersPerStud;
 
         private static double DefaultStopwatchClock()
         {
@@ -187,33 +273,25 @@ namespace CoreAI.Vision
         {
             Camera main = Camera.main;
             Camera[] cameras = UnityEngine.Object.FindObjectsByType<Camera>(
-                FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Exclude, sortMode: FindObjectsSortMode.None);
 
-            List<AgentCameraInfo> list = new(cameras.Length);
+            List<AgentCameraInfo> list = new(capacity: cameras.Length + _freeCameras.Count);
+            HashSet<Camera> listed = new();
             foreach (Camera cam in cameras)
-            {
-                if (cam == null)
-                {
-                    continue;
-                }
+                if (cam != null && listed.Add(item: cam))
+                    list.Add(item: Describe(cam: cam, main: main, agentRoleId: agentRoleId));
 
-                CoreAiAgentCamera marker = cam.GetComponent<CoreAiAgentCamera>();
-                list.Add(new AgentCameraInfo
-                {
-                    Name = cam.name,
-                    IsMain = cam == main,
-                    IsMarked = marker != null,
-                    Movable = marker != null && marker.IsMovableBy(agentRoleId),
-                    Pose = CameraPose.FromCamera(cam)
-                });
-            }
+            // WHY: an edit-mode free camera is DontSave, which object searches can skip, so the tracked ones are added explicitly.
+            foreach (Camera free in _freeCameras.Values)
+                if (free != null && free.gameObject.activeInHierarchy && listed.Add(item: free))
+                    list.Add(item: Describe(cam: free, main: main, agentRoleId: agentRoleId));
 
             return list;
         }
 
         public Camera ResolveCaptureCamera(string cameraName, string agentRoleId, out bool isMain)
         {
-            Camera cam = ResolveCameraCandidate(cameraName, agentRoleId, true);
+            Camera cam = ResolveCaptureCandidate(cameraName: cameraName, agentRoleId: agentRoleId);
             isMain = cam != null && cam == Camera.main;
             return cam;
         }
@@ -222,37 +300,55 @@ namespace CoreAI.Vision
             out CameraMoveDenial denial)
         {
             camera = null;
-            Camera candidate = ResolveMovableCandidate(cameraName, agentRoleId);
+            string trimmed = cameraName?.Trim();
+            if (IsReserved(trimmed: trimmed, reservedName: FreeCameraAlias) && !_options.AllowFreeCamera)
+            {
+                denial = new CameraMoveDenial(reason: CameraMoveDenialReason.FreeCameraDisabled,
+                    message:
+                    "This game does not give agents a free camera. Call camera_list and move a camera marked " +
+                    "movable, if there is one.");
+                return false;
+            }
+
+            Camera candidate = ResolveMovableCandidate(trimmed: trimmed, agentRoleId: agentRoleId);
             if (candidate == null)
             {
-                denial = new CameraMoveDenial(CameraMoveDenialReason.NoCamera,
-                    string.IsNullOrWhiteSpace(cameraName)
-                        ? "No camera found to move."
-                        : $"No camera named '{cameraName}' found.");
+                denial = new CameraMoveDenial(reason: CameraMoveDenialReason.NoCamera,
+                    message: string.IsNullOrWhiteSpace(value: cameraName)
+                        ? "No camera found to move. Call camera_list to see the cameras."
+                        : $"No camera named '{cameraName}' found. Call camera_list to see the cameras, or leave " +
+                          "cameraName empty to move your own camera.");
                 return false;
             }
 
             CoreAiAgentCamera marker = candidate.GetComponent<CoreAiAgentCamera>();
             if (marker == null)
             {
-                denial = new CameraMoveDenial(CameraMoveDenialReason.NotMarked,
-                    $"Camera '{candidate.name}' is not agent-controllable, so it cannot be moved (the " +
-                    "player's camera is protected by default). Add a CoreAiAgentCamera component with " +
-                    "allowMove=true to a camera to let agents move it, then capture/list will report it as movable.");
+                denial = new CameraMoveDenial(reason: CameraMoveDenialReason.NotMarked,
+                    message:
+                    $"Camera '{candidate.name}' is not agent-controllable, so it cannot be moved (the player's " +
+                    "camera is protected). Leave cameraName empty or use 'agent' to move your own camera instead. " +
+                    "A designer can make a scene camera movable by adding a CoreAiAgentCamera component with " +
+                    "allowMove=true.");
                 return false;
             }
 
             if (!marker.AllowMove)
             {
-                denial = new CameraMoveDenial(CameraMoveDenialReason.MovementDisabled,
-                    $"Camera '{candidate.name}' is marked but has allowMove=false, so it is capture-only.");
+                denial = new CameraMoveDenial(reason: CameraMoveDenialReason.MovementDisabled,
+                    message: $"Camera '{candidate.name}' is marked but has allowMove=false, so it is capture-only." +
+                             (_options.AllowFreeCamera
+                                 ? " Use cameraName 'free' to move a free camera of your own."
+                                 : ""));
                 return false;
             }
 
-            if (!marker.AppliesToRole(agentRoleId))
+            if (!marker.AppliesToRole(roleId: agentRoleId))
             {
-                denial = new CameraMoveDenial(CameraMoveDenialReason.WrongRole,
-                    $"Camera '{candidate.name}' is reserved for a different agent role.");
+                denial = new CameraMoveDenial(reason: CameraMoveDenialReason.WrongRole,
+                    message:
+                    $"Camera '{candidate.name}' is reserved for a different agent role. Leave cameraName empty to " +
+                    "move your own camera.");
                 return false;
             }
 
@@ -264,161 +360,272 @@ namespace CoreAI.Vision
         public bool TryApplyLook(Camera camera, float? px, float? py, float? pz, float? rx, float? ry, float? rz,
             string lookAtTarget, out string errorCode)
         {
-            errorCode = null;
-            if (camera == null)
+            CameraRigResult result = _rig.Look(camera: camera, request: new CameraLookRequest
             {
-                errorCode = "no_camera";
-                return false;
-            }
+                PositionX = px,
+                PositionY = py,
+                PositionZ = pz,
+                RotationX = rx,
+                RotationY = ry,
+                RotationZ = rz,
+                LookAt = lookAtTarget
+            });
+            errorCode = result.Ok ? null : result.ErrorCode;
+            return result.Ok;
+        }
 
-            Transform t = camera.transform;
-            Vector3 originalPosition = t.position;
-            Vector3 pos = t.position;
-            Vector3 euler = t.eulerAngles;
-            bool hasLookAt = !string.IsNullOrWhiteSpace(lookAtTarget);
-            bool hasPos = px.HasValue || py.HasValue || pz.HasValue;
-            bool hasRot = rx.HasValue || ry.HasValue || rz.HasValue;
+        /// <inheritdoc/>
+        public CameraRigResult Look(Camera camera, CameraLookRequest request)
+        {
+            return _rig.Look(camera: camera, request: request);
+        }
 
-            if (!hasPos && !hasRot && !hasLookAt)
-            {
-                errorCode = "no_change";
-                return false;
-            }
-
-            if (px.HasValue)
-            {
-                pos.x = px.Value;
-            }
-
-            if (py.HasValue)
-            {
-                pos.y = py.Value;
-            }
-
-            if (pz.HasValue)
-            {
-                pos.z = pz.Value;
-            }
-
-            // Apply position first so a look-at rotates from the final vantage point.
-            t.position = pos;
-
-            if (hasLookAt)
-            {
-                Transform target = FindActiveTransformByName(lookAtTarget.Trim());
-                if (target == null)
-                {
-                    // Restore position: nothing meaningful was applied.
-                    t.position = originalPosition;
-                    errorCode = "target_not_found";
-                    return false;
-                }
-
-                t.LookAt(target);
-                return true;
-            }
-
-            if (rx.HasValue)
-            {
-                euler.x = rx.Value;
-            }
-
-            if (ry.HasValue)
-            {
-                euler.y = ry.Value;
-            }
-
-            if (rz.HasValue)
-            {
-                euler.z = rz.Value;
-            }
-
-            t.eulerAngles = euler;
-            return true;
+        /// <inheritdoc/>
+        public CameraRigResult Orbit(Camera camera, CameraOrbitRequest request)
+        {
+            return _rig.Orbit(camera: camera, request: request);
         }
 
         public bool TryReserveCapture(string agentRoleId, out double retryAfterSeconds)
         {
             retryAfterSeconds = 0;
-            if (_minCaptureIntervalSeconds <= 0)
-            {
-                return true;
-            }
+            double interval = _options.MinCaptureIntervalSeconds;
+            if (interval <= 0) return true;
 
-            string key = NormalizeRole(agentRoleId);
+            string key = NormalizeRole(agentRoleId: agentRoleId);
             double now = _clockSeconds();
             lock (_lock)
             {
-                if (_lastCaptureAtSeconds.TryGetValue(key, out double last))
+                if (_lastCaptureAtSeconds.TryGetValue(key: key, value: out double last))
                 {
                     double elapsed = now - last;
-                    if (elapsed < _minCaptureIntervalSeconds)
+                    if (elapsed < interval)
                     {
-                        retryAfterSeconds = _minCaptureIntervalSeconds - elapsed;
+                        retryAfterSeconds = interval - elapsed;
                         return false;
                     }
                 }
 
-                _lastCaptureAtSeconds[key] = now;
+                _lastCaptureAtSeconds[key: key] = now;
                 return true;
             }
         }
 
-        public async UniTask<CameraCaptureResult> CaptureAsync(Camera camera, bool isMain, int maxSize,
-            CaptureImageFormat format, CancellationToken cancellationToken)
+        public UniTask<CameraCaptureResult> CaptureAsync(Camera camera, bool isMain, int maxSize,
+            CaptureImageFormat format, CancellationToken cancellationToken) =>
+            CaptureAsync(camera: camera, isMain: isMain, maxSize: maxSize, format: format, includeDisplay: false,
+                cancellationToken: cancellationToken);
+
+        /// <inheritdoc/>
+        public UniTask<CameraCaptureResult> CaptureDisplayAsync(Camera playerCamera, int maxSize,
+            CaptureImageFormat format, CancellationToken cancellationToken) =>
+            CaptureAsync(camera: playerCamera, isMain: true, maxSize: maxSize, format: format, includeDisplay: true,
+                cancellationToken: cancellationToken);
+
+        private async UniTask<CameraCaptureResult> CaptureAsync(Camera camera, bool isMain, int maxSize,
+            CaptureImageFormat format, bool includeDisplay, CancellationToken cancellationToken)
         {
-            if (camera == null)
+            if (camera == null) return new CameraCaptureResult { Ok = false, Error = "no_camera" };
+
+            await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
+            if (camera == null) return new CameraCaptureResult { Ok = false, Error = "no_camera" };
+            cancellationToken.ThrowIfCancellationRequested();
+
+            string cameraName = camera.name;
+            if (includeDisplay && SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                return new CameraCaptureResult
+                {
+                    Ok = false, Error = "display_unavailable", CameraName = cameraName,
+                    Message = "Composed display capture requires a graphics device."
+                };
+
+            if (includeDisplay && (!Application.isPlaying || !camera.isActiveAndEnabled || camera.targetDisplay != 0 || camera.targetTexture != null))
+                return new CameraCaptureResult
+                {
+                    Ok = false, Error = "display_unavailable", CameraName = cameraName,
+                    Message = "The composed display requires Play Mode and a player camera rendering to display 0. " +
+                              "Use include_ui=false for a camera-only capture."
+                };
+
+            int longEdge = Mathf.Clamp(value: maxSize <= 0 ? DefaultMaxSize : maxSize, min: MinSize, max: MaxSize);
+            ComputeSize(pixelWidth: includeDisplay ? Screen.width : camera.pixelWidth,
+                pixelHeight: includeDisplay ? Screen.height : camera.pixelHeight, longEdge: longEdge,
+                width: out int width, height: out int height);
+            CameraPose pose = CameraPose.FromCamera(cam: camera);
+
+            CameraFrameReadbackResult frame;
+            TimeSpan timeout = _options.CaptureTimeout;
+            double startedAt = _clockSeconds();
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if (_captureInProgress)
+                return new CameraCaptureResult
+                {
+                    Ok = false, Error = "capture_failed", CameraName = cameraName,
+                    Message = "A camera capture is already in progress. Retry when it finishes."
+                };
+
+            _captureInProgress = true;
+#endif
+            try
             {
-                return new CameraCaptureResult { Ok = false, Error = "no_camera" };
+                using CancellationTokenSource deadline = cancellationToken.CanBeCanceled
+                    ? CancellationTokenSource.CreateLinkedTokenSource(
+                        token1: cancellationToken, token2: CancellationToken.None)
+                    : new CancellationTokenSource();
+                using IDisposable timer =
+#if UNITY_WEBGL && !UNITY_EDITOR
+                    // WHY: the composed watchdog checks the realtime deadline without UniTask's injected Update runner.
+                    includeDisplay ? null :
+#endif
+                    deadline.CancelAfterSlim(delayTimeSpan: timeout,
+                    delayType: DelayType.Realtime, delayTiming: PlayerLoopTiming.Update);
+                UniTask<CameraFrameReadbackResult> capture = includeDisplay
+                    ? CameraFrameReadback.CaptureScreenAsync(width: width, height: height,
+                        format: format, jpegQuality: JpegQuality, deadline: startedAt + timeout.TotalSeconds,
+                        clockSeconds: _clockSeconds, cancellationToken: deadline.Token)
+                    : _readback.CaptureAsync(camera: camera, width: width, height: height,
+                        format: format, jpegQuality: JpegQuality, cancellationToken: deadline.Token);
+                frame =
+#if UNITY_WEBGL && !UNITY_EDITOR
+                    // WHY: release the capture slot only after the watchdog has removed the display request.
+                    includeDisplay ? await capture :
+#endif
+                    await CameraCaptureDeadline.AwaitAsync(capture: capture, deadline: deadline.Token,
+                        caller: cancellationToken);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (deadline.IsCancellationRequested || (includeDisplay && frame == null) ||
+                    _clockSeconds() - startedAt >= timeout.TotalSeconds)
+                    return CaptureTimedOut(cameraName: cameraName, message: frame?.Mode == CameraReadbackMode.Sync
+                        ? "Synchronous readback and encoding finished after the capture deadline."
+                        : null);
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_clockSeconds() - startedAt >= timeout.TotalSeconds)
+                    return CaptureTimedOut(cameraName: cameraName,
+                        message: "The camera capture failed after the capture deadline. " + ex.Message);
 
-            await UniTask.SwitchToMainThread(cancellationToken);
-            // Let the current frame finish so the capture reflects a fully drawn frame.
-            await UniTask.Yield(PlayerLoopTiming.LastPostLateUpdate, cancellationToken);
+                return new CameraCaptureResult
+                {
+                    Ok = false, Error = "capture_failed", CameraName = cameraName, Message = ex.Message
+                };
+            }
+#if UNITY_WEBGL && !UNITY_EDITOR
+            finally
+            {
+                _captureInProgress = false;
+            }
+#endif
 
-            byte[] bytes = CaptureToBytes(camera, maxSize, format, out int width, out int height);
+            byte[] bytes = frame?.Bytes;
+            if (bytes == null || bytes.Length == 0)
+                return new CameraCaptureResult { Ok = false, Error = "capture_failed", CameraName = cameraName };
+
             return new CameraCaptureResult
             {
                 Ok = true,
-                CameraName = camera.name,
+                CameraName = cameraName,
                 IsMain = isMain,
                 Width = width,
                 Height = height,
-                SizeBytes = bytes?.Length ?? 0,
+                SizeBytes = bytes.Length,
                 Format = format == CaptureImageFormat.Png ? "png" : "jpg",
                 Bytes = bytes,
-                Pose = CameraPose.FromCamera(camera)
+                Pose = pose,
+                ReadbackMode = frame.Mode,
+                MainThreadMilliseconds = frame.MainThreadMilliseconds
             };
+        }
+
+        private static CameraCaptureResult CaptureTimedOut(string cameraName, string message = null)
+        {
+            return new CameraCaptureResult
+            {
+                Ok = false, Error = "capture_timeout", CameraName = cameraName,
+                Message = message ?? ("The camera did not return a frame before the capture deadline. " +
+                                      "Check that the player is rendering and try again.")
+            };
+        }
+
+        /// <summary>
+        /// The free agent camera of <paramref name="agentRoleId"/>. With <paramref name="create"/> it is created on
+        /// demand when <see cref="AgentCameraOptions.AllowFreeCamera"/> is on; otherwise only an existing one is
+        /// returned. Must run on the Unity main thread.
+        /// </summary>
+        public bool TryGetFreeCamera(string agentRoleId, bool create, out Camera camera)
+        {
+            string key = NormalizeRole(agentRoleId: agentRoleId);
+            if (_freeCameras.TryGetValue(key: key, value: out camera) && camera != null) return true;
+
+            camera = null;
+            if (!create || !_options.AllowFreeCamera) return false;
+
+            camera = CreateFreeCamera(agentRoleId: agentRoleId);
+            _freeCameras[key: key] = camera;
+            return true;
+        }
+
+        /// <summary>True when <paramref name="camera"/> is a free agent camera this service created.</summary>
+        public bool IsFreeCamera(Camera camera)
+        {
+            if (camera == null) return false;
+
+            foreach (Camera free in _freeCameras.Values)
+                if (free == camera)
+                    return true;
+
+            return false;
+        }
+
+        /// <summary>Destroys every free agent camera this service created. Must run on the Unity main thread.</summary>
+        public void Dispose()
+        {
+            foreach (Camera free in _freeCameras.Values)
+            {
+                if (free == null) continue;
+
+                if (Application.isPlaying)
+                    UnityEngine.Object.Destroy(obj: free.gameObject);
+                else
+                    UnityEngine.Object.DestroyImmediate(obj: free.gameObject);
+            }
+
+            _freeCameras.Clear();
         }
 
         /// <summary>
         /// Renders <paramref name="camera"/> to an offscreen target sized so its long edge is
         /// <paramref name="maxSize"/> (clamped to <see cref="MinSize"/>..<see cref="MaxSize"/>), preserving
         /// aspect ratio, and returns the encoded bytes. Restores the camera target texture and the active
-        /// render texture. Must run on the Unity main thread.
+        /// render texture. Must run on the Unity main thread. Synchronous: <see cref="CaptureAsync"/> uses the
+        /// non-blocking readback instead.
         /// </summary>
         public static byte[] CaptureToBytes(Camera camera, int maxSize, CaptureImageFormat format,
             out int width, out int height)
         {
-            if (camera == null)
-            {
-                throw new ArgumentNullException(nameof(camera));
-            }
+            if (camera == null) throw new ArgumentNullException(paramName: nameof(camera));
 
-            int longEdge = Mathf.Clamp(maxSize <= 0 ? DefaultMaxSize : maxSize, MinSize, MaxSize);
-            ComputeSize(camera, longEdge, out width, out height);
+            int longEdge = Mathf.Clamp(value: maxSize <= 0 ? DefaultMaxSize : maxSize, min: MinSize, max: MaxSize);
+            ComputeSize(pixelWidth: camera.pixelWidth, pixelHeight: camera.pixelHeight, longEdge: longEdge,
+                width: out width, height: out height);
 
             // WHY: pooled render target + one cached readback texture instead of a new pair per capture.
-            return AiAttachmentUnityExtensions.CaptureCamera(camera, width, height, format, JpegQuality);
+            return AiAttachmentUnityExtensions.CaptureCamera(camera: camera, width: width, height: height,
+                format: format, jpegQuality: JpegQuality);
         }
 
-        private static void ComputeSize(Camera camera, int longEdge, out int width, out int height)
+        private static void ComputeSize(int pixelWidth, int pixelHeight, int longEdge, out int width, out int height)
         {
-            int pw = camera.pixelWidth;
-            int ph = camera.pixelHeight;
+            int pw = pixelWidth;
+            int ph = pixelHeight;
             if (pw <= 0 || ph <= 0)
             {
-                // Off-display / uninitialized camera: assume 16:9.
+                // WHY: an off-display or uninitialized camera reports 0x0 pixels; assume 16:9.
                 pw = 1600;
                 ph = 900;
             }
@@ -427,127 +634,160 @@ namespace CoreAI.Vision
             if (aspect >= 1f)
             {
                 width = longEdge;
-                height = Mathf.Max(1, Mathf.RoundToInt(longEdge / aspect));
+                height = Mathf.Max(a: 1, b: Mathf.RoundToInt(f: longEdge / aspect));
             }
             else
             {
                 height = longEdge;
-                width = Mathf.Max(1, Mathf.RoundToInt(longEdge * aspect));
+                width = Mathf.Max(a: 1, b: Mathf.RoundToInt(f: longEdge * aspect));
             }
         }
 
-        /// <summary>Read-only resolution shared by capture. Falls back to main then any active camera.</summary>
-        private Camera ResolveCameraCandidate(string cameraName, string agentRoleId, bool preferOwn)
+        private AgentCameraInfo Describe(Camera cam, Camera main, string agentRoleId)
+        {
+            CoreAiAgentCamera marker = cam.GetComponent<CoreAiAgentCamera>();
+            return new AgentCameraInfo
+            {
+                Name = cam.name,
+                IsMain = cam == main,
+                IsMarked = marker != null,
+                Movable = marker != null && marker.IsMovableBy(roleId: agentRoleId),
+                Pose = CameraPose.FromCamera(cam: cam),
+                IsFree = IsFreeCamera(camera: cam)
+            };
+        }
+
+        /// <summary>Read-only resolution for capture. Unknown names fall back to the defaults rather than failing.</summary>
+        private Camera ResolveCaptureCandidate(string cameraName, string agentRoleId)
         {
             string trimmed = cameraName?.Trim();
-            bool explicitMain = string.Equals(trimmed, "main", StringComparison.OrdinalIgnoreCase);
-
-            if (!string.IsNullOrEmpty(trimmed) && !explicitMain)
+            if (IsReserved(trimmed: trimmed, reservedName: AgentCameraAlias))
             {
-                Camera named = FindActiveCameraByName(trimmed);
-                if (named != null)
-                {
-                    return named;
-                }
-                // Named camera not found: fall through to defaults rather than failing capture.
+                Camera own = FindMarkedOwnCamera(agentRoleId: agentRoleId) ??
+                             GetFreeCamera(agentRoleId: agentRoleId, create: true);
+                if (own != null) return own;
             }
-
-            if (preferOwn && string.IsNullOrEmpty(trimmed))
+            else if (IsReserved(trimmed: trimmed, reservedName: FreeCameraAlias))
             {
-                Camera own = FindOwnCamera(agentRoleId);
-                if (own != null)
-                {
-                    return own;
-                }
+                Camera free = GetFreeCamera(agentRoleId: agentRoleId, create: true);
+                if (free != null) return free;
+            }
+            else if (string.IsNullOrEmpty(value: trimmed))
+            {
+                Camera own = FindMarkedOwnCamera(agentRoleId: agentRoleId) ??
+                             GetFreeCamera(agentRoleId: agentRoleId, create: false);
+                if (own != null) return own;
+            }
+            else if (!IsReserved(trimmed: trimmed, reservedName: MainCameraAlias))
+            {
+                Camera named = FindActiveCameraByName(cameraName: trimmed);
+                if (named != null) return named;
             }
 
             Camera main = Camera.main;
+            if (main != null) return main;
+
+            return UnityEngine.Object.FindAnyObjectByType<Camera>(findObjectsInactive: FindObjectsInactive.Exclude);
+        }
+
+        /// <summary>
+        /// Resolution for movement: <c>main</c> → the main camera (so it can be denied); <c>free</c> → the free camera;
+        /// a name → that camera; empty or <c>agent</c> → the own marked camera, else the free camera, else the main
+        /// camera (denied).
+        /// </summary>
+        private Camera ResolveMovableCandidate(string trimmed, string agentRoleId)
+        {
+            if (IsReserved(trimmed: trimmed, reservedName: MainCameraAlias)) return Camera.main;
+
+            if (IsReserved(trimmed: trimmed, reservedName: FreeCameraAlias))
+                return GetFreeCamera(agentRoleId: agentRoleId, create: true);
+
+            if (!string.IsNullOrEmpty(value: trimmed) && !IsReserved(trimmed: trimmed, reservedName: AgentCameraAlias))
+                return FindActiveCameraByName(cameraName: trimmed);
+
+            return FindMarkedOwnCamera(agentRoleId: agentRoleId) ??
+                   GetFreeCamera(agentRoleId: agentRoleId, create: true) ?? Camera.main;
+        }
+
+        private Camera GetFreeCamera(string agentRoleId, bool create)
+        {
+            return TryGetFreeCamera(agentRoleId: agentRoleId, create: create, camera: out Camera camera)
+                ? camera
+                : null;
+        }
+
+        private Camera CreateFreeCamera(string agentRoleId)
+        {
+            string role = string.IsNullOrWhiteSpace(value: agentRoleId) ? null : agentRoleId.Trim();
+            string baseName = string.IsNullOrWhiteSpace(value: _options.FreeCameraName)
+                ? AgentCameraOptions.DefaultFreeCameraName
+                : _options.FreeCameraName.Trim();
+            GameObject go = new(name: role == null ? baseName : $"{baseName} ({role})");
+            if (!Application.isPlaying)
+                // WHY: an edit-mode agent must not leave its camera in a scene the user later saves.
+                go.hideFlags = HideFlags.DontSave;
+
+            Camera camera = go.AddComponent<Camera>();
+            Camera main = Camera.main;
             if (main != null)
             {
-                return main;
+                // WHY: CopyFrom copies camera settings. The transform is copied separately so the first frame starts at the player's pose.
+                camera.CopyFrom(other: main);
+                go.transform.SetPositionAndRotation(position: main.transform.position, rotation: main.transform.rotation);
+                camera.targetTexture = null;
+            }
+            else
+            {
+                go.transform.SetPositionAndRotation(position: new Vector3(x: 0f, y: 10f, z: -10f),
+                    rotation: Quaternion.Euler(x: 45f, y: 0f, z: 0f));
             }
 
-            return UnityEngine.Object.FindFirstObjectByType<Camera>(FindObjectsInactive.Exclude);
+            // WHY: disabled, the camera never draws to the screen and never becomes Camera.main; captures call Render() on it explicitly.
+            camera.enabled = false;
+            go.tag = "Untagged";
+            CoreAiAgentCamera marker = go.AddComponent<CoreAiAgentCamera>();
+            marker.Configure(role: role, move: true);
+            return camera;
         }
 
-        /// <summary>Resolution for movement: explicit name → own movable camera → main (so it can be denied).</summary>
-        private Camera ResolveMovableCandidate(string cameraName, string agentRoleId)
-        {
-            string trimmed = cameraName?.Trim();
-            bool explicitMain = string.Equals(trimmed, "main", StringComparison.OrdinalIgnoreCase);
-
-            if (!string.IsNullOrEmpty(trimmed) && !explicitMain)
-            {
-                return FindActiveCameraByName(trimmed);
-            }
-
-            if (!explicitMain)
-            {
-                Camera own = FindOwnCamera(agentRoleId);
-                if (own != null)
-                {
-                    return own;
-                }
-            }
-
-            return Camera.main;
-        }
-
-        private static Camera FindActiveCameraByName(string cameraName)
+        private Camera FindActiveCameraByName(string cameraName)
         {
             Camera[] cameras = UnityEngine.Object.FindObjectsByType<Camera>(
-                FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Exclude, sortMode: FindObjectsSortMode.None);
             foreach (Camera camera in cameras)
-            {
-                if (camera != null && string.Equals(camera.name, cameraName, StringComparison.Ordinal))
-                {
+                if (camera != null &&
+                    string.Equals(a: camera.name, b: cameraName, comparisonType: StringComparison.Ordinal))
                     return camera;
-                }
-            }
+
+            foreach (Camera free in _freeCameras.Values)
+                if (free != null && free.gameObject.activeInHierarchy &&
+                    string.Equals(a: free.name, b: cameraName, comparisonType: StringComparison.Ordinal))
+                    return free;
 
             return null;
         }
 
-        private static Transform FindActiveTransformByName(string objectName)
-        {
-            Transform[] transforms = UnityEngine.Object.FindObjectsByType<Transform>(
-                FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-            foreach (Transform transform in transforms)
-            {
-                if (transform == null || !string.Equals(transform.name, objectName, StringComparison.Ordinal))
-                {
-                    continue;
-                }
-
-                Scene scene = transform.gameObject.scene;
-                if (scene.IsValid() && scene.isLoaded)
-                {
-                    return transform;
-                }
-            }
-
-            return null;
-        }
-
-        /// <summary>The first active marked camera that applies to <paramref name="agentRoleId"/>.</summary>
-        private static Camera FindOwnCamera(string agentRoleId)
+        /// <summary>The first active designer-marked camera (not a free camera) that applies to <paramref name="agentRoleId"/>.</summary>
+        private Camera FindMarkedOwnCamera(string agentRoleId)
         {
             CoreAiAgentCamera[] markers = UnityEngine.Object.FindObjectsByType<CoreAiAgentCamera>(
-                FindObjectsInactive.Exclude, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Exclude, sortMode: FindObjectsSortMode.None);
             foreach (CoreAiAgentCamera marker in markers)
-            {
-                if (marker != null && marker.AppliesToRole(agentRoleId) && marker.TargetCamera != null)
-                {
+                if (marker != null && marker.AppliesToRole(roleId: agentRoleId) && marker.TargetCamera != null &&
+                    !IsFreeCamera(camera: marker.TargetCamera))
                     return marker.TargetCamera;
-                }
-            }
 
             return null;
+        }
+
+        private static bool IsReserved(string trimmed, string reservedName)
+        {
+            return string.Equals(a: trimmed, b: reservedName, comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         private static string NormalizeRole(string agentRoleId)
         {
-            return string.IsNullOrWhiteSpace(agentRoleId) ? "*" : agentRoleId.Trim();
+            return string.IsNullOrWhiteSpace(value: agentRoleId) ? "*" : agentRoleId.Trim();
         }
     }
 }

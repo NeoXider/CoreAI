@@ -12,13 +12,15 @@ replaced by stubs instead, so a call fails with an error that names the missing 
 "attempt to call a nil value": the `unity_*` names without `Full`, and the classic build functions
 when the composition withholds them (see the `WorldEdit` row).
 
-| Mode | Flag | What Lua can do |
-|---|---|---|
-| Read-only | `Read` | Logs (`print`/`report`), the [Rbx API](RBX_API.md) globals for reading the world (`game`, `workspace`, `Instance`, datatypes, `task`), world queries, version stores, with no side effects |
-| Gameplay | `Gameplay` | `time_*` (time scale, etc.), `input_*` (keyboard/mouse, read-only) |
-| WorldEdit | `WorldEdit` | The [Rbx API](RBX_API.md) mutations — `Instance.new`, property writes, `instance:Destroy()` — are how a mod spawns/moves/destroys world objects. The classic `coreai_world_*` build commands (spawn/change/destroy, scenes, batch/grid, transactions, sound/animation) are **not registered in the default production composition** (`RegisterWorldEditBuildBindings = false`): each one is a stub that raises an error pointing at the Rbx API. They only work on a host that composes its own stack with `LuaCsModStackOptions.RegisterWorldEditBuildBindings = true` |
-| Logic | `LogicOverride` | `logic_define`/`logic_reset`/`logic_list` |
-| Full | `Full` | Reflection-style access to `GameObject`/components through `unity_*` APIs |
+| Mode      | Flag            | What Lua can do                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+|-----------|-----------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Read-only | `Read`          | Logs (`print`/`report`), the [Rbx API](RBX_API.md) globals for reading the world (`game`, `workspace`, `Instance`, datatypes, `task`), world queries, version stores, with no side effects                                                                                                                                                                                                                                                                                                                                                                              |
+| Gameplay  | `Gameplay`      | `time_*` (time scale, etc.), `input_*` (keyboard/mouse, read-only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| WorldEdit | `WorldEdit`     | The [Rbx API](RBX_API.md) mutations — `Instance.new`, property writes, `instance:Destroy()` — are how a mod spawns/moves/destroys world objects. The classic `coreai_world_*` build commands (spawn/change/destroy, scenes, batch/grid, transactions, sound/animation) are **not registered in the default production composition** (`RegisterWorldEditBuildBindings = false`): each one is a stub that raises an error pointing at the Rbx API. They only work on a host that composes its own stack with `LuaCsModStackOptions.RegisterWorldEditBuildBindings = true` |
+| Logic     | `LogicOverride` | `logic_define`/`logic_reset`/`logic_list`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| Full      | `Full`          | Reflection-style access to `GameObject`/components through `unity_*` APIs                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| UI        | `Ui`            | `game:GetService("UxmlService")` screens built from UXML and USS text, and `Instance.new` of the Roblox GUI classes (`ScreenGui`, `Frame`, `TextLabel`, ...); see [RUNTIME_UI.md](../../CoreAiUnity/Docs/RUNTIME_UI.md). Part of `All`, so an ordinary gameplay mod draws its HUD; a host keeps mods off the screen with `All & ~Ui`                                                                                                                                                                                                                                    |
+| AI        | `Ai`            | `AIService` agents and `TextGenerator` ([NPC_AGENTS.md](NPC_AGENTS.md)), only when the host game turns AI from Lua on (`CoreAiLuaAiOptions.AllowAgentsFromLua`, off by default); with `RequireAiCapability` set, only mods that carry the `Ai` bit get it. Not part of `All`                                                                                                                                                                                                                                                                                            |
 
 The mod-runtime surface itself — `hooks_on`/`hooks_every`, `store_set`/`store_get`, `print`/`report`,
 `events_emit`, `mods_export`/`mods_get`/`mods_call`/`mods_list_exports`, `mod_id` — is **available to
@@ -27,14 +29,14 @@ These are not game bindings gated by `LuaCsGameplayBindings`; `LuaCsModRuntime` 
 them unconditionally when it builds a mod's script. The capability tier only controls which *game*
 APIs (`coreai_world_*`, `time_*`, `input_*`, `unity_*`, ...) a mod's hooks and timers can then call.
 
-`LuaCapabilities.All` includes standard tiers except `Full`. Full mode is enabled explicitly through
+`LuaCapabilities.All` includes standard tiers except `Full` and `Ai`. Full mode is enabled explicitly through
 the **Enable Full Lua Access** checkbox (`enableFullLuaAccess`) on `CoreAiModsLifetimeScope`. That
 host grant is what `execute_lua`, `manage_mods` and rehydrated mods receive; a C#
 `LoadMod(caller, id, code, caps | Full)` gets `Full` only when the host grant already contains it,
 because every requested tier is intersected with the host grant. Read the grant back through
 `CoreAiModsLifetimeScope.FullLuaAccessEnabled` / `FullLuaPrivateAccessEnabled`. `CoreAiLuaWorldModule`
-has no Full checkbox: its legacy serialized flags never granted `Full`, and their accessors
-(and `CoreAILifetimeScope.FullLuaAccessEnabled`) are `[Obsolete]`.
+has no Full checkbox: its legacy serialized flags never granted `Full`, and their accessors (and
+`CoreAILifetimeScope.FullLuaAccessEnabled`) are `[Obsolete]`.
 
 **Persisted and shared mods are non-Full by default.** A mod that is rehydrated from the source store
 on startup, imported from a bundle, or copied between players never auto-acquires `Full`:
@@ -47,8 +49,8 @@ receiving host decides. See
 
 ### Hub Mods tab
 
-The live **Mods** tab (`CoreAiModsHubBinder`) carries the same rule. Its `allowFullTier` flag
-**defaults to `false`** (safe): with it off, every mod loaded, imported, shared, or rehydrated through
+The live **Mods** tab (`CoreAiModsHubBinder`) carries the same rule. Its `allowFullTier` flag **defaults to `false`**
+(safe): with it off, every mod loaded, imported, shared, or rehydrated through
 the tab has `Full` stripped, so an untrusted mod can never self-escalate to reflection from its own
 `@coreai` header. Granting `Full` is a deliberate host decision, never derived from the mod. To run
 trusted, first-party, or singleplayer content at Full tier, tick **Allow Full Tier** on the binder in
@@ -104,9 +106,10 @@ file APIs that a host game exposes through components.
 - Lua chunks and mod handlers still run with the Lua-CSharp sandbox and instruction/time limits.
 - `LuaCsFullUnityRuntimeBindings` caches `Type` and `MemberInfo` lookups, but does not bypass
   sandbox limits.
-- Mod error budget still applies to persistent mods: repeated failures quarantine the mod (kept loaded, dispatch suspended; reload clears it).
-- **Allowed Scenes** on `CoreAiLuaWorldModule` constrains every `load_scene` world command;
-  **Allowed Lua Scenes** on `CoreAiModsLifetimeScope` constrains the Lua `coreai_world_load_scene`
+- Mod error budget still applies to persistent mods: repeated failures quarantine the mod (kept loaded, dispatch
+  suspended; reload clears it).
+- **Allowed Scenes** on `CoreAiLuaWorldModule` constrains every `load_scene` world command; **Allowed Lua Scenes** on
+  `CoreAiModsLifetimeScope` constrains the Lua `coreai_world_load_scene`
   binding (withheld in the default composition).
 - **Runtime lifecycle is scope-bound.** The `DontDestroyOnLoad` `CoreAI_LuaModTicker` that drives
   `hooks_on`/`hooks_every` handlers is destroyed via the owning container's dispose callback, so mod
@@ -116,16 +119,16 @@ file APIs that a host game exposes through components.
 
 ## Mod LLM Tools
 
-`manage_mods` (`list`, `get_source`, `load`, `reload`, `unload`, `export`, `import`, `forget`,
+`manage_mods` (`list`, `get_source`, `edit`, `load`, `reload`, `unload`, `export`, `import`, `forget`,
 `versions`, `revert`, `diagnostics`), `execute_lua` and `get_mod_logs` are attached to the built-in
-Programmer role by `CoreAiModsInstaller.RegisterCoreAiMods`, together with the world-package tools
-(`save_world`, `load_world`, `list_autosaves`, `load_autosave`; see
+Agent role by `CoreAiModsInstaller.RegisterCoreAiMods`, together with the world-package tools (`save_world`,
+`load_world`, `list_autosaves`, `load_autosave`; see
 [RBX_API.md § Saving and loading a world](RBX_API.md#saving-and-loading-a-world)). Mod source is retrieved through
 `ILuaModRuntime.TryGetModSource(caller, id, out source)`; `export`/`import`/`forget` move mods between
 players through the source store. `execute_lua` refuses empty or whitespace-only `code` before
 anything runs.
 
-Programmer guidance keeps these tools direct: run a one-shot `execute_lua` diagnostic first, inspect
+Agent guidance keeps these tools direct: run a one-shot `execute_lua` diagnostic first, inspect
 `Success` / `Output` / `Error`, then use `manage_mods` for persistent hook/timer behavior.
 
 ## Extending World Commands
@@ -142,8 +145,8 @@ composition.
 
 ## WebGL / IL2CPP Stripping Requirements
 
-Verified on Unity 6000.3 WebGL with **Managed Stripping Level = Medium** and
-**IL2CPP Code Generation = Faster (smaller) builds** (`OptimizeSize`). Both are recommended:
+Verified on Unity 6000.3 WebGL with **Managed Stripping Level = Medium** and **IL2CPP Code Generation = Faster (smaller)
+builds** (`OptimizeSize`). Both are recommended:
 `OptimizeSize` shrinks Lua-CSharp's generic-method tables enough that the Emscripten linker does
 not run out of memory, and Medium stripping keeps the wasm small.
 
@@ -180,5 +183,5 @@ in the package `link.xml`):
 
 DI note: VContainer's `Register<T>()` finds constructors via reflection; under Medium stripping
 an unused parameterless ctor can be stripped and container build fails with
-"Type does not found injectable constructor". Register such types with a factory
-(`builder.Register(c => new T(), ...)`) or preserve the type in `link.xml`.
+"Type does not found injectable constructor". Register such types with a factory (`builder.Register(c => new T(), ...)`)
+or preserve the type in `link.xml`.

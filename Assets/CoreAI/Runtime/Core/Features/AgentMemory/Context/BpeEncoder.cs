@@ -37,7 +37,7 @@ namespace CoreAI.Ai
             _pattern = pattern;
             _ranks = ranks;
             _specialTokens = specialTokens;
-            _specialPattern = BuildSpecialPattern(specialTokens);
+            _specialPattern = BuildSpecialPattern(specialTokens: specialTokens);
         }
 
         /// <summary>
@@ -54,39 +54,34 @@ namespace CoreAI.Ai
             Stream ranksStream,
             IReadOnlyDictionary<string, int> specialTokens = null)
         {
-            if (ranksStream == null)
-            {
-                return null;
-            }
+            if (ranksStream == null) return null;
 
             string patternText = encoding == BpeEncoding.O200kBase ? O200kPattern : Cl100kPattern;
 
             Dictionary<ByteSeq, int> ranks;
             try
             {
-                ranks = ParseRanks(ranksStream);
+                ranks = ParseRanks(stream: ranksStream);
             }
             catch
             {
                 return null;
             }
 
-            if (ranks == null || ranks.Count == 0)
-            {
-                return null;
-            }
+            if (ranks == null || ranks.Count == 0) return null;
 
             Regex pattern;
             try
             {
-                pattern = new Regex(patternText, RegexOptions.Compiled | RegexOptions.CultureInvariant);
+                pattern = new Regex(pattern: patternText,
+                    options: RegexOptions.Compiled | RegexOptions.CultureInvariant);
             }
             catch
             {
                 // WHY: RegexOptions.Compiled is unsupported on some AOT/WebGL targets: retry interpreted.
                 try
                 {
-                    pattern = new Regex(patternText, RegexOptions.CultureInvariant);
+                    pattern = new Regex(pattern: patternText, options: RegexOptions.CultureInvariant);
                 }
                 catch
                 {
@@ -94,23 +89,19 @@ namespace CoreAI.Ai
                 }
             }
 
-            Dictionary<string, int> special = new(StringComparer.Ordinal);
+            Dictionary<string, int> special = new(comparer: StringComparer.Ordinal);
             if (specialTokens != null)
             {
                 foreach (KeyValuePair<string, int> kv in specialTokens)
-                {
-                    if (!string.IsNullOrEmpty(kv.Key))
-                    {
-                        special[kv.Key] = kv.Value;
-                    }
-                }
+                    if (!string.IsNullOrEmpty(value: kv.Key))
+                        special[key: kv.Key] = kv.Value;
             }
             else
             {
-                special["<|endoftext|>"] = ranks.Count;
+                special[key: "<|endoftext|>"] = ranks.Count;
             }
 
-            return new BpeEncoder(pattern, ranks, special);
+            return new BpeEncoder(pattern: pattern, ranks: ranks, specialTokens: special);
         }
 
         /// <summary>
@@ -119,10 +110,7 @@ namespace CoreAI.Ai
         /// </summary>
         public int CountTokens(string text)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return 0;
-            }
+            if (string.IsNullOrEmpty(value: text)) return 0;
 
             int total = 0;
             int cursor = 0;
@@ -133,7 +121,7 @@ namespace CoreAI.Ai
                 int specialLen = 0;
                 if (_specialPattern != null)
                 {
-                    Match m = _specialPattern.Match(text, cursor);
+                    Match m = _specialPattern.Match(input: text, startat: cursor);
                     if (m.Success)
                     {
                         nextSpecial = m.Index;
@@ -142,15 +130,9 @@ namespace CoreAI.Ai
                 }
 
                 int gapEnd = nextSpecial >= 0 ? nextSpecial : text.Length;
-                if (gapEnd > cursor)
-                {
-                    total += CountOrdinary(text, cursor, gapEnd - cursor);
-                }
+                if (gapEnd > cursor) total += CountOrdinary(text: text, start: cursor, length: gapEnd - cursor);
 
-                if (nextSpecial < 0)
-                {
-                    break;
-                }
+                if (nextSpecial < 0) break;
 
                 total += 1; // one special token
                 cursor = nextSpecial + specialLen;
@@ -162,16 +144,13 @@ namespace CoreAI.Ai
         private int CountOrdinary(string text, int start, int length)
         {
             int total = 0;
-            string slice = text.Substring(start, length);
-            foreach (Match piece in _pattern.Matches(slice))
+            string slice = text.Substring(startIndex: start, length: length);
+            foreach (Match piece in _pattern.Matches(input: slice))
             {
-                if (piece.Length == 0)
-                {
-                    continue;
-                }
+                if (piece.Length == 0) continue;
 
-                byte[] bytes = Encoding.UTF8.GetBytes(piece.Value);
-                total += CountPiece(bytes);
+                byte[] bytes = Encoding.UTF8.GetBytes(s: piece.Value);
+                total += CountPiece(piece: bytes);
             }
 
             return total;
@@ -185,24 +164,15 @@ namespace CoreAI.Ai
         private int CountPiece(byte[] piece)
         {
             int n = piece.Length;
-            if (n == 0)
-            {
-                return 0;
-            }
+            if (n == 0) return 0;
 
             // WHY: A single byte is always a known token in byte-level BPE.
-            if (n == 1)
-            {
-                return 1;
-            }
+            if (n == 1) return 1;
 
             // WHY: Segment boundaries: parts[i] is the start index of segment i; there are (count) segments
             // covering [parts[i], parts[i+1]). Initialize to one byte per segment.
-            List<int> starts = new(n + 1);
-            for (int i = 0; i <= n; i++)
-            {
-                starts.Add(i);
-            }
+            List<int> starts = new(capacity: n + 1);
+            for (int i = 0; i <= n; i++) starts.Add(item: i);
 
             while (starts.Count > 2)
             {
@@ -211,7 +181,7 @@ namespace CoreAI.Ai
 
                 for (int i = 0; i < starts.Count - 2; i++)
                 {
-                    int rank = RankOf(piece, starts[i], starts[i + 2]);
+                    int rank = RankOf(piece: piece, start: starts[index: i], end: starts[index: i + 2]);
                     if (rank >= 0 && rank < bestRank)
                     {
                         bestRank = rank;
@@ -219,12 +189,9 @@ namespace CoreAI.Ai
                     }
                 }
 
-                if (bestIdx < 0)
-                {
-                    break; // no further merges possible
-                }
+                if (bestIdx < 0) break; // no further merges possible
 
-                starts.RemoveAt(bestIdx + 1);
+                starts.RemoveAt(index: bestIdx + 1);
             }
 
             return starts.Count - 1;
@@ -232,51 +199,40 @@ namespace CoreAI.Ai
 
         private int RankOf(byte[] piece, int start, int end)
         {
-            ByteSeq key = new(piece, start, end);
-            return _ranks.TryGetValue(key, out int rank) ? rank : -1;
+            ByteSeq key = new(buffer: piece, start: start, end: end);
+            return _ranks.TryGetValue(key: key, value: out int rank) ? rank : -1;
         }
 
         private static Dictionary<ByteSeq, int> ParseRanks(Stream stream)
         {
-            Dictionary<ByteSeq, int> ranks = new(ByteSeqComparer.Instance);
-            using StreamReader reader = new(stream, Encoding.UTF8, true, 1 << 16, true);
+            Dictionary<ByteSeq, int> ranks = new(comparer: ByteSeqComparer.Instance);
+            using StreamReader reader = new(stream: stream, encoding: Encoding.UTF8,
+                detectEncodingFromByteOrderMarks: true, bufferSize: 1 << 16, leaveOpen: true);
             string line;
             while ((line = reader.ReadLine()) != null)
             {
-                if (line.Length == 0)
-                {
-                    continue;
-                }
+                if (line.Length == 0) continue;
 
-                int sp = line.IndexOf(' ');
-                if (sp <= 0 || sp >= line.Length - 1)
-                {
-                    continue;
-                }
+                int sp = line.IndexOf(value: ' ');
+                if (sp <= 0 || sp >= line.Length - 1) continue;
 
-                string b64 = line.Substring(0, sp);
-                string rankText = line.Substring(sp + 1);
-                if (!int.TryParse(rankText, out int rank))
-                {
-                    continue;
-                }
+                string b64 = line.Substring(startIndex: 0, length: sp);
+                string rankText = line.Substring(startIndex: sp + 1);
+                if (!int.TryParse(s: rankText, result: out int rank)) continue;
 
                 byte[] tokenBytes;
                 try
                 {
-                    tokenBytes = Convert.FromBase64String(b64);
+                    tokenBytes = Convert.FromBase64String(s: b64);
                 }
                 catch
                 {
                     continue;
                 }
 
-                if (tokenBytes.Length == 0)
-                {
-                    continue;
-                }
+                if (tokenBytes.Length == 0) continue;
 
-                ranks[new ByteSeq(tokenBytes, 0, tokenBytes.Length)] = rank;
+                ranks[key: new ByteSeq(buffer: tokenBytes, start: 0, end: tokenBytes.Length)] = rank;
             }
 
             return ranks;
@@ -284,37 +240,25 @@ namespace CoreAI.Ai
 
         private static Regex BuildSpecialPattern(Dictionary<string, int> specialTokens)
         {
-            if (specialTokens == null || specialTokens.Count == 0)
-            {
-                return null;
-            }
+            if (specialTokens == null || specialTokens.Count == 0) return null;
 
             StringBuilder sb = new();
             bool first = true;
             foreach (string token in specialTokens.Keys)
             {
-                if (string.IsNullOrEmpty(token))
-                {
-                    continue;
-                }
+                if (string.IsNullOrEmpty(value: token)) continue;
 
-                if (!first)
-                {
-                    sb.Append('|');
-                }
+                if (!first) sb.Append(value: '|');
 
-                sb.Append(Regex.Escape(token));
+                sb.Append(value: Regex.Escape(str: token));
                 first = false;
             }
 
-            if (first)
-            {
-                return null;
-            }
+            if (first) return null;
 
             try
             {
-                return new Regex(sb.ToString(), RegexOptions.CultureInvariant);
+                return new Regex(pattern: sb.ToString(), options: RegexOptions.CultureInvariant);
             }
             catch
             {
@@ -353,10 +297,7 @@ namespace CoreAI.Ai
                 {
                     const int prime = 16777619;
                     int hash = (int)2166136261;
-                    for (int i = 0; i < _length; i++)
-                    {
-                        hash = (hash ^ _buffer[_start + i]) * prime;
-                    }
+                    for (int i = 0; i < _length; i++) hash = (hash ^ _buffer[_start + i]) * prime;
 
                     return hash;
                 }
@@ -364,18 +305,11 @@ namespace CoreAI.Ai
 
             public bool ContentEquals(in ByteSeq other)
             {
-                if (_length != other._length)
-                {
-                    return false;
-                }
+                if (_length != other._length) return false;
 
                 for (int i = 0; i < _length; i++)
-                {
                     if (_buffer[_start + i] != other._buffer[other._start + i])
-                    {
                         return false;
-                    }
-                }
 
                 return true;
             }
@@ -387,7 +321,7 @@ namespace CoreAI.Ai
 
             public bool Equals(ByteSeq x, ByteSeq y)
             {
-                return x.ContentEquals(in y);
+                return x.ContentEquals(other: in y);
             }
 
             public int GetHashCode(ByteSeq obj)

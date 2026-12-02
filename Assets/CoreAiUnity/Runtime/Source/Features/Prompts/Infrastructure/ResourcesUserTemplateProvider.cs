@@ -16,28 +16,21 @@ namespace CoreAI.Infrastructure.Prompts
         public ResourcesUserTemplateProvider(string resourcePathPrefix)
         {
             string resourcePathPrefixValue =
-                resourcePathPrefix?.Trim().TrimEnd('/') ?? "AgentPrompts/User";
-            _templates = new Dictionary<string, string>(StringComparer.Ordinal);
-            TextAsset[] assets = Resources.LoadAll<TextAsset>(resourcePathPrefixValue);
+                resourcePathPrefix?.Trim().TrimEnd(trimChar: '/') ?? "AgentPrompts/User";
+            _templates = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+            TextAsset[] assets = Resources.LoadAll<TextAsset>(path: resourcePathPrefixValue);
             foreach (TextAsset asset in assets)
-            {
-                if (asset != null && !string.IsNullOrWhiteSpace(asset.text))
-                {
-                    _templates[asset.name] = asset.text;
-                }
-            }
+                if (asset != null && !string.IsNullOrWhiteSpace(value: asset.text))
+                    _templates[key: asset.name] = asset.text;
         }
 
         /// <inheritdoc />
         public bool TryGetUserTemplate(string roleId, out string template)
         {
             template = null;
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return false;
 
-            return _templates.TryGetValue(roleId.Trim(), out template);
+            return _templates.TryGetValue(key: roleId.Trim(), value: out template);
         }
     }
 }

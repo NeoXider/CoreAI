@@ -58,15 +58,9 @@ namespace CoreAI.Ai
         /// </summary>
         public void RegisterToolResults(IReadOnlyList<LlmToolCallTrace> traces)
         {
-            if (traces == null)
-            {
-                return;
-            }
+            if (traces == null) return;
 
-            for (int i = 0; i < traces.Count; i++)
-            {
-                RegisterEngineText(traces[i].Detail);
-            }
+            for (int i = 0; i < traces.Count; i++) RegisterEngineText(text: traces[index: i].Detail);
         }
 
         /// <summary>
@@ -76,16 +70,13 @@ namespace CoreAI.Ai
         /// </summary>
         public void RegisterEngineText(string text)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return;
-            }
+            if (string.IsNullOrEmpty(value: text)) return;
 
-            AddNeedle(text);
-            AddNeedle(text.Trim());
-            string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
-            AddNeedle(normalized);
-            AddNeedle(normalized.Trim());
+            AddNeedle(candidate: text);
+            AddNeedle(candidate: text.Trim());
+            string normalized = text.Replace(oldValue: "\r\n", newValue: "\n").Replace(oldChar: '\r', newChar: '\n');
+            AddNeedle(candidate: normalized);
+            AddNeedle(candidate: normalized.Trim());
         }
 
         /// <summary>
@@ -93,36 +84,28 @@ namespace CoreAI.Ai
         /// </summary>
         public string ProcessChunk(string chunk)
         {
-            if (!string.IsNullOrEmpty(chunk))
-            {
-                _pending.Append(chunk);
-            }
+            if (!string.IsNullOrEmpty(value: chunk)) _pending.Append(value: chunk);
 
-            if (_pending.Length == 0)
-            {
-                return string.Empty;
-            }
+            if (_pending.Length == 0) return string.Empty;
 
-            if (_needles.Count == 0)
-            {
-                return TakePending();
-            }
+            if (_needles.Count == 0) return TakePending();
 
             string buffer = _pending.ToString();
-            StringBuilder visible = new(buffer.Length);
+            StringBuilder visible = new(capacity: buffer.Length);
             int scan = 0;
-            while (scan < buffer.Length && TryFindEarliestNeedle(buffer, scan, out int at, out int length))
+            while (scan < buffer.Length &&
+                   TryFindEarliestNeedle(buffer: buffer, from: scan, at: out int at, length: out int length))
             {
-                visible.Append(buffer, scan, at - scan);
+                visible.Append(value: buffer, startIndex: scan, count: at - scan);
                 scan = at + length;
                 StrippedEcho = true;
             }
 
-            string rest = buffer.Substring(scan);
-            int held = ComputeHeldLength(rest);
-            visible.Append(rest, 0, rest.Length - held);
+            string rest = buffer.Substring(startIndex: scan);
+            int held = ComputeHeldLength(rest: rest);
+            visible.Append(value: rest, startIndex: 0, count: rest.Length - held);
             _pending.Clear();
-            _pending.Append(rest, rest.Length - held, held);
+            _pending.Append(value: rest, startIndex: rest.Length - held, count: held);
             return visible.ToString();
         }
 
@@ -138,38 +121,25 @@ namespace CoreAI.Ai
         /// </summary>
         public static string StripEchoedToolResults(string content, IReadOnlyList<LlmToolCallTrace> traces)
         {
-            if (string.IsNullOrEmpty(content) || traces == null || traces.Count == 0)
-            {
-                return content;
-            }
+            if (string.IsNullOrEmpty(value: content) || traces == null || traces.Count == 0) return content;
 
             ToolResultEchoStreamFilter filter = new();
-            filter.RegisterToolResults(traces);
-            if (!filter.HasNeedles)
-            {
-                return content;
-            }
+            filter.RegisterToolResults(traces: traces);
+            if (!filter.HasNeedles) return content;
 
-            string stripped = filter.ProcessChunk(content) + filter.Flush();
+            string stripped = filter.ProcessChunk(chunk: content) + filter.Flush();
             return filter.StrippedEcho ? stripped : content;
         }
 
         private void AddNeedle(string candidate)
         {
-            if (string.IsNullOrEmpty(candidate) || candidate.Length < MinNeedleLength)
-            {
-                return;
-            }
+            if (string.IsNullOrEmpty(value: candidate) || candidate.Length < MinNeedleLength) return;
 
             for (int i = 0; i < _needles.Count; i++)
-            {
-                if (string.Equals(_needles[i], candidate, StringComparison.Ordinal))
-                {
+                if (string.Equals(a: _needles[index: i], b: candidate, comparisonType: StringComparison.Ordinal))
                     return;
-                }
-            }
 
-            _needles.Add(candidate);
+            _needles.Add(item: candidate);
         }
 
         private string TakePending()
@@ -189,12 +159,9 @@ namespace CoreAI.Ai
             length = 0;
             for (int i = 0; i < _needles.Count; i++)
             {
-                string needle = _needles[i];
-                int index = buffer.IndexOf(needle, from, StringComparison.Ordinal);
-                if (index < 0)
-                {
-                    continue;
-                }
+                string needle = _needles[index: i];
+                int index = buffer.IndexOf(value: needle, startIndex: from, comparisonType: StringComparison.Ordinal);
+                if (index < 0) continue;
 
                 if (at < 0 || index < at || (index == at && needle.Length > length))
                 {
@@ -226,16 +193,15 @@ namespace CoreAI.Ai
             int held = 0;
             for (int i = 0; i < _needles.Count; i++)
             {
-                string needle = _needles[i];
-                int maxHold = Math.Min(rest.Length, needle.Length - 1);
+                string needle = _needles[index: i];
+                int maxHold = Math.Min(val1: rest.Length, val2: needle.Length - 1);
                 for (int keep = maxHold; keep > held; keep--)
-                {
-                    if (string.CompareOrdinal(rest, rest.Length - keep, needle, 0, keep) == 0)
+                    if (string.CompareOrdinal(strA: rest, indexA: rest.Length - keep, strB: needle, indexB: 0,
+                            length: keep) == 0)
                     {
                         held = keep;
                         break;
                     }
-                }
             }
 
             return held;

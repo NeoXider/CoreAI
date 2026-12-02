@@ -29,7 +29,7 @@ namespace CoreAI.Ai
             return new LlmProviderError
             {
                 Code = ReasonCode,
-                ErrorCode = LlmProviderError.MapCode(ReasonCode),
+                ErrorCode = LlmProviderError.MapCode(code: ReasonCode),
                 Message = Message,
                 RetryAfterSeconds = RetryAfterSeconds
             };

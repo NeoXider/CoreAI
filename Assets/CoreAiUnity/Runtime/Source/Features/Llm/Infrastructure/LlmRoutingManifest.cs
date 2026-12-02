@@ -12,15 +12,15 @@ namespace CoreAI.Infrastructure.Llm
     public sealed class LlmRoleRouteEntry
     {
         /// <summary>Exact role id match, or <c>*</c> for any role.</summary>
-        [Tooltip("Exact RoleId match, or * for any role. Keep wildcard routes last.")]
+        [Tooltip(tooltip: "Exact RoleId match, or * for any role. Keep wildcard routes last.")]
         public string rolePattern = "Creator";
 
         /// <summary>Profile id from the manifest profile list.</summary>
-        [Tooltip("Unique profile id referenced by routes.")]
+        [Tooltip(tooltip: "Unique profile id referenced by routes.")]
         public string profileId = "default";
 
         /// <summary>Sort order; lower values are evaluated first.</summary>
-        [Tooltip("Lower values are checked first; list order breaks ties.")]
+        [Tooltip(tooltip: "Lower values are checked first; list order breaks ties.")]
         public int sortOrder;
     }
 
@@ -31,7 +31,7 @@ namespace CoreAI.Infrastructure.Llm
     public sealed class LlmBackendProfileEntry
     {
         /// <summary>Unique profile id referenced by route entries.</summary>
-        [Tooltip("Unique profile id referenced by routes.")]
+        [Tooltip(tooltip: "Unique profile id referenced by routes.")]
         public string profileId = "default";
 
         /// <summary>Legacy backend kind used by existing assets.</summary>
@@ -40,27 +40,30 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>Product-facing execution mode for this profile.</summary>
         public LlmExecutionMode executionMode = LlmExecutionMode.Auto;
 
+        [Tooltip(tooltip: "Thinking for this API profile. Default inherits the endpoint setting.")]
+        public LlmReasoningEffort reasoningEffort = LlmReasoningEffort.Default;
+
         /// <summary>For HTTP-backed modes: profile-specific OpenAI-compatible settings.</summary>
-        [Tooltip("OpenAI-compatible HTTP settings asset used by OpenAiHttp profiles.")]
+        [Tooltip(tooltip: "OpenAI-compatible HTTP settings asset used by OpenAiHttp profiles.")]
         public OpenAiHttpLlmSettings httpSettings;
 
         /// <summary>For local model mode: GameObject name with <c>LLMAgent</c>; empty selects the first available agent.</summary>
-        [Tooltip("GameObject name with LLMAgent for LlmUnity profiles. Empty uses the first LLMAgent found.")]
+        [Tooltip(tooltip: "GameObject name with LLMAgent for LlmUnity profiles. Empty uses the first LLMAgent found.")]
         public string unityAgentGameObjectName = "";
 
         /// <summary>Maximum LLM requests allowed by this profile in the current session; zero disables the profile limit.</summary>
-        [Min(0)]
-        [Tooltip("ClientLimited maximum requests in the current session. Zero disables the limit.")]
+        [Min(min: 0)]
+        [Tooltip(tooltip: "ClientLimited maximum requests in the current session. Zero disables the limit.")]
         public int maxRequestsPerSession;
 
         /// <summary>Maximum prompt characters allowed by this profile; zero disables the profile limit.</summary>
-        [Min(0)]
-        [Tooltip("ClientLimited maximum prompt characters per request. Zero disables the limit.")]
+        [Min(min: 0)]
+        [Tooltip(tooltip: "ClientLimited maximum prompt characters per request. Zero disables the limit.")]
         public int maxPromptChars;
 
         /// <summary>Context window in tokens for requests routed to this profile.</summary>
-        [Min(256)]
-        [Tooltip("Context window size in tokens for this profile. Default is 128K.")]
+        [Min(min: 256)]
+        [Tooltip(tooltip: "Context window size in tokens for this profile. Default is 128K.")]
         public int contextWindowTokens = CoreAISettings.DefaultContextWindowTokens;
     }
 
@@ -70,7 +73,7 @@ namespace CoreAI.Infrastructure.Llm
     [CreateAssetMenu(menuName = "CoreAI/LLM/Llm Routing Manifest", fileName = "LlmRoutingManifest")]
     public sealed class LlmRoutingManifest : ScriptableObject
     {
-        [Tooltip("When disabled, CoreAILifetimeScope uses only legacy OpenAI HTTP plus LLMUnity routing.")]
+        [Tooltip(tooltip: "When disabled, CoreAILifetimeScope uses only legacy OpenAI HTTP plus LLMUnity routing.")]
         [SerializeField]
         private bool enableRoleRouting = true;
 
@@ -101,15 +104,13 @@ namespace CoreAI.Infrastructure.Llm
             List<LlmRouteProfile> portableProfiles = new();
             foreach (LlmBackendProfileEntry profile in profiles)
             {
-                if (profile == null || string.IsNullOrWhiteSpace(profile.profileId))
-                {
-                    continue;
-                }
+                if (profile == null || string.IsNullOrWhiteSpace(value: profile.profileId)) continue;
 
-                portableProfiles.Add(new LlmRouteProfile
+                portableProfiles.Add(item: new LlmRouteProfile
                 {
                     ProfileId = profile.profileId.Trim(),
-                    Mode = ResolveProfileMode(profile),
+                    Mode = ResolveProfileMode(profile: profile),
+                    ReasoningEffort = profile.reasoningEffort,
                     Model = profile.httpSettings != null
                         ? profile.httpSettings.Model
                         : profile.unityAgentGameObjectName ?? "",
@@ -124,13 +125,11 @@ namespace CoreAI.Infrastructure.Llm
             foreach (LlmRoleRouteEntry route in routes)
             {
                 if (route == null ||
-                    string.IsNullOrWhiteSpace(route.rolePattern) ||
-                    string.IsNullOrWhiteSpace(route.profileId))
-                {
+                    string.IsNullOrWhiteSpace(value: route.rolePattern) ||
+                    string.IsNullOrWhiteSpace(value: route.profileId))
                     continue;
-                }
 
-                portableRules.Add(new LlmRouteRule
+                portableRules.Add(item: new LlmRouteRule
                 {
                     RolePattern = route.rolePattern.Trim(),
                     ProfileId = route.profileId.Trim(),
@@ -147,15 +146,10 @@ namespace CoreAI.Infrastructure.Llm
 
         private static LlmExecutionMode ResolveProfileMode(LlmBackendProfileEntry profile)
         {
-            if (profile.executionMode != LlmExecutionMode.Auto)
-            {
-                return profile.executionMode;
-            }
+            if (profile.executionMode != LlmExecutionMode.Auto) return profile.executionMode;
 
             if (profile.httpSettings != null && profile.httpSettings.ExecutionMode != LlmExecutionMode.ClientOwnedApi)
-            {
                 return profile.httpSettings.ExecutionMode;
-            }
 
             switch (profile.kind)
             {

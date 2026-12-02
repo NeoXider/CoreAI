@@ -1,5 +1,6 @@
 ﻿using CoreAI.Audit;
 using CoreAI.Authority;
+using CoreAI.Diagnostics;
 using CoreAI.Features.Audit;
 using CoreAI.Infrastructure.Logging;
 using CoreAI.Infrastructure.Messaging;
@@ -26,45 +27,58 @@ namespace CoreAI.Composition
         /// Composition-issued host identity used by every unconfigured single-player path.
         /// </summary>
         internal static IActorIdentityProvider DefaultLocalHostIdentityProvider { get; } =
-            ActorIdentityComposition.CreateLocalHost(new ActorIdentityCompositionEntryPoint());
+            ActorIdentityComposition.CreateLocalHost(compositionEntryPoint: new ActorIdentityCompositionEntryPoint());
 
         /// <summary>Registers CoreAI domain services with the dependency injection container.</summary>
         public static void RegisterCore(this IContainerBuilder builder)
         {
-            if (!builder.Exists(typeof(IActorIdentityProvider), true))
+            if (!builder.Exists(type: typeof(IActorIdentityProvider), includeInterfaceTypes: true))
+                builder.RegisterInstance<IActorIdentityProvider>(instance: DefaultLocalHostIdentityProvider);
+
+            builder.Register<UnityGameLogSink>(lifetime: Lifetime.Singleton).AsSelf().As<IGameLogSink>();
+            builder.Register<FilteringGameLogger>(lifetime: Lifetime.Singleton).As<IGameLogger>();
+
+            builder.Register<UnityLog>(lifetime: Lifetime.Singleton).As<ILog>();
+
+            // WHY host-first: a host that registered its own log or performance source keeps it; otherwise the
+            // process-wide Unity readers serve every scope, so their history survives scene loads.
+            if (!builder.Exists(type: typeof(IRuntimeLogSource), includeInterfaceTypes: true))
+                builder.RegisterInstance<IRuntimeLogSource>(instance: UnityRuntimeLogCapture.Shared);
+
+            if (!builder.Exists(type: typeof(IRuntimePerformanceSource), includeInterfaceTypes: true))
+                builder.RegisterInstance<IRuntimePerformanceSource>(instance: UnityRuntimePerformanceMonitor.Shared);
+
+            builder.RegisterBuildCallback(static resolver =>
             {
-                builder.RegisterInstance<IActorIdentityProvider>(DefaultLocalHostIdentityProvider);
-            }
-
-            builder.Register<UnityGameLogSink>(Lifetime.Singleton).AsSelf().As<IGameLogSink>();
-            builder.Register<FilteringGameLogger>(Lifetime.Singleton).As<IGameLogger>();
-
-            builder.Register<UnityLog>(Lifetime.Singleton).As<ILog>();
+                (resolver.ResolveOrDefault<IRuntimeLogSource>() as UnityRuntimeLogCapture)?.EnsureStarted();
+                (resolver.ResolveOrDefault<IRuntimePerformanceSource>() as UnityRuntimePerformanceMonitor)
+                    ?.EnsureStarted();
+            });
 
             MessagePipeOptions opts = builder.RegisterMessagePipe();
-            builder.RegisterMessageBroker<ApplyAiGameCommand>(opts);
-            builder.RegisterMessageBroker<LlmBackendSelected>(opts);
-            builder.RegisterMessageBroker<LlmRequestStarted>(opts);
-            builder.RegisterMessageBroker<LlmRequestCompleted>(opts);
-            builder.RegisterMessageBroker<LlmUsageReported>(opts);
-            builder.RegisterMessageBroker<LlmToolCallStarted>(opts);
-            builder.RegisterMessageBroker<LlmToolCallCompleted>(opts);
-            builder.RegisterMessageBroker<LlmToolCallFailed>(opts);
+            builder.RegisterMessageBroker<ApplyAiGameCommand>(options: opts);
+            builder.RegisterMessageBroker<LlmBackendSelected>(options: opts);
+            builder.RegisterMessageBroker<LlmRequestStarted>(options: opts);
+            builder.RegisterMessageBroker<LlmRequestCompleted>(options: opts);
+            builder.RegisterMessageBroker<LlmUsageReported>(options: opts);
+            builder.RegisterMessageBroker<LlmToolCallStarted>(options: opts);
+            builder.RegisterMessageBroker<LlmToolCallCompleted>(options: opts);
+            builder.RegisterMessageBroker<LlmToolCallFailed>(options: opts);
             // Published by RefreshOnUnauthorizedDecorator when a server-managed auth refresh fails so host
             // UI can prompt for re-login. Without this broker GetPublisher<LlmAuthExpired> threw and the
             // event was silently swallowed.
-            builder.RegisterMessageBroker<LlmAuthExpired>(opts);
+            builder.RegisterMessageBroker<LlmAuthExpired>(options: opts);
 
             // WebGL/IL2CPP: VContainer's TypeAnalyzer may fail on constructor metadata for
             // MessagePipeAiCommandSink; explicit factory matches QueuedAiOrchestrator registration.
             builder.Register<IAiGameCommandSink>(c =>
-                    new MessagePipeAiCommandSink(c.Resolve<IPublisher<ApplyAiGameCommand>>()),
-                Lifetime.Singleton);
+                    new MessagePipeAiCommandSink(publisher: c.Resolve<IPublisher<ApplyAiGameCommand>>()),
+                lifetime: Lifetime.Singleton);
 
             builder.RegisterBuildCallback(static resolver =>
             {
                 Log.Instance = resolver.Resolve<ILog>();
-                GlobalMessagePipe.SetProvider(resolver.AsServiceProvider());
+                GlobalMessagePipe.SetProvider(provider: resolver.AsServiceProvider());
             });
 
             // WHY: Audit interceptors resolve in their build callback and must see this scope's

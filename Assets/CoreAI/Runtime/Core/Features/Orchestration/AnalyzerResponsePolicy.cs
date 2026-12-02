@@ -17,18 +17,19 @@
         /// <inheritdoc />
         public bool TryValidate(string roleId, string rawContent, out string failureReason)
         {
-            if (!StructuredResponseJson.TryParseObject(rawContent, out JsonDocument document, out failureReason))
-            {
+            if (!StructuredResponseJson.TryParseObject(rawContent: rawContent, document: out JsonDocument document,
+                    failureReason: out failureReason))
                 return false;
-            }
             using (document)
             {
-                if (!StructuredResponseJson.ContainsProperty(document.RootElement, IsMetricProperty))
+                if (!StructuredResponseJson.ContainsProperty(value: document.RootElement, predicate: IsMetricProperty))
                 {
-                    failureReason = "JSON should contain fields like 'metric', 'recommendation', 'analysis', or 'status'. None found.";
+                    failureReason =
+                        "JSON should contain fields like 'metric', 'recommendation', 'analysis', or 'status'. None found.";
                     return false;
                 }
             }
+
             failureReason = "";
             return true;
         }
@@ -36,13 +37,13 @@
         private static bool IsMetricProperty(JsonProperty property)
         {
             string name = property.Name;
-            return name.StartsWith("metric", StringComparison.OrdinalIgnoreCase) ||
-                   name.StartsWith("recommendation", StringComparison.OrdinalIgnoreCase) ||
-                   name.StartsWith("suggestion", StringComparison.OrdinalIgnoreCase) ||
-                   name.StartsWith("analysis", StringComparison.OrdinalIgnoreCase) ||
-                   name.StartsWith("status", StringComparison.OrdinalIgnoreCase) ||
-                   name.StartsWith("finding", StringComparison.OrdinalIgnoreCase) ||
-                   name.StartsWith("issue", StringComparison.OrdinalIgnoreCase);
+            return name.StartsWith(value: "metric", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   name.StartsWith(value: "recommendation", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   name.StartsWith(value: "suggestion", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   name.StartsWith(value: "analysis", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   name.StartsWith(value: "status", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   name.StartsWith(value: "finding", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   name.StartsWith(value: "issue", comparisonType: StringComparison.OrdinalIgnoreCase);
         }
     }
 }

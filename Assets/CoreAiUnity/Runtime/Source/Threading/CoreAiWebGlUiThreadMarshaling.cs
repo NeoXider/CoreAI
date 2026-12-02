@@ -14,13 +14,13 @@ namespace CoreAI.Threading
             _ = cancellationToken;
             return UniTask.CompletedTask;
 #else
-            return SwitchCore(cancellationToken);
+            return SwitchCore(cancellationToken: cancellationToken);
 #endif
         }
 
         private static async UniTask SwitchCore(CancellationToken cancellationToken)
         {
-            await UniTask.SwitchToMainThread(PlayerLoopTiming.Update, cancellationToken);
+            await UniTask.SwitchToMainThread(timing: PlayerLoopTiming.Update, cancellationToken: cancellationToken);
         }
     }
 }

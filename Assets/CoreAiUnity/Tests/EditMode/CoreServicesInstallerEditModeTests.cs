@@ -32,7 +32,7 @@ namespace CoreAI.Tests.EditMode
         public void RegisterCore_Builds_AndResolves_IAiGameCommandSink_As_MessagePipeSink()
         {
             ContainerBuilder builder = new();
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
 
             IObjectResolver container = builder.Build();
@@ -40,18 +40,15 @@ namespace CoreAI.Tests.EditMode
             {
                 IAiGameCommandSink sink = container.Resolve<IAiGameCommandSink>();
                 ActorContext actor = container.Resolve<IActorIdentityProvider>()
-                    .GetActorContext(BuiltInAgentRoleIds.Creator);
+                    .GetActorContext(roleId: ExampleAgentRoleIds.Creator);
 
-                Assert.That(sink, Is.Not.Null);
-                Assert.That(sink, Is.InstanceOf<MessagePipeAiCommandSink>());
-                Assert.IsTrue(actor.Grants.IsUnrestricted);
+                Assert.That(actual: sink, expression: Is.Not.Null);
+                Assert.That(actual: sink, expression: Is.InstanceOf<MessagePipeAiCommandSink>());
+                Assert.IsTrue(condition: actor.Grants.IsUnrestricted);
             }
             finally
             {
-                if (container is IDisposable disposable)
-                {
-                    disposable.Dispose();
-                }
+                if (container is IDisposable disposable) disposable.Dispose();
             }
         }
 
@@ -59,7 +56,7 @@ namespace CoreAI.Tests.EditMode
         public void RegisterCore_PassesFormattingSettingsToFinalUnitySink()
         {
             ILog savedLog = Log.Instance;
-            string token = "coreai-di-prefix-probe-" + Guid.NewGuid().ToString("N");
+            string token = "coreai-di-prefix-probe-" + Guid.NewGuid().ToString(format: "N");
             string captured = null;
             GameLogSettingsOptions settings = new()
             {
@@ -69,33 +66,60 @@ namespace CoreAI.Tests.EditMode
                 IncludeFeaturePrefix = false
             };
             ContainerBuilder builder = new();
-            builder.RegisterInstance<IGameLogSettings>(settings);
+            builder.RegisterInstance<IGameLogSettings>(instance: settings);
             builder.RegisterCore();
 
             void Handler(string condition, string stackTrace, LogType type)
             {
-                if (condition != null && condition.Contains(token))
-                {
-                    captured = condition;
-                }
+                if (condition != null && condition.Contains(value: token)) captured = condition;
             }
 
             IObjectResolver container = builder.Build();
             Application.logMessageReceived += Handler;
             try
             {
-                container.Resolve<IGameLogger>().LogInfo(GameLogFeature.Core, token);
+                container.Resolve<IGameLogger>().LogInfo(feature: GameLogFeature.Core, message: token);
 
-                Assert.AreEqual(token, captured);
+                Assert.AreEqual(expected: token, actual: captured);
             }
             finally
             {
                 Application.logMessageReceived -= Handler;
                 Log.Instance = savedLog;
-                if (container is IDisposable disposable)
+                if (container is IDisposable disposable) disposable.Dispose();
+            }
+        }
+
+        /// <summary>
+        /// A WebGL/IL2CPP player did not see <c>[Inject]</c> on the audit writer's default constructor, so the
+        /// container asked for a <c>string</c> and the failure stopped every later build callback (no in-world
+        /// chat). The audit types are therefore registered through factories, which need no constructor metadata.
+        /// </summary>
+        [Test]
+        public void RegisterCore_RegistersTheAuditTypesThroughFactories_NotConstructorAnalysis()
+        {
+            ContainerBuilder builder = new();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
+            builder.RegisterCore();
+
+            IObjectResolver container = builder.Build();
+            try
+            {
+                foreach (Type type in new[]
+                         {
+                             typeof(AuditLogWriter), typeof(LlmAuditInterceptor), typeof(ToolCallAuditInterceptor)
+                         })
                 {
-                    disposable.Dispose();
+                    Assert.IsTrue(
+                        condition: container.TryGetRegistration(type: type,
+                            registration: out Registration registration), message: type.Name);
+                    Assert.AreEqual(expected: "FuncInstanceProvider", actual: registration.Provider.GetType().Name,
+                        message: type.Name + " must be built by a factory");
                 }
+            }
+            finally
+            {
+                ((IDisposable)container).Dispose();
             }
         }
 
@@ -103,32 +127,34 @@ namespace CoreAI.Tests.EditMode
         public void RegisterCore_InitializesAuditInterceptor_AndDisposesWriterWithScope()
         {
             ContainerBuilder builder = new();
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
 
             IObjectResolver container = builder.Build();
             LlmAuditInterceptor interceptor = container.Resolve<LlmAuditInterceptor>();
             AuditLogWriter writer = container.Resolve<AuditLogWriter>();
             FieldInfo subscriptionsField = typeof(LlmAuditInterceptor).GetField(
-                "_subscriptions", BindingFlags.Instance | BindingFlags.NonPublic);
+                name: "_subscriptions", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
             FieldInfo cancellationField = typeof(AuditLogWriter).GetField(
-                "_cts", BindingFlags.Instance | BindingFlags.NonPublic);
+                name: "_cts", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
 
-            CancellationTokenSource cancellation = (CancellationTokenSource)cancellationField.GetValue(writer);
+            CancellationTokenSource cancellation = (CancellationTokenSource)cancellationField.GetValue(obj: writer);
             CancellationToken token = cancellation.Token;
             try
             {
-                Assert.AreEqual(3, ((ICollection)subscriptionsField.GetValue(interceptor)).Count);
-                Assert.IsTrue(writer.DiagnosticPumpForTesting.IsAttached);
+                Assert.AreEqual(expected: 3,
+                    actual: ((ICollection)subscriptionsField.GetValue(obj: interceptor)).Count);
+                Assert.IsTrue(condition: writer.DiagnosticPumpForTesting.IsAttached);
 
                 ((IDisposable)container).Dispose();
 
-                Assert.AreEqual(0, ((ICollection)subscriptionsField.GetValue(interceptor)).Count);
-                Assert.IsTrue(token.IsCancellationRequested);
+                Assert.AreEqual(expected: 0,
+                    actual: ((ICollection)subscriptionsField.GetValue(obj: interceptor)).Count);
+                Assert.IsTrue(condition: token.IsCancellationRequested);
                 Assert.Throws<ObjectDisposedException>(() => { _ = cancellation.Token; });
-                Assert.IsFalse(writer.DiagnosticPumpForTesting.IsAttached);
-                Assert.IsFalse(writer.DiagnosticPumpForTesting.MoveNext(),
-                    "The detached loop item must not retain its writer until a later player-loop tick.");
+                Assert.IsFalse(condition: writer.DiagnosticPumpForTesting.IsAttached);
+                Assert.IsFalse(condition: writer.DiagnosticPumpForTesting.MoveNext(),
+                    message: "The detached loop item must not retain its writer until a later player-loop tick.");
             }
             finally
             {

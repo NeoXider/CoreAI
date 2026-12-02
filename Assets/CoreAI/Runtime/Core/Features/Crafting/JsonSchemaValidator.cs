@@ -19,7 +19,7 @@ namespace CoreAI.Crafting
         /// </summary>
         public JsonSchemaValidator(string schemaName)
         {
-            _schemaName = schemaName ?? throw new ArgumentNullException(nameof(schemaName));
+            _schemaName = schemaName ?? throw new ArgumentNullException(paramName: nameof(schemaName));
         }
 
         /// <summary>
@@ -27,7 +27,7 @@ namespace CoreAI.Crafting
         /// </summary>
         public JsonSchemaValidator AddField(JsonFieldSchema field)
         {
-            _fields.Add(field ?? throw new ArgumentNullException(nameof(field)));
+            _fields.Add(item: field ?? throw new ArgumentNullException(paramName: nameof(field)));
             return this;
         }
 
@@ -43,7 +43,7 @@ namespace CoreAI.Crafting
             string[] allowedValues = null,
             string description = null)
         {
-            _fields.Add(new JsonFieldSchema
+            _fields.Add(item: new JsonFieldSchema
             {
                 Name = name,
                 Type = type,
@@ -65,25 +65,19 @@ namespace CoreAI.Crafting
         {
             JsonValidationResult result = new();
 
-            if (string.IsNullOrWhiteSpace(json))
+            if (string.IsNullOrWhiteSpace(value: json))
             {
-                result.Errors.Add($"[{_schemaName}] Empty or null JSON response");
+                result.Errors.Add(item: $"[{_schemaName}] Empty or null JSON response");
                 return result;
             }
 
             json = json.Trim();
-            if (json.StartsWith("```"))
+            if (json.StartsWith(value: "```"))
             {
-                int firstNewline = json.IndexOf('\n');
-                if (firstNewline >= 0)
-                {
-                    json = json.Substring(firstNewline + 1);
-                }
+                int firstNewline = json.IndexOf(value: '\n');
+                if (firstNewline >= 0) json = json.Substring(startIndex: firstNewline + 1);
 
-                if (json.EndsWith("```"))
-                {
-                    json = json.Substring(0, json.Length - 3);
-                }
+                if (json.EndsWith(value: "```")) json = json.Substring(startIndex: 0, length: json.Length - 3);
 
                 json = json.Trim();
             }
@@ -91,9 +85,9 @@ namespace CoreAI.Crafting
             JObject obj;
             try
             {
-                using StringReader source = new(json);
-                using JsonTextReader reader = new(source) { DateParseHandling = DateParseHandling.None };
-                obj = JObject.Load(reader);
+                using StringReader source = new(s: json);
+                using JsonTextReader reader = new(reader: source) { DateParseHandling = DateParseHandling.None };
+                obj = JObject.Load(reader: reader);
                 // WHY: JObject.Load alone stops at the object; Parse also reads through the end
                 // so trailing non-comment content must still fail validation.
                 while (reader.Read())
@@ -102,7 +96,7 @@ namespace CoreAI.Crafting
             }
             catch (Exception ex)
             {
-                result.Errors.Add($"[{_schemaName}] Invalid JSON: {ex.Message}");
+                result.Errors.Add(item: $"[{_schemaName}] Invalid JSON: {ex.Message}");
                 return result;
             }
 
@@ -110,18 +104,15 @@ namespace CoreAI.Crafting
 
             foreach (JsonFieldSchema field in _fields)
             {
-                JToken token = obj[field.Name];
+                JToken token = obj[propertyName: field.Name];
 
                 if (field.Required && (token == null || token.Type == JTokenType.Null))
                 {
-                    result.Errors.Add($"[{_schemaName}] Missing required field '{field.Name}'");
+                    result.Errors.Add(item: $"[{_schemaName}] Missing required field '{field.Name}'");
                     continue;
                 }
 
-                if (token == null || token.Type == JTokenType.Null)
-                {
-                    continue;
-                }
+                if (token == null || token.Type == JTokenType.Null) continue;
 
                 // WHY: Normalize ONCE and use the same value everywhere. CheckType lower-cased internally
                 // while the range gate below compared the raw string, so a schema declaring "Number" or
@@ -129,9 +120,9 @@ namespace CoreAI.Crafting
                 // value was reported as valid.
                 string normalizedType = field.Type?.ToLowerInvariant();
 
-                if (!CheckType(token, normalizedType, out string typeError))
+                if (!CheckType(token: token, expectedType: normalizedType, error: out string typeError))
                 {
-                    result.Errors.Add($"[{_schemaName}] Field '{field.Name}': {typeError}");
+                    result.Errors.Add(item: $"[{_schemaName}] Field '{field.Name}': {typeError}");
                     continue;
                 }
 
@@ -141,16 +132,14 @@ namespace CoreAI.Crafting
                     double val = token.Value<double>();
 
                     if (field.Min.HasValue && val < field.Min.Value)
-                    {
                         result.Errors.Add(
+                            item:
                             $"[{_schemaName}] Field '{field.Name}': value {val} is below minimum {field.Min.Value}");
-                    }
 
                     if (field.Max.HasValue && val > field.Max.Value)
-                    {
                         result.Errors.Add(
+                            item:
                             $"[{_schemaName}] Field '{field.Name}': value {val} exceeds maximum {field.Max.Value}");
-                    }
                 }
 
                 if (field.AllowedValues != null && field.AllowedValues.Length > 0 &&
@@ -159,19 +148,16 @@ namespace CoreAI.Crafting
                     string val = token.Value<string>();
                     bool found = false;
                     foreach (string allowed in field.AllowedValues)
-                    {
-                        if (string.Equals(val, allowed, StringComparison.OrdinalIgnoreCase))
+                        if (string.Equals(a: val, b: allowed, comparisonType: StringComparison.OrdinalIgnoreCase))
                         {
                             found = true;
                             break;
                         }
-                    }
 
                     if (!found)
-                    {
                         result.Errors.Add(
-                            $"[{_schemaName}] Field '{field.Name}': value '{val}' is not in allowed values [{string.Join(", ", field.AllowedValues)}]");
-                    }
+                            item:
+                            $"[{_schemaName}] Field '{field.Name}': value '{val}' is not in allowed values [{string.Join(separator: ", ", value: field.AllowedValues)}]");
                 }
             }
 
@@ -185,24 +171,24 @@ namespace CoreAI.Crafting
         public string ToPromptDescription()
         {
             List<string> lines = new();
-            lines.Add($"JSON schema '{_schemaName}':");
-            lines.Add("{");
+            lines.Add(item: $"JSON schema '{_schemaName}':");
+            lines.Add(item: "{");
             foreach (JsonFieldSchema f in _fields)
             {
                 string req = f.Required ? " (REQUIRED)" : "";
                 string range = "";
                 if (f.Min.HasValue || f.Max.HasValue)
-                {
                     range = $" range:[{f.Min?.ToString() ?? "..."},{f.Max?.ToString() ?? "..."}]";
-                }
 
-                string allowed = f.AllowedValues != null ? $" values:[{string.Join(",", f.AllowedValues)}]" : "";
-                string desc = !string.IsNullOrEmpty(f.Description) ? $" - {f.Description}" : "";
-                lines.Add($"  \"{f.Name}\": {f.Type}{req}{range}{allowed}{desc}");
+                string allowed = f.AllowedValues != null
+                    ? $" values:[{string.Join(separator: ",", value: f.AllowedValues)}]"
+                    : "";
+                string desc = !string.IsNullOrEmpty(value: f.Description) ? $" - {f.Description}" : "";
+                lines.Add(item: $"  \"{f.Name}\": {f.Type}{req}{range}{allowed}{desc}");
             }
 
-            lines.Add("}");
-            return string.Join("\n", lines);
+            lines.Add(item: "}");
+            return string.Join(separator: "\n", values: lines);
         }
 
         /// <summary>Field count.</summary>
@@ -218,7 +204,7 @@ namespace CoreAI.Crafting
                 (token.Type == JTokenType.Float || token.Type == JTokenType.Integer))
             {
                 double numericValue = token.Value<double>();
-                if (double.IsNaN(numericValue) || double.IsInfinity(numericValue))
+                if (double.IsNaN(d: numericValue) || double.IsInfinity(d: numericValue))
                 {
                     error = $"expected finite {expectedType} but got {numericValue}";
                     return false;
@@ -251,7 +237,7 @@ namespace CoreAI.Crafting
                         if (token.Type == JTokenType.Float)
                         {
                             double d = token.Value<double>();
-                            if (Math.Abs(d - Math.Floor(d)) > 0.0001)
+                            if (Math.Abs(value: d - Math.Floor(d: d)) > 0.0001)
                             {
                                 error = $"expected integer but got float {d}";
                                 return false;

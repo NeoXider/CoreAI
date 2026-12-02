@@ -36,7 +36,7 @@ namespace CoreAI.Tests.EditMode
             {
                 LastRequest = request;
                 CallCount++;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
         }
 
@@ -73,7 +73,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = false,
                     Error = ErrorMessage
@@ -81,14 +81,25 @@ namespace CoreAI.Tests.EditMode
             }
         }
 
+        /// <summary>Registers the game roles these tests send: an empty definition is a role with the defaults.</summary>
+        private static AgentMemoryPolicy WithTestRoles(AgentMemoryPolicy policy)
+        {
+            foreach (string roleId in new[] { "Teacher", "Tester", "R", "Test" })
+                if (!policy.IsRoleConfigured(roleId: roleId))
+                    policy.ApplyRoleDefinition(definition: new RoleDefinition(id: roleId));
+
+            return policy;
+        }
+
         private static AiOrchestrator BuildWithAuth(IAuthorityHost auth, ILlmClient llm, CapturingSink sink = null)
         {
             return new AiOrchestrator(
-                auth, llm, sink ?? new CapturingSink(), new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null),
-                null, new AgentMemoryPolicy(),
-                null, null, new TestSettings(),
-                new LocalActorIdentityProvider("orchestrator-refactor-test"));
+                authority: auth, llm: llm, commandSink: sink ?? new CapturingSink(), telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                    luaScriptVersions: null),
+                memoryStore: null, memoryPolicy: WithTestRoles(policy: new AgentMemoryPolicy()),
+                structuredPolicy: null, metrics: null, settings: new TestSettings(),
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "orchestrator-refactor-test"));
         }
 
         private sealed class TestTelemetry : ISessionTelemetryProvider
@@ -141,7 +152,7 @@ namespace CoreAI.Tests.EditMode
 
         private static AiOrchestrator Build(CapturingLlmClient llm, CapturingSink sink = null)
         {
-            return BuildWithAuth(new TestAuthority(), llm, sink);
+            return BuildWithAuth(auth: new TestAuthority(), llm: llm, sink: sink);
         }
 
         #endregion
@@ -158,19 +169,32 @@ namespace CoreAI.Tests.EditMode
                 Log.Instance = this;
             }
 
-            public void Debug(string message, string tag = null) => _previous.Debug(message, tag);
-            public void Info(string message, string tag = null) => _previous.Info(message, tag);
-            public void Warn(string message, string tag = null) => _previous.Warn(message, tag);
+            public void Debug(string message, string tag = null)
+            {
+                _previous.Debug(message: message, tag: tag);
+            }
+
+            public void Info(string message, string tag = null)
+            {
+                _previous.Info(message: message, tag: tag);
+            }
+
+            public void Warn(string message, string tag = null)
+            {
+                _previous.Warn(message: message, tag: tag);
+            }
+
             public void Error(string message, string tag = null)
             {
-                if (message != null && message.Contains(_failure)) _observed++;
-                else _previous.Error(message, tag);
+                if (message != null && message.Contains(value: _failure)) _observed++;
+                else _previous.Error(message: message, tag: tag);
             }
 
             public void Dispose()
             {
                 Log.Instance = _previous;
-                Assert.AreEqual(1, _observed, "The deliberately injected summary failure must be reported once.");
+                Assert.AreEqual(expected: 1, actual: _observed,
+                    message: "The deliberately injected summary failure must be reported once.");
             }
         }
 
@@ -188,12 +212,17 @@ namespace CoreAI.Tests.EditMode
             internal SummaryPreflightScenario(bool denyAuthority = false)
             {
                 AgentMemoryPolicy policy = new();
-                policy.ConfigureChatHistory(Request.RoleId, true, 8192, true, 1);
+                policy.ConfigureChatHistory(roleId: Request.RoleId, enabled: true, tokens: 8192, persist: true,
+                    maxChatHistoryMessages: 1);
                 Orchestrator = new AiOrchestrator(
-                    denyAuthority ? new DenyAiAuthority() : new TestAuthority(), Provider, _sink,
-                    new TestTelemetry(), new AiPromptComposer(new NullSys(), new NullUsr(), null), Memory,
-                    policy, null, null, new TestSettings(), new LocalActorIdentityProvider("summary-owner"),
-                    new DeterministicConversationContextManager(Summary));
+                    authority: denyAuthority ? new DenyAiAuthority() : new TestAuthority(), llm: Provider,
+                    commandSink: _sink,
+                    telemetry: new TestTelemetry(),
+                    promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                        luaScriptVersions: null), memoryStore: Memory,
+                    memoryPolicy: policy, structuredPolicy: null, metrics: null, settings: new TestSettings(),
+                    actorIdentityProvider: new LocalActorIdentityProvider(actorId: "summary-owner"),
+                    contextManager: new CheckpointConversationContextManager(summaryStore: Summary));
             }
 
             /// <summary>
@@ -202,10 +231,14 @@ namespace CoreAI.Tests.EditMode
             /// </summary>
             internal void AssertPreparationInFlight()
             {
-                Assert.AreEqual(0, Memory.Appends.Count, "History is touched at teardown, never during preparation.");
-                CollectionAssert.AreEqual(Memory.Original, Memory.GetChatHistory(Request.RoleId));
-                Assert.AreEqual(0, Provider.Calls, "The main provider must wait for durable summary confirmation.");
-                Assert.AreEqual(0, Publications, "An unprepared request cannot publish an answer.");
+                Assert.AreEqual(expected: 0, actual: Memory.Appends.Count,
+                    message: "History is touched at teardown, never during preparation.");
+                CollectionAssert.AreEqual(expected: Memory.Original,
+                    actual: Memory.GetChatHistory(roleId: Request.RoleId));
+                Assert.AreEqual(expected: 0, actual: Provider.Calls,
+                    message: "The main provider must wait for durable summary confirmation.");
+                Assert.AreEqual(expected: 0, actual: Publications,
+                    message: "An unprepared request cannot publish an answer.");
             }
 
             /// <summary>
@@ -223,11 +256,14 @@ namespace CoreAI.Tests.EditMode
             /// </summary>
             internal void AssertUndispatchedTurnKeptUserIntent()
             {
-                Assert.AreEqual(0, Provider.Calls, "The main provider must wait for durable summary confirmation.");
-                Assert.AreEqual(0, Publications, "An unprepared request cannot publish an answer.");
-                Assert.AreEqual(1, Memory.Appends.Count, "The learner's message is recorded once on every terminal path.");
-                Assert.AreEqual("user", Memory.Appends[0].Role);
-                Assert.AreEqual(Request.Hint, Memory.Appends[0].Content);
+                Assert.AreEqual(expected: 0, actual: Provider.Calls,
+                    message: "The main provider must wait for durable summary confirmation.");
+                Assert.AreEqual(expected: 0, actual: Publications,
+                    message: "An unprepared request cannot publish an answer.");
+                Assert.AreEqual(expected: 1, actual: Memory.Appends.Count,
+                    message: "The learner's message is recorded once on every terminal path.");
+                Assert.AreEqual(expected: "user", actual: Memory.Appends[index: 0].Role);
+                Assert.AreEqual(expected: Request.Hint, actual: Memory.Appends[index: 0].Content);
 
                 // WHY the resulting window is asserted and not just the append: the helper this replaced
                 // also checked the store, claiming the oldest source survived. It does not survive any
@@ -238,11 +274,12 @@ namespace CoreAI.Tests.EditMode
                 // starts around thirty, so hundreds of consecutive broken turns would have to land before
                 // an eviction reached unsummarized source. If the append ever stops being last, or stops
                 // evicting from the front, this is where it shows.
-                ChatMessage[] window = Memory.GetChatHistory(Request.RoleId);
-                Assert.AreEqual(2, window.Length);
-                Assert.AreEqual(Memory.Original[1].Content, window[0].Content,
+                ChatMessage[] window = Memory.GetChatHistory(roleId: Request.RoleId);
+                Assert.AreEqual(expected: 2, actual: window.Length);
+                Assert.AreEqual(expected: Memory.Original[1].Content, actual: window[0].Content,
+                    message:
                     "The append lands at the end of the bounded window, so eviction takes the oldest message.");
-                Assert.AreEqual(Request.Hint, window[1].Content);
+                Assert.AreEqual(expected: Request.Hint, actual: window[1].Content);
             }
 
             /// <summary>
@@ -261,88 +298,133 @@ namespace CoreAI.Tests.EditMode
             /// </summary>
             internal void AssertRetryAfterUndispatchedTurnPublished()
             {
-                Assert.AreEqual(1, Provider.Calls, "The retry reaches the provider once summary storage works again.");
-                Assert.AreEqual(1, Publications);
-                Assert.IsNotEmpty(Summary.Stored, "The retry commits the fold the undispatched turn could not.");
-                Assert.AreEqual(0, Summary.SyncCalls, "Async orchestration must not use sync summary storage.");
-                Assert.AreEqual(2, Memory.Appends.Count,
+                Assert.AreEqual(expected: 1, actual: Provider.Calls,
+                    message: "The retry reaches the provider once summary storage works again.");
+                Assert.AreEqual(expected: 1, actual: Publications);
+                // WHY no checkpoint is required here any more: the undispatched turn's own message evicted the
+                // oldest one, and the resend leaves its unanswered copy out of the conversation it measures, so the
+                // retry has one message (within the role's limit of one) and nothing is due.
+                Assert.AreEqual(expected: 0, actual: Summary.SyncCalls,
+                    message: "Async orchestration must not use sync summary storage.");
+                Assert.AreEqual(expected: 2, actual: Memory.Appends.Count,
+                    message:
                     "A resend of the undispatched request is the same turn: its message once, then the answer.");
-                Assert.AreEqual("user", Memory.Appends[0].Role);
-                Assert.AreEqual(Request.Hint, Memory.Appends[0].Content);
-                Assert.AreEqual("assistant", Memory.Appends[1].Role);
-                Assert.AreEqual("ok", Memory.Appends[1].Content);
+                Assert.AreEqual(expected: "user", actual: Memory.Appends[index: 0].Role);
+                Assert.AreEqual(expected: Request.Hint, actual: Memory.Appends[index: 0].Content);
+                Assert.AreEqual(expected: "assistant", actual: Memory.Appends[index: 1].Role);
+                Assert.AreEqual(expected: "ok", actual: Memory.Appends[index: 1].Content);
 
-                ChatMessage[] window = Memory.GetChatHistory(Request.RoleId);
-                Assert.AreEqual(2, window.Length);
-                Assert.AreEqual(Request.Hint, window[0].Content, "The bounded window ends as [question, answer].");
-                Assert.AreEqual("ok", window[1].Content);
+                ChatMessage[] window = Memory.GetChatHistory(roleId: Request.RoleId);
+                Assert.AreEqual(expected: 2, actual: window.Length);
+                Assert.AreEqual(expected: Request.Hint, actual: window[0].Content,
+                    message: "The bounded window ends as [question, answer].");
+                Assert.AreEqual(expected: "ok", actual: window[1].Content);
 
-                Assert.IsNotNull(Provider.LastRequest);
+                Assert.IsNotNull(anObject: Provider.LastRequest);
                 int copiesInHistory = 0;
                 if (Provider.LastRequest.ChatHistory != null)
-                {
                     foreach (Microsoft.Extensions.AI.ChatMessage message in Provider.LastRequest.ChatHistory)
-                    {
-                        if ((message.Text ?? "").Contains(Request.Hint)) copiesInHistory++;
-                    }
-                }
+                        if ((message.Text ?? "").Contains(value: Request.Hint))
+                            copiesInHistory++;
 
-                Assert.AreEqual(0, copiesInHistory,
+                Assert.AreEqual(expected: 0, actual: copiesInHistory,
+                    message:
                     "The retry carries the question as its payload; the unanswered record must not ride along as history.");
             }
 
             internal void AssertPublishedOnce()
             {
-                Assert.AreEqual(1, Provider.Calls);
-                Assert.AreEqual(1, Publications);
-                Assert.AreEqual(2, Memory.Appends.Count);
-                Assert.AreEqual("user", Memory.Appends[0].Role);
-                Assert.AreEqual(Request.Hint, Memory.Appends[0].Content);
-                Assert.AreEqual("assistant", Memory.Appends[1].Role);
-                Assert.AreEqual("ok", Memory.Appends[1].Content);
-                Assert.AreEqual(0, Summary.SyncCalls, "Async orchestration must not use sync summary storage.");
-                StringAssert.Contains(Memory.Original[0].Content, Summary.Stored,
-                    "The source evicted by bounded appends must already exist in the committed summary.");
+                Assert.AreEqual(expected: 1, actual: Provider.Calls);
+                Assert.AreEqual(expected: 1, actual: Publications);
+                Assert.AreEqual(expected: 2, actual: Memory.Appends.Count);
+                Assert.AreEqual(expected: "user", actual: Memory.Appends[index: 0].Role);
+                Assert.AreEqual(expected: Request.Hint, actual: Memory.Appends[index: 0].Content);
+                Assert.AreEqual(expected: "assistant", actual: Memory.Appends[index: 1].Role);
+                Assert.AreEqual(expected: "ok", actual: Memory.Appends[index: 1].Content);
+                Assert.AreEqual(expected: 0, actual: Summary.SyncCalls,
+                    message: "Async orchestration must not use sync summary storage.");
+                StringAssert.Contains(expected: Memory.Original[0].Content, actual: Summary.Stored,
+                    message: "The source evicted by bounded appends must already exist in the committed summary.");
             }
 
             internal static async Task<Exception> CaptureFailure(Task operation)
             {
-                try { await operation; return null; }
-                catch (Exception failure) { return failure; }
+                try
+                {
+                    await operation;
+                    return null;
+                }
+                catch (Exception failure)
+                {
+                    return failure;
+                }
             }
 
             internal static async Task AwaitEntered(Task signal)
             {
-                Assert.AreSame(signal, await Task.WhenAny(signal, Task.Delay(5000)),
-                    "The operation must reach the controlled async boundary without hanging.");
+                Assert.AreSame(expected: signal,
+                    actual: await Task.WhenAny(signal, Task.Delay(millisecondsDelay: 5000)),
+                    message: "The operation must reach the controlled async boundary without hanging.");
                 await signal;
             }
 
             internal sealed class BoundedHistory : IAgentMemoryStore
             {
                 internal readonly ChatMessage[] Original =
-                    { new("user", "source that must survive eviction"), new("assistant", "recent answer") };
+                {
+                    new(role: "user", content: "source that must survive eviction"),
+                    new(role: "assistant", content: "recent answer")
+                };
+
                 private readonly List<ChatMessage> _history;
                 internal readonly List<ChatMessage> Appends = new();
-                internal BoundedHistory() { _history = new List<ChatMessage>(Original); }
-                public bool TryLoad(string roleId, out AgentMemoryState state) { state = null; return false; }
-                public void Save(string roleId, AgentMemoryState state) { }
-                public void Clear(string roleId) { }
-                public void ClearChatHistory(string roleId) => _history.Clear();
-                public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0) => _history.ToArray();
+
+                internal BoundedHistory()
+                {
+                    _history = new List<ChatMessage>(collection: Original);
+                }
+
+                public bool TryLoad(string roleId, out AgentMemoryState state)
+                {
+                    state = null;
+                    return false;
+                }
+
+                public void Save(string roleId, AgentMemoryState state)
+                {
+                }
+
+                public void Clear(string roleId)
+                {
+                }
+
+                public void ClearChatHistory(string roleId)
+                {
+                    _history.Clear();
+                }
+
+                public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
+                {
+                    return _history.ToArray();
+                }
+
                 public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
                 {
-                    ChatMessage message = new(role, content);
-                    Appends.Add(message);
-                    _history.Add(message);
-                    while (_history.Count > Original.Length) _history.RemoveAt(0);
+                    ChatMessage message = new(role: role, content: content);
+                    Appends.Add(item: message);
+                    _history.Add(item: message);
+                    while (_history.Count > Original.Length) _history.RemoveAt(index: 0);
                 }
             }
 
             internal sealed class ControlledSummary : IConversationSummaryStore, IAsyncConversationSummaryStore
             {
-                internal readonly TaskCompletionSource<bool> LoadEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                internal readonly TaskCompletionSource<bool> SaveEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                internal readonly TaskCompletionSource<bool> LoadEntered =
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
+                internal readonly TaskCompletionSource<bool> SaveEntered =
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
                 internal TaskCompletionSource<bool> LoadGate;
                 internal TaskCompletionSource<bool> SaveGate;
                 internal const string LoadFailure = "Summary read failed.";
@@ -352,76 +434,121 @@ namespace CoreAI.Tests.EditMode
                 internal bool SaveIgnoresCallerCancellation;
                 internal string Stored = "";
                 internal int SyncCalls;
-                public string LoadSummary(string roleId) { SyncCalls++; throw new InvalidOperationException("Sync load forbidden."); }
-                public void SaveSummary(string roleId, string summary) { SyncCalls++; throw new InvalidOperationException("Sync save forbidden."); }
-                public void ClearSummary(string roleId) { SyncCalls++; throw new InvalidOperationException("Sync clear forbidden."); }
+
+                public string LoadSummary(string roleId)
+                {
+                    SyncCalls++;
+                    throw new InvalidOperationException(message: "Sync load forbidden.");
+                }
+
+                public void SaveSummary(string roleId, string summary)
+                {
+                    SyncCalls++;
+                    throw new InvalidOperationException(message: "Sync save forbidden.");
+                }
+
+                public void ClearSummary(string roleId)
+                {
+                    SyncCalls++;
+                    throw new InvalidOperationException(message: "Sync clear forbidden.");
+                }
+
                 public async Task<string> LoadSummaryAsync(string roleId, CancellationToken cancellationToken = default)
                 {
-                    LoadEntered.TrySetResult(true);
+                    LoadEntered.TrySetResult(result: true);
                     if (LoadGate != null)
                     {
-                        using CancellationTokenRegistration registration = cancellationToken.Register(() => LoadGate.TrySetCanceled());
+                        using CancellationTokenRegistration registration =
+                            cancellationToken.Register(() => LoadGate.TrySetCanceled());
                         await LoadGate.Task;
                     }
+
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (FailLoad) throw new IOException(LoadFailure);
+                    if (FailLoad) throw new IOException(message: LoadFailure);
                     return Stored;
                 }
-                public async Task SaveSummaryAsync(string roleId, string summary, CancellationToken cancellationToken = default)
+
+                public async Task SaveSummaryAsync(string roleId, string summary,
+                    CancellationToken cancellationToken = default)
                 {
-                    SaveEntered.TrySetResult(true);
+                    SaveEntered.TrySetResult(result: true);
                     if (SaveGate != null) await SaveGate.Task;
                     if (!SaveIgnoresCallerCancellation) cancellationToken.ThrowIfCancellationRequested();
-                    if (FailSave) throw new IOException(SaveFailure);
+                    if (FailSave) throw new IOException(message: SaveFailure);
                     Stored = summary;
                 }
+
                 public Task ClearSummaryAsync(string roleId, CancellationToken cancellationToken = default)
-                { Stored = ""; return Task.CompletedTask; }
+                {
+                    Stored = "";
+                    return Task.CompletedTask;
+                }
             }
 
             internal sealed class CapturingProvider : ILlmClient
             {
+                /// <summary>Turn requests; the summarizing request of a compaction is counted apart.</summary>
                 internal int Calls;
+
+                internal int CompactionCalls;
                 internal bool Fail;
                 internal LlmCompletionRequest LastRequest;
+
                 public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
                     CancellationToken cancellationToken = default)
                 {
+                    // WHY apart: the role's message limit makes every turn of this scenario compact first, through
+                    // the same client; the assertions are about the turn request that waits for the checkpoint.
+                    if ((request.TraceId ?? "").EndsWith(value: ":compact", comparisonType: StringComparison.Ordinal))
+                    {
+                        CompactionCalls++;
+                        return Task.FromResult(result: new LlmCompletionResult
+                            { Ok = true, Content = "Summary: the learner and the teacher spoke." });
+                    }
+
                     Calls++;
                     LastRequest = request;
-                    return Task.FromResult(new LlmCompletionResult { Ok = !Fail, Content = Fail ? null : "ok", Error = Fail ? "HTTP 503" : null });
+                    return Task.FromResult(result: new LlmCompletionResult
+                        { Ok = !Fail, Content = Fail ? null : "ok", Error = Fail ? "HTTP 503" : null });
                 }
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public async Task SummaryPreflight_ConfirmationControlsProviderAndBoundedHistory(bool failConfirmation)
         {
             SummaryPreflightScenario scenario = new();
-            scenario.Summary.SaveGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            scenario.Summary.SaveGate =
+                new TaskCompletionSource<bool>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
             scenario.Summary.FailSave = failConfirmation;
             using ExpectedSummaryFailureLog failureLog = failConfirmation
-                ? new ExpectedSummaryFailureLog(SummaryPreflightScenario.ControlledSummary.SaveFailure) : null;
-            Task<string> turn = scenario.Orchestrator.RunTaskAsync(scenario.Request);
+                ? new ExpectedSummaryFailureLog(failure: SummaryPreflightScenario.ControlledSummary.SaveFailure)
+                : null;
+            Task<string> turn = scenario.Orchestrator.RunTaskAsync(task: scenario.Request);
             try
             {
-                await SummaryPreflightScenario.AwaitEntered(scenario.Summary.SaveEntered.Task);
-                Assert.IsFalse(turn.IsCompleted);
+                await SummaryPreflightScenario.AwaitEntered(signal: scenario.Summary.SaveEntered.Task);
+                Assert.IsFalse(condition: turn.IsCompleted);
                 scenario.AssertPreparationInFlight();
             }
-            finally { scenario.Summary.SaveGate.TrySetResult(true); }
+            finally
+            {
+                scenario.Summary.SaveGate.TrySetResult(result: true);
+            }
+
             await turn;
             if (failConfirmation)
             {
                 scenario.AssertUndispatchedTurnKeptUserIntent();
-                Assert.AreEqual("", scenario.Summary.Stored,
-                    "An unconfirmed write must leave no half-written summary behind.");
+                Assert.AreEqual(expected: "", actual: scenario.Summary.Stored,
+                    message: "An unconfirmed write must leave no half-written summary behind.");
                 scenario.Summary.FailSave = false;
-                await scenario.Orchestrator.RunTaskAsync(scenario.Request);
+                await scenario.Orchestrator.RunTaskAsync(task: scenario.Request);
                 scenario.AssertRetryAfterUndispatchedTurnPublished();
                 return;
             }
+
             scenario.AssertPublishedOnce();
         }
 
@@ -430,11 +557,12 @@ namespace CoreAI.Tests.EditMode
         {
             SummaryPreflightScenario scenario = new();
             scenario.Summary.FailLoad = true;
-            using ExpectedSummaryFailureLog failureLog = new(SummaryPreflightScenario.ControlledSummary.LoadFailure);
-            await scenario.Orchestrator.RunTaskAsync(scenario.Request);
+            using ExpectedSummaryFailureLog failureLog =
+                new(failure: SummaryPreflightScenario.ControlledSummary.LoadFailure);
+            await scenario.Orchestrator.RunTaskAsync(task: scenario.Request);
             scenario.AssertUndispatchedTurnKeptUserIntent();
             scenario.Summary.FailLoad = false;
-            await scenario.Orchestrator.RunTaskAsync(scenario.Request);
+            await scenario.Orchestrator.RunTaskAsync(task: scenario.Request);
             scenario.AssertRetryAfterUndispatchedTurnPublished();
         }
 
@@ -442,57 +570,76 @@ namespace CoreAI.Tests.EditMode
         public async Task SummaryPreflight_CancellationDuringLoadStillRecordsUserIntent()
         {
             SummaryPreflightScenario scenario = new();
-            scenario.Summary.LoadGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            scenario.Summary.LoadGate =
+                new TaskCompletionSource<bool>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
             using CancellationTokenSource cancellation = new();
-            Task<string> turn = scenario.Orchestrator.RunTaskAsync(scenario.Request, cancellation.Token);
-            await SummaryPreflightScenario.AwaitEntered(scenario.Summary.LoadEntered.Task);
+            Task<string> turn =
+                scenario.Orchestrator.RunTaskAsync(task: scenario.Request, cancellationToken: cancellation.Token);
+            await SummaryPreflightScenario.AwaitEntered(signal: scenario.Summary.LoadEntered.Task);
             cancellation.Cancel();
-            Assert.That(await SummaryPreflightScenario.CaptureFailure(turn), Is.InstanceOf<OperationCanceledException>());
+            Assert.That(actual: await SummaryPreflightScenario.CaptureFailure(operation: turn),
+                expression: Is.InstanceOf<OperationCanceledException>());
             scenario.AssertUndispatchedTurnKeptUserIntent();
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        public async Task SummaryPreflight_CancellationAfterAcceptedWriteWaitsForConfirmationAndSkipsProvider(bool streaming)
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
+        public async Task SummaryPreflight_CancellationAfterAcceptedWriteWaitsForConfirmationAndSkipsProvider(
+            bool streaming)
         {
             SummaryPreflightScenario scenario = new();
-            scenario.Summary.SaveGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            scenario.Summary.SaveGate =
+                new TaskCompletionSource<bool>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
             scenario.Summary.SaveIgnoresCallerCancellation = true;
             using CancellationTokenSource cancellation = new();
-            Task turn = streaming ? DrainSummaryTurn(scenario, cancellation.Token)
-                : scenario.Orchestrator.RunTaskAsync(scenario.Request, cancellation.Token);
+            Task turn = streaming
+                ? DrainSummaryTurn(scenario: scenario, cancellationToken: cancellation.Token)
+                : scenario.Orchestrator.RunTaskAsync(task: scenario.Request, cancellationToken: cancellation.Token);
             try
             {
-                await SummaryPreflightScenario.AwaitEntered(scenario.Summary.SaveEntered.Task);
+                await SummaryPreflightScenario.AwaitEntered(signal: scenario.Summary.SaveEntered.Task);
                 cancellation.Cancel();
-                Assert.IsFalse(turn.IsCompleted, "An accepted write must finish host confirmation despite caller cancellation.");
+                Assert.IsFalse(condition: turn.IsCompleted,
+                    message: "An accepted write must finish host confirmation despite caller cancellation.");
                 scenario.AssertPreparationInFlight();
             }
-            finally { scenario.Summary.SaveGate.TrySetResult(true); }
-            Assert.That(await SummaryPreflightScenario.CaptureFailure(turn), Is.InstanceOf<OperationCanceledException>());
-            Assert.AreEqual(0, scenario.Provider.Calls, "Cancellation must stop the main request after durability finishes.");
-            Assert.AreEqual(0, scenario.Publications);
-            Assert.AreEqual(1, scenario.Memory.Appends.Count, "Confirmed preflight preserves cancellation's write-once user intent.");
-            StringAssert.Contains(scenario.Memory.Original[0].Content, scenario.Summary.Stored);
+            finally
+            {
+                scenario.Summary.SaveGate.TrySetResult(result: true);
+            }
+
+            Assert.That(actual: await SummaryPreflightScenario.CaptureFailure(operation: turn),
+                expression: Is.InstanceOf<OperationCanceledException>());
+            Assert.AreEqual(expected: 0, actual: scenario.Provider.Calls,
+                message: "Cancellation must stop the main request after durability finishes.");
+            Assert.AreEqual(expected: 0, actual: scenario.Publications);
+            Assert.AreEqual(expected: 1, actual: scenario.Memory.Appends.Count,
+                message: "Confirmed preflight preserves cancellation's write-once user intent.");
+            StringAssert.Contains(expected: scenario.Memory.Original[0].Content, actual: scenario.Summary.Stored);
         }
 
-        private static async Task DrainSummaryTurn(SummaryPreflightScenario scenario, CancellationToken cancellationToken)
+        private static async Task DrainSummaryTurn(SummaryPreflightScenario scenario,
+            CancellationToken cancellationToken)
         {
-            await foreach (LlmStreamChunk chunk in scenario.Orchestrator.RunStreamingAsync(scenario.Request, cancellationToken)) { }
+            await foreach (LlmStreamChunk chunk in scenario.Orchestrator.RunStreamingAsync(task: scenario.Request,
+                               cancellationToken: cancellationToken))
+            {
+            }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public async Task SummaryPreflight_ProviderFailureAndAuthorityDenialRetainUserIntentOnce(bool denyAuthority)
         {
-            SummaryPreflightScenario scenario = new(denyAuthority);
+            SummaryPreflightScenario scenario = new(denyAuthority: denyAuthority);
             scenario.Provider.Fail = true;
-            await scenario.Orchestrator.RunTaskAsync(scenario.Request);
-            Assert.AreEqual(denyAuthority ? 0 : 1, scenario.Provider.Calls);
-            Assert.AreEqual(0, scenario.Publications);
-            Assert.AreEqual(1, scenario.Memory.Appends.Count);
-            Assert.AreEqual(scenario.Request.Hint, scenario.Memory.Appends[0].Content);
-            if (!denyAuthority) StringAssert.Contains(scenario.Memory.Original[0].Content, scenario.Summary.Stored);
+            await scenario.Orchestrator.RunTaskAsync(task: scenario.Request);
+            Assert.AreEqual(expected: denyAuthority ? 0 : 1, actual: scenario.Provider.Calls);
+            Assert.AreEqual(expected: 0, actual: scenario.Publications);
+            Assert.AreEqual(expected: 1, actual: scenario.Memory.Appends.Count);
+            Assert.AreEqual(expected: scenario.Request.Hint, actual: scenario.Memory.Appends[index: 0].Content);
+            if (!denyAuthority)
+                StringAssert.Contains(expected: scenario.Memory.Original[0].Content, actual: scenario.Summary.Stored);
         }
 
         // ─────────────────────────────────────────────────
@@ -503,9 +650,9 @@ namespace CoreAI.Tests.EditMode
         public async Task BuildCompletionRequest_ForwardsAllFields_Sync()
         {
             CapturingLlmClient llm = new();
-            AiOrchestrator orch = Build(llm);
+            AiOrchestrator orch = Build(llm: llm);
 
-            await orch.RunTaskAsync(new AiTaskRequest
+            await orch.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = "Tester",
                 Hint = "go",
@@ -515,23 +662,23 @@ namespace CoreAI.Tests.EditMode
                 AllowedToolNames = new[] { "test_tool" }
             });
 
-            Assert.IsNotNull(llm.LastRequest);
-            Assert.AreEqual("Tester", llm.LastRequest.AgentRoleId);
-            Assert.AreEqual(LlmToolChoiceMode.RequireAny, llm.LastRequest.ForcedToolMode);
-            Assert.AreEqual("test_tool", llm.LastRequest.RequiredToolName);
-            Assert.AreEqual(512, llm.LastRequest.MaxOutputTokens);
+            Assert.IsNotNull(anObject: llm.LastRequest);
+            Assert.AreEqual(expected: "Tester", actual: llm.LastRequest.AgentRoleId);
+            Assert.AreEqual(expected: LlmToolChoiceMode.RequireAny, actual: llm.LastRequest.ForcedToolMode);
+            Assert.AreEqual(expected: "test_tool", actual: llm.LastRequest.RequiredToolName);
+            Assert.AreEqual(expected: 512, actual: llm.LastRequest.MaxOutputTokens);
         }
 
         [Test]
         public async Task BuildCompletionRequest_ForwardsAllFields_Streaming()
         {
             CapturingLlmClient llm = new();
-            AiOrchestrator orch = Build(llm);
+            AiOrchestrator orch = Build(llm: llm);
 
             // Streaming also uses BuildCompletionRequest — the same LLM client
             // captures the request that goes into CompleteStreamingAsync, which
             // uses the DIM fallback to call CompleteAsync.
-            await foreach (LlmStreamChunk _ in orch.RunStreamingAsync(new AiTaskRequest
+            await foreach (LlmStreamChunk _ in orch.RunStreamingAsync(task: new AiTaskRequest
                            {
                                RoleId = "Tester",
                                Hint = "stream-go",
@@ -543,11 +690,11 @@ namespace CoreAI.Tests.EditMode
                 // consume all chunks
             }
 
-            Assert.IsNotNull(llm.LastRequest, "Streaming path must call the LLM client.");
-            Assert.AreEqual("Tester", llm.LastRequest.AgentRoleId);
-            Assert.AreEqual(LlmToolChoiceMode.RequireSpecific, llm.LastRequest.ForcedToolMode);
-            Assert.AreEqual("quiz", llm.LastRequest.RequiredToolName);
-            Assert.AreEqual(256, llm.LastRequest.MaxOutputTokens);
+            Assert.IsNotNull(anObject: llm.LastRequest, message: "Streaming path must call the LLM client.");
+            Assert.AreEqual(expected: "Tester", actual: llm.LastRequest.AgentRoleId);
+            Assert.AreEqual(expected: LlmToolChoiceMode.RequireSpecific, actual: llm.LastRequest.ForcedToolMode);
+            Assert.AreEqual(expected: "quiz", actual: llm.LastRequest.RequiredToolName);
+            Assert.AreEqual(expected: 256, actual: llm.LastRequest.MaxOutputTokens);
         }
 
         // ─────────────────────────────────────────────────
@@ -559,21 +706,21 @@ namespace CoreAI.Tests.EditMode
         {
             CapturingLlmClient llm = new();
             CapturingSink sink = new();
-            AiOrchestrator orch = Build(llm, sink);
+            AiOrchestrator orch = Build(llm: llm, sink: sink);
 
-            string result = await orch.RunTaskAsync(new AiTaskRequest
+            string result = await orch.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = "R",
                 Hint = "test-hint",
                 SourceTag = "test-tag"
             });
 
-            Assert.AreEqual("ok", result);
-            Assert.AreEqual(1, sink.PublishCount, "Command must be published exactly once.");
-            Assert.AreEqual("ok", sink.LastCommand.JsonPayload);
-            Assert.AreEqual("R", sink.LastCommand.SourceRoleId);
-            Assert.AreEqual("test-hint", sink.LastCommand.SourceTaskHint);
-            Assert.AreEqual("test-tag", sink.LastCommand.SourceTag);
+            Assert.AreEqual(expected: "ok", actual: result);
+            Assert.AreEqual(expected: 1, actual: sink.PublishCount, message: "Command must be published exactly once.");
+            Assert.AreEqual(expected: "ok", actual: sink.LastCommand.JsonPayload);
+            Assert.AreEqual(expected: "R", actual: sink.LastCommand.SourceRoleId);
+            Assert.AreEqual(expected: "test-hint", actual: sink.LastCommand.SourceTaskHint);
+            Assert.AreEqual(expected: "test-tag", actual: sink.LastCommand.SourceTag);
         }
 
         [Test]
@@ -581,9 +728,9 @@ namespace CoreAI.Tests.EditMode
         {
             CapturingLlmClient llm = new();
             CapturingSink sink = new();
-            AiOrchestrator orch = Build(llm, sink);
+            AiOrchestrator orch = Build(llm: llm, sink: sink);
 
-            await foreach (LlmStreamChunk _ in orch.RunStreamingAsync(new AiTaskRequest
+            await foreach (LlmStreamChunk _ in orch.RunStreamingAsync(task: new AiTaskRequest
                            {
                                RoleId = "R",
                                Hint = "stream-hint",
@@ -593,61 +740,62 @@ namespace CoreAI.Tests.EditMode
                 // consume
             }
 
-            Assert.AreEqual(1, sink.PublishCount, "Streaming path must also publish exactly once.");
-            Assert.AreEqual("ok", sink.LastCommand.JsonPayload);
-            Assert.AreEqual("R", sink.LastCommand.SourceRoleId);
-            Assert.AreEqual("stream-hint", sink.LastCommand.SourceTaskHint);
+            Assert.AreEqual(expected: 1, actual: sink.PublishCount,
+                message: "Streaming path must also publish exactly once.");
+            Assert.AreEqual(expected: "ok", actual: sink.LastCommand.JsonPayload);
+            Assert.AreEqual(expected: "R", actual: sink.LastCommand.SourceRoleId);
+            Assert.AreEqual(expected: "stream-hint", actual: sink.LastCommand.SourceTaskHint);
         }
 
         [Test]
         public async Task RunTaskAsync_ChatSource_OnLlmFailure_ReturnsErrorText()
         {
             FailingLlmClient llm = new() { ErrorMessage = "HTTP 503" };
-            AiOrchestrator orch = BuildWithAuth(new TestAuthority(), llm);
+            AiOrchestrator orch = BuildWithAuth(auth: new TestAuthority(), llm: llm);
 
-            string result = await orch.RunTaskAsync(new AiTaskRequest
+            string result = await orch.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = "Teacher",
                 Hint = "hi",
                 SourceTag = "Chat"
             });
 
-            Assert.IsNotNull(result);
-            StringAssert.Contains("503", result);
+            Assert.IsNotNull(anObject: result);
+            StringAssert.Contains(expected: "503", actual: result);
         }
 
         [Test]
         public async Task RunTaskAsync_NonChatSource_OnLlmFailure_ReturnsNull()
         {
             FailingLlmClient llm = new() { ErrorMessage = "HTTP 503" };
-            AiOrchestrator orch = BuildWithAuth(new TestAuthority(), llm);
+            AiOrchestrator orch = BuildWithAuth(auth: new TestAuthority(), llm: llm);
 
-            string result = await orch.RunTaskAsync(new AiTaskRequest
+            string result = await orch.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = "Teacher",
                 Hint = "hi",
                 SourceTag = "Lua"
             });
 
-            Assert.IsNull(result);
+            Assert.IsNull(anObject: result);
         }
 
         [Test]
         public async Task RunTaskAsync_ChatSource_AuthorityDenied_ReturnsMessage()
         {
             CapturingLlmClient llm = new();
-            AiOrchestrator orch = BuildWithAuth(new DenyAiAuthority(), llm);
+            AiOrchestrator orch = BuildWithAuth(auth: new DenyAiAuthority(), llm: llm);
 
-            string result = await orch.RunTaskAsync(new AiTaskRequest
+            string result = await orch.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = "SmartChat",
                 Hint = "x",
                 SourceTag = "Chat"
             });
 
-            Assert.IsNotNull(result);
-            StringAssert.Contains("disabled", result.ToLowerInvariant());
-            Assert.AreEqual(0, llm.CallCount, "LLM must not run when authority denies.");
+            Assert.IsNotNull(anObject: result);
+            StringAssert.Contains(expected: "disabled", actual: result.ToLowerInvariant());
+            Assert.AreEqual(expected: 0, actual: llm.CallCount, message: "LLM must not run when authority denies.");
         }
 
         // ─────────────────────────────────────────────────
@@ -663,7 +811,7 @@ namespace CoreAI.Tests.EditMode
             ILlmClient client = new CapturingLlmClient();
             int chunks = 0;
             await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(
-                               new LlmCompletionRequest
+                               request: new LlmCompletionRequest
                                {
                                    AgentRoleId = "Test",
                                    SystemPrompt = "sys",
@@ -671,13 +819,10 @@ namespace CoreAI.Tests.EditMode
                                }))
             {
                 chunks++;
-                if (chunk.IsDone)
-                {
-                    break;
-                }
+                if (chunk.IsDone) break;
             }
 
-            Assert.GreaterOrEqual(chunks, 1, "DIM fallback must produce at least one chunk.");
+            Assert.GreaterOrEqual(arg1: chunks, arg2: 1, message: "DIM fallback must produce at least one chunk.");
         }
 
         [Test]
@@ -686,19 +831,16 @@ namespace CoreAI.Tests.EditMode
             // Same as above for the orchestration interface.
             IAiOrchestrationService svc = new FallbackOnlyService();
             int chunks = 0;
-            await foreach (LlmStreamChunk chunk in svc.RunStreamingAsync(new AiTaskRequest()))
-            {
-                chunks++;
-            }
+            await foreach (LlmStreamChunk chunk in svc.RunStreamingAsync(task: new AiTaskRequest())) chunks++;
 
-            Assert.AreEqual(2, chunks, "DIM fallback: 1 text + 1 terminal.");
+            Assert.AreEqual(expected: 2, actual: chunks, message: "DIM fallback: 1 text + 1 terminal.");
         }
 
         private sealed class FallbackOnlyService : IAiOrchestrationService
         {
             public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken ct = default)
             {
-                return Task.FromResult("dim-result");
+                return Task.FromResult(result: "dim-result");
             }
 
             public void CancelTasks(string scope)

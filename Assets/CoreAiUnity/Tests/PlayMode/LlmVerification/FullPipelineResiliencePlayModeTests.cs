@@ -392,7 +392,7 @@ namespace CoreAI.Tests.PlayMode
             ListSink sink = new();
 
             // Register Merchant with inventory tool
-            new AgentBuilder(BuiltInAgentRoleIds.Merchant)
+            new AgentBuilder("Merchant")
                 .WithMode(AgentMode.ToolsAndChat)
                 .WithMemory(MemoryToolAction.Append)
                 .WithTool(new InventoryLlmTool(inventoryProvider))
@@ -415,7 +415,7 @@ namespace CoreAI.Tests.PlayMode
             CancellationTokenSource orchCts = _requests.CreateCancellation();
             Task orchTask = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Merchant,
+                RoleId = "Merchant",
                 Hint = "What items do you have for sale?",
                 MaxOutputTokens = 128000
             }, orchCts.Token));

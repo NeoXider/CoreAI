@@ -14,7 +14,7 @@ namespace CoreAI.Tests.EditMode
         {
             CoreAISettingsAsset asset = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
 
-            Assert.AreSame(UnityMainThreadLlmAsyncMarshaler.Instance, asset.ToolInvocationMarshaler);
+            Assert.AreSame(expected: UnityMainThreadLlmAsyncMarshaler.Instance, actual: asset.ToolInvocationMarshaler);
         }
     }
 }

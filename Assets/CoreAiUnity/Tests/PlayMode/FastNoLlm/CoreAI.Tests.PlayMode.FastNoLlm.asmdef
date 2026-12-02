@@ -9,6 +9,8 @@
     "MessagePipe",
     "VContainer",
     "UniTask",
+    "Unity.Burst",
+    "Unity.Collections",
     "UnityEngine.TestRunner",
     "UnityEditor.TestRunner",
     "CoreAI.RbxApi.Instances",

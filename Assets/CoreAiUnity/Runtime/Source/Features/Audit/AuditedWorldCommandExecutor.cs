@@ -14,8 +14,8 @@ namespace CoreAI.Features.Audit
 
         public AuditedWorldCommandExecutor(ICoreAiWorldCommandExecutor inner, IAuditLog auditLog)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-            _auditLog = auditLog ?? throw new ArgumentNullException(nameof(auditLog));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
+            _auditLog = auditLog ?? throw new ArgumentNullException(paramName: nameof(auditLog));
         }
 
         public string[] LastListedAnimations => _inner.LastListedAnimations;
@@ -31,25 +31,25 @@ namespace CoreAI.Features.Audit
         public bool TryExecute(ApplyAiGameCommand cmd)
         {
             LlmRequestContextFrame traceContext = LlmRequestContext.Current;
-            string traceId = !string.IsNullOrWhiteSpace(cmd?.TraceId)
+            string traceId = !string.IsNullOrWhiteSpace(value: cmd?.TraceId)
                 ? cmd.TraceId
                 : traceContext?.TraceId ?? "";
-            string actorId = !string.IsNullOrWhiteSpace(cmd?.SourceActorId)
+            string actorId = !string.IsNullOrWhiteSpace(value: cmd?.SourceActorId)
                 ? cmd.SourceActorId
                 : traceContext?.ActorId ?? "";
-            string roleId = !string.IsNullOrWhiteSpace(cmd?.SourceRoleId)
+            string roleId = !string.IsNullOrWhiteSpace(value: cmd?.SourceRoleId)
                 ? cmd.SourceRoleId
                 : traceContext?.AgentRoleId ?? "";
-            bool success = _inner.TryExecute(cmd);
+            bool success = _inner.TryExecute(cmd: cmd);
 
-            _auditLog.Record(AuditEntry.ForWorldMutation(
-                0,
-                traceId,
-                actorId,
-                cmd?.CommandTypeId ?? "",
-                cmd?.JsonPayload ?? "",
-                cmd?.SourceTag ?? "",
-                success,
+            _auditLog.Record(entry: AuditEntry.ForWorldMutation(
+                seq: 0,
+                traceId: traceId,
+                actor: actorId,
+                commandTypeId: cmd?.CommandTypeId ?? "",
+                jsonPayload: cmd?.JsonPayload ?? "",
+                sourceTag: cmd?.SourceTag ?? "",
+                success: success,
                 role: roleId));
 
             return success;

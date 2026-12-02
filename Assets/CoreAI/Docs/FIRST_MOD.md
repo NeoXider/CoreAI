@@ -66,15 +66,17 @@ Each mod is loaded at a capability tier; if a tier is not granted, those functio
 the mod's globals. The `unity_*` names of the `Full` tier are the exception: without `Full` each one
 is a stub that raises an error naming the missing grant.
 
-| Tier | What it unlocks |
-|---|---|
-| `Read` | the [Rbx API](RBX_API.md) globals (`game`, `workspace`, `Instance`, datatypes, `task`), world queries (`coreai_world_exists/pos/find/list_prefabs/raycast`), version stores (`coreai_lua_*`/`coreai_data_*`) |
-| `Gameplay` | `time_*` (time scale, etc.), `input_*` (keyboard/mouse, read-only) |
-| `WorldEdit` | `Instance.new` and every other Rbx API mutation — how a mod creates world objects. The classic `coreai_world_spawn`/`coreai_world_change`/`coreai_world_destroy` build functions are **disabled in the default composition** (each name is a stub that errors and points at the Rbx API); only a host that composes its own stack with `LuaCsModStackOptions.RegisterWorldEditBuildBindings = true` registers them |
-| `LogicOverride` | `logic_define/reset/list` |
-| `Full` | reflection (`unity_*`) — **opt-in, off by default** |
+| Tier            | What it unlocks                                                                                                                                                                                                                                                                                                                                                                                                    |
+|-----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Read`          | the [Rbx API](RBX_API.md) globals (`game`, `workspace`, `Instance`, datatypes, `task`), world queries (`coreai_world_exists/pos/find/list_prefabs/raycast`), version stores (`coreai_lua_*`/`coreai_data_*`)                                                                                                                                                                                                       |
+| `Gameplay`      | `time_*` (time scale, etc.), `input_*` (keyboard/mouse, read-only)                                                                                                                                                                                                                                                                                                                                                 |
+| `WorldEdit`     | `Instance.new` and every other Rbx API mutation — how a mod creates world objects. The classic `coreai_world_spawn`/`coreai_world_change`/`coreai_world_destroy` build functions are **disabled in the default composition** (each name is a stub that errors and points at the Rbx API); only a host that composes its own stack with `LuaCsModStackOptions.RegisterWorldEditBuildBindings = true` registers them |
+| `LogicOverride` | `logic_define/reset/list`                                                                                                                                                                                                                                                                                                                                                                                          |
+| `Full`          | reflection (`unity_*`) — **opt-in, off by default**                                                                                                                                                                                                                                                                                                                                                                |
+| `Ui`            | screens from UXML and USS text (`game:GetService("UxmlService")`) and the Roblox GUI classes (`ScreenGui`, `Frame`, `TextLabel`, ...); part of `All`                                                                                                                                                                                                                                                               |
+| `Ai`            | `AIService` agents and `TextGenerator`, only when the host game turns AI from Lua on ([NPC_AGENTS.md](NPC_AGENTS.md)); **not part of `All`**                                                                                                                                                                                                                                                                       |
 
-`LuaCapabilities.All` is every tier **except** `Full`. Full is granted only when the host explicitly
+`LuaCapabilities.All` is every tier **except** `Full` and `Ai`. Full is granted only when the host explicitly
 enables it (see the security note at the end).
 
 The mod APIs — `hooks_on`/`hooks_every`, `store_set`/`store_get`, `print`/`report`, `events_emit`,
@@ -86,9 +88,12 @@ mod has them regardless of tier.
 
 ### (a) Via the agent — `manage_mods load`
 
-Ask the Programmer agent in chat to create a mod, or call the tool directly. The `manage_mods` tool
-accepts these actions: `list`, `get_source`, `load`, `reload`, `unload`, `export`, `import`, `forget`,
-`versions`, `revert`, `diagnostics`.
+Ask the Agent in chat to create a mod, or call the tool directly. The `manage_mods` tool
+accepts these actions: `list`, `get_source`, `edit`, `load`, `reload`, `unload`, `export`, `import`, `forget`,
+`versions`, `revert`, `diagnostics`. To change a mod that already runs, the agent reads it with `get_source`
+(in pages of whole lines: `from_line`, and the `next_from_line` each page names) and changes it with `edit`
+(`old_text` copied exactly from the source, `new_text`), which reloads it; `reload` with the whole source
+replaces a mod outright. See [mod-system.md](../../../Docs/CoreAIMods/mod-system.md) §4.1.
 
 ```json
 { "action": "load", "mod_id": "greeter", "code": "--[[@coreai\nid: greeter\n]]\nhooks_on(\"wave_started\", function(evt, payload) print(payload) end)" }
@@ -108,7 +113,7 @@ runtime and the actor from the `CoreAiModsLifetimeScope` container, the way
 // using CoreAI.Ai; using CoreAI.Authority; using VContainer;
 ILuaModRuntime modRuntime = modsContainer.Resolve<ILuaModRuntime>();
 ActorContext host = modsContainer.Resolve<IActorIdentityProvider>()
-    .GetActorContext(BuiltInAgentRoleIds.Programmer);
+    .GetActorContext(BuiltInAgentRoleIds.Agent);
 
 modRuntime.LoadMod(
     host,
@@ -131,8 +136,8 @@ widen the host tier.
 ### (c) Assign a `.lua` TextAsset to a demo controller
 
 `.lua` files are first-class `TextAsset`s in CoreAI — the `LuaScriptedImporter` imports any `*.lua`
-asset (and `LuauScriptedImporter` any `*.luau` asset), so you can author a mod with a real extension
-(editor recognition, drag-and-drop) without renaming it to `.lua.txt`. `myLuaAsset.text` returns the
+asset (and `LuauScriptedImporter` any `*.luau` asset), so you can author a mod with a real extension (editor
+recognition, drag-and-drop) without renaming it to `.lua.txt`. `myLuaAsset.text` returns the
 source.
 
 Author `greeter.lua` under `Assets/`, then drag it onto a demo controller's `TextAsset` field; the
@@ -141,8 +146,8 @@ controller passes `asset.text` to `LoadMod` (the LuaMods demo does it from its *
 ## How persistence works
 
 When a host wires a **source store** (`ILuaModSourceStore`), every successful `LoadMod` / `ReloadMod`
-auto-saves the mod's source plus its manifest, and `UnloadMod` marks the stored package dormant
-(`Active = false`) without deleting the source. A file-backed store (`FileLuaModSourceStore`) lays the
+auto-saves the mod's source plus its manifest, and `UnloadMod` marks the stored package dormant (`Active = false`)
+without deleting the source. A file-backed store (`FileLuaModSourceStore`) lays the
 package out as:
 
 ```
@@ -214,7 +219,8 @@ end
 imported, or copied mod can never silently escalate to `Full`: on rehydrate and import the requested
 capabilities are masked to the host grant and then stripped of `Full` unless the host explicitly
 passes `allowFull: true` (the Unity composition does so on startup rehydrate only when Full is
-enabled on the host; `manage_mods import` never does). Full reflection is only granted when the host turns on **Enable Full Lua
+enabled on the host; `manage_mods import` never does). Full reflection is only granted when the host turns on **Enable
+Full Lua
 Access** on `CoreAiModsLifetimeScope`; a `LoadMod(..., caps | LuaCapabilities.Full)` call receives
 `Full` only on such a host, because the requested tier is always intersected with the host grant.
 This keeps a shared bundle from arriving with reflection powers the receiving game never intended to

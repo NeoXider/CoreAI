@@ -16,6 +16,7 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         public int MaxConcurrentUsageReports { get; set; } = 4;
         public int MaxResponseBytes { get; set; } = 65536;
         public bool AllowInsecureHttp { get; set; }
+
         public GatewayPreflightUnavailablePolicy PreflightUnavailablePolicy { get; set; } =
             GatewayPreflightUnavailablePolicy.Allow;
 
@@ -24,15 +25,11 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         {
             if (SideCallTimeoutMilliseconds <= 0 || UsageTimeoutMilliseconds <= 0 ||
                 MaxConcurrentUsageReports <= 0 || MaxResponseBytes <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(GatewayClientOptions),
-                    "Gateway timeouts, concurrency and response bounds must be positive.");
-            }
+                throw new ArgumentOutOfRangeException(paramName: nameof(GatewayClientOptions),
+                    message: "Gateway timeouts, concurrency and response bounds must be positive.");
 
-            if (!Enum.IsDefined(typeof(GatewayPreflightUnavailablePolicy), PreflightUnavailablePolicy))
-            {
-                throw new ArgumentOutOfRangeException(nameof(PreflightUnavailablePolicy));
-            }
+            if (!Enum.IsDefined(enumType: typeof(GatewayPreflightUnavailablePolicy), value: PreflightUnavailablePolicy))
+                throw new ArgumentOutOfRangeException(paramName: nameof(PreflightUnavailablePolicy));
 
             return new GatewayClientOptions
             {
@@ -53,16 +50,14 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         /// <summary>Validates an explicitly selected credential destination without disclosing it.</summary>
         public static Uri ValidateEndpoint(string endpoint, bool allowInsecureHttp)
         {
-            if (!Uri.TryCreate(endpoint, UriKind.Absolute, out Uri uri) ||
-                !string.IsNullOrEmpty(uri.UserInfo) || !string.IsNullOrEmpty(uri.Fragment) ||
-                !string.IsNullOrEmpty(uri.Query) ||
+            if (!Uri.TryCreate(uriString: endpoint, uriKind: UriKind.Absolute, result: out Uri uri) ||
+                !string.IsNullOrEmpty(value: uri.UserInfo) || !string.IsNullOrEmpty(value: uri.Fragment) ||
+                !string.IsNullOrEmpty(value: uri.Query) ||
                 (uri.Scheme != Uri.UriSchemeHttps &&
                  !(allowInsecureHttp && uri.Scheme == Uri.UriSchemeHttp)))
-            {
                 throw new ArgumentException(
-                    "Gateway endpoints require HTTPS or explicitly enabled HTTP.",
-                    nameof(endpoint));
-            }
+                    message: "Gateway endpoints require HTTPS or explicitly enabled HTTP.",
+                    paramName: nameof(endpoint));
 
             return uri;
         }

@@ -18,12 +18,9 @@ namespace CoreAI.Tests.EditMode
         private static string FeedChunks(ThinkBlockStreamFilter filter, params string[] chunks)
         {
             StringBuilder sb = new();
-            foreach (string c in chunks)
-            {
-                sb.Append(filter.ProcessChunk(c));
-            }
+            foreach (string c in chunks) sb.Append(value: filter.ProcessChunk(chunk: c));
 
-            sb.Append(filter.Flush());
+            sb.Append(value: filter.Flush());
             return sb.ToString();
         }
 
@@ -32,26 +29,26 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void ProcessChunk_PlainText_ReturnsAsIs()
         {
-            ThinkBlockStreamFilter filter = new();
-            Assert.AreEqual("Hello world", filter.ProcessChunk("Hello world"));
-            Assert.AreEqual(string.Empty, filter.Flush());
+            ThinkBlockStreamFilter filter = new(allowOrphanClose: false);
+            Assert.AreEqual(expected: "Hello world", actual: filter.ProcessChunk(chunk: "Hello world"));
+            Assert.AreEqual(expected: string.Empty, actual: filter.Flush());
         }
 
         [Test]
         public void ProcessChunk_NullOrEmpty_ReturnsEmptyString()
         {
             ThinkBlockStreamFilter filter = new();
-            Assert.AreEqual(string.Empty, filter.ProcessChunk(null));
-            Assert.AreEqual(string.Empty, filter.ProcessChunk(""));
-            Assert.AreEqual(string.Empty, filter.Flush());
+            Assert.AreEqual(expected: string.Empty, actual: filter.ProcessChunk(chunk: null));
+            Assert.AreEqual(expected: string.Empty, actual: filter.ProcessChunk(chunk: ""));
+            Assert.AreEqual(expected: string.Empty, actual: filter.Flush());
         }
 
         [Test]
         public void ProcessChunk_MultipleChunks_ConcatenatedCorrectly()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter, "Hel", "lo ", "world");
-            Assert.AreEqual("Hello world", result);
+            string result = FeedChunks(filter: filter, "Hel", "lo ", "world");
+            Assert.AreEqual(expected: "Hello world", actual: result);
         }
 
         // ===================== Whole think block in one chunk =====================
@@ -60,24 +57,24 @@ namespace CoreAI.Tests.EditMode
         public void ProcessChunk_ThinkBlockInSingleChunk_Stripped()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = filter.ProcessChunk("<think>secret</think>Answer: 42");
-            Assert.AreEqual("Answer: 42", result);
+            string result = filter.ProcessChunk(chunk: "<think>secret</think>Answer: 42");
+            Assert.AreEqual(expected: "Answer: 42", actual: result);
         }
 
         [Test]
         public void ProcessChunk_ThinkBlockInMiddle_TextAroundPreserved()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = filter.ProcessChunk("Hi <think>planning</think>there!");
-            Assert.AreEqual("Hi there!", result);
+            string result = filter.ProcessChunk(chunk: "Hi <think>planning</think>there!");
+            Assert.AreEqual(expected: "Hi there!", actual: result);
         }
 
         [Test]
         public void ProcessChunk_MultipleThinkBlocksInOneChunk_AllStripped()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = filter.ProcessChunk("<think>a</think>Hello <think>b</think>World");
-            Assert.AreEqual("Hello World", result);
+            string result = filter.ProcessChunk(chunk: "<think>a</think>Hello <think>b</think>World");
+            Assert.AreEqual(expected: "Hello World", actual: result);
         }
 
         [Test]
@@ -85,11 +82,11 @@ namespace CoreAI.Tests.EditMode
         {
             // A block in every chunk: the "inside a block" state must close correctly between calls.
             ThinkBlockStreamFilter filter = new();
-            string r1 = filter.ProcessChunk("<think>a</think>Hello ");
-            string r2 = filter.ProcessChunk("<think>b</think>World");
+            string r1 = filter.ProcessChunk(chunk: "<think>a</think>Hello ");
+            string r2 = filter.ProcessChunk(chunk: "<think>b</think>World");
 
-            Assert.AreEqual("Hello ", r1);
-            Assert.AreEqual("World", r2);
+            Assert.AreEqual(expected: "Hello ", actual: r1);
+            Assert.AreEqual(expected: "World", actual: r2);
         }
 
         // ===================== Split tags across chunks =====================
@@ -98,11 +95,11 @@ namespace CoreAI.Tests.EditMode
         public void ProcessChunk_OpenTagSplitAcrossChunks_BufferedAndStripped()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter,
+            string result = FeedChunks(filter: filter,
                 "Prefix <th",
                 "ink>hidden</think>",
                 "Suffix");
-            Assert.AreEqual("Prefix Suffix", result);
+            Assert.AreEqual(expected: "Prefix Suffix", actual: result);
         }
 
         /// <summary>
@@ -114,45 +111,62 @@ namespace CoreAI.Tests.EditMode
         {
             ThinkBlockStreamFilter filter = new();
 
-            string r1 = filter.ProcessChunk("<thi");
-            string r2 = filter.ProcessChunk("nk>I am thinking about this");
-            string r3 = filter.ProcessChunk("</think>");
-            string r4 = filter.ProcessChunk("The answer is 42.");
+            string r1 = filter.ProcessChunk(chunk: "<thi");
+            string r2 = filter.ProcessChunk(chunk: "nk>I am thinking about this");
+            string r3 = filter.ProcessChunk(chunk: "</think>");
+            string r4 = filter.ProcessChunk(chunk: "The answer is 42.");
 
-            Assert.AreEqual("", r1, "Partial tag buffered");
-            Assert.AreEqual("", r2, "Inside think block");
-            Assert.AreEqual("", r3, "Closing tag consumed");
-            Assert.AreEqual("The answer is 42.", r4, "After think block");
+            Assert.AreEqual(expected: "", actual: r1, message: "Partial tag buffered");
+            Assert.AreEqual(expected: "", actual: r2, message: "Inside think block");
+            Assert.AreEqual(expected: "", actual: r3, message: "Closing tag consumed");
+            Assert.AreEqual(expected: "The answer is 42.", actual: r4, message: "After think block");
         }
 
         [Test]
         public void ProcessChunk_CloseTagSplitAcrossChunks_Handled()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter,
+            string result = FeedChunks(filter: filter,
                 "<think>reasoning</th",
                 "ink>Answer");
-            Assert.AreEqual("Answer", result);
+            Assert.AreEqual(expected: "Answer", actual: result);
         }
 
         [Test]
         public void ProcessChunk_OrphanCloseTag_DropsBufferedReasoningPrefix()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = filter.ProcessChunk("reasoning text</think>Answer");
+            string result = filter.ProcessChunk(chunk: "reasoning text</think>Answer");
 
-            Assert.AreEqual("Answer", result);
+            Assert.AreEqual(expected: "Answer", actual: result);
+        }
+
+        [Test]
+        public void OrphanClose_IsIndependentOfChunkBoundaries()
+        {
+            const string text = "private analysis</think>Answer";
+            for (int split = 0; split <= text.Length; split++)
+            {
+                ThinkBlockStreamFilter filter = new();
+                StringBuilder reasoning = new();
+                filter.ReasoningSink = part => reasoning.Append(value: part);
+                string answer = FeedChunks(filter: filter, text.Substring(startIndex: 0, length: split),
+                    text.Substring(startIndex: split));
+
+                Assert.AreEqual(expected: "Answer", actual: answer, message: $"Split at {split}");
+                Assert.AreEqual(expected: "private analysis", actual: reasoning.ToString());
+            }
         }
 
         [Test]
         public void ProcessChunk_OrphanCloseTagSplitAcrossChunks_DropsBufferedReasoningPrefix()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter,
+            string result = FeedChunks(filter: filter,
                 "reasoning text</th",
                 "ink>Answer");
 
-            Assert.AreEqual("Answer", result);
+            Assert.AreEqual(expected: "Answer", actual: result);
         }
 
         /// <summary>
@@ -164,15 +178,15 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void ProcessChunk_OrphanCloseTagAfterVisibleText_StripsOnlyTheTag()
         {
-            ThinkBlockStreamFilter filter = new();
+            ThinkBlockStreamFilter filter = new(allowOrphanClose: false);
             StringBuilder reasoning = new();
-            filter.ReasoningSink = s => reasoning.Append(s);
+            filter.ReasoningSink = s => reasoning.Append(value: s);
 
-            string result = FeedChunks(filter, "Ответ: да.", " Ещё <", "/think> хвост");
+            string result = FeedChunks(filter: filter, "Ответ: да.", " Ещё <", "/think> хвост");
 
-            Assert.AreEqual("Ответ: да. Ещё  хвост", result);
-            Assert.AreEqual(string.Empty, reasoning.ToString(),
-                "After visible text there is nothing to hide: nothing may go into the reasoning sink.");
+            Assert.AreEqual(expected: "Ответ: да. Ещё  хвост", actual: result);
+            Assert.AreEqual(expected: string.Empty, actual: reasoning.ToString(),
+                message: "After visible text there is nothing to hide: nothing may go into the reasoning sink.");
         }
 
         /// <summary>
@@ -182,19 +196,19 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void ProcessChunk_VisibleTextThenLoneLessThanThenOrphanClose_KeepsVisibleText()
         {
-            ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter, "Сравни числа", "<", "/think>");
+            ThinkBlockStreamFilter filter = new(allowOrphanClose: false);
+            string result = FeedChunks(filter: filter, "Сравни числа", "<", "/think>");
 
-            Assert.AreEqual("Сравни числа", result);
+            Assert.AreEqual(expected: "Сравни числа", actual: result);
         }
 
         [Test]
         public void ProcessChunk_BothTagsHeavilySplit_Handled()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter,
+            string result = FeedChunks(filter: filter,
                 "hello ", "<", "th", "in", "k", ">", "deep ", "thoughts", "<", "/th", "ink", ">", " world");
-            Assert.AreEqual("hello  world", result);
+            Assert.AreEqual(expected: "hello  world", actual: result);
         }
 
         [Test]
@@ -203,14 +217,11 @@ namespace CoreAI.Tests.EditMode
             ThinkBlockStreamFilter filter = new();
             const string input = "A<think>X</think>B";
             StringBuilder sb = new();
-            foreach (char ch in input)
-            {
-                sb.Append(filter.ProcessChunk(ch.ToString()));
-            }
+            foreach (char ch in input) sb.Append(value: filter.ProcessChunk(chunk: ch.ToString()));
 
-            sb.Append(filter.Flush());
+            sb.Append(value: filter.Flush());
 
-            Assert.AreEqual("AB", sb.ToString());
+            Assert.AreEqual(expected: "AB", actual: sb.ToString());
         }
 
         // ===================== Case insensitivity =====================
@@ -219,16 +230,16 @@ namespace CoreAI.Tests.EditMode
         public void ProcessChunk_UpperCaseTags_Stripped()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = filter.ProcessChunk("<THINK>hidden</THINK>Visible");
-            Assert.AreEqual("Visible", result);
+            string result = filter.ProcessChunk(chunk: "<THINK>hidden</THINK>Visible");
+            Assert.AreEqual(expected: "Visible", actual: result);
         }
 
         [Test]
         public void ProcessChunk_MixedCaseTags_Stripped()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = filter.ProcessChunk("<ThInK>x</tHiNk>OK");
-            Assert.AreEqual("OK", result);
+            string result = filter.ProcessChunk(chunk: "<ThInK>x</tHiNk>OK");
+            Assert.AreEqual(expected: "OK", actual: result);
         }
 
         // ===================== Cyrillic =====================
@@ -238,12 +249,12 @@ namespace CoreAI.Tests.EditMode
         {
             ThinkBlockStreamFilter filter = new();
             StringBuilder reasoning = new();
-            filter.ReasoningSink = s => reasoning.Append(s);
+            filter.ReasoningSink = s => reasoning.Append(value: s);
 
-            string whole = filter.ProcessChunk("Привет!<think>думаю по-русски</think>Ответ: да");
+            string whole = filter.ProcessChunk(chunk: "Привет!<think>думаю по-русски</think>Ответ: да");
 
-            Assert.AreEqual("Привет!Ответ: да", whole);
-            Assert.AreEqual("думаю по-русски", reasoning.ToString());
+            Assert.AreEqual(expected: "Привет!Ответ: да", actual: whole);
+            Assert.AreEqual(expected: "думаю по-русски", actual: reasoning.ToString());
         }
 
         [Test]
@@ -251,12 +262,12 @@ namespace CoreAI.Tests.EditMode
         {
             ThinkBlockStreamFilter filter = new();
             StringBuilder reasoning = new();
-            filter.ReasoningSink = s => reasoning.Append(s);
+            filter.ReasoningSink = s => reasoning.Append(value: s);
 
-            string result = FeedChunks(filter, "Прив", "ет!<th", "ink>ду", "маю</th", "ink>От", "вет: да");
+            string result = FeedChunks(filter: filter, "Прив", "ет!<th", "ink>ду", "маю</th", "ink>От", "вет: да");
 
-            Assert.AreEqual("Привет!Ответ: да", result);
-            Assert.AreEqual("думаю", reasoning.ToString());
+            Assert.AreEqual(expected: "Привет!Ответ: да", actual: result);
+            Assert.AreEqual(expected: "думаю", actual: reasoning.ToString());
         }
 
         // ===================== Unclosed think block =====================
@@ -265,11 +276,12 @@ namespace CoreAI.Tests.EditMode
         public void ProcessChunk_OpenedButNeverClosed_NoVisibleOutput()
         {
             ThinkBlockStreamFilter filter = new();
-            string r1 = filter.ProcessChunk("<think>still thinking...");
+            string r1 = filter.ProcessChunk(chunk: "<think>still thinking...");
             string tail = filter.Flush();
 
-            Assert.AreEqual(string.Empty, r1, "Nothing should leak while inside think");
-            Assert.AreEqual(string.Empty, tail, "Flush inside unclosed think returns nothing");
+            Assert.AreEqual(expected: string.Empty, actual: r1, message: "Nothing should leak while inside think");
+            Assert.AreEqual(expected: string.Empty, actual: tail,
+                message: "Flush inside unclosed think returns nothing");
         }
 
         // ===================== Flush: a tail that never became a tag =====================
@@ -283,22 +295,24 @@ namespace CoreAI.Tests.EditMode
         public void Flush_AnswerEndsWithLessThan_KeepsIt()
         {
             ThinkBlockStreamFilter separateChunk = new();
-            Assert.AreEqual("Оператор сравнения: <", FeedChunks(separateChunk, "Оператор сравнения: ", "<"));
+            Assert.AreEqual(expected: "Оператор сравнения: <",
+                actual: FeedChunks(filter: separateChunk, "Оператор сравнения: ", "<"));
 
             ThinkBlockStreamFilter sameChunk = new();
-            Assert.AreEqual("Оператор сравнения: <", FeedChunks(sameChunk, "Оператор сравнения: <"));
+            Assert.AreEqual(expected: "Оператор сравнения: <",
+                actual: FeedChunks(filter: sameChunk, "Оператор сравнения: <"));
         }
 
-        [TestCase("<")]
-        [TestCase("<t")]
-        [TestCase("<thin")]
-        [TestCase("</")]
-        [TestCase("</thin")]
+        [TestCase(arg: "<")]
+        [TestCase(arg: "<t")]
+        [TestCase(arg: "<thin")]
+        [TestCase(arg: "</")]
+        [TestCase(arg: "</thin")]
         public void Flush_PartialTagAtEndOfStream_IsVisibleText(string tail)
         {
             ThinkBlockStreamFilter filter = new();
-            Assert.AreEqual("Хвост " + tail, FeedChunks(filter, "Хвост ", tail),
-                "The tail was held back only in case of a tag; the stream ended, so it is text.");
+            Assert.AreEqual(expected: "Хвост " + tail, actual: FeedChunks(filter: filter, "Хвост ", tail),
+                message: "The tail was held back only in case of a tag; the stream ended, so it is text.");
         }
 
         [Test]
@@ -308,27 +322,27 @@ namespace CoreAI.Tests.EditMode
             // "<thi" without "nk>" is no different from any other text containing "<", and dropping the
             // tail is exactly what lost the "<" at the end of an answer.
             ThinkBlockStreamFilter filter = new();
-            Assert.AreEqual(string.Empty, filter.ProcessChunk("<thi"));
-            Assert.AreEqual("<thi", filter.Flush());
+            Assert.AreEqual(expected: string.Empty, actual: filter.ProcessChunk(chunk: "<thi"));
+            Assert.AreEqual(expected: "<thi", actual: filter.Flush());
         }
 
         [Test]
         public void Flush_AfterNormalText_ReturnsEmpty()
         {
-            ThinkBlockStreamFilter filter = new();
-            filter.ProcessChunk("Text without any tags");
-            Assert.AreEqual(string.Empty, filter.Flush(),
-                "With no partial tag the buffer is already empty, so Flush returns an empty string");
+            ThinkBlockStreamFilter filter = new(allowOrphanClose: false);
+            filter.ProcessChunk(chunk: "Text without any tags");
+            Assert.AreEqual(expected: string.Empty, actual: filter.Flush(),
+                message: "With no partial tag the buffer is already empty, so Flush returns an empty string");
         }
 
         [Test]
         public void ProcessChunk_LessThanNotThinkPrefix_PassedThrough()
         {
-            ThinkBlockStreamFilter filter = new();
+            ThinkBlockStreamFilter filter = new(allowOrphanClose: false);
             // "<y" is not a prefix of "<think>", so the filter hands everything back immediately.
-            string visible = filter.ProcessChunk("x <y");
-            Assert.AreEqual("x <y", visible);
-            Assert.AreEqual(string.Empty, filter.Flush());
+            string visible = filter.ProcessChunk(chunk: "x <y");
+            Assert.AreEqual(expected: "x <y", actual: visible);
+            Assert.AreEqual(expected: string.Empty, actual: filter.Flush());
         }
 
         // ===================== Reset =====================
@@ -336,13 +350,13 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void Reset_AfterPartialBlock_RestoresCleanState()
         {
-            ThinkBlockStreamFilter filter = new();
-            filter.ProcessChunk("<think>half");
+            ThinkBlockStreamFilter filter = new(allowOrphanClose: false);
+            filter.ProcessChunk(chunk: "<think>half");
             filter.Reset();
 
-            string result = filter.ProcessChunk("Pure text");
-            Assert.AreEqual("Pure text", result);
-            Assert.AreEqual(string.Empty, filter.Flush());
+            string result = filter.ProcessChunk(chunk: "Pure text");
+            Assert.AreEqual(expected: "Pure text", actual: result);
+            Assert.AreEqual(expected: string.Empty, actual: filter.Flush());
         }
 
         [Test]
@@ -350,12 +364,12 @@ namespace CoreAI.Tests.EditMode
         {
             ThinkBlockStreamFilter filter = new();
 
-            string first = FeedChunks(filter, "<think>a</think>one");
+            string first = FeedChunks(filter: filter, "<think>a</think>one");
             filter.Reset();
-            string second = FeedChunks(filter, "<think>b</think>two");
+            string second = FeedChunks(filter: filter, "<think>b</think>two");
 
-            Assert.AreEqual("one", first);
-            Assert.AreEqual("two", second);
+            Assert.AreEqual(expected: "one", actual: first);
+            Assert.AreEqual(expected: "two", actual: second);
         }
 
         /// <summary>
@@ -366,10 +380,10 @@ namespace CoreAI.Tests.EditMode
         public void Reset_ForgetsThatVisibleTextWasShown()
         {
             ThinkBlockStreamFilter filter = new();
-            Assert.AreEqual("first", FeedChunks(filter, "first"));
+            Assert.AreEqual(expected: "first", actual: FeedChunks(filter: filter, "first"));
             filter.Reset();
 
-            Assert.AreEqual("Answer", FeedChunks(filter, "reasoning</think>Answer"));
+            Assert.AreEqual(expected: "Answer", actual: FeedChunks(filter: filter, "reasoning</think>Answer"));
         }
 
         // ===================== Edge cases =====================
@@ -378,8 +392,8 @@ namespace CoreAI.Tests.EditMode
         public void ProcessChunk_LessThanNotThinkTag_PassedThrough()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter, "2 < 3 and 5 > 4");
-            Assert.AreEqual("2 < 3 and 5 > 4", result);
+            string result = FeedChunks(filter: filter, "2 < 3 and 5 > 4");
+            Assert.AreEqual(expected: "2 < 3 and 5 > 4", actual: result);
         }
 
         /// <summary>
@@ -390,24 +404,24 @@ namespace CoreAI.Tests.EditMode
         public void ProcessChunk_ComparisonSplitRightAfterLessThan_PassedThrough()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter, "2 <", " 3 and 5 > 4");
-            Assert.AreEqual("2 < 3 and 5 > 4", result);
+            string result = FeedChunks(filter: filter, "2 <", " 3 and 5 > 4");
+            Assert.AreEqual(expected: "2 < 3 and 5 > 4", actual: result);
         }
 
         [Test]
         public void ProcessChunk_UnrelatedTag_PassedThrough()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = FeedChunks(filter, "<b>bold</b> text");
-            Assert.AreEqual("<b>bold</b> text", result);
+            string result = FeedChunks(filter: filter, "<b>bold</b> text");
+            Assert.AreEqual(expected: "<b>bold</b> text", actual: result);
         }
 
         [Test]
         public void ProcessChunk_EmptyThinkBlock_Removed()
         {
             ThinkBlockStreamFilter filter = new();
-            string result = filter.ProcessChunk("<think></think>Hello");
-            Assert.AreEqual("Hello", result);
+            string result = filter.ProcessChunk(chunk: "<think></think>Hello");
+            Assert.AreEqual(expected: "Hello", actual: result);
         }
 
         [Test]
@@ -416,17 +430,14 @@ namespace CoreAI.Tests.EditMode
             ThinkBlockStreamFilter filter = new();
             StringBuilder sb = new();
 
-            sb.Append(filter.ProcessChunk("<think>"));
-            for (int i = 0; i < 50; i++)
-            {
-                sb.Append(filter.ProcessChunk($"chunk {i} of reasoning... "));
-            }
+            sb.Append(value: filter.ProcessChunk(chunk: "<think>"));
+            for (int i = 0; i < 50; i++) sb.Append(value: filter.ProcessChunk(chunk: $"chunk {i} of reasoning... "));
 
-            sb.Append(filter.ProcessChunk("</think>"));
-            sb.Append(filter.ProcessChunk("FINAL"));
-            sb.Append(filter.Flush());
+            sb.Append(value: filter.ProcessChunk(chunk: "</think>"));
+            sb.Append(value: filter.ProcessChunk(chunk: "FINAL"));
+            sb.Append(value: filter.Flush());
 
-            Assert.AreEqual("FINAL", sb.ToString());
+            Assert.AreEqual(expected: "FINAL", actual: sb.ToString());
         }
 
         // ===================== Reasoning sink =====================
@@ -438,12 +449,12 @@ namespace CoreAI.Tests.EditMode
             // chunk boundaries, while the visible output stays clean.
             ThinkBlockStreamFilter filter = new();
             StringBuilder reasoning = new();
-            filter.ReasoningSink = s => reasoning.Append(s);
+            filter.ReasoningSink = s => reasoning.Append(value: s);
 
-            string visible = FeedChunks(filter, "A<th", "ink>hid", "den</th", "ink>B");
+            string visible = FeedChunks(filter: filter, "A<th", "ink>hid", "den</th", "ink>B");
 
-            Assert.AreEqual("AB", visible);
-            Assert.AreEqual("hidden", reasoning.ToString());
+            Assert.AreEqual(expected: "AB", actual: visible);
+            Assert.AreEqual(expected: "hidden", actual: reasoning.ToString());
         }
 
         [Test]
@@ -451,12 +462,12 @@ namespace CoreAI.Tests.EditMode
         {
             ThinkBlockStreamFilter filter = new();
             StringBuilder reasoning = new();
-            filter.ReasoningSink = s => reasoning.Append(s);
+            filter.ReasoningSink = s => reasoning.Append(value: s);
 
-            string visible = FeedChunks(filter, "<think>never closed");
+            string visible = FeedChunks(filter: filter, "<think>never closed");
 
-            Assert.AreEqual(string.Empty, visible);
-            Assert.AreEqual("never closed", reasoning.ToString());
+            Assert.AreEqual(expected: string.Empty, actual: visible);
+            Assert.AreEqual(expected: "never closed", actual: reasoning.ToString());
         }
 
         [Test]
@@ -464,20 +475,20 @@ namespace CoreAI.Tests.EditMode
         {
             ThinkBlockStreamFilter filter = new();
             StringBuilder reasoning = new();
-            filter.ReasoningSink = s => reasoning.Append(s);
+            filter.ReasoningSink = s => reasoning.Append(value: s);
 
-            string visible = filter.ProcessChunk("reasoning text</think>Answer");
+            string visible = filter.ProcessChunk(chunk: "reasoning text</think>Answer");
 
-            Assert.AreEqual("Answer", visible);
-            Assert.AreEqual("reasoning text", reasoning.ToString());
+            Assert.AreEqual(expected: "Answer", actual: visible);
+            Assert.AreEqual(expected: "reasoning text", actual: reasoning.ToString());
         }
 
         [Test]
         public void ReasoningSink_NotSet_SuppressOnlyBehaviorUnchanged()
         {
             ThinkBlockStreamFilter filter = new();
-            string visible = FeedChunks(filter, "A<think>hidden</think>B");
-            Assert.AreEqual("AB", visible);
+            string visible = FeedChunks(filter: filter, "A<think>hidden</think>B");
+            Assert.AreEqual(expected: "AB", actual: visible);
         }
 
         [Test]
@@ -486,8 +497,8 @@ namespace CoreAI.Tests.EditMode
             // <think> up to </think>: the first </think> encountered closes the block.
             // Nested "<think>" inside it counts as text and is discarded together with the block.
             ThinkBlockStreamFilter filter = new();
-            string result = filter.ProcessChunk("<think>outer <think>inner</think>tail");
-            Assert.AreEqual("tail", result);
+            string result = filter.ProcessChunk(chunk: "<think>outer <think>inner</think>tail");
+            Assert.AreEqual(expected: "tail", actual: result);
         }
     }
 }

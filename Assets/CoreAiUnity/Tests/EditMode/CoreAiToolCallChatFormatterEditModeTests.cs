@@ -10,29 +10,31 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void BuildDisplayText_EmptyToolName_UsesPlaceholder()
         {
-            string s = CoreAiToolCallChatFormatter.BuildDisplayText(" ", null, null);
-            StringAssert.StartsWith("[Tool] (tool)", s);
+            string s = CoreAiToolCallChatFormatter.BuildDisplayText(toolName: " ", arguments: null, result: null);
+            StringAssert.StartsWith(expected: "[Tool] (tool)", actual: s);
         }
 
         [Test]
         public void BuildDisplayText_IncludesArgsAndResult()
         {
-            Dictionary<string, object> args = new() { ["action"] = "write", ["content"] = "hello" };
-            string s = CoreAiToolCallChatFormatter.BuildDisplayText("memory", args, "{\"ok\":true}", 200);
-            StringAssert.Contains("memory", s);
-            StringAssert.Contains("args:", s);
-            StringAssert.Contains("action", s);
-            StringAssert.Contains("result:", s);
-            StringAssert.Contains("ok", s);
+            Dictionary<string, object> args = new() { [key: "action"] = "write", [key: "content"] = "hello" };
+            string s = CoreAiToolCallChatFormatter.BuildDisplayText(toolName: "memory", arguments: args,
+                result: "{\"ok\":true}", maxCharsPerSection: 200);
+            StringAssert.Contains(expected: "memory", actual: s);
+            StringAssert.Contains(expected: "args:", actual: s);
+            StringAssert.Contains(expected: "action", actual: s);
+            StringAssert.Contains(expected: "result:", actual: s);
+            StringAssert.Contains(expected: "ok", actual: s);
         }
 
         [Test]
         public void BuildDisplayText_TruncatesLongResult()
         {
-            string longText = new('x', 500);
-            string s = CoreAiToolCallChatFormatter.BuildDisplayText("t", null, longText, 80);
-            StringAssert.Contains("...", s);
-            Assert.LessOrEqual(s.Length, 200);
+            string longText = new(c: 'x', count: 500);
+            string s = CoreAiToolCallChatFormatter.BuildDisplayText(toolName: "t", arguments: null, result: longText,
+                maxCharsPerSection: 80);
+            StringAssert.Contains(expected: "...", actual: s);
+            Assert.LessOrEqual(arg1: s.Length, arg2: 200);
         }
     }
 }

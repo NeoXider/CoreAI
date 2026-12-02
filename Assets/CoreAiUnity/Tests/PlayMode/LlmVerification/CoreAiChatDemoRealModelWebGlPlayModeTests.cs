@@ -66,6 +66,7 @@ namespace CoreAI.Tests.PlayMode
 
         private const string LongListPrompt =
             "Write a long numbered list from 1 to 80. Keep each line short, but do not stop early.";
+
         private const string ReasoningHint =
             "Try Reasoning Mode = Disabled for hybrid-thinking models (some ignore it).";
 
@@ -113,11 +114,11 @@ namespace CoreAI.Tests.PlayMode
         /// A declared scope digests into a separate file of its own, which the teardown erases.
         /// </summary>
         private static readonly IAgentMemoryScopeProvider TestMemoryScope = new FixedAgentMemoryScopeProvider(
-            new AgentMemoryScope(
-                "CoreAI.Tests.PlayMode",
-                "",
-                nameof(CoreAiChatDemoRealModelWebGlPlayModeTests),
-                ""));
+            scope: new AgentMemoryScope(
+                tenantId: "CoreAI.Tests.PlayMode",
+                userId: "",
+                sessionId: nameof(CoreAiChatDemoRealModelWebGlPlayModeTests),
+                topicId: ""));
 
         private CoreAISettingsAsset _sharedSettings;
         private string _sharedSettingsSnapshotJson;
@@ -129,80 +130,88 @@ namespace CoreAI.Tests.PlayMode
         /// <see cref="CoreAiChatDemo_RealModel_StopCancelsTheTurnAndChatRecovers"/>.
         /// </summary>
         [UnityTest]
-        [Category("RealLlm")]
-        [Category("WebGL")]
-        [Timeout(StreamTestTimeoutMs)]
+        [Category(name: "RealLlm")]
+        [Category(name: "WebGL")]
+        [Timeout(timeout: StreamTestTimeoutMs)]
         public IEnumerator CoreAiChatDemo_RealModel_StreamsStopAndRecovers()
         {
-            _requests = new LiveTestRequestScope(StreamTestTimeoutMs);
+            _requests = new LiveTestRequestScope(frameworkTimeoutMilliseconds: StreamTestTimeoutMs);
             DemoChat demo = new();
-            yield return OpenDemoChat(demo);
+            yield return OpenDemoChat(demo: demo);
             CoreAiChatPanel panel = demo.Panel;
             CoreAiChatService chatService = demo.ChatService;
             CoreAISettingsAsset settings = demo.Settings;
 
             // WHY the retarget leaves this alone: streaming is the behaviour under test, and the env vars
             // name an endpoint, not a streaming policy, so an asset with streaming off keeps skipping.
-            if (!chatService.IsStreamingEnabled(RoleId, true))
-            {
+            if (!chatService.IsStreamingEnabled(roleId: RoleId, uiFallback: true))
                 Assert.Ignore(
-                    $"{LogPrefix} Streaming is disabled for {RoleId}. " +
-                    $"WebGlNativeStreaming={settings.WebGlNativeStreaming}, EnableStreaming={settings.EnableStreaming}.");
-            }
+                    message: $"{LogPrefix} Streaming is disabled for {RoleId}. " +
+                             $"WebGlNativeStreaming={settings.WebGlNativeStreaming}, EnableStreaming={settings.EnableStreaming}.");
 
             Debug.Log(
-                $"{LogPrefix} Starting real-model scene test. " +
-                $"ExecutionMode={settings.ExecutionMode}, BackendType={settings.BackendType}, " +
-                $"BaseUrl={settings.ApiBaseUrl}, Model={settings.ModelName}, " +
-                $"WebGlNativeStreaming={settings.WebGlNativeStreaming}");
+                message: $"{LogPrefix} Starting real-model scene test. " +
+                         $"ExecutionMode={settings.ExecutionMode}, BackendType={settings.BackendType}, " +
+                         $"BaseUrl={settings.ApiBaseUrl}, Model={settings.ModelName}, " +
+                         $"WebGlNativeStreaming={settings.WebGlNativeStreaming}");
 
             CoreAiChatExternalSubmitOptions options = new() { AppendUserMessageToChat = true };
 
             const string firstPrompt = "Give a short response about streaming chat.";
-            Task<string> firstTask = Submit(panel, firstPrompt, options);
+            Task<string> firstTask = Submit(panel: panel, message: firstPrompt, options: options);
             StreamingTextProbe firstProbe = new();
             yield return WaitForVisibleStreamingText(
-                firstTask, panel, chatService, firstPrompt, firstProbe, _requests.Cap(90f), "first real-model stream",
+                task: firstTask, panel: panel, chatService: chatService, prompt: firstPrompt, probe: firstProbe,
+                timeoutSeconds: _requests.Cap(desiredSeconds: 90f), operationName: "first real-model stream",
                 priorTurnCompleted: false);
-            Debug.Log($"{LogPrefix} First visible stream: '{TrimForLog(firstProbe.Text)}'");
-            yield return WaitTask(firstTask, _requests.Cap(120f), "first real-model response");
-            Assert.IsFalse(string.IsNullOrWhiteSpace(firstTask.Result), $"{LogPrefix} First response is empty.");
-            Debug.Log($"{LogPrefix} First final response: '{TrimForLog(firstTask.Result)}'");
+            Debug.Log(message: $"{LogPrefix} First visible stream: '{TrimForLog(text: firstProbe.Text)}'");
+            yield return WaitTask(task: firstTask, timeoutSeconds: _requests.Cap(desiredSeconds: 120f),
+                operationName: "first real-model response");
+            Assert.IsFalse(condition: string.IsNullOrWhiteSpace(value: firstTask.Result),
+                message: $"{LogPrefix} First response is empty.");
+            Debug.Log(message: $"{LogPrefix} First final response: '{TrimForLog(text: firstTask.Result)}'");
 
-            Task<string> stopTask = Submit(panel, LongListPrompt, options);
+            Task<string> stopTask = Submit(panel: panel, message: LongListPrompt, options: options);
             StreamingTextProbe stopProbe = new();
             yield return WaitForVisibleStreamingText(
-                stopTask, panel, chatService, LongListPrompt, stopProbe, _requests.Cap(240f), "cancellable real-model stream",
+                task: stopTask, panel: panel, chatService: chatService, prompt: LongListPrompt, probe: stopProbe,
+                timeoutSeconds: _requests.Cap(desiredSeconds: 240f),
+                operationName: "cancellable real-model stream",
                 priorTurnCompleted: true);
             if (stopTask.IsCompleted)
-            {
                 // WHY a skip is affordable here: only the frozen-text check below needs a sampled bubble.
                 // Stop, the null result, the unlock and the follow-up turn are pinned without one by
                 // CoreAiChatDemo_RealModel_StopCancelsTheTurnAndChatRecovers.
                 Assert.Ignore(
+                    message:
                     $"{LogPrefix} Real model completed before Stop could cancel it; use a slower model or rerun.");
-            }
 
             Label stoppedLabel = stopProbe.Label;
             string textAtStop = stoppedLabel?.text ?? string.Empty;
-            Debug.Log($"{LogPrefix} Stop before text: '{TrimForLog(textAtStop)}'");
+            Debug.Log(message: $"{LogPrefix} Stop before text: '{TrimForLog(text: textAtStop)}'");
             panel.StopAgent();
-            yield return WaitTask(stopTask, _requests.Cap(120f), "stopped real-model response");
-            Assert.IsNull(stopTask.Result, $"{LogPrefix} Stop should cancel the active turn and return null.");
-            yield return WaitUntil(() => !panel.IsBusy, 10f, "chat panel unlock after Stop");
+            yield return WaitTask(task: stopTask, timeoutSeconds: _requests.Cap(desiredSeconds: 120f),
+                operationName: "stopped real-model response");
+            Assert.IsNull(anObject: stopTask.Result,
+                message: $"{LogPrefix} Stop should cancel the active turn and return null.");
+            yield return WaitUntil(() => !panel.IsBusy, timeoutSeconds: 10f,
+                operationName: "chat panel unlock after Stop");
             yield return null;
             yield return null;
-            Assert.AreEqual(textAtStop, stoppedLabel?.text ?? string.Empty,
-                $"{LogPrefix} Streaming text changed after Stop.");
-            Debug.Log($"{LogPrefix} Stop cancelled streaming and left chat usable.");
+            Assert.AreEqual(expected: textAtStop, actual: stoppedLabel?.text ?? string.Empty,
+                message: $"{LogPrefix} Streaming text changed after Stop.");
+            Debug.Log(message: $"{LogPrefix} Stop cancelled streaming and left chat usable.");
 
-            Task<string> thirdTask = Submit(panel,
-                "Give a short response showing chat still works.",
-                options);
-            yield return WaitTask(thirdTask, _requests.Cap(120f), "third real-model response");
-            Assert.IsFalse(string.IsNullOrWhiteSpace(thirdTask.Result), $"{LogPrefix} Third response is empty.");
-            Assert.IsFalse(panel.IsBusy, $"{LogPrefix} Chat panel stayed busy after third response.");
-            Debug.Log($"{LogPrefix} Third final response after Stop: '{TrimForLog(thirdTask.Result)}'");
+            Task<string> thirdTask = Submit(panel: panel,
+                message: "Give a short response showing chat still works.",
+                options: options);
+            yield return WaitTask(task: thirdTask, timeoutSeconds: _requests.Cap(desiredSeconds: 120f),
+                operationName: "third real-model response");
+            Assert.IsFalse(condition: string.IsNullOrWhiteSpace(value: thirdTask.Result),
+                message: $"{LogPrefix} Third response is empty.");
+            Assert.IsFalse(condition: panel.IsBusy,
+                message: $"{LogPrefix} Chat panel stayed busy after third response.");
+            Debug.Log(message: $"{LogPrefix} Third final response after Stop: '{TrimForLog(text: thirdTask.Result)}'");
         }
 
         /// <summary>
@@ -211,57 +220,63 @@ namespace CoreAI.Tests.PlayMode
         /// turn are asserted — none of which needs partial text on screen.
         /// </summary>
         [UnityTest]
-        [Category("RealLlm")]
-        [Category("WebGL")]
-        [Timeout(StopTestTimeoutMs)]
+        [Category(name: "RealLlm")]
+        [Category(name: "WebGL")]
+        [Timeout(timeout: StopTestTimeoutMs)]
         public IEnumerator CoreAiChatDemo_RealModel_StopCancelsTheTurnAndChatRecovers()
         {
-            _requests = new LiveTestRequestScope(StopTestTimeoutMs);
+            _requests = new LiveTestRequestScope(frameworkTimeoutMilliseconds: StopTestTimeoutMs);
             // WHY a second test rather than a flag in the first: the streaming test skips whenever the
             // endpoint hands over its whole answer before a frame can sample it, and that skip used to take
             // Stop, the null result, the unlock and the follow-up turn down with it. None of those need a
             // partial render, so they run here on every endpoint the demo can reach at all.
             DemoChat demo = new();
-            yield return OpenDemoChat(demo);
+            yield return OpenDemoChat(demo: demo);
             CoreAiChatPanel panel = demo.Panel;
 
             Debug.Log(
-                $"{LogPrefix} Starting real-model Stop test. " +
-                $"ExecutionMode={demo.Settings.ExecutionMode}, BackendType={demo.Settings.BackendType}, " +
-                $"BaseUrl={demo.Settings.ApiBaseUrl}, Model={demo.Settings.ModelName}, " +
-                $"Streaming={demo.ChatService.IsStreamingEnabled(RoleId, GetPanelUiStreaming(panel))}");
+                message: $"{LogPrefix} Starting real-model Stop test. " +
+                         $"ExecutionMode={demo.Settings.ExecutionMode}, BackendType={demo.Settings.BackendType}, " +
+                         $"BaseUrl={demo.Settings.ApiBaseUrl}, Model={demo.Settings.ModelName}, " +
+                         $"Streaming={demo.ChatService.IsStreamingEnabled(roleId: RoleId, uiFallback: GetPanelUiStreaming(panel: panel))}");
 
             CoreAiChatExternalSubmitOptions options = new() { AppendUserMessageToChat = true };
 
-            Task<string> stopTask = Submit(panel, LongListPrompt, options);
+            Task<string> stopTask = Submit(panel: panel, message: LongListPrompt, options: options);
             // WHY one frame: the turn's first suspension is a Task.Yield before its request is even built,
             // so the frame after admission is the first in which the request can be on the wire, and no
             // model answers eighty lines inside one frame. The panel publishes busy before that yield, so a
             // turn that is not busy here was refused — a refused submit resolves to null at once and would
             // make the null check below vacuous.
             yield return null;
-            Assert.IsTrue(panel.IsBusy && !stopTask.IsCompleted,
-                $"{LogPrefix} The cancellable turn is not in flight: IsBusy={panel.IsBusy}, " +
-                $"TaskStatus={stopTask.Status}, FinalResult='{DescribeCompletedTaskResult(stopTask)}'.");
+            Assert.IsTrue(condition: panel.IsBusy && !stopTask.IsCompleted,
+                message: $"{LogPrefix} The cancellable turn is not in flight: IsBusy={panel.IsBusy}, " +
+                         $"TaskStatus={stopTask.Status}, FinalResult='{DescribeCompletedTaskResult(task: stopTask)}'.");
 
             panel.StopAgent();
-            string bubblesAtStop = DescribeAssistantBubbles(panel);
-            yield return WaitTask(stopTask, _requests.Cap(120f), "stopped real-model response");
-            Assert.IsNull(stopTask.Result, $"{LogPrefix} Stop should cancel the active turn and return null.");
-            yield return WaitUntil(() => !panel.IsBusy, 10f, "chat panel unlock after Stop");
+            string bubblesAtStop = DescribeAssistantBubbles(panel: panel);
+            yield return WaitTask(task: stopTask, timeoutSeconds: _requests.Cap(desiredSeconds: 120f),
+                operationName: "stopped real-model response");
+            Assert.IsNull(anObject: stopTask.Result,
+                message: $"{LogPrefix} Stop should cancel the active turn and return null.");
+            yield return WaitUntil(() => !panel.IsBusy, timeoutSeconds: 10f,
+                operationName: "chat panel unlock after Stop");
             yield return null;
             yield return null;
-            Assert.AreEqual(bubblesAtStop, DescribeAssistantBubbles(panel),
-                $"{LogPrefix} Assistant text changed after Stop.");
-            Debug.Log($"{LogPrefix} Stop cancelled the admitted turn and left chat usable.");
+            Assert.AreEqual(expected: bubblesAtStop, actual: DescribeAssistantBubbles(panel: panel),
+                message: $"{LogPrefix} Assistant text changed after Stop.");
+            Debug.Log(message: $"{LogPrefix} Stop cancelled the admitted turn and left chat usable.");
 
-            Task<string> nextTask = Submit(panel,
-                "Give a short response showing chat still works.",
-                options);
-            yield return WaitTask(nextTask, _requests.Cap(120f), "real-model response after Stop");
-            Assert.IsFalse(string.IsNullOrWhiteSpace(nextTask.Result), $"{LogPrefix} Response after Stop is empty.");
-            Assert.IsFalse(panel.IsBusy, $"{LogPrefix} Chat panel stayed busy after the response that followed Stop.");
-            Debug.Log($"{LogPrefix} Final response after Stop: '{TrimForLog(nextTask.Result)}'");
+            Task<string> nextTask = Submit(panel: panel,
+                message: "Give a short response showing chat still works.",
+                options: options);
+            yield return WaitTask(task: nextTask, timeoutSeconds: _requests.Cap(desiredSeconds: 120f),
+                operationName: "real-model response after Stop");
+            Assert.IsFalse(condition: string.IsNullOrWhiteSpace(value: nextTask.Result),
+                message: $"{LogPrefix} Response after Stop is empty.");
+            Assert.IsFalse(condition: panel.IsBusy,
+                message: $"{LogPrefix} Chat panel stayed busy after the response that followed Stop.");
+            Debug.Log(message: $"{LogPrefix} Final response after Stop: '{TrimForLog(text: nextTask.Result)}'");
         }
 
         /// <summary>
@@ -284,8 +299,9 @@ namespace CoreAI.Tests.PlayMode
             // load returns, so no scope built later in the run inherits it; the teardown releases it when a
             // framework timeout abandons the load, since a body using-block would not run then.
             _extraInstallers =
-                LifetimeScope.Enqueue(builder => builder.RegisterInstance<IAgentMemoryScopeProvider>(TestMemoryScope));
-            yield return SceneManager.LoadSceneAsync(SceneName, LoadSceneMode.Single);
+                LifetimeScope.Enqueue(builder =>
+                    builder.RegisterInstance<IAgentMemoryScopeProvider>(instance: TestMemoryScope));
+            yield return SceneManager.LoadSceneAsync(sceneName: SceneName, mode: LoadSceneMode.Single);
             _extraInstallers.Dispose();
             _extraInstallers = null;
 
@@ -293,22 +309,18 @@ namespace CoreAI.Tests.PlayMode
             yield return null;
 
             CoreAiChatPanel panel = Object.FindFirstObjectByType<CoreAiChatPanel>();
-            Assert.NotNull(panel, $"{LogPrefix} {SceneName} does not contain CoreAiChatPanel.");
+            Assert.NotNull(anObject: panel, message: $"{LogPrefix} {SceneName} does not contain CoreAiChatPanel.");
 
-            panel.SetCollapsed(false, false);
-            yield return WaitForChatService(panel, 10f);
+            panel.SetCollapsed(collapsed: false, persist: false);
+            yield return WaitForChatService(panel: panel, timeoutSeconds: 10f);
 
             CoreAiChatService chatService = panel.ChatService;
             if (chatService == null)
-            {
-                Assert.Ignore($"{LogPrefix} CoreAiChatService is not available in {SceneName}.");
-            }
+                Assert.Ignore(message: $"{LogPrefix} CoreAiChatService is not available in {SceneName}.");
 
             CoreAISettingsAsset settings = CoreAISettingsAsset.Instance;
             if (settings == null)
-            {
-                Assert.Ignore($"{LogPrefix} CoreAISettingsAsset is not available in Resources.");
-            }
+                Assert.Ignore(message: $"{LogPrefix} CoreAISettingsAsset is not available in Resources.");
 
             // WHY this guard only ever sees the untouched asset: with COREAI_TEST_BASE_URL/MODEL set the
             // asset was retargeted to HTTP before the scene loaded, so an Offline asset plus env vars runs
@@ -316,9 +328,7 @@ namespace CoreAI.Tests.PlayMode
             // the committed default that keeps unattended runs from booting a local model; letting it veto
             // the env vars would leave a CI shell with no way to ever run this test.
             if (settings.ExecutionMode == LlmExecutionMode.Offline || settings.BackendType == LlmBackendType.Offline)
-            {
-                Assert.Ignore($"{LogPrefix} CoreAISettingsAsset is configured for Offline mode.");
-            }
+                Assert.Ignore(message: $"{LogPrefix} CoreAISettingsAsset is configured for Offline mode.");
 
             // WHY the clear on a scope that is already the test's own: a run killed before its teardown
             // leaves the test-scoped files behind, and the panel has by now hydrated them into the
@@ -326,8 +336,8 @@ namespace CoreAI.Tests.PlayMode
             // history through the scoped store even when the CoreAi facade cannot resolve the scene's scope;
             // ClearChat then drops the bubbles, the summary and the long-term memory the same way the demo's
             // own Clear button does.
-            chatService.ClearHistory(RoleId);
-            panel.ClearChat(true, true);
+            chatService.ClearHistory(roleId: RoleId);
+            panel.ClearChat(clearChatHistory: true, clearLongTermMemory: true);
             yield return null;
 
             demo.Panel = panel;
@@ -346,60 +356,56 @@ namespace CoreAI.Tests.PlayMode
             // Resources/CoreAISettings asset, so this was the one live fixture the COREAI_TEST_* env vars
             // honoured by every other live fixture (PlayModeOpenAiTestConfig) could not reach. A shell that
             // points the live suite at a bridge must reach this test too, without editing the committed asset.
-            if (!IsTestEnvironmentEndpointSet())
-            {
-                return;
-            }
+            if (!IsTestEnvironmentEndpointSet()) return;
 
             CoreAISettingsAsset settings = CoreAISettingsAsset.Instance;
             if (settings == null)
-            {
                 Assert.Ignore(
+                    message:
                     $"{LogPrefix} {PlayModeOpenAiTestConfig.EnvBaseUrl}/{PlayModeOpenAiTestConfig.EnvModel} are set " +
                     "but CoreAISettingsAsset is not available in Resources; there is no asset to retarget.");
-            }
 
             // WHY the shared resolver and not the raw env values: the sibling fixtures resolve each field
             // as env, then the asset when it already drives HTTP, then the gitignored local file; the same
             // precedence here means one env var (say only the model) completes the way it does everywhere else.
             PlayModeOpenAiTestConfig.ResolvedConfig config = PlayModeOpenAiTestConfig.Resolve();
             if (!config.IsComplete)
-            {
-                Assert.Ignore($"{LogPrefix} {PlayModeOpenAiTestConfig.BuildIgnoreReason(config)}");
-            }
+                Assert.Ignore(message: $"{LogPrefix} {PlayModeOpenAiTestConfig.BuildIgnoreReason(config: config)}");
 
             // WHY the snapshot is taken before the first write: an exception between the writes must still
             // hand RestoreSharedSettings a complete pre-test state.
             _sharedSettings = settings;
-            _sharedSettingsSnapshotJson = JsonUtility.ToJson(settings);
+            _sharedSettingsSnapshotJson = JsonUtility.ToJson(obj: settings);
 
             string originalBackend = $"{settings.BackendType}/{settings.ExecutionMode}";
             // WHY SetModelResolution rather than SetModelName: the backend and execution mode must flip to
             // HTTP in the same step, otherwise an LLMUnity or Offline asset keeps building its old client
             // and the base URL and model are never read.
             settings.SetModelResolution(
-                LlmExecutionMode.ClientOwnedApi,
-                LlmBackendType.OpenAiHttp,
-                config.Model,
-                settings.GgufModelPath);
-            settings.SetApiBaseUrl(config.BaseUrl);
-            settings.SetApiKey(config.ApiKey);
+                mode: LlmExecutionMode.ClientOwnedApi,
+                backend: LlmBackendType.OpenAiHttp,
+                model: config.Model,
+                ggufPath: settings.GgufModelPath);
+            settings.SetApiBaseUrl(baseUrl: config.BaseUrl);
+            settings.SetApiKey(key: config.ApiKey);
 #if UNITY_EDITOR
             // WHY: the asset is committed to the repo; a dirty flag would let any later Save Project write
             // the test endpoint into the developer's file.
-            EditorUtility.ClearDirty(settings);
+            EditorUtility.ClearDirty(target: settings);
 #endif
 
             Debug.Log(
-                $"{LogPrefix} Shared CoreAISettings retargeted for this test from {originalBackend} to " +
-                $"OpenAiHttp/ClientOwnedApi at {config.BaseUrl} with model '{config.Model}'; " +
-                "RestoreSharedSettings puts it back in TearDown.");
+                message: $"{LogPrefix} Shared CoreAISettings retargeted for this test from {originalBackend} to " +
+                         $"OpenAiHttp/ClientOwnedApi at {config.BaseUrl} with model '{config.Model}'; " +
+                         "RestoreSharedSettings puts it back in TearDown.");
         }
 
         private static bool IsTestEnvironmentEndpointSet()
         {
-            return !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PlayModeOpenAiTestConfig.EnvBaseUrl))
-                   || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PlayModeOpenAiTestConfig.EnvModel));
+            return !string.IsNullOrWhiteSpace(
+                       value: Environment.GetEnvironmentVariable(variable: PlayModeOpenAiTestConfig.EnvBaseUrl))
+                   || !string.IsNullOrWhiteSpace(
+                       value: Environment.GetEnvironmentVariable(variable: PlayModeOpenAiTestConfig.EnvModel));
         }
 
         [TearDown]
@@ -417,19 +423,17 @@ namespace CoreAI.Tests.PlayMode
             // WHY JsonUtility and not the EditorJsonUtility the FastNoLlm smoke uses: this fixture also
             // compiles into the WebGL player (its guard has no !UNITY_WEBGL), and the asset serializes only
             // primitives, strings and enums, so the runtime round-trip restores the identical field set.
-            if (_sharedSettings != null && !string.IsNullOrEmpty(_sharedSettingsSnapshotJson))
+            if (_sharedSettings != null && !string.IsNullOrEmpty(value: _sharedSettingsSnapshotJson))
             {
-                JsonUtility.FromJsonOverwrite(_sharedSettingsSnapshotJson, _sharedSettings);
+                JsonUtility.FromJsonOverwrite(json: _sharedSettingsSnapshotJson, objectToOverwrite: _sharedSettings);
 #if UNITY_EDITOR
-                EditorUtility.ClearDirty(_sharedSettings);
+                EditorUtility.ClearDirty(target: _sharedSettings);
 
-                string assetPath = AssetDatabase.GetAssetPath(_sharedSettings);
-                if (!string.IsNullOrEmpty(assetPath))
-                {
+                string assetPath = AssetDatabase.GetAssetPath(assetObject: _sharedSettings);
+                if (!string.IsNullOrEmpty(value: assetPath))
                     // WHY: the committed file is the authority; the reimport guarantees nothing this test
                     // touched survives in memory, even if a future edit adds a field the JSON missed.
-                    AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-                }
+                    AssetDatabase.ImportAsset(path: assetPath, options: ImportAssetOptions.ForceUpdate);
 #endif
             }
 
@@ -442,14 +446,14 @@ namespace CoreAI.Tests.PlayMode
             string message,
             CoreAiChatExternalSubmitOptions options)
         {
-            return SubmitInner(panel, message, options);
+            return SubmitInner(panel: panel, message: message, options: options);
 
             static async Task<string> SubmitInner(
                 CoreAiChatPanel panel,
                 string message,
                 CoreAiChatExternalSubmitOptions options)
             {
-                return await panel.SubmitMessageFromExternalAsync(message, options);
+                return await panel.SubmitMessageFromExternalAsync(messageText: message, options: options);
             }
         }
 
@@ -459,16 +463,14 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         private float SettleBudget()
         {
-            return Mathf.Max(MinSettleSeconds, _requests.Cap(StopSettleTimeoutSeconds));
+            return Mathf.Max(a: MinSettleSeconds, b: _requests.Cap(desiredSeconds: StopSettleTimeoutSeconds));
         }
 
         private static IEnumerator WaitForChatService(CoreAiChatPanel panel, float timeoutSeconds)
         {
             float started = Time.realtimeSinceStartup;
             while (panel.ChatService == null && Time.realtimeSinceStartup - started <= timeoutSeconds)
-            {
                 yield return null;
-            }
         }
 
         private IEnumerator WaitForVisibleStreamingText(
@@ -486,9 +488,9 @@ namespace CoreAI.Tests.PlayMode
             float settleSeconds = 0f;
             while (!task.IsCompleted)
             {
-                Label label = GetStreamingLabel(panel);
+                Label label = GetStreamingLabel(panel: panel);
                 string text = label?.text ?? string.Empty;
-                if (!string.IsNullOrWhiteSpace(text))
+                if (!string.IsNullOrWhiteSpace(value: text))
                 {
                     probe.Label = label;
                     probe.Text = text;
@@ -511,36 +513,34 @@ namespace CoreAI.Tests.PlayMode
                 // Stop splits off the hang — a turn that ignores it is the product's. The pacing probe below
                 // then repeats the prompt through the same service so the skip message says how this endpoint
                 // paced it; it can neither clear nor blame the panel, see JudgeUnsampledTurn.
-                StopActiveTurn(panel, task, operationName);
+                StopActiveTurn(panel: panel, task: task, operationName: operationName);
                 settleSeconds = SettleBudget();
                 float stopIssued = Time.realtimeSinceStartup;
-                while (!task.IsCompleted && Time.realtimeSinceStartup - stopIssued <= settleSeconds)
-                {
-                    yield return null;
-                }
+                while (!task.IsCompleted && Time.realtimeSinceStartup - stopIssued <= settleSeconds) yield return null;
             }
 
             string prelude = timedOut
                 ? $"{LogPrefix} No visible streaming text within {timeoutSeconds:0.#}s: {operationName}"
                 : $"{LogPrefix} {operationName} completed before any streaming text was visible";
             string diagnostics =
-                $"TaskStatus={task.Status}; visibleLabels='{DescribeVisibleLabels(panel)}'; " +
-                $"FinalResult='{DescribeCompletedTaskResult(task)}'.";
-            FailTurnThatBroke(task, timedOut, settleSeconds, prelude, diagnostics);
+                $"TaskStatus={task.Status}; visibleLabels='{DescribeVisibleLabels(panel: panel)}'; " +
+                $"FinalResult='{DescribeCompletedTaskResult(task: task)}'.";
+            FailTurnThatBroke(task: task, stoppedAfterTimeout: timedOut, settleSeconds: settleSeconds, prelude: prelude,
+                diagnostics: diagnostics);
 
             if (timedOut && !priorTurnCompleted)
-            {
                 // WHY no probe yet: nothing has completed on this endpoint, so a model still loading when the
                 // wait expired would answer the probe warm and the panel would be blamed for a cold start.
                 Assert.Ignore(
+                    message:
                     $"{prelude}; the endpoint produced no visible content within the wait and Stop cancelled the turn cleanly. " +
                     $"{diagnostics} The backend may be streaming only reasoning_content or taking too long before the first " +
                     $"visible content token. {ReasoningHint}");
-            }
 
             PacingProbe pacing = new();
-            yield return ProbeServicePacing(chatService, GetPanelUiStreaming(panel), prompt, pacing);
-            JudgeUnsampledTurn(prelude, diagnostics, pacing);
+            yield return ProbeServicePacing(chatService: chatService,
+                panelUiStreaming: GetPanelUiStreaming(panel: panel), prompt: prompt, pacing: pacing);
+            JudgeUnsampledTurn(prelude: prelude, diagnostics: diagnostics, pacing: pacing);
         }
 
         /// <summary>
@@ -551,25 +551,20 @@ namespace CoreAI.Tests.PlayMode
             Task<string> task, bool stoppedAfterTimeout, float settleSeconds, string prelude, string diagnostics)
         {
             if (!task.IsCompleted)
-            {
                 Assert.Fail(
+                    message:
                     $"{prelude}; the turn did not settle within {settleSeconds:0.#}s after Stop. {diagnostics} " +
                     "A turn that neither renders text nor honours Stop is a product hang, not a slow endpoint.");
-            }
 
             if (task.IsFaulted || task.IsCanceled)
-            {
                 Assert.Fail(
-                    $"{prelude}; the turn ended in an error. {diagnostics} " +
-                    "The backend likely failed before the first SSE chunk (for example connection refused/CORS).");
-            }
+                    message: $"{prelude}; the turn ended in an error. {diagnostics} " +
+                             "The backend likely failed before the first SSE chunk (for example connection refused/CORS).");
 
-            if (!stoppedAfterTimeout && string.IsNullOrWhiteSpace(task.Result))
-            {
+            if (!stoppedAfterTimeout && string.IsNullOrWhiteSpace(value: task.Result))
                 Assert.Fail(
-                    $"{prelude}; the turn completed with no visible assistant content at all. {diagnostics} " +
-                    $"The backend likely exhausted generation in reasoning_content and produced no visible assistant content. {ReasoningHint}");
-            }
+                    message: $"{prelude}; the turn completed with no visible assistant content at all. {diagnostics} " +
+                             $"The backend likely exhausted generation in reasoning_content and produced no visible assistant content. {ReasoningHint}");
         }
 
         /// <summary>
@@ -589,38 +584,29 @@ namespace CoreAI.Tests.PlayMode
             // WHY a scope source: the teardown cancels and drains the probe even when a framework timeout
             // abandons this coroutine mid-probe; the scope disposes it, so this method never does.
             CancellationTokenSource cancellation = _requests.CreateCancellation();
-            float probeTimeoutSeconds = _requests.Cap(PacingProbeTimeoutSeconds);
+            float probeTimeoutSeconds = _requests.Cap(desiredSeconds: PacingProbeTimeoutSeconds);
             // WHY a stopwatch and not Time.realtimeSinceStartup: the chunk callback may run off the main
             // thread, where Unity's clock throws; this one is readable anywhere and every timestamp in the
             // probe shares it.
             System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
-            Task<string> task = _requests.Track(chatService.SendMessageSmartAsync(
-                prompt,
-                RoleId,
-                chunk => pacing.RecordChunk(chunk, clock.Elapsed.TotalSeconds),
-                panelUiStreaming,
-                cancellation.Token));
+            Task<string> task = _requests.Track(task: chatService.SendMessageSmartAsync(
+                userText: prompt,
+                roleId: RoleId,
+                chunk => pacing.RecordChunk(chunk: chunk, seconds: clock.Elapsed.TotalSeconds),
+                uiStreamingOverride: panelUiStreaming,
+                ct: cancellation.Token));
 
             while (!task.IsCompleted)
             {
                 if (pacing.ContentChunks > 0)
                 {
-                    if (pacing.FirstContentSeconds < 0f)
-                    {
-                        pacing.FirstContentSeconds = (float)clock.Elapsed.TotalSeconds;
-                    }
+                    if (pacing.FirstContentSeconds < 0f) pacing.FirstContentSeconds = (float)clock.Elapsed.TotalSeconds;
 
-                    if (++pacing.OpenFramesWithContent >= PacingProbeOpenFrames)
-                    {
-                        break;
-                    }
+                    if (++pacing.OpenFramesWithContent >= PacingProbeOpenFrames) break;
                 }
                 else
                 {
-                    if (pacing.ReasoningChunks > 0)
-                    {
-                        pacing.OpenFramesWithReasoning++;
-                    }
+                    if (pacing.ReasoningChunks > 0) pacing.OpenFramesWithReasoning++;
 
                     if (clock.Elapsed.TotalSeconds > probeTimeoutSeconds)
                     {
@@ -638,9 +624,7 @@ namespace CoreAI.Tests.PlayMode
             pacing.SettleSeconds = SettleBudget();
             float cancelled = Time.realtimeSinceStartup;
             while (!task.IsCompleted && Time.realtimeSinceStartup - cancelled <= pacing.SettleSeconds)
-            {
                 yield return null;
-            }
 
             pacing.Settled = task.IsCompleted;
             pacing.Error = task.IsFaulted ? task.Exception?.GetBaseException().Message : null;
@@ -656,11 +640,10 @@ namespace CoreAI.Tests.PlayMode
         {
             string pacingReport = pacing.Describe();
             if (!pacing.Settled)
-            {
                 Assert.Fail(
+                    message:
                     $"{prelude}; the pacing probe then ignored cancellation for {pacing.SettleSeconds:0.#}s ({pacingReport}), " +
                     $"a hang the product owns. {diagnostics}");
-            }
 
             // WHY a skip whatever the probe saw: a replaying endpoint (a local OpenAI-compatible bridge that
             // generates the whole answer and then plays it back as many SSE events) bursts with a timing of
@@ -674,11 +657,11 @@ namespace CoreAI.Tests.PlayMode
             // nothing before the last content event was handed out. The counts and times stay in this
             // message so a human reading the run still sees how this endpoint paced.
             Assert.Ignore(
-                $"{prelude}; the same service then ran this prompt a second time ({pacingReport}). " +
-                "A second request's pacing does not decide whether the panel showed the first one's deltas — " +
-                "a replaying endpoint bursts differently on every request — so this endpoint cannot be sampled " +
-                "mid-stream from a live test; CoreAiChatPanelPacedSseStreamingPlayModeTests decides panel pacing " +
-                $"with a paced body. {diagnostics} {ReasoningHint} Use a slower model or a longer answer to observe streaming.");
+                message: $"{prelude}; the same service then ran this prompt a second time ({pacingReport}). " +
+                         "A second request's pacing does not decide whether the panel showed the first one's deltas — " +
+                         "a replaying endpoint bursts differently on every request — so this endpoint cannot be sampled " +
+                         "mid-stream from a live test; CoreAiChatPanelPacedSseStreamingPlayModeTests decides panel pacing " +
+                         $"with a paced body. {diagnostics} {ReasoningHint} Use a slower model or a longer answer to observe streaming.");
         }
 
         /// <summary>
@@ -688,11 +671,11 @@ namespace CoreAI.Tests.PlayMode
         private static bool GetPanelUiStreaming(CoreAiChatPanel panel)
         {
             PropertyInfo optionsProperty = typeof(CoreAiChatPanel).GetProperty(
-                "Options",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            object options = optionsProperty?.GetValue(panel);
-            PropertyInfo enableStreaming = options?.GetType().GetProperty("EnableStreaming");
-            return enableStreaming?.GetValue(options) is bool enabled ? enabled : true;
+                name: "Options",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            object options = optionsProperty?.GetValue(obj: panel);
+            PropertyInfo enableStreaming = options?.GetType().GetProperty(name: "EnableStreaming");
+            return enableStreaming?.GetValue(obj: options) is bool enabled ? enabled : true;
         }
 
         /// <summary>
@@ -703,26 +686,20 @@ namespace CoreAI.Tests.PlayMode
         private static IEnumerator ScrubTestScopedChatHistory()
         {
             CoreAiChatPanel panel = Object.FindFirstObjectByType<CoreAiChatPanel>();
-            if (panel == null)
-            {
-                yield break;
-            }
+            if (panel == null) yield break;
 
             if (panel.IsBusy)
             {
                 panel.StopAgent();
                 float stopped = Time.realtimeSinceStartup;
                 while (panel.IsBusy && Time.realtimeSinceStartup - stopped <= TearDownSettleTimeoutSeconds)
-                {
                     yield return null;
-                }
 
                 if (panel.IsBusy)
-                {
                     Debug.LogWarning(
+                        message:
                         $"{LogPrefix} A turn was still busy {TearDownSettleTimeoutSeconds:0.#}s after Stop in TearDown; " +
                         "its late history write may leave a test-scoped file behind.");
-                }
             }
 
             try
@@ -730,23 +707,21 @@ namespace CoreAI.Tests.PlayMode
                 // WHY both calls: the facade clears history, summary and long-term memory through the scope's
                 // decorators but silently does nothing when it cannot resolve the scene's scope; the service
                 // reaches the same scoped store directly and settles the history either way.
-                CoreAi.ClearContext(RoleId, clearChatHistory: true, clearLongTermMemory: true);
-                panel.ChatService?.ClearHistory(RoleId);
+                CoreAi.ClearContext(roleId: RoleId, clearChatHistory: true, clearLongTermMemory: true);
+                panel.ChatService?.ClearHistory(roleId: RoleId);
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"{LogPrefix} Scrubbing the test-scoped chat history failed: {ex.Message}");
+                Debug.LogWarning(message: $"{LogPrefix} Scrubbing the test-scoped chat history failed: {ex.Message}");
             }
         }
 
         private static void StopActiveTurn(CoreAiChatPanel panel, Task<string> task, string operationName)
         {
-            if (panel == null || task == null || task.IsCompleted || !panel.IsBusy)
-            {
-                return;
-            }
+            if (panel == null || task == null || task.IsCompleted || !panel.IsBusy) return;
 
-            Debug.LogWarning($"{LogPrefix} Stopping active turn after streaming wait timeout: {operationName}.");
+            Debug.LogWarning(
+                message: $"{LogPrefix} Stopping active turn after streaming wait timeout: {operationName}.");
             panel.StopAgent();
         }
 
@@ -756,23 +731,18 @@ namespace CoreAI.Tests.PlayMode
             while (!task.IsCompleted)
             {
                 if (Time.realtimeSinceStartup - started > timeoutSeconds)
-                {
-                    Assert.Fail($"{LogPrefix} Timeout waiting for {operationName} after {timeoutSeconds:0.#}s.");
-                }
+                    Assert.Fail(
+                        message: $"{LogPrefix} Timeout waiting for {operationName} after {timeoutSeconds:0.#}s.");
 
                 yield return null;
             }
 
-            if (task.IsCanceled)
-            {
-                Assert.Fail($"{LogPrefix} Task was canceled: {operationName}.");
-            }
+            if (task.IsCanceled) Assert.Fail(message: $"{LogPrefix} Task was canceled: {operationName}.");
 
             if (task.IsFaulted)
-            {
                 Assert.Fail(
+                    message:
                     $"{LogPrefix} Task faulted during {operationName}: {task.Exception?.GetBaseException().Message}");
-            }
         }
 
         private static IEnumerator WaitUntil(Func<bool> predicate, float timeoutSeconds, string operationName)
@@ -781,9 +751,8 @@ namespace CoreAI.Tests.PlayMode
             while (!predicate())
             {
                 if (Time.realtimeSinceStartup - started > timeoutSeconds)
-                {
-                    Assert.Fail($"{LogPrefix} Timeout waiting for {operationName} after {timeoutSeconds:0.#}s.");
-                }
+                    Assert.Fail(
+                        message: $"{LogPrefix} Timeout waiting for {operationName} after {timeoutSeconds:0.#}s.");
 
                 yield return null;
             }
@@ -792,102 +761,75 @@ namespace CoreAI.Tests.PlayMode
         private static Label GetStreamingLabel(CoreAiChatPanel panel)
         {
             FieldInfo field = typeof(CoreAiChatPanel).GetField(
-                "_streamingLabel",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            return field?.GetValue(panel) as Label;
+                name: "_streamingLabel",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            return field?.GetValue(obj: panel) as Label;
         }
 
         private static VisualElement GetRoot(CoreAiChatPanel panel)
         {
             FieldInfo field = typeof(CoreAiChatPanel).GetField(
-                "Root",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            return field?.GetValue(panel) as VisualElement;
+                name: "Root",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            return field?.GetValue(obj: panel) as VisualElement;
         }
 
         private static string DescribeVisibleLabels(CoreAiChatPanel panel)
         {
-            VisualElement root = GetRoot(panel);
-            if (root == null)
-            {
-                return "<no root>";
-            }
+            VisualElement root = GetRoot(panel: panel);
+            if (root == null) return "<no root>";
 
             List<Label> labels = new();
-            root.Query<Label>().ToList(labels);
+            root.Query<Label>().ToList(results: labels);
             List<string> texts = new();
             foreach (Label label in labels)
             {
                 string text = label?.text;
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    texts.Add(TrimForLog(text));
-                }
+                if (!string.IsNullOrWhiteSpace(value: text)) texts.Add(item: TrimForLog(text: text));
             }
 
-            return texts.Count == 0 ? "<no labels>" : string.Join(" | ", texts);
+            return texts.Count == 0 ? "<no labels>" : string.Join(separator: " | ", values: texts);
         }
 
         /// <summary>Every non-empty assistant bubble in order, for the before/after comparison around Stop.</summary>
         private static string DescribeAssistantBubbles(CoreAiChatPanel panel)
         {
-            VisualElement root = GetRoot(panel);
-            if (root == null)
-            {
-                return "<no root>";
-            }
+            VisualElement root = GetRoot(panel: panel);
+            if (root == null) return "<no root>";
 
             List<Label> bubbles = new();
-            root.Query<Label>(className: "coreai-ai-message").ToList(bubbles);
+            root.Query<Label>(className: "coreai-ai-message").ToList(results: bubbles);
             List<string> texts = new();
             foreach (Label bubble in bubbles)
             {
                 string text = bubble?.text;
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    texts.Add(text);
-                }
+                if (!string.IsNullOrWhiteSpace(value: text)) texts.Add(item: text);
             }
 
-            return texts.Count == 0 ? "<no assistant bubbles>" : string.Join(" | ", texts);
+            return texts.Count == 0 ? "<no assistant bubbles>" : string.Join(separator: " | ", values: texts);
         }
 
         private static string DescribeCompletedTaskResult(Task<string> task)
         {
-            if (task == null)
-            {
-                return "<null task>";
-            }
+            if (task == null) return "<null task>";
 
-            if (!task.IsCompleted)
-            {
-                return "<not completed>";
-            }
+            if (!task.IsCompleted) return "<not completed>";
 
-            if (task.IsCanceled)
-            {
-                return "<canceled>";
-            }
+            if (task.IsCanceled) return "<canceled>";
 
-            if (task.IsFaulted)
-            {
-                return $"<faulted: {task.Exception?.GetBaseException().Message}>";
-            }
+            if (task.IsFaulted) return $"<faulted: {task.Exception?.GetBaseException().Message}>";
 
             string result = task.Result;
-            return string.IsNullOrWhiteSpace(result) ? "<empty>" : TrimForLog(result);
+            return string.IsNullOrWhiteSpace(value: result) ? "<empty>" : TrimForLog(text: result);
         }
 
         private static string TrimForLog(string text)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return string.Empty;
-            }
+            if (string.IsNullOrEmpty(value: text)) return string.Empty;
 
             const int max = 160;
-            string normalized = text.Replace("\r", " ").Replace("\n", " ");
-            return normalized.Length <= max ? normalized : normalized.Substring(0, max) + "...";
+            string normalized = text.Replace(oldValue: "\r", newValue: " ").Replace(oldValue: "\n", newValue: " ");
+            return normalized.Length <= max ? normalized : normalized.Substring(startIndex: 0, length: max) + "...";
         }
 
         private sealed class StreamingTextProbe
@@ -937,13 +879,16 @@ namespace CoreAI.Tests.PlayMode
             public int OpenFramesWithReasoning;
             public float FirstContentSeconds = -1f;
             public float Seconds;
+
             /// <summary>The turn was still open when the probe stopped polling — at the frame cap or the wait's end.</summary>
             public bool OpenAtExit;
+
             public bool TimedOut;
             public bool Settled;
 
             /// <summary>How long the probe waited for its cancelled request to settle.</summary>
             public float SettleSeconds;
+
             public string Error;
 
             /// <summary>Content deltas that reached the callback so far, including any that arrived in the completion frame.</summary>
@@ -996,21 +941,12 @@ namespace CoreAI.Tests.PlayMode
             {
                 lock (_gate)
                 {
-                    if (!string.IsNullOrEmpty(chunk.ReasoningText))
-                    {
-                        _reasoningChunks++;
-                    }
+                    if (!string.IsNullOrEmpty(value: chunk.ReasoningText)) _reasoningChunks++;
 
-                    if (string.IsNullOrEmpty(chunk.Text))
-                    {
-                        return;
-                    }
+                    if (string.IsNullOrEmpty(value: chunk.Text)) return;
 
                     _contentChunks++;
-                    if (_firstContentArrivalSeconds < 0d)
-                    {
-                        _firstContentArrivalSeconds = seconds;
-                    }
+                    if (_firstContentArrivalSeconds < 0d) _firstContentArrivalSeconds = seconds;
 
                     _lastContentArrivalSeconds = seconds;
                 }

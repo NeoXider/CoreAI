@@ -14,7 +14,7 @@ namespace CoreAI.Ai
             LlmRouteProfile profile,
             CancellationToken cancellationToken = default)
         {
-            return Task.FromResult(LlmEntitlementDecision.Allowed);
+            return Task.FromResult(result: LlmEntitlementDecision.Allowed);
         }
     }
 }

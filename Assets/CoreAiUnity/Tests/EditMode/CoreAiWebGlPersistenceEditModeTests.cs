@@ -31,13 +31,13 @@ namespace CoreAI.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         [Test]
@@ -45,9 +45,9 @@ namespace CoreAI.Tests.EditMode
         {
             UniTask<bool> pending = CoreAiWebGlPersistence.SyncAsync();
 
-            Assert.AreEqual(UniTaskStatus.Succeeded, pending.Status,
-                "Durability must be answered synchronously. A pending task here means a caller can " +
-                "again wait forever on a confirmation channel that does not deliver.");
+            Assert.AreEqual(expected: UniTaskStatus.Succeeded, actual: pending.Status,
+                message: "Durability must be answered synchronously. A pending task here means a caller can " +
+                         "again wait forever on a confirmation channel that does not deliver.");
         }
 
         [Test]
@@ -55,20 +55,36 @@ namespace CoreAI.Tests.EditMode
         {
             bool durable = await CoreAiWebGlPersistence.SyncAsync();
 
-            Assert.IsTrue(durable, "Off WebGL the OS filesystem is durable once the write call returns.");
+            Assert.IsTrue(condition: durable,
+                message: "Off WebGL the OS filesystem is durable once the write call returns.");
         }
 
         [Test]
         public void Sync_OffWebGl_ReportsTheWriteAsDurable()
         {
-            Assert.IsTrue(CoreAiWebGlPersistence.Sync());
+            Assert.IsTrue(condition: CoreAiWebGlPersistence.Sync());
         }
 
         [Test]
         public void IsAutoSyncEnabled_OffWebGl_IsTrue()
         {
-            Assert.IsTrue(CoreAiWebGlPersistence.IsAutoSyncEnabled,
-                "Only a browser page can lack durable storage; every other platform always has it.");
+            Assert.IsTrue(condition: CoreAiWebGlPersistence.IsAutoSyncEnabled,
+                message: "Only a browser page can lack durable storage; every other platform always has it.");
+        }
+
+        [Test]
+        public void PageProbes_OffWebGl_AreIdleAloneAndUnguarded()
+        {
+            CoreAiWebGlPersistence.GuardPageLeave(on: true);
+            CoreAiWebGlPersistence.GuardPageLeave(on: false);
+
+            Assert.IsTrue(condition: CoreAiWebGlPersistence.IsFlushIdle,
+                message: "Off WebGL a completed write has nothing left to store.");
+            Assert.AreEqual(expected: WebGlStorageFlushState.Idle, actual: CoreAiWebGlPersistence.FlushState);
+            Assert.AreEqual(expected: -1L, actual: CoreAiWebGlPersistence.ReadPersistedStamp(path: "stamp"));
+            Assert.AreEqual(expected: (0d, 0d), actual: CoreAiWebGlPersistence.ReadStorageEstimate());
+            Assert.AreEqual(expected: 0, actual: CoreAiWebGlPersistence.OtherPagesSharingStorage,
+                message: "Only browser pages of one origin share a storage copy.");
         }
 
         [Test]
@@ -77,8 +93,8 @@ namespace CoreAI.Tests.EditMode
             using CancellationTokenSource cancellation = new();
             cancellation.Cancel();
 
-            Assert.Catch<OperationCanceledException>(
-                () => CoreAiWebGlPersistence.SyncAsync(cancellation.Token));
+            Assert.Catch<OperationCanceledException>(() =>
+                CoreAiWebGlPersistence.SyncAsync(cancellationToken: cancellation.Token));
         }
     }
 }

@@ -17,7 +17,7 @@ namespace CoreAI.Infrastructure.Llm
     /// <summary>
     /// LLM tool that converts model requests into component commands.
     /// </summary>
-    public sealed class ComponentLlmTool : LlmToolBase, IAIFunctionLlmTool
+    public sealed class ComponentLlmTool : LlmToolBase, IAIFunctionLlmTool, ILlmToolCallEffects
     {
         private readonly ICoreAiComponentCommandExecutor _executor;
         private readonly ICoreAISettings _settings;
@@ -26,12 +26,19 @@ namespace CoreAI.Infrastructure.Llm
         public ComponentLlmTool(ICoreAiComponentCommandExecutor executor, ICoreAISettings settings,
             IGameLogger logger)
         {
-            _executor = executor ?? throw new ArgumentNullException(nameof(executor));
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _executor = executor ?? throw new ArgumentNullException(paramName: nameof(executor));
+            _settings = settings ?? throw new ArgumentNullException(paramName: nameof(settings));
+            _logger = logger ?? throw new ArgumentNullException(paramName: nameof(logger));
         }
 
         public override string Name => "component_command";
+
+        /// <inheritdoc />
+        /// <remarks>Only <c>list_components</c> reads; every other action, an unknown one included, counts as a change.</remarks>
+        public bool ChangesState(string functionName, IDictionary<string, object> arguments)
+        {
+            return LlmToolCallArguments.GetAction(arguments: arguments) != "list_components";
+        }
 
         // Component mutations must be idempotent across turns: AllowDuplicates=false lets
         // ToolExecutionPolicy suppress only a CROSS-TURN identical echo (structured no-op) while still
@@ -72,85 +79,62 @@ namespace CoreAI.Infrastructure.Llm
                 Name = Name,
                 Description = Description
             };
-            return AIFunctionFactory.Create(func, options);
+            return AIFunctionFactory.Create(method: func, options: options);
         }
 
         public async Task<string> ExecuteAsync(
-            [Description("Command: add, remove, set, list_components")]
+            [Description(description: "Command: add, remove, set, list_components")]
             string action,
-            [Description("Existing GameObject name to target")]
+            [Description(description: "Existing GameObject name to target")]
             string targetName,
             [Description(
-                "Component type. Supported: " + CoreAiComponentCatalog.SupportedTypes)]
+                description: "Component type. Supported: " + CoreAiComponentCatalog.SupportedTypes)]
             string? componentType = null,
-            [Description("Property to set for the set action")]
+            [Description(description: "Property to set for the set action")]
             string? propertyName = null,
-            [Description("String value for text, HTML color, or enum properties")]
+            [Description(description: "String value for text, HTML color, or enum properties")]
             string? stringValue = null,
-            [Description("Numeric value for float or integer-like component properties")]
+            [Description(description: "Numeric value for float or integer-like component properties")]
             float floatValue = 0f,
-            [Description("Boolean value encoded as 0 or 1")]
+            [Description(description: "Boolean value encoded as 0 or 1")]
             int boolValue = 0,
-            [Description("Vector X value")]
+            [Description(description: "Vector X value")]
             float x = 0f,
-            [Description("Vector Y value")]
+            [Description(description: "Vector Y value")]
             float y = 0f,
-            [Description("Vector Z value")]
+            [Description(description: "Vector Z value")]
             float z = 0f,
             CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrEmpty(action))
-            {
-                return SerializeResult(false,
-                    $"Action is required. Valid actions: {ValidActionsText}");
-            }
+            if (string.IsNullOrEmpty(value: action))
+                return SerializeResult(success: false,
+                    message: $"Action is required. Valid actions: {ValidActionsText}");
 
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return SerializeResult(false, "targetName is required.", action);
-            }
+            if (string.IsNullOrEmpty(value: targetName))
+                return SerializeResult(success: false, message: "targetName is required.", action: action);
 
             if (_settings.LogToolCalls)
-            {
-                _logger.LogInfo(GameLogFeature.MessagePipe, $"[Tool Call] component_command: action={action}");
-            }
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message: $"[Tool Call] component_command: action={action}");
 
             if (_settings.LogToolCallArguments)
             {
                 StringBuilder args = new();
-                args.Append($" targetName={targetName}");
+                args.Append(value: $" targetName={targetName}");
 
-                if (!string.IsNullOrEmpty(componentType))
-                {
-                    args.Append($" componentType={componentType}");
-                }
+                if (!string.IsNullOrEmpty(value: componentType)) args.Append(value: $" componentType={componentType}");
 
-                if (!string.IsNullOrEmpty(propertyName))
-                {
-                    args.Append($" propertyName={propertyName}");
-                }
+                if (!string.IsNullOrEmpty(value: propertyName)) args.Append(value: $" propertyName={propertyName}");
 
-                if (!string.IsNullOrEmpty(stringValue))
-                {
-                    args.Append($" stringValue={stringValue}");
-                }
+                if (!string.IsNullOrEmpty(value: stringValue)) args.Append(value: $" stringValue={stringValue}");
 
-                if (floatValue != 0f)
-                {
-                    args.Append($" floatValue={floatValue}");
-                }
+                if (floatValue != 0f) args.Append(value: $" floatValue={floatValue}");
 
-                if (boolValue != 0)
-                {
-                    args.Append($" boolValue={boolValue}");
-                }
+                if (boolValue != 0) args.Append(value: $" boolValue={boolValue}");
 
-                if (x != 0f || y != 0f || z != 0f)
-                {
-                    args.Append($" vector=({x},{y},{z})");
-                }
+                if (x != 0f || y != 0f || z != 0f) args.Append(value: $" vector=({x},{y},{z})");
 
-                _logger.LogInfo(GameLogFeature.MessagePipe, $"  args:{args}");
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe, message: $"  args:{args}");
             }
 
             action = action.Trim().ToLowerInvariant();
@@ -159,54 +143,54 @@ namespace CoreAI.Infrastructure.Llm
             {
                 CoreAiComponentCommandEnvelope envelope = action switch
                 {
-                    "add" => CreateAddCommand(targetName, componentType),
-                    "remove" => CreateRemoveCommand(targetName, componentType),
-                    "set" => CreateSetCommand(targetName, componentType, propertyName, stringValue, floatValue,
-                        boolValue, x, y, z),
-                    "list_components" => CoreAiComponentCommandEnvelope.ListComponents(targetName),
+                    "add" => CreateAddCommand(targetName: targetName, componentType: componentType),
+                    "remove" => CreateRemoveCommand(targetName: targetName, componentType: componentType),
+                    "set" => CreateSetCommand(targetName: targetName, componentType: componentType,
+                        propertyName: propertyName, stringValue: stringValue, floatValue: floatValue,
+                        boolValue: boolValue, x: x, y: y, z: z),
+                    "list_components" => CoreAiComponentCommandEnvelope.ListComponents(targetName: targetName),
                     _ => null
                 };
 
                 if (envelope == null)
                 {
-                    if (!IsKnownComponentAction(action))
-                    {
+                    if (!IsKnownComponentAction(action: action))
                         throw new ArgumentException(
-                            $"Unknown action: '{action}'. Valid actions: {ValidActionsText}");
-                    }
+                            message: $"Unknown action: '{action}'. Valid actions: {ValidActionsText}");
 
-                    return SerializeResult(false, MissingRequiredParametersMessage(action), action);
+                    return SerializeResult(success: false, message: MissingRequiredParametersMessage(action: action),
+                        action: action);
                 }
 
-                string json = Newtonsoft.Json.JsonConvert.SerializeObject(envelope);
+                string json = Newtonsoft.Json.JsonConvert.SerializeObject(value: envelope);
                 cancellationToken.ThrowIfCancellationRequested();
-                await UniTask.SwitchToMainThread(cancellationToken);
+                await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
                 bool success = _executor.TryExecute(
-                    new ApplyAiGameCommand
+                    cmd: new ApplyAiGameCommand
                     {
                         CommandTypeId = AiGameCommandTypeIds.ComponentCommand,
                         JsonPayload = json
                     },
-                    out List<string> listedComponents);
+                    listedComponents: out List<string> listedComponents);
 
                 if (_settings.LogToolCallResults)
-                {
-                    _logger.LogInfo(GameLogFeature.MessagePipe,
-                        $"[Tool Call] component_command: {(success ? "SUCCESS" : "FAILED")} - {action}");
-                }
+                    _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                        message: $"[Tool Call] component_command: {(success ? "SUCCESS" : "FAILED")} - {action}");
 
                 if (success && action == "list_components")
                 {
                     List<string> components = listedComponents ?? new List<string>();
-                    return SerializeResult(true,
-                        $"Found {components.Count} components: {string.Join(", ", components)}", action);
+                    return SerializeResult(success: true,
+                        message:
+                        $"Found {components.Count} components: {string.Join(separator: ", ", values: components)}",
+                        action: action);
                 }
 
-                return SerializeResult(success,
-                    success
+                return SerializeResult(success: success,
+                    message: success
                         ? $"Component command '{action}' executed successfully"
                         : $"Failed to execute component command '{action}'",
-                    action);
+                    action: action);
             }
             catch (OperationCanceledException)
             {
@@ -215,33 +199,26 @@ namespace CoreAI.Infrastructure.Llm
             catch (Exception ex)
             {
                 if (_settings.LogToolCallResults)
-                {
-                    _logger.LogError(GameLogFeature.MessagePipe,
-                        $"[Tool Call] component_command: FAILED - {ex.Message}");
-                }
+                    _logger.LogError(feature: GameLogFeature.MessagePipe,
+                        message: $"[Tool Call] component_command: FAILED - {ex.Message}");
 
-                return SerializeResult(false, $"Component command failed: {ex.Message}", action);
+                return SerializeResult(success: false, message: $"Component command failed: {ex.Message}",
+                    action: action);
             }
         }
 
         private static CoreAiComponentCommandEnvelope CreateAddCommand(string targetName, string? componentType)
         {
-            if (string.IsNullOrEmpty(componentType))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: componentType)) return null;
 
-            return CoreAiComponentCommandEnvelope.Add(targetName, componentType);
+            return CoreAiComponentCommandEnvelope.Add(targetName: targetName, type: componentType);
         }
 
         private static CoreAiComponentCommandEnvelope CreateRemoveCommand(string targetName, string? componentType)
         {
-            if (string.IsNullOrEmpty(componentType))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: componentType)) return null;
 
-            return CoreAiComponentCommandEnvelope.Remove(targetName, componentType);
+            return CoreAiComponentCommandEnvelope.Remove(targetName: targetName, type: componentType);
         }
 
         private static CoreAiComponentCommandEnvelope CreateSetCommand(
@@ -255,10 +232,7 @@ namespace CoreAI.Infrastructure.Llm
             float y,
             float z)
         {
-            if (string.IsNullOrEmpty(componentType) || string.IsNullOrEmpty(propertyName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: componentType) || string.IsNullOrEmpty(value: propertyName)) return null;
 
             return new CoreAiComponentCommandEnvelope
             {
@@ -303,7 +277,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private static string SerializeResult(bool success, string message, string? action = null)
         {
-            return Newtonsoft.Json.JsonConvert.SerializeObject(new ComponentResult
+            return Newtonsoft.Json.JsonConvert.SerializeObject(value: new ComponentResult
             {
                 Success = success,
                 Message = message,

@@ -8,25 +8,26 @@ namespace CoreAI.Chat
     [CreateAssetMenu(fileName = "CoreAiChatConfig", menuName = "CoreAI/Chat Config")]
     public class CoreAiChatConfig : ScriptableObject, ICoreAiChatOptions, ICoreAiChatTextOptions
     {
-        [Header("Agent")]
-        [Tooltip("Agent role id used for prompt routing and chat history.")]
+        [Header(header: "Agent")]
+        [Tooltip(tooltip: "Agent role id used for prompt routing and chat history.")]
         [SerializeField]
         private string _roleId = Ai.BuiltInAgentRoleIds.SmartChat;
 
         [Tooltip(
+            tooltip:
             "Show an agent/role dropdown in the chat header so the user can switch the responding agent at runtime.")]
         [SerializeField]
         private bool _allowAgentSwitching;
 
-        [Header("UI - Header")]
+        [Header(header: "UI - Header")]
         [SerializeField]
         private string _headerTitle = "AI Chat";
 
-        [Header("UI - Welcome")]
+        [Header(header: "UI - Welcome")]
         [SerializeField]
         private string _welcomeMessage = "How can I help?";
 
-        [Header("UI - Text Overrides")]
+        [Header(header: "UI - Text Overrides")]
         [SerializeField]
         private string _sendButtonText = CoreAiChatOptions.DefaultSendButtonText;
 
@@ -58,118 +59,127 @@ namespace CoreAI.Chat
         [SerializeField]
         private string _openChatTooltip = CoreAiChatOptions.DefaultOpenChatTooltip;
 
-        [Tooltip("Use {hotkey} for the resolved open-chat key.")]
+        [Tooltip(tooltip: "Use {hotkey} for the resolved open-chat key.")]
         [SerializeField]
         private string _openChatWithHotkeyTooltipFormat = CoreAiChatOptions.DefaultOpenChatWithHotkeyTooltipFormat;
 
         [SerializeField]
         private string _fabFallbackText = CoreAiChatOptions.DefaultFabFallbackText;
 
-        [Tooltip("Load persisted chat history when the panel starts.")]
+        [Tooltip(tooltip: "Load persisted chat history when the panel starts.")]
         [SerializeField]
         private bool _loadPersistedChatOnStartup = true;
 
-        [Tooltip("Maximum number of persisted messages restored into the UI. Zero restores all available messages.")]
+        [Tooltip(
+            tooltip:
+            "Maximum number of persisted messages restored into the UI. Zero restores all available messages.")]
         [SerializeField]
         private int _maxPersistedMessagesForUi = 50;
 
-        [Header("UI - Icons")]
-        [Tooltip("Optional AI avatar icon.")]
+        [Header(header: "UI - Icons")]
+        [Tooltip(tooltip: "Optional AI avatar icon.")]
         [SerializeField]
         private Sprite _aiAvatarIcon;
 
-        [Tooltip("Optional user avatar icon.")]
+        [Tooltip(tooltip: "Optional user avatar icon.")]
         [SerializeField]
         private Sprite _userAvatarIcon;
 
-        [Header("UI - Streaming")]
-        [Tooltip("Display AI responses while they are generated. When false, the UI waits for the full response.")]
+        [Header(header: "UI - Streaming")]
+        [Tooltip(
+            tooltip: "Display AI responses while they are generated. When false, the UI waits for the full response.")]
         [SerializeField]
         private bool _enableStreaming = true;
 
         [Tooltip(
+            tooltip:
             "Allow the chat send button and Esc key to stop an active AI generation. When false, the send button stays disabled until the response finishes.")]
         [SerializeField]
         private bool _enableStopGeneration = true;
 
-        [Tooltip("Show tool-call progress entries in chat when available.")]
+        [Tooltip(tooltip: "Show tool-call progress entries in chat when available.")]
         [SerializeField]
         private bool _showToolCallsInChat = false;
 
         [Tooltip(
+            tooltip:
             "Show the clear button in the chat header. ClearChat remains available from code when this is disabled.")]
         [SerializeField]
         private bool _showClearButton = true;
 
-        [Header("UI - Typing Indicator")]
+        [Header(header: "UI - Typing Indicator")]
         [SerializeField]
         private string _typingIndicatorText = "";
 
         [Tooltip(
+            tooltip:
             "Hint shown while a streaming response is waiting for tool progress. Empty value uses the panel default.")]
         [SerializeField]
         private string _streamingToolProgressHint = "Processing...";
 
         [Tooltip(
+            tooltip:
             "Format shown when a request runs longer than the configured delay. Use {elapsed} for whole seconds; empty disables the hint.")]
         [SerializeField]
         private string _longRequestHintFormat = "Response is still being generated... ~{elapsed}s";
 
-        [Header("UI - Layout")]
+        [Header(header: "UI - Layout")]
         [CoreAiChatLayoutOption]
-        [Tooltip("Stretch the chat panel close to fullscreen instead of using the floating window size.")]
+        [Tooltip(tooltip: "Stretch the chat panel close to fullscreen instead of using the floating window size.")]
         [SerializeField]
         private bool _useFullscreenChat;
 
-        [Tooltip("Floating chat window width in pixels when fullscreen is disabled.")]
+        [Tooltip(tooltip: "Floating chat window width in pixels when fullscreen is disabled.")]
         [SerializeField]
         private int _chatWidth = 650;
 
-        [Tooltip("Floating chat window height in pixels when fullscreen is disabled.")]
+        [Tooltip(tooltip: "Floating chat window height in pixels when fullscreen is disabled.")]
         [SerializeField]
         private int _chatHeight = 910;
 
-        [Header("Input")]
+        [Header(header: "Input")]
         [Tooltip(
+            tooltip:
             "When true, Shift+Enter sends the message. When false, Enter sends and Shift+Enter inserts a newline.")]
         [SerializeField]
         private bool _sendOnShiftEnter = false;
 
-        [Tooltip("Maximum length of a message the user types. Longer input is cut, logged as a warning and " +
-                 "reported through CoreAiChatPanel.OnMessageTruncated. Host-submitted messages " +
-                 "(SubmitMessageFromExternal*) are never cut. Zero disables the limit.")]
+        [Tooltip(tooltip: "Maximum length of a message the user types. Longer input is cut, logged as a warning and " +
+                          "reported through CoreAiChatPanel.OnMessageTruncated. Host-submitted messages " +
+                          "(SubmitMessageFromExternal*) are never cut. Zero disables the limit.")]
         [SerializeField]
         private int _maxMessageLength = 2000;
 
-        [Header("Hotkeys")]
-        [Tooltip("Allow opening the collapsed chat from the keyboard.")]
+        [Header(header: "Hotkeys")]
+        [Tooltip(tooltip: "Allow opening the collapsed chat from the keyboard.")]
         [SerializeField]
         private bool _enableOpenChatKeyboardShortcut = true;
 
-        [Tooltip("Hotkey used to open the collapsed chat. Ctrl, Cmd, and Alt are not used.")]
+        [Tooltip(tooltip: "Hotkey used to open the collapsed chat. Ctrl, Cmd, and Alt are not used.")]
         [SerializeField]
         private KeyCode _openChatHotkey = KeyCode.C;
 
-        [Tooltip("When the chat is open, Esc stops generation or collapses the panel.")]
+        [Tooltip(tooltip: "When the chat is open, Esc stops generation or collapses the panel.")]
         [SerializeField]
         private bool _enableEscapeChatShortcuts = true;
 
         [Tooltip(
-            "Only handle the open hotkey and Esc while the mouse cursor is visible and unlocked. Keeps " +
-            "first-person / locked-cursor gameplay in control of WASD and other keys instead of the chat " +
-            "stealing keyboard focus. Disable to let chat hotkeys work regardless of cursor state.")]
+            tooltip: "Only handle the open hotkey and Esc while the mouse cursor is visible and unlocked. Keeps " +
+                     "first-person / locked-cursor gameplay in control of WASD and other keys instead of the chat " +
+                     "stealing keyboard focus. Disable to let chat hotkeys work regardless of cursor state.")]
         [SerializeField]
         private bool _chatRequiresVisibleCursor = true;
 
-        [Header("Tools")]
+        [Header(header: "Tools")]
         [Tooltip(
+            tooltip:
             "Give every chat agent the runtime camera tool (camera_capture / camera_look / camera_list) so a " +
             "vision-capable model can see and refine its own work. Text-only models never call it. Silently " +
             "skipped when the agent-vision service is unavailable (no world executor to render).")]
         [SerializeField]
         private bool _enableCameraTool = true;
 
-        [Header("Errors")]
+        [Header(header: "Errors")]
         [SerializeField]
         private string _errorMessagePrefix = "Error: ";
 
@@ -224,15 +234,12 @@ namespace CoreAI.Chat
 
         public CoreAiChatOptions ToOptions()
         {
-            return CoreAiChatOptions.From(this);
+            return CoreAiChatOptions.From(source: this);
         }
 
         public void ApplyOptions(ICoreAiChatOptions options)
         {
-            if (options == null)
-            {
-                return;
-            }
+            if (options == null) return;
 
             _roleId = options.RoleId;
             _allowAgentSwitching = options.AllowAgentSwitching;

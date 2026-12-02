@@ -20,67 +20,67 @@ namespace CoreAI.Tests.EditMode
 {
     /// <summary>
     /// Pins the path from <see cref="AgentMemoryPolicy"/> registration to <see cref="LlmCompletionRequest.Tools"/>:
-    /// a role composed like the production Programmer (custom tools plus skills) reaches the LLM client with
+    /// a role composed like the production Agent (custom tools plus skills) reaches the LLM client with
     /// every tool, a request allowlist still restricts, and a memory tool the client cannot bind does not
     /// take the other tools with it.
     /// </summary>
     [TestFixture]
     public sealed class RoleToolsReachLlmRequestEditModeTests
     {
-        private const string Role = "CastleProgrammer";
+        private const string Role = "CastleAgent";
 
         [Test]
         public async Task RoleWithCustomToolsAndSkills_CarriesEveryToolIntoTheRequest()
         {
             CapturingLlmClient llm = new();
-            AiOrchestrator orchestrator = BuildOrchestrator(llm, BuildProgrammerLikePolicy());
+            AiOrchestrator orchestrator = BuildOrchestrator(llm: llm, policy: BuildAgentLikePolicy());
 
             await orchestrator.RunTaskAsync(
-                new AiTaskRequest { RoleId = Role, Hint = "build a castle" },
-                CancellationToken.None);
+                task: new AiTaskRequest { RoleId = Role, Hint = "build a castle" },
+                cancellationToken: CancellationToken.None);
 
-            Assert.IsNotNull(llm.LastRequest, "the orchestrator must reach the LLM client");
+            Assert.IsNotNull(anObject: llm.LastRequest, message: "the orchestrator must reach the LLM client");
             CollectionAssert.AreEquivalent(
-                new[] { "memory", "execute_lua", "manage_mods", "read_skill", "call_skill_tool" },
-                ToolNames(llm.LastRequest));
+                expected: new[] { "memory", "execute_lua", "manage_mods", "read_skill", "call_skill_tool" },
+                actual: ToolNames(request: llm.LastRequest));
         }
 
         [Test]
         public async Task AllowedToolNames_RestrictsTheRequestToTheAllowlist()
         {
             CapturingLlmClient llm = new();
-            AiOrchestrator orchestrator = BuildOrchestrator(llm, BuildProgrammerLikePolicy());
+            AiOrchestrator orchestrator = BuildOrchestrator(llm: llm, policy: BuildAgentLikePolicy());
 
             await orchestrator.RunTaskAsync(
-                new AiTaskRequest
+                task: new AiTaskRequest
                 {
                     RoleId = Role,
                     Hint = "build a castle",
                     AllowedToolNames = new[] { "execute_lua" }
                 },
-                CancellationToken.None);
+                cancellationToken: CancellationToken.None);
 
-            CollectionAssert.AreEqual(new[] { "execute_lua" }, ToolNames(llm.LastRequest));
+            CollectionAssert.AreEqual(expected: new[] { "execute_lua" }, actual: ToolNames(request: llm.LastRequest));
         }
 
         [Test]
         public async Task AllowedToolNames_NamingASkillTool_KeepsOnlyTheSkillEntryPoints()
         {
             CapturingLlmClient llm = new();
-            AiOrchestrator orchestrator = BuildOrchestrator(llm, BuildProgrammerLikePolicy());
+            AiOrchestrator orchestrator = BuildOrchestrator(llm: llm, policy: BuildAgentLikePolicy());
 
             await orchestrator.RunTaskAsync(
-                new AiTaskRequest
+                task: new AiTaskRequest
                 {
                     RoleId = Role,
                     Hint = "build a tower",
                     AllowedToolNames = new[] { "build_tower" }
                 },
-                CancellationToken.None);
+                cancellationToken: CancellationToken.None);
 
             CollectionAssert.AreEquivalent(
-                new[] { "read_skill", "call_skill_tool" },
-                ToolNames(llm.LastRequest));
+                expected: new[] { "read_skill", "call_skill_tool" },
+                actual: ToolNames(request: llm.LastRequest));
         }
 
 #if COREAI_LLM
@@ -88,28 +88,31 @@ namespace CoreAI.Tests.EditMode
         public async Task UnbindableMemoryTool_DoesNotRemoveTheOtherToolsFromTheRequest()
         {
             CapturingChatClient inner = new();
-            MeaiLlmClient client = new(inner, GameLoggerUnscopedFallback.Instance, new StubCoreSettings(), supportsNativeToolCalling: true, memoryStore: null);
+            MeaiLlmClient client = new(innerClient: inner, logger: GameLoggerUnscopedFallback.Instance,
+                settings: new StubCoreSettings(), supportsNativeToolCalling: true, memoryStore: null);
             List<ILlmTool> tools = new()
             {
                 new MemoryLlmTool(),
-                new ExplicitFunctionTool("execute_lua"),
-                new DelegateLlmTool("manage_mods", "Manages mods.", (Func<string, string>)(action => "ok"))
+                new ExplicitFunctionTool(name: "execute_lua"),
+                new DelegateLlmTool(name: "manage_mods", description: "Manages mods.",
+                    action: (Func<string, string>)(action => "ok"))
             };
-            LogAssert.Expect(LogType.Warning, new Regex("IAgentMemoryStore is null"));
+            LogAssert.Expect(type: LogType.Warning, message: new Regex(pattern: "IAgentMemoryStore is null"));
 
-            LlmCompletionResult result = await client.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = Role,
                 SystemPrompt = "sys",
                 UserPayload = "hi",
                 Tools = tools
-            }, CancellationToken.None);
+            }, cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Ok);
-            Assert.IsNotNull(inner.LastOptions?.Tools, "the other tools must still be sent to the provider");
+            Assert.IsTrue(condition: result.Ok);
+            Assert.IsNotNull(anObject: inner.LastOptions?.Tools,
+                message: "the other tools must still be sent to the provider");
             CollectionAssert.AreEquivalent(
-                new[] { "execute_lua", "manage_mods" },
-                inner.LastOptions.Tools.Select(tool => tool.Name).ToArray());
+                expected: new[] { "execute_lua", "manage_mods" },
+                actual: inner.LastOptions.Tools.Select(tool => tool.Name).ToArray());
         }
 #endif
 
@@ -118,36 +121,40 @@ namespace CoreAI.Tests.EditMode
             return (request?.Tools ?? Array.Empty<ILlmTool>()).Select(tool => tool.Name).ToArray();
         }
 
-        /// <summary>Custom tools plus a skill, the same shape CoreAiModsInstaller gives the Programmer.</summary>
-        private static AgentMemoryPolicy BuildProgrammerLikePolicy()
+        /// <summary>Custom tools plus a skill, the same shape CoreAiModsInstaller gives the Agent.</summary>
+        private static AgentMemoryPolicy BuildAgentLikePolicy()
         {
             AgentMemoryPolicy policy = new();
-            policy.AddToolForRole(Role,
-                new DelegateLlmTool("execute_lua", "Runs Lua.", (Func<string, string>)(code => "ran")));
-            policy.AddToolForRole(Role,
-                new DelegateLlmTool("manage_mods", "Manages mods.", (Func<string, string>)(action => "ok")));
-            policy.AddSkillForRole(Role, new SkillSet(
-                "Tower Building",
-                "Builds towers.",
-                "Call build_tower.",
-                new DelegateLlmTool("build_tower", "Builds a tower.", (Func<string, string>)(name => "built " + name))));
+            policy.AddToolForRole(roleId: Role,
+                tool: new DelegateLlmTool(name: "execute_lua", description: "Runs Lua.",
+                    action: (Func<string, string>)(code => "ran")));
+            policy.AddToolForRole(roleId: Role,
+                tool: new DelegateLlmTool(name: "manage_mods", description: "Manages mods.",
+                    action: (Func<string, string>)(action => "ok")));
+            policy.AddSkillForRole(roleId: Role, skill: new SkillSet(
+                name: "Tower Building",
+                description: "Builds towers.",
+                instructions: "Call build_tower.",
+                new DelegateLlmTool(name: "build_tower", description: "Builds a tower.",
+                    action: (Func<string, string>)(name => "built " + name))));
             return policy;
         }
 
         private static AiOrchestrator BuildOrchestrator(ILlmClient llm, AgentMemoryPolicy policy)
         {
             return new AiOrchestrator(
-                new SoloAuthorityHost(),
-                llm,
-                new NullSink(),
-                new SessionTelemetryCollector(),
-                new AiPromptComposer(new NullSystemPrompts(), new NullUserTemplates(), null),
-                new NullAgentMemoryStore(),
-                policy,
-                null,
-                null,
-                new StubCoreSettings(),
-                new LocalActorIdentityProvider("role-tools-reach-request-test"));
+                authority: new SoloAuthorityHost(),
+                llm: llm,
+                commandSink: new NullSink(),
+                telemetry: new SessionTelemetryCollector(),
+                promptComposer: new AiPromptComposer(systemPrompts: new NullSystemPrompts(),
+                    userTemplates: new NullUserTemplates(), luaScriptVersions: null),
+                memoryStore: new NullAgentMemoryStore(),
+                memoryPolicy: policy,
+                structuredPolicy: null,
+                metrics: null,
+                settings: new StubCoreSettings(),
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "role-tools-reach-request-test"));
         }
 
         private sealed class CapturingLlmClient : ILlmClient
@@ -158,7 +165,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 LastRequest = request;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
         }
 
@@ -225,8 +232,8 @@ namespace CoreAI.Tests.EditMode
             public MEAI.AIFunction CreateAIFunction()
             {
                 return MEAI.AIFunctionFactory.Create(
-                    (Func<string>)(() => "{\"Success\":true}"),
-                    new MEAI.AIFunctionFactoryOptions
+                    method: (Func<string>)(() => "{\"Success\":true}"),
+                    options: new MEAI.AIFunctionFactoryOptions
                     {
                         Name = Name,
                         Description = Description
@@ -242,7 +249,9 @@ namespace CoreAI.Tests.EditMode
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
                 LastOptions = options;
-                return Task.FromResult(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "ok")));
+                return Task.FromResult(
+                    result: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "ok")));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -252,7 +261,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 LastOptions = options;
-                yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, "ok");
+                yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "ok");
                 await Task.Yield();
             }
 

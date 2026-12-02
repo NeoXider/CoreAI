@@ -14,24 +14,30 @@ namespace CoreAI.Tests.EditMode
         {
             const string source = "Assets/Benchmark/model/castle.prefab";
             const string destination = "Assets/Benchmark/Published/2026-10-16/model/castle.prefab";
-            JObject row = new() { ["castlePrefabPath"] = source, ["notes"] = "Preserved evidence" };
+            JObject row = new()
+                { [propertyName: "castlePrefabPath"] = source, [propertyName: "notes"] = "Preserved evidence" };
             JObject state = new()
             {
-                ["Results"] = new JArray(new JObject
+                [propertyName: "Results"] = new JArray(content: new JObject
                 {
-                    ["CastlePrefabPath"] = source,
-                    ["ImportedSessionMarkdown"] = "Kept evidence [prefab](" + source + ")",
-                    ["ImportedJson"] = row.ToString(Newtonsoft.Json.Formatting.None)
+                    [propertyName: "CastlePrefabPath"] = source,
+                    [propertyName: "ImportedSessionMarkdown"] = "Kept evidence [prefab](" + source + ")",
+                    [propertyName: "ImportedJson"] = row.ToString(formatting: Newtonsoft.Json.Formatting.None)
                 })
             };
-            Dictionary<string, string> moved = new() { [source] = destination };
-            Assert.IsTrue(GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(state, moved));
-            Assert.AreEqual(destination, (string)state["Results"][0]["CastlePrefabPath"]);
-            Assert.AreEqual("Kept evidence [prefab](" + destination + ")", (string)state["Results"][0]["ImportedSessionMarkdown"]);
-            JObject imported = BenchmarkJson.ParseObject((string)state["Results"][0]["ImportedJson"]);
-            Assert.AreEqual(destination, (string)imported["castlePrefabPath"]);
-            Assert.AreEqual("Preserved evidence", (string)imported["notes"]);
-            Assert.IsFalse(GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(state, moved));
+            Dictionary<string, string> moved = new() { [key: source] = destination };
+            Assert.IsTrue(
+                condition: GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(state: state, moved: moved));
+            Assert.AreEqual(expected: destination,
+                actual: (string)state[propertyName: "Results"][key: 0][key: "CastlePrefabPath"]);
+            Assert.AreEqual(expected: "Kept evidence [prefab](" + destination + ")",
+                actual: (string)state[propertyName: "Results"][key: 0][key: "ImportedSessionMarkdown"]);
+            JObject imported =
+                BenchmarkJson.ParseObject(json: (string)state[propertyName: "Results"][key: 0][key: "ImportedJson"]);
+            Assert.AreEqual(expected: destination, actual: (string)imported[propertyName: "castlePrefabPath"]);
+            Assert.AreEqual(expected: "Preserved evidence", actual: (string)imported[propertyName: "notes"]);
+            Assert.IsFalse(
+                condition: GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(state: state, moved: moved));
         }
 
         [Test]
@@ -39,16 +45,21 @@ namespace CoreAI.Tests.EditMode
         {
             const string source = "Assets/Benchmark/target/castle.prefab";
             const string destination = "Assets/Benchmark/Published/2026-10-16/target/castle.prefab";
-            const string row = "{  \"timestampUtc\" : \"2026-10-15T17:48:50.1764570Z\", \"latency\":7.1137000000000006, " +
+            const string row =
+                "{  \"timestampUtc\" : \"2026-10-15T17:48:50.1764570Z\", \"latency\":7.1137000000000006, " +
                 "\"notes\":\"escaped \\u0065vidence and a\\/b\", \"castlePrefabPath\":\"" + source + "\" }";
-            string state = "{\n  \"Results\" : [ { \"ImportedJson\" : " + Newtonsoft.Json.JsonConvert.ToString(row) +
-                ", \"ImportedSessionMarkdown\" : " + Newtonsoft.Json.JsonConvert.ToString("\n### G6\n[Castle](" + source + ")\n\n") +
-                ", \"CastlePrefabPath\":\"" + source + "\" } ], \"unchanged\":7.1137000000000006 }\n";
-            Dictionary<string, string> moved = new() { [source] = destination };
-            Assert.AreEqual(row.Replace(source, destination), GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(row, moved));
-            string rewritten = GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(state, moved);
-            Assert.AreEqual(state.Replace(source, destination), rewritten);
-            Assert.AreEqual(rewritten, GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(rewritten, moved));
+            string state = "{\n  \"Results\" : [ { \"ImportedJson\" : " +
+                           Newtonsoft.Json.JsonConvert.ToString(value: row) +
+                           ", \"ImportedSessionMarkdown\" : " +
+                           Newtonsoft.Json.JsonConvert.ToString(value: "\n### G6\n[Castle](" + source + ")\n\n") +
+                           ", \"CastlePrefabPath\":\"" + source + "\" } ], \"unchanged\":7.1137000000000006 }\n";
+            Dictionary<string, string> moved = new() { [key: source] = destination };
+            Assert.AreEqual(expected: row.Replace(oldValue: source, newValue: destination),
+                actual: GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(json: row, moved: moved));
+            string rewritten = GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(json: state, moved: moved);
+            Assert.AreEqual(expected: state.Replace(oldValue: source, newValue: destination), actual: rewritten);
+            Assert.AreEqual(expected: rewritten,
+                actual: GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(json: rewritten, moved: moved));
         }
 
         [Test]
@@ -56,18 +67,23 @@ namespace CoreAI.Tests.EditMode
         {
             const string source = "Assets/Benchmark/target/castle.prefab";
             const string destination = "Assets/Benchmark/Published/date/target/castle.prefab";
-            string original = "{\"notes\":\"a\\/b\\u0020c\",\"castlePrefabPath\":\"" + source.Replace("/", "\\/") + "\"}";
+            string original = "{\"notes\":\"a\\/b\\u0020c\",\"castlePrefabPath\":\"" +
+                              source.Replace(oldValue: "/", newValue: "\\/") +
+                              "\"}";
             string expected = "{\"notes\":\"a\\/b\\u0020c\",\"castlePrefabPath\":\"" + destination + "\"}";
-            Assert.AreEqual(expected, GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(original,
-                new Dictionary<string, string> { [source] = destination }));
+            Assert.AreEqual(expected: expected, actual: GameCreationBenchmarkPrefabPublisher.RewriteRecordedPaths(
+                json: original,
+                moved: new Dictionary<string, string> { [key: source] = destination }));
         }
 
         [Test]
         public void Publication_RecoversInterruptedMovesRepairsBothReportsAndIsIdempotent()
         {
-            string directory = Path.Combine(Path.GetTempPath(), "CoreAiPublishRecovery_" + Guid.NewGuid().ToString("N"));
-            string reports = Path.Combine(directory, "reports");
-            string scratch = Path.Combine(directory, "scratch").Replace('\\', '/');
+            string directory =
+                Path.Combine(path1: Path.GetTempPath(),
+                    path2: "CoreAiPublishRecovery_" + Guid.NewGuid().ToString(format: "N"));
+            string reports = Path.Combine(path1: directory, path2: "reports");
+            string scratch = Path.Combine(path1: directory, path2: "scratch").Replace(oldChar: '\\', newChar: '/');
             string source = scratch + "/target/castle.prefab";
             string material = scratch + "/target/Materials/m_castle.mat";
             string texture = scratch + "/target/Materials/Textures/t_castle.asset";
@@ -79,70 +95,102 @@ namespace CoreAI.Tests.EditMode
             const string textureGuid = "3a3ecdbfc2db4cdcb17e7dc4a1c1342d";
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(texture));
-                Directory.CreateDirectory(reports);
-                File.WriteAllText(source, "material: {guid: " + materialGuid + "}\n");
-                File.WriteAllText(source + ".meta", "guid: " + prefabGuid + "\n");
-                File.WriteAllText(material, "texture: {guid: " + textureGuid + "}\n");
-                File.WriteAllText(material + ".meta", "guid: " + materialGuid + "\n");
-                File.WriteAllText(texture, "texture contents");
-                File.WriteAllText(texture + ".meta", "guid: " + textureGuid + "\n");
-                string json = Path.Combine(reports, "BENCHMARK_run_model__target.json");
-                string markdown = Path.ChangeExtension(json, ".md");
+                Directory.CreateDirectory(path: Path.GetDirectoryName(path: texture));
+                Directory.CreateDirectory(path: reports);
+                File.WriteAllText(path: source, contents: "material: {guid: " + materialGuid + "}\n");
+                File.WriteAllText(path: source + ".meta", contents: "guid: " + prefabGuid + "\n");
+                File.WriteAllText(path: material, contents: "texture: {guid: " + textureGuid + "}\n");
+                File.WriteAllText(path: material + ".meta", contents: "guid: " + materialGuid + "\n");
+                File.WriteAllText(path: texture, contents: "texture contents");
+                File.WriteAllText(path: texture + ".meta", contents: "guid: " + textureGuid + "\n");
+                string json = Path.Combine(path1: reports, path2: "BENCHMARK_run_model__target.json");
+                string markdown = Path.ChangeExtension(path: json, extension: ".md");
                 string originalJson = "{\n  \"metadata\":{\"timestampUtc\":\"2026-10-15T17:48:50.1764570Z\"}, " +
-                    "\"precise\":7.1137000000000006,\n  \"results\":[{\"castlePrefabPath\":\"" + source + "\"}]\n}\n";
+                                      "\"precise\":7.1137000000000006,\n  \"results\":[{\"castlePrefabPath\":\"" +
+                                      source + "\"}]\n}\n";
                 string originalMarkdown = "[Castle](" + source + ")\n";
-                File.WriteAllText(json, originalJson);
-                File.WriteAllText(markdown, originalMarkdown);
-                string journal = Path.Combine(reports, ".runs", "run", "publish-2026-10-16.json");
-                Directory.CreateDirectory(Path.GetDirectoryName(journal));
-                File.WriteAllText(journal, new JObject
+                File.WriteAllText(path: json, contents: originalJson);
+                File.WriteAllText(path: markdown, contents: originalMarkdown);
+                string journal = Path.Combine(path1: reports, path2: ".runs", path3: "run",
+                    path4: "publish-2026-10-16.json");
+                Directory.CreateDirectory(path: Path.GetDirectoryName(path: journal));
+                File.WriteAllText(path: journal, contents: new JObject
                 {
-                    ["completed"] = false,
-                    ["moves"] = new JArray(
-                        new JObject { ["source"] = texture, ["destination"] = destinationTexture, ["guid"] = textureGuid },
-                        new JObject { ["source"] = material, ["destination"] = destinationMaterial, ["guid"] = materialGuid },
-                        new JObject { ["source"] = source, ["destination"] = destination, ["guid"] = prefabGuid })
+                    [propertyName: "completed"] = false,
+                    [propertyName: "moves"] = new JArray(
+                        new JObject
+                        {
+                            [propertyName: "source"] = texture, [propertyName: "destination"] = destinationTexture,
+                            [propertyName: "guid"] = textureGuid
+                        },
+                        new JObject
+                        {
+                            [propertyName: "source"] = material, [propertyName: "destination"] = destinationMaterial,
+                            [propertyName: "guid"] = materialGuid
+                        },
+                        new JObject
+                        {
+                            [propertyName: "source"] = source, [propertyName: "destination"] = destination,
+                            [propertyName: "guid"] = prefabGuid
+                        })
                 }.ToString());
-                string statePath = Path.Combine(Path.GetDirectoryName(journal), "target.state.json");
+                string statePath =
+                    Path.Combine(path1: Path.GetDirectoryName(path: journal), path2: "target.state.json");
                 string originalState = "{ \"Results\" : [{ \"CastlePrefabPath\":\"" + source +
-                    "\", \"ImportedJson\":" + Newtonsoft.Json.JsonConvert.ToString(originalJson) + "}], \"precise\":7.1137000000000006 }\n";
-                File.WriteAllText(statePath, originalState);
-                Directory.CreateDirectory(Path.GetDirectoryName(destinationTexture));
-                File.Move(texture, destinationTexture);
-                File.Move(texture + ".meta", destinationTexture + ".meta");
-                File.Move(material, destinationMaterial);
+                                       "\", \"ImportedJson\":" +
+                                       Newtonsoft.Json.JsonConvert.ToString(value: originalJson) +
+                                       "}], \"precise\":7.1137000000000006 }\n";
+                File.WriteAllText(path: statePath, contents: originalState);
+                Directory.CreateDirectory(path: Path.GetDirectoryName(path: destinationTexture));
+                File.Move(sourceFileName: texture, destFileName: destinationTexture);
+                File.Move(sourceFileName: texture + ".meta", destFileName: destinationTexture + ".meta");
+                File.Move(sourceFileName: material, destFileName: destinationMaterial);
                 IReadOnlyDictionary<string, string> moved = GameCreationBenchmarkPrefabPublisher.PublishCastlePrefabs(
-                    "run", "2026-10-16", reports, scratch, false);
-                Assert.AreEqual(destination, moved[source]);
-                Assert.AreEqual(originalJson.Replace(source, destination), File.ReadAllText(json));
-                Assert.AreEqual(originalState.Replace(source, destination), File.ReadAllText(statePath));
-                Assert.AreEqual("guid: " + materialGuid + "\n", File.ReadAllText(destinationMaterial + ".meta"));
-                Assert.AreEqual(destination, (string)BenchmarkJson.ParseObject(File.ReadAllText(json))["results"][0]["castlePrefabPath"]);
-                Assert.AreEqual("[Castle](" + destination + ")\n", File.ReadAllText(markdown));
-                Assert.AreEqual(originalJson, File.ReadAllText(Directory.GetFiles(reports, "*.json.bak-*")[0]));
-                Assert.AreEqual(originalMarkdown, File.ReadAllText(Directory.GetFiles(reports, "*.md.bak-*")[0]));
-                Assert.IsTrue((bool)BenchmarkJson.ParseObject(File.ReadAllText(journal))["completed"]);
-                string repairedJson = File.ReadAllText(json);
-                string repairedMarkdown = File.ReadAllText(markdown);
-                GameCreationBenchmarkPrefabPublisher.PublishCastlePrefabs("run", "2026-10-16", reports, scratch, false);
-                Assert.AreEqual(repairedJson, File.ReadAllText(json));
-                Assert.AreEqual(repairedMarkdown, File.ReadAllText(markdown));
-                Assert.AreEqual(1, Directory.GetFiles(reports, "*.json.bak-*").Length);
-                Assert.AreEqual(1, Directory.GetFiles(reports, "*.md.bak-*").Length);
+                    runId: "run", dateFolder: "2026-10-16", reportDirectory: reports, scratchDirectory: scratch,
+                    useAssetDatabase: false);
+                Assert.AreEqual(expected: destination, actual: moved[key: source]);
+                Assert.AreEqual(expected: originalJson.Replace(oldValue: source, newValue: destination),
+                    actual: File.ReadAllText(path: json));
+                Assert.AreEqual(expected: originalState.Replace(oldValue: source, newValue: destination),
+                    actual: File.ReadAllText(path: statePath));
+                Assert.AreEqual(expected: "guid: " + materialGuid + "\n",
+                    actual: File.ReadAllText(path: destinationMaterial + ".meta"));
+                Assert.AreEqual(expected: destination,
+                    actual: (string)BenchmarkJson.ParseObject(json: File.ReadAllText(path: json))[
+                        propertyName: "results"][key: 0][key: "castlePrefabPath"]);
+                Assert.AreEqual(expected: "[Castle](" + destination + ")\n", actual: File.ReadAllText(path: markdown));
+                Assert.AreEqual(expected: originalJson,
+                    actual: File.ReadAllText(
+                        path: Directory.GetFiles(path: reports, searchPattern: "*.json.bak-*")[0]));
+                Assert.AreEqual(expected: originalMarkdown,
+                    actual: File.ReadAllText(path: Directory.GetFiles(path: reports, searchPattern: "*.md.bak-*")[0]));
+                Assert.IsTrue(
+                    condition: (bool)BenchmarkJson.ParseObject(json: File.ReadAllText(path: journal))[
+                        propertyName: "completed"]);
+                string repairedJson = File.ReadAllText(path: json);
+                string repairedMarkdown = File.ReadAllText(path: markdown);
+                GameCreationBenchmarkPrefabPublisher.PublishCastlePrefabs(runId: "run", dateFolder: "2026-10-16",
+                    reportDirectory: reports, scratchDirectory: scratch, useAssetDatabase: false);
+                Assert.AreEqual(expected: repairedJson, actual: File.ReadAllText(path: json));
+                Assert.AreEqual(expected: repairedMarkdown, actual: File.ReadAllText(path: markdown));
+                Assert.AreEqual(expected: 1,
+                    actual: Directory.GetFiles(path: reports, searchPattern: "*.json.bak-*").Length);
+                Assert.AreEqual(expected: 1,
+                    actual: Directory.GetFiles(path: reports, searchPattern: "*.md.bak-*").Length);
             }
             finally
             {
-                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+                if (Directory.Exists(path: directory)) Directory.Delete(path: directory, recursive: true);
             }
         }
 
         [Test]
         public void Publication_DiscoversMaterialTextureDependenciesBeforeMovingAndRepairsMarkdownAfterJson()
         {
-            string directory = Path.Combine(Path.GetTempPath(), "CoreAiPublishPlan_" + Guid.NewGuid().ToString("N"));
-            string reports = Path.Combine(directory, "reports");
-            string scratch = Path.Combine(directory, "scratch").Replace('\\', '/');
+            string directory = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAiPublishPlan_" + Guid.NewGuid().ToString(format: "N"));
+            string reports = Path.Combine(path1: directory, path2: "reports");
+            string scratch = Path.Combine(path1: directory, path2: "scratch").Replace(oldChar: '\\', newChar: '/');
             string source = scratch + "/target/castle.prefab";
             string material = scratch + "/target/Materials/m_castle.mat";
             string texture = scratch + "/target/Materials/Textures/t_castle.asset";
@@ -150,30 +198,37 @@ namespace CoreAI.Tests.EditMode
             const string textureGuid = "3a3ecdbfc2db4cdcb17e7dc4a1c1342d";
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(texture));
-                Directory.CreateDirectory(reports);
-                File.WriteAllText(source, "material: {guid: " + materialGuid + "}");
-                File.WriteAllText(source + ".meta", "guid: 1a3ecdbfc2db4cdcb17e7dc4a1c1342d");
-                File.WriteAllText(material, "texture: {guid: " + textureGuid + "}");
-                File.WriteAllText(material + ".meta", "guid: " + materialGuid);
-                File.WriteAllText(texture, "texture contents");
-                File.WriteAllText(texture + ".meta", "guid: " + textureGuid);
-                string json = Path.Combine(reports, "BENCHMARK_run_model__target.json");
-                string markdown = Path.ChangeExtension(json, ".md");
-                File.WriteAllText(json, new JObject { ["results"] = new JArray(new JObject { ["castlePrefabPath"] = source }) }.ToString());
-                File.WriteAllText(markdown, source);
+                Directory.CreateDirectory(path: Path.GetDirectoryName(path: texture));
+                Directory.CreateDirectory(path: reports);
+                File.WriteAllText(path: source, contents: "material: {guid: " + materialGuid + "}");
+                File.WriteAllText(path: source + ".meta", contents: "guid: 1a3ecdbfc2db4cdcb17e7dc4a1c1342d");
+                File.WriteAllText(path: material, contents: "texture: {guid: " + textureGuid + "}");
+                File.WriteAllText(path: material + ".meta", contents: "guid: " + materialGuid);
+                File.WriteAllText(path: texture, contents: "texture contents");
+                File.WriteAllText(path: texture + ".meta", contents: "guid: " + textureGuid);
+                string json = Path.Combine(path1: reports, path2: "BENCHMARK_run_model__target.json");
+                string markdown = Path.ChangeExtension(path: json, extension: ".md");
+                File.WriteAllText(path: json,
+                    contents: new JObject
+                    {
+                        [propertyName: "results"] = new JArray(content: new JObject
+                            { [propertyName: "castlePrefabPath"] = source })
+                    }.ToString());
+                File.WriteAllText(path: markdown, contents: source);
                 IReadOnlyDictionary<string, string> moved = GameCreationBenchmarkPrefabPublisher.PublishCastlePrefabs(
-                    "run", "2026-10-16", reports, scratch, false);
-                Assert.AreEqual(3, moved.Count);
-                Assert.IsTrue(File.Exists(moved[texture]));
-                Assert.IsTrue(File.Exists(moved[material]));
-                File.WriteAllText(markdown, source);
-                GameCreationBenchmarkPrefabPublisher.PublishCastlePrefabs("run", "2026-10-16", reports, scratch, false);
-                Assert.AreEqual(moved[source], File.ReadAllText(markdown));
+                    runId: "run", dateFolder: "2026-10-16", reportDirectory: reports, scratchDirectory: scratch,
+                    useAssetDatabase: false);
+                Assert.AreEqual(expected: 3, actual: moved.Count);
+                Assert.IsTrue(condition: File.Exists(path: moved[key: texture]));
+                Assert.IsTrue(condition: File.Exists(path: moved[key: material]));
+                File.WriteAllText(path: markdown, contents: source);
+                GameCreationBenchmarkPrefabPublisher.PublishCastlePrefabs(runId: "run", dateFolder: "2026-10-16",
+                    reportDirectory: reports, scratchDirectory: scratch, useAssetDatabase: false);
+                Assert.AreEqual(expected: moved[key: source], actual: File.ReadAllText(path: markdown));
             }
             finally
             {
-                if (Directory.Exists(directory)) Directory.Delete(directory, true);
+                if (Directory.Exists(path: directory)) Directory.Delete(path: directory, recursive: true);
             }
         }
 
@@ -181,54 +236,60 @@ namespace CoreAI.Tests.EditMode
         public void PublicationCli_InvalidArgumentsReturnNonzeroExitCode()
         {
 #if UNITY_EDITOR
-            UnityEngine.TestTools.LogAssert.Expect(UnityEngine.LogType.Error,
-                new System.Text.RegularExpressions.Regex("Castle prefab publication failed: Missing required argument"));
+            UnityEngine.TestTools.LogAssert.Expect(type: UnityEngine.LogType.Error,
+                message: new System.Text.RegularExpressions.Regex(
+                    pattern: "Castle prefab publication failed: Missing required argument"));
 #endif
-            Assert.AreNotEqual(0, GameCreationBenchmarkPrefabPublisher.RunFromArguments(Array.Empty<string>()));
+            Assert.AreNotEqual(expected: 0,
+                actual: GameCreationBenchmarkPrefabPublisher.RunFromArguments(args: Array.Empty<string>()));
         }
 
         [Test]
         public void FileFallback_MovesAssetAndMetaWithIdenticalGuidAndPreservesCollisions()
         {
-            string directory = Path.Combine(Path.GetTempPath(), "CoreAiPublish_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(directory);
+            string directory = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAiPublish_" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: directory);
             try
             {
-                string source = Path.Combine(directory, "source.prefab");
-                string destination = Path.Combine(directory, "published.prefab");
+                string source = Path.Combine(path1: directory, path2: "source.prefab");
+                string destination = Path.Combine(path1: directory, path2: "published.prefab");
                 const string meta = "fileFormatVersion: 2\nguid: 3a3ecdbfc2db4cdcb17e7dc4a1c1342d\n";
-                File.WriteAllText(source, "material guid reference");
-                File.WriteAllText(source + ".meta", meta);
-                File.WriteAllText(destination, "existing");
-                string actual = GameCreationBenchmarkPrefabPublisher.MovePreservingGuid(source, destination, false);
-                Assert.AreEqual(meta, File.ReadAllText(actual + ".meta"));
-                Assert.AreEqual("material guid reference", File.ReadAllText(actual));
-                Assert.AreEqual("existing", File.ReadAllText(destination));
-                Assert.IsFalse(File.Exists(source));
-                Assert.IsFalse(File.Exists(source + ".meta"));
+                File.WriteAllText(path: source, contents: "material guid reference");
+                File.WriteAllText(path: source + ".meta", contents: meta);
+                File.WriteAllText(path: destination, contents: "existing");
+                string actual = GameCreationBenchmarkPrefabPublisher.MovePreservingGuid(source: source,
+                    destination: destination, useAssetDatabase: false);
+                Assert.AreEqual(expected: meta, actual: File.ReadAllText(path: actual + ".meta"));
+                Assert.AreEqual(expected: "material guid reference", actual: File.ReadAllText(path: actual));
+                Assert.AreEqual(expected: "existing", actual: File.ReadAllText(path: destination));
+                Assert.IsFalse(condition: File.Exists(path: source));
+                Assert.IsFalse(condition: File.Exists(path: source + ".meta"));
             }
             finally
             {
-                Directory.Delete(directory, true);
+                Directory.Delete(path: directory, recursive: true);
             }
         }
 
         [Test]
         public void FileFallback_MissingMetaRefusesWithoutMovingAsset()
         {
-            string directory = Path.Combine(Path.GetTempPath(), "CoreAiPublish_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(directory);
+            string directory = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAiPublish_" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: directory);
             try
             {
-                string source = Path.Combine(directory, "source.mat");
-                File.WriteAllText(source, "material");
+                string source = Path.Combine(path1: directory, path2: "source.mat");
+                File.WriteAllText(path: source, contents: "material");
                 Assert.Throws<FileNotFoundException>(() => GameCreationBenchmarkPrefabPublisher.MovePreservingGuid(
-                    source, Path.Combine(directory, "destination.mat"), false));
-                Assert.IsTrue(File.Exists(source));
+                    source: source, destination: Path.Combine(path1: directory, path2: "destination.mat"),
+                    useAssetDatabase: false));
+                Assert.IsTrue(condition: File.Exists(path: source));
             }
             finally
             {
-                Directory.Delete(directory, true);
+                Directory.Delete(path: directory, recursive: true);
             }
         }
     }

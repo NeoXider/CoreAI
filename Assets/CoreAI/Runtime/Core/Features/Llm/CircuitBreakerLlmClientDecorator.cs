@@ -66,54 +66,57 @@ namespace CoreAI.Infrastructure.Llm
             Func<long> nowMs,
             Action<string> log = null)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
             _failureThreshold = failureThreshold < 1 ? 1 : failureThreshold;
             _openDurationMs = openDurationMs < 1 ? 1 : openDurationMs;
-            _nowMs = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
+            _nowMs = nowMs ?? throw new ArgumentNullException(paramName: nameof(nowMs));
             _log = log;
         }
 
         /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
-            _inner.ResolveRequestSettings(request);
+            _inner.ResolveRequestSettings(request: request);
         }
 
         public bool SupportsNativeToolCalling => _inner.SupportsNativeToolCalling;
 
+        /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => _inner.SupportsSubAgentTokenBudget;
+
         public bool SupportsNativeToolCallingForRole(string agentRoleId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
         }
 
         public bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner.SupportsNativeToolCallingForRole(agentRoleId, routingProfileId);
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
 
         public int? ResolveContextWindowTokensForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner.ResolveContextWindowTokensForRole(agentRoleId, routingProfileId);
+            return _inner.ResolveContextWindowTokensForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
 
         public void SetTools(IReadOnlyList<ILlmTool> tools)
         {
-            _inner.SetTools(tools);
+            _inner.SetTools(tools: tools);
         }
 
         public async Task<LlmCompletionResult> CompleteAsync(
             LlmCompletionRequest request, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!TryEnter(out long lease, out string rejectReason))
-            {
+            if (!TryEnter(lease: out long lease, rejectReason: out string rejectReason))
                 return new LlmCompletionResult
                 {
                     Ok = false,
                     Error = rejectReason,
                     ErrorCode = LlmErrorCode.BackendUnavailable
                 };
-            }
 
             bool classified = false;
             try
@@ -121,9 +124,10 @@ namespace CoreAI.Infrastructure.Llm
                 LlmCompletionResult result;
                 try
                 {
-                    result = await _inner.CompleteAsync(request, cancellationToken);
+                    result = await _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
                 }
-                catch (Exception ex) when (LlmCancellation.IsCancellation(ex, cancellationToken))
+                catch (Exception ex) when
+                    (LlmCancellation.IsCancellation(exception: ex, callerToken: cancellationToken))
                 {
                     // WHY: a cancellation is the caller's intent, not a backend failure, and after the caller
                     // cancelled EVERY fault is the cancellation (LlmCancellation) - a socket the teardown
@@ -133,7 +137,7 @@ namespace CoreAI.Infrastructure.Llm
                 }
                 catch (LlmOperationTimeoutException)
                 {
-                    RecordFailure(lease);
+                    RecordFailure(lease: lease);
                     classified = true;
                     throw;
                 }
@@ -142,7 +146,7 @@ namespace CoreAI.Infrastructure.Llm
                     // WHY: the typed exception already carries the adapter's classification. Judge by it -
                     // three 401s in a row do not open the breaker - and rethrow it AS IS: wrapping into a
                     // statusless ProviderError made a 402 look retryable to the outer decorators.
-                    RecordResult(lease, false, ex.ErrorCode);
+                    RecordResult(lease: lease, ok: false, code: ex.ErrorCode);
                     classified = true;
                     throw;
                 }
@@ -150,26 +154,26 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     // An untyped throw from the inner client is a transient backend failure; the exception
                     // object itself is rethrown unchanged.
-                    RecordFailure(lease);
+                    RecordFailure(lease: lease);
                     classified = true;
                     throw;
                 }
 
                 if (!cancellationToken.IsCancellationRequested)
                 {
-                    RecordResult(lease, result?.Ok ?? false, result?.ErrorCode ?? LlmErrorCode.ProviderError);
+                    RecordResult(lease: lease, ok: result?.Ok ?? false,
+                        code: result?.ErrorCode ?? LlmErrorCode.ProviderError);
                     classified = true;
                 }
+
                 return result;
             }
             finally
             {
                 if (!classified)
-                {
                     // WHY: the call ended without a health verdict (cancellation): release the probe slot so
                     // the breaker does not hang waiting for a result that will never come.
-                    ReleaseHalfOpenProbe(lease);
-                }
+                    ReleaseHalfOpenProbe(lease: lease);
             }
         }
 
@@ -179,7 +183,7 @@ namespace CoreAI.Infrastructure.Llm
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!TryEnter(out long lease, out string rejectReason))
+            if (!TryEnter(lease: out long lease, rejectReason: out string rejectReason))
             {
                 yield return new LlmStreamChunk
                 {
@@ -201,8 +205,8 @@ namespace CoreAI.Infrastructure.Llm
             {
                 // WHY: obtained inside the try so that a synchronous throw from the inner client still goes
                 // through the finally that releases the probe slot instead of jamming the breaker.
-                e = _inner.CompleteStreamingAsync(request, cancellationToken)
-                    .GetAsyncEnumerator(cancellationToken);
+                e = _inner.CompleteStreamingAsync(request: request, cancellationToken: cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken: cancellationToken);
 
                 while (true)
                 {
@@ -212,21 +216,19 @@ namespace CoreAI.Infrastructure.Llm
                     LlmStreamChunk faultChunk = null;
                     try
                     {
-                        if (!await e.MoveNextAsync())
-                        {
-                            break;
-                        }
+                        if (!await e.MoveNextAsync()) break;
 
                         chunk = e.Current;
                     }
-                    catch (Exception ex) when (LlmCancellation.IsCancellation(ex, cancellationToken))
+                    catch (Exception ex) when (LlmCancellation.IsCancellation(exception: ex,
+                                                   callerToken: cancellationToken))
                     {
                         // WHY: see CompleteAsync - after a caller cancel no fault is a health verdict.
                         throw;
                     }
                     catch (LlmOperationTimeoutException)
                     {
-                        RecordFailure(lease);
+                        RecordFailure(lease: lease);
                         classified = true;
                         faultChunk = new LlmStreamChunk
                         {
@@ -239,7 +241,7 @@ namespace CoreAI.Infrastructure.Llm
                         // The adapter's classification is preserved in the chunk in full (code, status,
                         // retry-after): a caller-fault failure neither opens the breaker nor becomes a
                         // ProviderError.
-                        RecordResult(lease, false, ex.ErrorCode);
+                        RecordResult(lease: lease, ok: false, code: ex.ErrorCode);
                         classified = true;
                         faultChunk = new LlmStreamChunk
                         {
@@ -253,7 +255,7 @@ namespace CoreAI.Infrastructure.Llm
                     }
                     catch (Exception ex)
                     {
-                        RecordFailure(lease);
+                        RecordFailure(lease: lease);
                         classified = true;
                         faultChunk = new LlmStreamChunk
                         {
@@ -271,10 +273,13 @@ namespace CoreAI.Infrastructure.Llm
                     }
 
                     sawAnyChunk |= chunk != null;
-                    if (chunk != null && (!string.IsNullOrEmpty(chunk.Error) || chunk.ErrorCode != LlmErrorCode.None))
+                    if (chunk != null && (!string.IsNullOrEmpty(value: chunk.Error) ||
+                                          chunk.ErrorCode != LlmErrorCode.None))
                     {
                         sawTerminalFailure = true;
-                        terminalCode = chunk.ErrorCode == LlmErrorCode.None ? LlmErrorCode.ProviderError : chunk.ErrorCode;
+                        terminalCode = chunk.ErrorCode == LlmErrorCode.None
+                            ? LlmErrorCode.ProviderError
+                            : chunk.ErrorCode;
                     }
 
                     yield return chunk;
@@ -286,10 +291,7 @@ namespace CoreAI.Infrastructure.Llm
             {
                 try
                 {
-                    if (e != null)
-                    {
-                        await e.DisposeAsync();
-                    }
+                    if (e != null) await e.DisposeAsync();
                 }
                 finally
                 {
@@ -298,28 +300,18 @@ namespace CoreAI.Infrastructure.Llm
                     if (!classified)
                     {
                         if (cancellationToken.IsCancellationRequested)
-                        {
                             // WHY the terminal code is not consulted: a Timeout or ProviderError chunk that
                             // arrived after the caller cancelled is the cancellation (LlmCancellation), and
                             // counting it opened the breaker on a backend nobody was waiting for.
-                            ReleaseHalfOpenProbe(lease);
-                        }
+                            ReleaseHalfOpenProbe(lease: lease);
                         else if (sawTerminalFailure)
-                        {
-                            RecordResult(lease, false, terminalCode);
-                        }
+                            RecordResult(lease: lease, ok: false, code: terminalCode);
                         else if (streamEnded && !sawAnyChunk)
-                        {
-                            RecordFailure(lease);
-                        }
+                            RecordFailure(lease: lease);
                         else if (streamEnded)
-                        {
-                            RecordSuccess(lease);
-                        }
+                            RecordSuccess(lease: lease);
                         else
-                        {
-                            ReleaseHalfOpenProbe(lease);
-                        }
+                            ReleaseHalfOpenProbe(lease: lease);
                     }
                 }
             }
@@ -353,7 +345,7 @@ namespace CoreAI.Infrastructure.Llm
                         _state = State.HalfOpen;
                         lease = ++_generation;
                         _halfOpenProbeInFlight = true;
-                        _log?.Invoke("[CircuitBreaker] half-open: admitting one probe request.");
+                        _log?.Invoke(obj: "[CircuitBreaker] half-open: admitting one probe request.");
                         rejectReason = null;
                         return true;
                     }
@@ -378,7 +370,7 @@ namespace CoreAI.Infrastructure.Llm
 
                     _halfOpenProbeInFlight = true;
                     lease = ++_generation;
-                    _log?.Invoke("[CircuitBreaker] half-open: admitting one probe request.");
+                    _log?.Invoke(obj: "[CircuitBreaker] half-open: admitting one probe request.");
                     rejectReason = null;
                     return true;
                 }
@@ -397,10 +389,7 @@ namespace CoreAI.Infrastructure.Llm
         {
             lock (_gate)
             {
-                if (lease == _generation && _state == State.HalfOpen)
-                {
-                    _halfOpenProbeInFlight = false;
-                }
+                if (lease == _generation && _state == State.HalfOpen) _halfOpenProbeInFlight = false;
             }
         }
 
@@ -408,39 +397,32 @@ namespace CoreAI.Infrastructure.Llm
         {
             if (ok)
             {
-                RecordSuccess(lease);
+                RecordSuccess(lease: lease);
                 return;
             }
 
-            if (code == LlmErrorCode.None || IsTransientFailure(code))
-            {
-                RecordFailure(lease);
-            }
+            if (code == LlmErrorCode.None || IsTransientFailure(code: code))
+                RecordFailure(lease: lease);
             else
-            {
                 // WHY: a caller-fault failure (auth, payment, invalid request, context, empty response) is
                 // not a backend-health problem: do not open the breaker; and a probe request that came
                 // back with such a result still means the backend is reachable - for the state machine
                 // that counts as a soft success.
-                RecordSuccess(lease);
-            }
+                RecordSuccess(lease: lease);
         }
 
         private void RecordSuccess(long lease)
         {
             lock (_gate)
             {
-                if (lease != _generation)
-                {
-                    return;
-                }
+                if (lease != _generation) return;
                 _consecutiveFailures = 0;
                 _halfOpenProbeInFlight = false;
                 if (_state != State.Closed)
                 {
                     _state = State.Closed;
                     _generation++;
-                    _log?.Invoke("[CircuitBreaker] closed: backend recovered.");
+                    _log?.Invoke(obj: "[CircuitBreaker] closed: backend recovered.");
                 }
             }
         }
@@ -449,17 +431,14 @@ namespace CoreAI.Infrastructure.Llm
         {
             lock (_gate)
             {
-                if (lease != _generation)
-                {
-                    return;
-                }
+                if (lease != _generation) return;
                 _halfOpenProbeInFlight = false;
                 if (_state == State.HalfOpen)
                 {
                     _state = State.Open;
                     _generation++;
                     _openedAtMs = _nowMs();
-                    _log?.Invoke("[CircuitBreaker] re-opened: half-open probe failed.");
+                    _log?.Invoke(obj: "[CircuitBreaker] re-opened: half-open probe failed.");
                     return;
                 }
 
@@ -470,7 +449,7 @@ namespace CoreAI.Infrastructure.Llm
                     _generation++;
                     _openedAtMs = _nowMs();
                     _log?.Invoke(
-                        $"[CircuitBreaker] opened after {_consecutiveFailures} consecutive transient failures.");
+                        obj: $"[CircuitBreaker] opened after {_consecutiveFailures} consecutive transient failures.");
                 }
             }
         }

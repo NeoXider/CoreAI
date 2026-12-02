@@ -59,8 +59,18 @@ namespace CoreAI.Ai
         /// <summary>User payload.</summary>
         public string UserPayload { get; set; } = "";
 
-        /// <summary>Assistant response.</summary>
+        /// <summary>Assistant response, without its reasoning.</summary>
         public string AssistantResponse { get; set; } = "";
+
+        /// <summary>
+        /// The turn's reasoning (the provider's reasoning channel and any think text split off the answer), clipped to
+        /// <see cref="ICoreAISettings.TraceReasoningMaxChars"/>; empty when the setting is 0. It never goes back to the
+        /// model: diagnostics only.
+        /// </summary>
+        public string ReasoningText { get; set; } = "";
+
+        /// <summary>Characters of the turn's whole reasoning, recorded whatever the clip.</summary>
+        public int ReasoningChars { get; set; }
 
         /// <summary>Error text, when the turn failed.</summary>
         public string Error { get; set; } = "";
@@ -94,5 +104,20 @@ namespace CoreAI.Ai
 
         /// <summary>Tool calls observed during this turn, in execution order.</summary>
         public List<AgentTurnToolCallTrace> ToolCalls { get; } = new();
+
+        /// <summary>
+        /// <paramref name="reasoning"/> cut to <paramref name="maxChars"/> (the end kept, where the model decides); 0 or
+        /// less gives empty, so a host that keeps reasoning out of its diagnostics still sees how long it was.
+        /// </summary>
+        public static string ClipReasoning(string reasoning, int maxChars)
+        {
+            if (string.IsNullOrEmpty(value: reasoning) || maxChars <= 0) return "";
+
+            if (reasoning.Length <= maxChars) return reasoning;
+
+            int start = reasoning.Length - maxChars;
+            if (char.IsLowSurrogate(c: reasoning[index: start])) start++;
+            return "[" + start + " chars of reasoning dropped]\n" + reasoning.Substring(startIndex: start);
+        }
     }
 }

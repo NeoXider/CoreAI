@@ -23,31 +23,27 @@ namespace CoreAI.Editor
             bool webGl = report.summary.platform == BuildTarget.WebGL;
             foreach (CoreAISettingsAsset settings in LoadAllSettings())
             {
-                string blocker = GetWebGlClientKeyBuildBlocker(settings, webGl);
-                if (!string.IsNullOrEmpty(blocker))
-                {
+                string blocker = GetWebGlClientKeyBuildBlocker(settings: settings, webGlBuild: webGl);
+                if (!string.IsNullOrEmpty(value: blocker))
                     throw new BuildFailedException(
-                        $"{blocker} (asset: '{AssetDatabase.GetAssetPath(settings)}')");
-                }
+                        message: $"{blocker} (asset: '{AssetDatabase.GetAssetPath(assetObject: settings)}')");
 
-                string warning = GetWebGlClientKeyWarning(settings, webGl);
-                if (!string.IsNullOrEmpty(warning))
-                {
-                    Debug.LogWarning(warning);
-                }
+                string warning = GetWebGlClientKeyWarning(settings: settings, webGlBuild: webGl);
+                if (!string.IsNullOrEmpty(value: warning)) Debug.LogWarning(message: warning);
             }
         }
 
         /// <summary>
         /// Menu command for manually validating production configuration.
         /// </summary>
-        [MenuItem("CoreAI/Validate Production Settings")]
+        [MenuItem(itemName: "CoreAI/Validate Production Settings")]
         public static void ValidateProductionSettings()
         {
             List<CoreAISettingsAsset> assets = LoadAllSettings();
             if (assets.Count == 0)
             {
-                EditorUtility.DisplayDialog("CoreAI Production Settings", "CoreAISettings asset was not found.", "OK");
+                EditorUtility.DisplayDialog(title: "CoreAI Production Settings",
+                    message: "CoreAISettings asset was not found.", ok: "OK");
                 return;
             }
 
@@ -55,25 +51,23 @@ namespace CoreAI.Editor
             List<string> warnings = new();
             foreach (CoreAISettingsAsset asset in assets)
             {
-                string assetWarning = GetWebGlClientKeyWarning(asset, webGl);
-                if (!string.IsNullOrEmpty(assetWarning))
-                {
-                    warnings.Add($"{assetWarning} (asset: '{AssetDatabase.GetAssetPath(asset)}')");
-                }
+                string assetWarning = GetWebGlClientKeyWarning(settings: asset, webGlBuild: webGl);
+                if (!string.IsNullOrEmpty(value: assetWarning))
+                    warnings.Add(item: $"{assetWarning} (asset: '{AssetDatabase.GetAssetPath(assetObject: asset)}')");
             }
 
-            string warning = string.Join("\n\n", warnings);
-            if (string.IsNullOrEmpty(warning))
+            string warning = string.Join(separator: "\n\n", values: warnings);
+            if (string.IsNullOrEmpty(value: warning))
             {
                 EditorUtility.DisplayDialog(
-                    "CoreAI Production Settings",
-                    "No production LLM warnings found for the active build target.",
-                    "OK");
+                    title: "CoreAI Production Settings",
+                    message: "No production LLM warnings found for the active build target.",
+                    ok: "OK");
                 return;
             }
 
-            Debug.LogWarning(warning);
-            EditorUtility.DisplayDialog("CoreAI Production Settings", warning, "OK");
+            Debug.LogWarning(message: warning);
+            EditorUtility.DisplayDialog(title: "CoreAI Production Settings", message: warning, ok: "OK");
         }
 
         /// <summary>
@@ -83,40 +77,29 @@ namespace CoreAI.Editor
         /// </summary>
         public static string GetWebGlClientKeyWarning(CoreAISettingsAsset settings, bool webGlBuild)
         {
-            if (settings == null || !webGlBuild)
-            {
-                return "";
-            }
+            if (settings == null || !webGlBuild) return "";
 
-            bool keyPresent = !string.IsNullOrWhiteSpace(settings.ApiKey);
+            bool keyPresent = !string.IsNullOrWhiteSpace(value: settings.ApiKey);
 
             if (settings.ExecutionMode == LlmExecutionMode.ClientOwnedApi && keyPresent)
-            {
                 return "[CoreAI] WebGL build is configured with ClientOwnedApi and a non-empty API key. " +
                        "Public WebGL builds expose client assets; use ServerManagedApi with a backend proxy instead.";
-            }
 
             if (settings.ExecutionMode == LlmExecutionMode.ClientLimited && keyPresent)
-            {
                 return "[CoreAI] WebGL build is configured with ClientLimited and a non-empty API key. " +
                        "Local request limits do not protect the key from public WebGL bundles; switch to ServerManagedApi.";
-            }
 
             if (settings.ExecutionMode == LlmExecutionMode.ServerManagedApi && keyPresent)
-            {
                 return "[CoreAI] WebGL build with ServerManagedApi has a non-empty ApiKey. " +
                        "ServerManagedApi authorizes via ServerManagedAuthorization (JWT/Bearer at runtime); " +
                        "remove the static ApiKey to avoid leaking it into the public bundle.";
-            }
 
             if (settings.EnableStreaming && !settings.WebGlNativeStreaming &&
                 settings.ExecutionMode != LlmExecutionMode.Offline &&
                 settings.ExecutionMode != LlmExecutionMode.LocalModel)
-            {
                 return "[CoreAI] WebGL build: EnableStreaming is ON but WebGlNativeStreaming is OFF. " +
                        "In the player, CoreAiChatService forces non-streaming HTTP (no token-by-token UI). " +
                        "Enable WebGlNativeStreaming (CoreAiSseFetch.jslib) on CoreAISettingsAsset, or disable EnableStreaming.";
-            }
 
             return "";
         }
@@ -128,15 +111,12 @@ namespace CoreAI.Editor
         /// </summary>
         public static string GetWebGlClientKeyBuildBlocker(CoreAISettingsAsset settings, bool webGlBuild)
         {
-            if (settings == null || !webGlBuild || string.IsNullOrWhiteSpace(settings.ApiKey))
-            {
-                return "";
-            }
+            if (settings == null || !webGlBuild || string.IsNullOrWhiteSpace(value: settings.ApiKey)) return "";
 
             bool keyLeakingMode = settings.ExecutionMode is LlmExecutionMode.ClientOwnedApi
                 or LlmExecutionMode.ClientLimited
                 or LlmExecutionMode.ServerManagedApi;
-            return keyLeakingMode ? GetWebGlClientKeyWarning(settings, true) : "";
+            return keyLeakingMode ? GetWebGlClientKeyWarning(settings: settings, webGlBuild: true) : "";
         }
 
         /// <summary>
@@ -146,26 +126,19 @@ namespace CoreAI.Editor
         private static List<CoreAISettingsAsset> LoadAllSettings()
         {
             List<CoreAISettingsAsset> assets = new();
-            string[] guids = AssetDatabase.FindAssets("t:CoreAISettingsAsset");
+            string[] guids = AssetDatabase.FindAssets(filter: "t:CoreAISettingsAsset");
             if (guids != null)
-            {
                 foreach (string guid in guids)
                 {
-                    string path = AssetDatabase.GUIDToAssetPath(guid);
-                    CoreAISettingsAsset asset = string.IsNullOrEmpty(path)
+                    string path = AssetDatabase.GUIDToAssetPath(guid: guid);
+                    CoreAISettingsAsset asset = string.IsNullOrEmpty(value: path)
                         ? null
-                        : AssetDatabase.LoadAssetAtPath<CoreAISettingsAsset>(path);
-                    if (asset != null)
-                    {
-                        assets.Add(asset);
-                    }
+                        : AssetDatabase.LoadAssetAtPath<CoreAISettingsAsset>(assetPath: path);
+                    if (asset != null) assets.Add(item: asset);
                 }
-            }
 
             if (assets.Count == 0 && CoreAISettingsAsset.Instance != null)
-            {
-                assets.Add(CoreAISettingsAsset.Instance);
-            }
+                assets.Add(item: CoreAISettingsAsset.Instance);
 
             return assets;
         }

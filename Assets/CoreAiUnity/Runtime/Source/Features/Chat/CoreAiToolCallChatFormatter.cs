@@ -22,36 +22,25 @@ namespace CoreAI.Chat
             object? result,
             int maxCharsPerSection = DefaultMaxCharsPerSection)
         {
-            if (maxCharsPerSection < 32)
-            {
-                maxCharsPerSection = 32;
-            }
+            if (maxCharsPerSection < 32) maxCharsPerSection = 32;
 
-            string name = string.IsNullOrWhiteSpace(toolName) ? "(tool)" : toolName.Trim();
+            string name = string.IsNullOrWhiteSpace(value: toolName) ? "(tool)" : toolName.Trim();
             StringBuilder sb = new();
-            sb.Append("[Tool] ").Append(name);
+            sb.Append(value: "[Tool] ").Append(value: name);
 
-            string argsText = SerializeForDisplay(arguments, maxCharsPerSection);
-            if (!string.IsNullOrEmpty(argsText))
-            {
-                sb.AppendLine().Append("args: ").Append(argsText);
-            }
+            string argsText = SerializeForDisplay(value: arguments, maxChars: maxCharsPerSection);
+            if (!string.IsNullOrEmpty(value: argsText)) sb.AppendLine().Append(value: "args: ").Append(value: argsText);
 
-            string resultText = SerializeForDisplay(result, maxCharsPerSection);
-            if (!string.IsNullOrEmpty(resultText))
-            {
-                sb.AppendLine().Append("result: ").Append(resultText);
-            }
+            string resultText = SerializeForDisplay(value: result, maxChars: maxCharsPerSection);
+            if (!string.IsNullOrEmpty(value: resultText))
+                sb.AppendLine().Append(value: "result: ").Append(value: resultText);
 
             return sb.ToString();
         }
 
         private static string SerializeForDisplay(object? value, int maxChars)
         {
-            if (value == null)
-            {
-                return string.Empty;
-            }
+            if (value == null) return string.Empty;
 
             try
             {
@@ -64,24 +53,21 @@ namespace CoreAI.Chat
                         je.ValueKind == System.Text.Json.JsonValueKind.String
                             ? je.GetString() ?? string.Empty
                             : je.GetRawText(),
-                    _ => JsonConvert.SerializeObject(value)
+                    _ => JsonConvert.SerializeObject(value: value)
                 };
-                return Truncate(raw, maxChars);
+                return Truncate(s: raw, maxChars: maxChars);
             }
             catch
             {
-                return Truncate(value.ToString() ?? string.Empty, maxChars);
+                return Truncate(s: value.ToString() ?? string.Empty, maxChars: maxChars);
             }
         }
 
         private static string Truncate(string s, int maxChars)
         {
-            if (string.IsNullOrEmpty(s))
-            {
-                return string.Empty;
-            }
+            if (string.IsNullOrEmpty(value: s)) return string.Empty;
 
-            return s.Length <= maxChars ? s : s.Substring(0, maxChars) + "...";
+            return s.Length <= maxChars ? s : s.Substring(startIndex: 0, length: maxChars) + "...";
         }
     }
 }

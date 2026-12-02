@@ -16,49 +16,53 @@ namespace CoreAI.Tests.EditMode
         {
             CoreAiChatConfig config = ScriptableObject.CreateInstance<CoreAiChatConfig>();
 
-            Assert.AreEqual("SmartChat", config.RoleId);
-            Assert.AreEqual("AI Chat", config.HeaderTitle);
-            Assert.IsFalse(string.IsNullOrEmpty(config.WelcomeMessage));
-            Assert.AreEqual(CoreAiChatOptions.DefaultSendButtonText, config.SendButtonText);
-            Assert.AreEqual(CoreAiChatOptions.DefaultStopButtonText, config.StopButtonText);
-            Assert.AreEqual(CoreAiChatOptions.DefaultSendButtonTooltip, config.SendButtonTooltip);
-            Assert.AreEqual(CoreAiChatOptions.DefaultStopButtonTooltip, config.StopButtonTooltip);
-            Assert.AreEqual(CoreAiChatOptions.DefaultClearButtonText, config.ClearButtonText);
-            Assert.AreEqual(CoreAiChatOptions.DefaultClearButtonTooltip, config.ClearButtonTooltip);
-            Assert.AreEqual(CoreAiChatOptions.DefaultCollapseButtonText, config.CollapseButtonText);
-            Assert.AreEqual(CoreAiChatOptions.DefaultCollapseButtonTooltip, config.CollapseButtonTooltip);
-            Assert.AreEqual(CoreAiChatOptions.DefaultCollapseButtonWithEscTooltip,
-                config.CollapseButtonWithEscTooltip);
-            Assert.AreEqual(CoreAiChatOptions.DefaultOpenChatTooltip, config.OpenChatTooltip);
-            Assert.AreEqual(CoreAiChatOptions.DefaultOpenChatWithHotkeyTooltipFormat,
-                config.OpenChatWithHotkeyTooltipFormat);
-            Assert.AreEqual(CoreAiChatOptions.DefaultFabFallbackText, config.FabFallbackText);
-            Assert.IsTrue(config.EnableStreaming, "streaming is on by default");
-            Assert.AreEqual(string.Empty, config.TypingIndicatorText,
-                "an empty prefix means the indicator animation shows nothing but the dots \"...\"");
-            Assert.AreEqual(650, config.ChatWidth);
-            Assert.AreEqual(910, config.ChatHeight);
-            Assert.IsFalse(config.UseFullscreenChat, "not fullscreen by default");
-            Assert.IsFalse(config.SendOnShiftEnter,
-                "by default Enter sends and Shift+Enter inserts a line break");
-            Assert.AreEqual(2000, config.MaxMessageLength);
-            Assert.IsFalse(string.IsNullOrEmpty(config.ErrorMessagePrefix));
-            Assert.IsFalse(string.IsNullOrEmpty(config.TimeoutMessage));
-            Assert.IsFalse(string.IsNullOrEmpty(config.NoResponseMessage));
-            Assert.IsTrue(config.LoadPersistedChatOnStartup, "by default the saved history is loaded into the UI");
-            Assert.IsTrue(config.LongRequestHintFormat.Contains("{elapsed}"),
-                "the hint template must contain {elapsed} so the seconds can be substituted");
-            Assert.IsFalse(string.IsNullOrWhiteSpace(config.StreamingToolProgressHint),
-                "the short hint for a tool call / buffering must not be empty by default");
-            Assert.IsFalse(config.ShowToolCallsInChat, "by default tool-call lines are not shown in the chat");
-            Assert.IsTrue(config.EnableStopGeneration, "by default the user can stop the generation");
-            Assert.IsTrue(config.ShowClearButton, "the clear button is available by default");
-            Assert.IsTrue(config.ChatRequiresVisibleCursor,
-                "by default the chat reacts to hotkeys only while the cursor is visible");
-            Assert.IsTrue(config.EnableCameraTool,
-                "by default chat agents are given the camera tool");
+            Assert.AreEqual(expected: "SmartChat", actual: config.RoleId);
+            Assert.AreEqual(expected: "AI Chat", actual: config.HeaderTitle);
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: config.WelcomeMessage));
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultSendButtonText, actual: config.SendButtonText);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultStopButtonText, actual: config.StopButtonText);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultSendButtonTooltip, actual: config.SendButtonTooltip);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultStopButtonTooltip, actual: config.StopButtonTooltip);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultClearButtonText, actual: config.ClearButtonText);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultClearButtonTooltip, actual: config.ClearButtonTooltip);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultCollapseButtonText, actual: config.CollapseButtonText);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultCollapseButtonTooltip,
+                actual: config.CollapseButtonTooltip);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultCollapseButtonWithEscTooltip,
+                actual: config.CollapseButtonWithEscTooltip);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultOpenChatTooltip, actual: config.OpenChatTooltip);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultOpenChatWithHotkeyTooltipFormat,
+                actual: config.OpenChatWithHotkeyTooltipFormat);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultFabFallbackText, actual: config.FabFallbackText);
+            Assert.IsTrue(condition: config.EnableStreaming, message: "streaming is on by default");
+            Assert.AreEqual(expected: string.Empty, actual: config.TypingIndicatorText,
+                message: "an empty prefix means the indicator animation shows nothing but the dots \"...\"");
+            Assert.AreEqual(expected: 650, actual: config.ChatWidth);
+            Assert.AreEqual(expected: 910, actual: config.ChatHeight);
+            Assert.IsFalse(condition: config.UseFullscreenChat, message: "not fullscreen by default");
+            Assert.IsFalse(condition: config.SendOnShiftEnter,
+                message: "by default Enter sends and Shift+Enter inserts a line break");
+            Assert.AreEqual(expected: 2000, actual: config.MaxMessageLength);
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: config.ErrorMessagePrefix));
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: config.TimeoutMessage));
+            Assert.IsFalse(condition: string.IsNullOrEmpty(value: config.NoResponseMessage));
+            Assert.IsTrue(condition: config.LoadPersistedChatOnStartup,
+                message: "by default the saved history is loaded into the UI");
+            Assert.IsTrue(condition: config.LongRequestHintFormat.Contains(value: "{elapsed}"),
+                message: "the hint template must contain {elapsed} so the seconds can be substituted");
+            Assert.IsFalse(condition: string.IsNullOrWhiteSpace(value: config.StreamingToolProgressHint),
+                message: "the short hint for a tool call / buffering must not be empty by default");
+            Assert.IsFalse(condition: config.ShowToolCallsInChat,
+                message: "by default tool-call lines are not shown in the chat");
+            Assert.IsTrue(condition: config.EnableStopGeneration,
+                message: "by default the user can stop the generation");
+            Assert.IsTrue(condition: config.ShowClearButton, message: "the clear button is available by default");
+            Assert.IsTrue(condition: config.ChatRequiresVisibleCursor,
+                message: "by default the chat reacts to hotkeys only while the cursor is visible");
+            Assert.IsTrue(condition: config.EnableCameraTool,
+                message: "by default chat agents are given the camera tool");
 
-            Object.DestroyImmediate(config);
+            Object.DestroyImmediate(obj: config);
         }
 
         [Test]
@@ -66,7 +70,7 @@ namespace CoreAI.Tests.EditMode
         {
             CoreAiChatConfig config = ScriptableObject.CreateInstance<CoreAiChatConfig>();
 
-            config.ApplyOptions(new CoreAiChatOptions
+            config.ApplyOptions(options: new CoreAiChatOptions
             {
                 HeaderTitle = "Teacher",
                 WelcomeMessage = "Привет",
@@ -86,33 +90,33 @@ namespace CoreAI.Tests.EditMode
 
             CoreAiChatOptions options = config.ToOptions();
 
-            Assert.AreEqual("Teacher", options.HeaderTitle);
-            Assert.AreEqual("Привет", options.WelcomeMessage);
-            Assert.AreEqual("Отправить", options.SendButtonText);
-            Assert.AreEqual("Стоп", options.StopButtonText);
-            Assert.AreEqual("Отправить в чат", options.SendButtonTooltip);
-            Assert.AreEqual("Остановить ответ", options.StopButtonTooltip);
-            Assert.AreEqual("Очистить", options.ClearButtonText);
-            Assert.AreEqual("Очистить чат", options.ClearButtonTooltip);
-            Assert.AreEqual("Свернуть", options.CollapseButtonText);
-            Assert.AreEqual("Свернуть чат", options.CollapseButtonTooltip);
-            Assert.AreEqual("Свернуть чат (Esc)", options.CollapseButtonWithEscTooltip);
-            Assert.AreEqual("Открыть чат", options.OpenChatTooltip);
-            Assert.AreEqual("Открыть чат ({hotkey})", options.OpenChatWithHotkeyTooltipFormat);
-            Assert.AreEqual("Чат", options.FabFallbackText);
+            Assert.AreEqual(expected: "Teacher", actual: options.HeaderTitle);
+            Assert.AreEqual(expected: "Привет", actual: options.WelcomeMessage);
+            Assert.AreEqual(expected: "Отправить", actual: options.SendButtonText);
+            Assert.AreEqual(expected: "Стоп", actual: options.StopButtonText);
+            Assert.AreEqual(expected: "Отправить в чат", actual: options.SendButtonTooltip);
+            Assert.AreEqual(expected: "Остановить ответ", actual: options.StopButtonTooltip);
+            Assert.AreEqual(expected: "Очистить", actual: options.ClearButtonText);
+            Assert.AreEqual(expected: "Очистить чат", actual: options.ClearButtonTooltip);
+            Assert.AreEqual(expected: "Свернуть", actual: options.CollapseButtonText);
+            Assert.AreEqual(expected: "Свернуть чат", actual: options.CollapseButtonTooltip);
+            Assert.AreEqual(expected: "Свернуть чат (Esc)", actual: options.CollapseButtonWithEscTooltip);
+            Assert.AreEqual(expected: "Открыть чат", actual: options.OpenChatTooltip);
+            Assert.AreEqual(expected: "Открыть чат ({hotkey})", actual: options.OpenChatWithHotkeyTooltipFormat);
+            Assert.AreEqual(expected: "Чат", actual: options.FabFallbackText);
 
-            Object.DestroyImmediate(config);
+            Object.DestroyImmediate(obj: config);
         }
 
         [Test]
         public void From_LegacyOptionsWithoutTextOverrides_UsesDefaultText()
         {
-            CoreAiChatOptions options = CoreAiChatOptions.From(new LegacyChatOptions());
+            CoreAiChatOptions options = CoreAiChatOptions.From(source: new LegacyChatOptions());
 
-            Assert.AreEqual(CoreAiChatOptions.DefaultSendButtonText, options.SendButtonText);
-            Assert.AreEqual(CoreAiChatOptions.DefaultStopButtonText, options.StopButtonText);
-            Assert.AreEqual(CoreAiChatOptions.DefaultClearButtonText, options.ClearButtonText);
-            Assert.AreEqual(CoreAiChatOptions.DefaultOpenChatTooltip, options.OpenChatTooltip);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultSendButtonText, actual: options.SendButtonText);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultStopButtonText, actual: options.StopButtonText);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultClearButtonText, actual: options.ClearButtonText);
+            Assert.AreEqual(expected: CoreAiChatOptions.DefaultOpenChatTooltip, actual: options.OpenChatTooltip);
         }
 
         private sealed class LegacyChatOptions : ICoreAiChatOptions

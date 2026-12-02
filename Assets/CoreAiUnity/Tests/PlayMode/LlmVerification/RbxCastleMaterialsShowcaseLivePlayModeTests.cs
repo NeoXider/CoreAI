@@ -13,7 +13,7 @@ using UnityEngine.TestTools;
 namespace CoreAI.Tests.PlayMode
 {
     /// <summary>
-    /// Live materials-and-shapes benchmark: one natural-language prompt makes the built-in Programmer
+    /// Live materials-and-shapes benchmark: one natural-language prompt makes the built-in Agent
     /// build a medieval castle through the Rbx API (<c>Instance.new("Part")</c>, <c>Material</c>,
     /// <c>Shape</c>), and the scene is then measured through Lua — distinct <c>Enum.Material</c> values,
     /// all five <c>Enum.PartType</c> shapes, part count — and photographed to
@@ -73,13 +73,13 @@ namespace CoreAI.Tests.PlayMode
 
         private LiveTestRequestScope _requests;
         private PlayModeProductionLikeLlmHandle _handle;
-        private ProgrammerLiveHarness.Setup _setup;
+        private AgentLiveHarness.Setup _setup;
         private GameObject _rig;
 
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            _requests = new LiveTestRequestScope(TestTimeoutMs);
+            _requests = new LiveTestRequestScope(frameworkTimeoutMilliseconds: TestTimeoutMs);
             LogAssert.ignoreFailingMessages = true;
             yield return null;
         }
@@ -98,7 +98,7 @@ namespace CoreAI.Tests.PlayMode
 
             if (_rig != null)
             {
-                UnityEngine.Object.Destroy(_rig);
+                UnityEngine.Object.Destroy(obj: _rig);
                 _rig = null;
             }
 
@@ -112,99 +112,108 @@ namespace CoreAI.Tests.PlayMode
         }
 
         [UnityTest]
-        [Timeout(TestTimeoutMs)]
-        public IEnumerator Programmer_BuildsCastle_WithTwelveMaterialsAndAllFiveShapes()
+        [Timeout(timeout: TestTimeoutMs)]
+        public IEnumerator Agent_BuildsCastle_WithTwelveMaterialsAndAllFiveShapes()
         {
+            // WHY: yield before any skip, and this live showcase photographs the built castle.
+            yield return null;
+            if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
+                Assert.Ignore(message: "The live castle showcase needs a graphics device to verify the build.");
             // WHY: [UnitySetUp] runs in a different LogAssert scope than the [UnityTest] body in PlayMode.
             LogAssert.ignoreFailingMessages = true;
-            TestContext.WriteLine("[CastleShowcase] === TEST START ===");
+            TestContext.WriteLine(value: "[CastleShowcase] === TEST START ===");
 
             // WHY: per-request, not per-run. A section takes a small local model a couple of minutes;
             // 600s aborts a wedged generation while the 3000s run budget still allows eight sections.
-            if (!PlayModeProductionLikeLlmFactory.TryCreate(null, 0.2f, 600,
-                    out PlayModeProductionLikeLlmHandle handle, out string ignore))
-            {
-                Assert.Ignore(ignore);
-            }
+            if (!PlayModeProductionLikeLlmFactory.TryCreate(explicitPreference: null, openAiTemperature: 0.2f,
+                    openAiTimeoutSeconds: 600,
+                    handle: out PlayModeProductionLikeLlmHandle handle, ignoreReason: out string ignore))
+                Assert.Ignore(message: ignore);
 
             // WHY: handle, setup and camera rig are released in [UnityTearDown] after the request drain, never
             // under a still-running turn.
             _handle = handle;
             CancellationTokenSource cts = _requests.CreateCancellation();
-            TestContext.WriteLine($"[CastleShowcase] Backend: {handle.ResolvedBackend}");
-            ProgrammerLiveHarness.Setup setup = ProgrammerLiveHarness.Build(handle, 3000);
+            TestContext.WriteLine(value: $"[CastleShowcase] Backend: {handle.ResolvedBackend}");
+            AgentLiveHarness.Setup setup =
+                AgentLiveHarness.Build(handle: handle, orchestratorTimeoutSeconds: 3000);
             _setup = setup;
 
-            TestContext.WriteLine($"[CastleShowcase] Prompt: {Prompt}");
-            Task task = _requests.Track(setup.Orchestrator.RunTaskAsync(new AiTaskRequest
+            TestContext.WriteLine(value: $"[CastleShowcase] Prompt: {Prompt}");
+            Task task = _requests.Track(task: setup.Orchestrator.RunTaskAsync(task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Programmer,
+                RoleId = BuiltInAgentRoleIds.Agent,
                 Hint = Prompt
-            }, cts.Token));
-            yield return PlayModeTestAwait.WaitTask(task, _requests.Cap(3000f), "Programmer castle showcase", cts);
+            }, cancellationToken: cts.Token));
+            yield return PlayModeTestAwait.WaitTask(task: task, timeoutSeconds: _requests.Cap(desiredSeconds: 3000f),
+                operationName: "Agent castle showcase", cancellationOnTimeout: cts);
 
-            ProgrammerLiveHarness.LogToolCallTranscript("CastleShowcase");
-            ProgrammerLiveHarness.AssertModelActuallyCalledTools("CastleShowcase");
+            AgentLiveHarness.LogToolCallTranscript(label: "CastleShowcase");
+            AgentLiveHarness.AssertModelActuallyCalledTools(label: "CastleShowcase");
             // WHY: A tool-only build can finish with no assistant text (EmptyResponse), so only that
             // outcome is tolerated; HTTP 5xx, a timeout, or a client exception the orchestrator swallowed
             // (no completion captured) still fails. The scene readback below determines whether the
             // requested castle actually materialized.
-            Assert.IsTrue(setup.Capturing.LastIsOkOrEmptyFinalText,
-                $"Programmer run failed: {setup.Capturing.DescribeLastOutcome()}");
+            Assert.IsTrue(condition: setup.Capturing.LastIsOkOrEmptyFinalText,
+                message: $"Agent run failed: {setup.Capturing.DescribeLastOutcome()}");
 
             // Let the binder materialize every part and the texture provider bind its materials.
             yield return null;
             yield return null;
 
             Task<LuaTool.LuaResult> measure = _requests.Track(
-                setup.Stack.ToolExecutor.ExecuteAsync(MeasureLua, setup.ActorContext, cts.Token));
-            yield return PlayModeTestAwait.WaitTask(measure, _requests.Cap(60f), "Castle measurement", cts);
-            Assert.IsTrue(measure.Result.Success, $"Measurement Lua failed: {measure.Result.Error}");
+                task: setup.Stack.ToolExecutor.ExecuteAsync(code: MeasureLua, actorContext: setup.ActorContext,
+                    cancellationToken: cts.Token));
+            yield return PlayModeTestAwait.WaitTask(task: measure, timeoutSeconds: _requests.Cap(desiredSeconds: 60f),
+                operationName: "Castle measurement", cancellationOnTimeout: cts);
+            Assert.IsTrue(condition: measure.Result.Success,
+                message: $"Measurement Lua failed: {measure.Result.Error}");
 
-            string[] fields = (measure.Result.Output ?? "").Split('|');
-            Assert.AreEqual(3, fields.Length, $"Unexpected measurement output: {measure.Result.Output}");
-            int parts = int.Parse(fields[0]);
-            string[] materials = fields[1].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-            string[] shapes = fields[2].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-            TestContext.WriteLine($"[CastleShowcase] parts={parts} materials({materials.Length})=" +
-                                  $"{string.Join(",", materials)} shapes({shapes.Length})={string.Join(",", shapes)}");
+            string[] fields = (measure.Result.Output ?? "").Split(separator: '|');
+            Assert.AreEqual(expected: 3, actual: fields.Length,
+                message: $"Unexpected measurement output: {measure.Result.Output}");
+            int parts = int.Parse(s: fields[0]);
+            string[] materials =
+                fields[1].Split(separator: new[] { ',' }, options: StringSplitOptions.RemoveEmptyEntries);
+            string[] shapes = fields[2].Split(separator: new[] { ',' }, options: StringSplitOptions.RemoveEmptyEntries);
+            TestContext.WriteLine(value: $"[CastleShowcase] parts={parts} materials({materials.Length})=" +
+                                         $"{string.Join(separator: ",", value: materials)} shapes({shapes.Length})={string.Join(separator: ",", value: shapes)}");
 
             // WHY: the model picks its own footprint and height, so a hard-coded camera either cuts
             // the castle off or photographs empty sky. Framing the built geometry keeps the hero shot
             // usable whatever the model builds.
-            Bounds built = MeasureBuiltBounds(setup);
-            GameObject rig = BuildCameraRig(built);
+            Bounds built = MeasureBuiltBounds(setup: setup);
+            GameObject rig = BuildCameraRig(bounds: built);
             _rig = rig;
             Camera camera = rig.GetComponentInChildren<Camera>();
-            string modelName = SafeModelName(handle);
-            PlayModeCameraShot.Capture(camera,
-                PlayModeCameraShot.ArtifactPath("castle-showcase-" + modelName + ".png"));
+            string modelName = SafeModelName(handle: handle);
+            PlayModeCameraShot.Capture(camera: camera,
+                path: PlayModeCameraShot.ArtifactPath(fileName: "castle-showcase-" + modelName + ".png"));
 
             // WHY: the establishing shot fits the whole castle, and at that distance one texture tile
             // is a few pixels wide - it cannot show whether the materials carry real relief. The
             // second frame walks the camera up to the wall, which is where normals and tiling read.
-            MoveToDetailView(camera, built);
-            PlayModeCameraShot.Capture(camera,
-                PlayModeCameraShot.ArtifactPath("castle-showcase-" + modelName + "-detail.png"));
+            MoveToDetailView(camera: camera, bounds: built);
+            PlayModeCameraShot.Capture(camera: camera,
+                path: PlayModeCameraShot.ArtifactPath(fileName: "castle-showcase-" + modelName + "-detail.png"));
 
-            Assert.GreaterOrEqual(parts, MinParts, "the castle must be built from at least " + MinParts + " Castle* parts");
-            Assert.GreaterOrEqual(materials.Length, MinDistinctMaterials,
-                $"expected at least {MinDistinctMaterials} distinct Enum.Material values, got: {string.Join(",", materials)}");
-            Assert.AreEqual(RequiredShapes, shapes.Length,
-                $"expected all five Enum.PartType shapes, got: {string.Join(",", shapes)}");
-            TestContext.WriteLine("[CastleShowcase] TEST PASSED");
+            Assert.GreaterOrEqual(arg1: parts, arg2: MinParts,
+                message: "the castle must be built from at least " + MinParts + " Castle* parts");
+            Assert.GreaterOrEqual(arg1: materials.Length, arg2: MinDistinctMaterials,
+                message:
+                $"expected at least {MinDistinctMaterials} distinct Enum.Material values, got: {string.Join(separator: ",", value: materials)}");
+            Assert.AreEqual(expected: RequiredShapes, actual: shapes.Length,
+                message: $"expected all five Enum.PartType shapes, got: {string.Join(separator: ",", value: shapes)}");
+            TestContext.WriteLine(value: "[CastleShowcase] TEST PASSED");
         }
 
         /// <summary>Model id reduced to a file-name-safe token for the screenshot name.</summary>
         private static string SafeModelName(PlayModeProductionLikeLlmHandle handle)
         {
             string model = handle.ResolvedConfig?.Model ?? "asset-model";
-            foreach (char c in Path.GetInvalidFileNameChars())
-            {
-                model = model.Replace(c, '_');
-            }
+            foreach (char c in Path.GetInvalidFileNameChars()) model = model.Replace(oldChar: c, newChar: '_');
 
-            return model.Replace('/', '_');
+            return model.Replace(oldChar: '/', newChar: '_');
         }
 
         /// <summary>Walks the camera up to the south-west corner for a texel-level look at the surfaces.</summary>
@@ -213,17 +222,17 @@ namespace CoreAI.Tests.PlayMode
             // Aim at the middle of the south-west face at mid-height, and stand back by the castle's own
             // height: close enough for texels, far enough not to end up inside a tower.
             Vector3 target = new(
-                bounds.center.x - bounds.extents.x * 0.45f,
-                bounds.min.y + bounds.size.y * 0.45f,
-                bounds.center.z - bounds.extents.z * 0.45f);
-            Vector3 eye = target + new Vector3(-1f, 0.32f, -1f).normalized
-                * Mathf.Max(bounds.size.y * 1.35f, 2.5f);
+                x: bounds.center.x - bounds.extents.x * 0.45f,
+                y: bounds.min.y + bounds.size.y * 0.45f,
+                z: bounds.center.z - bounds.extents.z * 0.45f);
+            Vector3 eye = target + new Vector3(x: -1f, y: 0.32f, z: -1f).normalized
+                * Mathf.Max(a: bounds.size.y * 1.35f, b: 2.5f);
             camera.transform.position = eye;
-            camera.transform.LookAt(target);
+            camera.transform.LookAt(worldPosition: target);
         }
 
         /// <summary>World-space bounds of everything the model materialized, or a small default.</summary>
-        private static Bounds MeasureBuiltBounds(ProgrammerLiveHarness.Setup setup)
+        private static Bounds MeasureBuiltBounds(AgentLiveHarness.Setup setup)
         {
             Renderer[] renderers = setup.WorldHostObject != null
                 ? setup.WorldHostObject.GetComponentsInChildren<Renderer>()
@@ -232,10 +241,7 @@ namespace CoreAI.Tests.PlayMode
             bool any = false;
             foreach (Renderer renderer in renderers)
             {
-                if (renderer == null)
-                {
-                    continue;
-                }
+                if (renderer == null) continue;
 
                 if (!any)
                 {
@@ -244,66 +250,65 @@ namespace CoreAI.Tests.PlayMode
                     continue;
                 }
 
-                bounds.Encapsulate(renderer.bounds);
+                bounds.Encapsulate(bounds: renderer.bounds);
             }
 
-            TestContext.WriteLine(any
+            TestContext.WriteLine(value: any
                 ? $"[CastleShowcase] built bounds center={bounds.center} size={bounds.size}"
                 : "[CastleShowcase] nothing materialized; framing the origin");
-            return any ? bounds : new Bounds(Vector3.zero, new Vector3(12f, 6f, 12f));
+            return any ? bounds : new Bounds(center: Vector3.zero, size: new Vector3(x: 12f, y: 6f, z: 12f));
         }
 
         /// <summary>A camera and a key light framing <paramref name="bounds"/> from the south-west.</summary>
         private static GameObject BuildCameraRig(Bounds bounds)
         {
-            GameObject rig = new("CastleShowcaseRig");
-            GameObject cameraObject = new("CastleShowcaseCamera");
-            cameraObject.transform.SetParent(rig.transform);
+            GameObject rig = new(name: "CastleShowcaseRig");
+            GameObject cameraObject = new(name: "CastleShowcaseCamera");
+            cameraObject.transform.SetParent(p: rig.transform);
             Camera camera = cameraObject.AddComponent<Camera>();
             camera.fieldOfView = 42f;
             // WHY: a code-built PlayMode scene has no skybox, so CameraClearFlags.Skybox paints the flat
             // ambient grey the first hero shots came out on. An explicit sky colour reads as daylight.
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(0.55f, 0.71f, 0.87f);
+            camera.backgroundColor = new Color(r: 0.55f, g: 0.71f, b: 0.87f);
 
-            float radius = Mathf.Max(bounds.extents.magnitude, 1f);
-            float distance = radius / Mathf.Sin(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 0.82f;
-            Vector3 direction = new Vector3(-0.66f, 0.38f, -0.66f).normalized;
+            float radius = Mathf.Max(a: bounds.extents.magnitude, b: 1f);
+            float distance = radius / Mathf.Sin(f: camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * 0.82f;
+            Vector3 direction = new Vector3(x: -0.66f, y: 0.38f, z: -0.66f).normalized;
             Vector3 target = bounds.center;
-            camera.nearClipPlane = Mathf.Max(0.05f, distance * 0.01f);
+            camera.nearClipPlane = Mathf.Max(a: 0.05f, b: distance * 0.01f);
             camera.farClipPlane = distance * 6f;
             camera.transform.position = target + direction * distance;
-            camera.transform.LookAt(target);
+            camera.transform.LookAt(worldPosition: target);
             cameraObject.tag = "MainCamera";
 
-            GameObject lightObject = new("CastleShowcaseSun");
-            lightObject.transform.SetParent(rig.transform);
+            GameObject lightObject = new(name: "CastleShowcaseSun");
+            lightObject.transform.SetParent(p: rig.transform);
             Light sun = lightObject.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.intensity = 1.6f;
-            sun.color = new Color(1f, 0.96f, 0.9f);
+            sun.color = new Color(r: 1f, g: 0.96f, b: 0.9f);
             sun.shadows = LightShadows.Soft;
-            lightObject.transform.rotation = Quaternion.Euler(42f, -38f, 0f);
+            lightObject.transform.rotation = Quaternion.Euler(x: 42f, y: -38f, z: 0f);
 
             // WHY: without a skybox the scene also has no ambient probe, so every surface facing away
             // from the key light went black and the materials read as flat grey. A sky/equator/ground
             // gradient plus a soft fill is what makes the normal maps visible in the shot.
-            GameObject fillObject = new("CastleShowcaseFill");
-            fillObject.transform.SetParent(rig.transform);
+            GameObject fillObject = new(name: "CastleShowcaseFill");
+            fillObject.transform.SetParent(p: rig.transform);
             Light fill = fillObject.AddComponent<Light>();
             fill.type = LightType.Directional;
             fill.intensity = 0.5f;
-            fill.color = new Color(0.72f, 0.79f, 0.95f);
+            fill.color = new Color(r: 0.72f, g: 0.79f, b: 0.95f);
             fill.shadows = LightShadows.None;
-            fillObject.transform.rotation = Quaternion.Euler(18f, 150f, 0f);
+            fillObject.transform.rotation = Quaternion.Euler(x: 18f, y: 150f, z: 0f);
 
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.58f, 0.66f, 0.78f);
-            RenderSettings.ambientEquatorColor = new Color(0.42f, 0.44f, 0.46f);
-            RenderSettings.ambientGroundColor = new Color(0.24f, 0.22f, 0.2f);
+            RenderSettings.ambientSkyColor = new Color(r: 0.58f, g: 0.66f, b: 0.78f);
+            RenderSettings.ambientEquatorColor = new Color(r: 0.42f, g: 0.44f, b: 0.46f);
+            RenderSettings.ambientGroundColor = new Color(r: 0.24f, g: 0.22f, b: 0.2f);
             RenderSettings.ambientIntensity = 1f;
             return rig;
         }
-
     }
 }

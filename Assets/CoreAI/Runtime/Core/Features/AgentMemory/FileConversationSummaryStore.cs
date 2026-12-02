@@ -23,7 +23,8 @@ namespace CoreAI.Ai
     /// or the requested read still needs async confirmation. Dispose rejects new calls; admitted work
     /// finishes and shared path gates remain valid.</para>
     /// </summary>
-    public sealed class FileConversationSummaryStore : IConversationSummaryStore, IAsyncConversationSummaryStore, ITransactionalConversationSummaryStore, IDisposable
+    public sealed class FileConversationSummaryStore : IConversationSummaryStore, IAsyncConversationSummaryStore,
+        ITransactionalConversationSummaryStore, IDisposable
     {
         private static readonly JsonSerializerSettings JsonSettings = new()
         {
@@ -32,10 +33,13 @@ namespace CoreAI.Ai
 
         private static readonly SharedPathStateRegistry<PathState> MutationGates =
             new(state => state.Pending != null);
+
         /// <summary>Shared summary states retained by operations, prepared snapshots or pending confirmation.</summary>
         public static int SharedPathStateCount => MutationGates.Count;
+
         /// <summary>Committed summary paths still requiring their configured durability confirmation.</summary>
         public static int PendingConfirmationCount => MutationGates.CountWhere(state => state.Pending != null);
+
         private static readonly AsyncLocal<ConfirmationFrame> CurrentConfirmation = new();
 
         private sealed class ConfirmationFrame
@@ -67,9 +71,22 @@ namespace CoreAI.Ai
 
         private sealed class PathState
         {
-            public PathState() { }
-            internal long Revision { get { lock (_stateGate) return _generation; } }
-            internal readonly SemaphoreSlim Gate = new(1, 1);
+            public PathState()
+            {
+            }
+
+            internal long Revision
+            {
+                get
+                {
+                    lock (_stateGate)
+                    {
+                        return _generation;
+                    }
+                }
+            }
+
+            internal readonly SemaphoreSlim Gate = new(initialCount: 1, maxCount: 1);
             private readonly object _stateGate = new();
             private long _generation;
             private DurabilityRequest _pending;
@@ -91,7 +108,13 @@ namespace CoreAI.Ai
 
             internal DurabilityRequest Pending
             {
-                get { lock (_stateGate) return _pending; }
+                get
+                {
+                    lock (_stateGate)
+                    {
+                        return _pending;
+                    }
+                }
             }
 
             internal void Confirmed(DurabilityRequest request)
@@ -140,12 +163,10 @@ namespace CoreAI.Ai
             Func<bool> afterWrite = null,
             Func<CancellationToken, Task<bool>> afterWriteAsync = null)
         {
-            if (string.IsNullOrWhiteSpace(rootDirectory))
-            {
-                throw new ArgumentException("Root directory is required.", nameof(rootDirectory));
-            }
+            if (string.IsNullOrWhiteSpace(value: rootDirectory))
+                throw new ArgumentException(message: "Root directory is required.", paramName: nameof(rootDirectory));
 
-            _dir = Path.GetFullPath(rootDirectory.Trim());
+            _dir = Path.GetFullPath(path: rootDirectory.Trim());
             _log = log;
             _afterWrite = afterWrite;
             _afterWriteAsync = afterWriteAsync;
@@ -161,7 +182,7 @@ namespace CoreAI.Ai
             action();
             return Task.CompletedTask;
 #else
-            return Task.Run(action);
+            return Task.Run(action: action);
 #endif
         }
 
@@ -171,30 +192,25 @@ namespace CoreAI.Ai
 #if UNITY_WEBGL && !UNITY_EDITOR
             return Task.FromResult(func());
 #else
-            return Task.Run(func);
+            return Task.Run(function: func);
 #endif
         }
 
         /// <inheritdoc />
         public string LoadSummary(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return "";
 
             EnterOperation();
             try
             {
-                using SharedPathStateRegistry<PathState>.Lease pathLease = AcquirePath(GetPath(roleId));
+                using SharedPathStateRegistry<PathState>.Lease pathLease = AcquirePath(path: GetPath(roleId: roleId));
                 PathState state = pathLease.State;
                 SemaphoreSlim gate = state.Gate;
-                if (!gate.Wait(0))
-                {
+                if (!gate.Wait(millisecondsTimeout: 0))
                     throw new InvalidOperationException(
-                        "[FileConversationSummaryStore] Target file is busy with an active async operation; " +
-                        "await the async API instead of blocking the calling (Unity main) thread on sync I/O.");
-                }
+                        message: "[FileConversationSummaryStore] Target file is busy with an active async operation; " +
+                                 "await the async API instead of blocking the calling (Unity main) thread on sync I/O.");
 
                 string summary;
                 DurabilityRequest pending = null;
@@ -202,24 +218,28 @@ namespace CoreAI.Ai
                 try
                 {
                     if (state.Pending != null)
-                        throw new InvalidOperationException("Summary durability is unconfirmed; await LoadSummaryAsync before using the stored fold marker.");
-                    summary = LoadSummaryCore(roleId, receipt);
+                        throw new InvalidOperationException(
+                            message:
+                            "Summary durability is unconfirmed; await LoadSummaryAsync before using the stored fold marker.");
+                    summary = LoadSummaryCore(roleId: roleId, receipt: receipt);
                 }
                 finally
                 {
-                    if (receipt.Mutated) pending = state.RecordMutation(this);
+                    if (receipt.Mutated) pending = state.RecordMutation(owner: this);
                     gate.Release();
                 }
 
                 if (pending != null)
-                {
-                    try { ConfirmPendingSync(state, pending); }
+                    try
+                    {
+                        ConfirmPendingSync(state: state, pending: pending);
+                    }
                     catch (Exception ex)
                     {
-                        LogStorageFailure("Load", ex);
+                        LogStorageFailure(operation: "Load", ex: ex);
                         return "";
                     }
-                }
+
                 return summary;
             }
             finally
@@ -233,10 +253,7 @@ namespace CoreAI.Ai
         /// </summary>
         public async Task<string> LoadSummaryAsync(string roleId, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return "";
 
             ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
@@ -245,27 +262,29 @@ namespace CoreAI.Ai
             {
                 // WHY: awaited with default capture so the logging below runs on the original entry
                 // context; only the private file delegate runs on a worker.
-                using SharedPathStateRegistry<PathState>.Lease readLease = AcquirePath(GetPath(roleId));
-                ReadOutcome outcome = await ReadCommittedAsync(roleId, readLease.State, cancellationToken);
+                using SharedPathStateRegistry<PathState>.Lease readLease = AcquirePath(path: GetPath(roleId: roleId));
+                ReadOutcome outcome = await ReadCommittedAsync(roleId: roleId, state: readLease.State,
+                    cancellationToken: cancellationToken);
                 if (outcome.Pending != null)
                 {
                     if (!outcome.OwnMutation) cancellationToken.ThrowIfCancellationRequested();
-                    try { await ConfirmPendingAsync(readLease.State, outcome.Pending); }
+                    try
+                    {
+                        await ConfirmPendingAsync(state: readLease.State, pending: outcome.Pending);
+                    }
                     catch (Exception confirmationFailure)
                     {
                         if (outcome.Error == null) throw;
-                        LogStorageFailure("Load", confirmationFailure);
+                        LogStorageFailure(operation: "Load", ex: confirmationFailure);
                     }
                 }
-                if (outcome.Error != null)
-                {
-                    ExceptionDispatchInfo.Capture(outcome.Error).Throw();
-                }
+
+                if (outcome.Error != null) ExceptionDispatchInfo.Capture(source: outcome.Error).Throw();
                 return outcome.Summary;
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
-                LogStorageFailure("Load", ex);
+                LogStorageFailure(operation: "Load", ex: ex);
                 throw;
             }
             finally
@@ -280,7 +299,7 @@ namespace CoreAI.Ai
             ReadOutcome outcome = new();
             MigrationReceipt receipt = new();
             SemaphoreSlim gate = state.Gate;
-            await gate.WaitAsync(cancellationToken);
+            await gate.WaitAsync(cancellationToken: cancellationToken);
             try
             {
                 try
@@ -289,7 +308,7 @@ namespace CoreAI.Ai
                     outcome.Summary = await RunOffThread(() =>
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        return ReadSummaryCoreStrict(roleId, receipt, null);
+                        return ReadSummaryCoreStrict(roleId: roleId, receipt: receipt, beforeMutation: null);
                     });
                 }
                 catch (Exception ex)
@@ -299,9 +318,10 @@ namespace CoreAI.Ai
                 finally
                 {
                     outcome.OwnMutation = receipt.Mutated;
-                    if (receipt.Mutated) outcome.Pending = state.RecordMutation(this);
+                    if (receipt.Mutated) outcome.Pending = state.RecordMutation(owner: this);
                     else if (outcome.Error == null) outcome.Pending = state.Pending;
                 }
+
                 return outcome;
             }
             finally
@@ -314,7 +334,8 @@ namespace CoreAI.Ai
         {
             try
             {
-                return ReadSummaryCoreStrict(roleId, receipt, RequireSynchronousConfirmation);
+                return ReadSummaryCoreStrict(roleId: roleId, receipt: receipt,
+                    beforeMutation: RequireSynchronousConfirmation);
             }
             catch (FileNotFoundException)
             {
@@ -326,7 +347,7 @@ namespace CoreAI.Ai
             }
             catch (Exception ex)
             {
-                LogStorageFailure("Load", ex);
+                LogStorageFailure(operation: "Load", ex: ex);
                 return "";
             }
         }
@@ -337,59 +358,62 @@ namespace CoreAI.Ai
         /// </summary>
         private string ReadSummaryCoreStrict(string roleId, MigrationReceipt receipt, Action beforeMutation)
         {
-            string path = GetPath(roleId);
-            EnsureLegacyMigration(roleId, receipt, beforeMutation);
-            ValidateExistingParent(path);
+            string path = GetPath(roleId: roleId);
+            EnsureLegacyMigration(roleId: roleId, receipt: receipt, beforeMutation: beforeMutation);
+            ValidateExistingParent(path: path);
             string json;
-            try { json = File.ReadAllText(path); }
-            catch (FileNotFoundException) { return ""; }
-            catch (DirectoryNotFoundException) { return ""; }
-            if (string.IsNullOrWhiteSpace(json))
+            try
             {
-                throw new InvalidDataException("[FileConversationSummaryStore] Summary file is empty.");
+                json = File.ReadAllText(path: path);
             }
+            catch (FileNotFoundException)
+            {
+                return "";
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return "";
+            }
+
+            if (string.IsNullOrWhiteSpace(value: json))
+                throw new InvalidDataException(message: "[FileConversationSummaryStore] Summary file is empty.");
 
             PersistedDto dto;
             try
             {
-                dto = JsonConvert.DeserializeObject<PersistedDto>(json, JsonSettings);
+                dto = JsonConvert.DeserializeObject<PersistedDto>(value: json, settings: JsonSettings);
             }
             catch (JsonException ex)
             {
-                throw new InvalidDataException("[FileConversationSummaryStore] Summary file is corrupt.", ex);
+                throw new InvalidDataException(message: "[FileConversationSummaryStore] Summary file is corrupt.",
+                    innerException: ex);
             }
 
             if (dto == null)
-            {
-                throw new InvalidDataException("[FileConversationSummaryStore] Summary file is corrupt.");
-            }
+                throw new InvalidDataException(message: "[FileConversationSummaryStore] Summary file is corrupt.");
 
-            if (dto.RoleId != null && !string.Equals(dto.RoleId, roleId, StringComparison.Ordinal))
-                throw new InvalidDataException("Summary record identity does not match its requested key.");
+            if (dto.RoleId != null &&
+                !string.Equals(a: dto.RoleId, b: roleId, comparisonType: StringComparison.Ordinal))
+                throw new InvalidDataException(message: "Summary record identity does not match its requested key.");
             return dto.Summary?.Trim() ?? "";
         }
 
         /// <inheritdoc />
         public void SaveSummary(string roleId, string summary)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             EnterOperation();
             try
             {
                 RequireSynchronousConfirmation();
-                using SharedPathStateRegistry<PathState>.Lease pathLease = AcquirePath(GetPath(roleId));
+                using SharedPathStateRegistry<PathState>.Lease pathLease = AcquirePath(path: GetPath(roleId: roleId));
                 PathState state = pathLease.State;
                 SemaphoreSlim gate = state.Gate;
-                if (!gate.Wait(0))
-                {
+                if (!gate.Wait(millisecondsTimeout: 0))
                     throw new InvalidOperationException(
-                        "[FileConversationSummaryStore] Target file is busy with an active async operation; " +
-                        "await the async API instead of blocking the calling (Unity main) thread on sync I/O.");
-                }
+                        message: "[FileConversationSummaryStore] Target file is busy with an active async operation; " +
+                                 "await the async API instead of blocking the calling (Unity main) thread on sync I/O.");
 
                 DurabilityRequest pending = null;
                 Exception failure = null;
@@ -398,10 +422,10 @@ namespace CoreAI.Ai
                 {
                     try
                     {
-                        EnsureLegacyMigration(roleId, receipt, null);
-                        _ = ReadSummaryCoreStrict(roleId, receipt, null);
-                        WriteSummaryCore(GetPath(roleId), summary ?? "", roleId);
-                        pending = state.RecordMutation(this);
+                        EnsureLegacyMigration(roleId: roleId, receipt: receipt, beforeMutation: null);
+                        _ = ReadSummaryCoreStrict(roleId: roleId, receipt: receipt, beforeMutation: null);
+                        WriteSummaryCore(path: GetPath(roleId: roleId), summary: summary ?? "", roleId: roleId);
+                        pending = state.RecordMutation(owner: this);
                     }
                     catch (Exception ex)
                     {
@@ -409,7 +433,7 @@ namespace CoreAI.Ai
                     }
                     finally
                     {
-                        if (pending == null && receipt.Mutated) pending = state.RecordMutation(this);
+                        if (pending == null && receipt.Mutated) pending = state.RecordMutation(owner: this);
                     }
                 }
                 finally
@@ -417,7 +441,7 @@ namespace CoreAI.Ai
                     gate.Release();
                 }
 
-                SettleSync(state, pending, failure, "Save");
+                SettleSync(state: state, pending: pending, failure: failure, operation: "Save");
             }
             finally
             {
@@ -431,10 +455,7 @@ namespace CoreAI.Ai
         /// </summary>
         public async Task SaveSummaryAsync(string roleId, string summary, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
@@ -443,14 +464,16 @@ namespace CoreAI.Ai
             {
                 // WHY: awaited with default capture so durability confirmation and logging below run on
                 // the original entry context outside the file gate.
-                string path = GetPath(roleId);
-                using SharedPathStateRegistry<PathState>.Lease writeLease = AcquirePath(path);
-                MutationOutcome outcome = await CommitSaveAsync(path, roleId, summary ?? "", writeLease.State, cancellationToken);
-                await SettleAsync(writeLease.State, outcome, "Save");
+                string path = GetPath(roleId: roleId);
+                using SharedPathStateRegistry<PathState>.Lease writeLease = AcquirePath(path: path);
+                MutationOutcome outcome =
+                    await CommitSaveAsync(path: path, roleId: roleId, summary: summary ?? "", state: writeLease.State,
+                        cancellationToken: cancellationToken);
+                await SettleAsync(state: writeLease.State, outcome: outcome, operation: "Save");
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
-                LogStorageFailure("Save", ex);
+                LogStorageFailure(operation: "Save", ex: ex);
                 throw;
             }
             finally
@@ -465,7 +488,7 @@ namespace CoreAI.Ai
             MutationOutcome outcome = new();
             MigrationReceipt receipt = new();
             SemaphoreSlim gate = state.Gate;
-            await gate.WaitAsync(cancellationToken);
+            await gate.WaitAsync(cancellationToken: cancellationToken);
             try
             {
                 try
@@ -474,13 +497,13 @@ namespace CoreAI.Ai
                     await RunOffThread(() =>
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        EnsureLegacyMigration(roleId, receipt, null);
-                        _ = ReadSummaryCoreStrict(roleId, receipt, null);
+                        EnsureLegacyMigration(roleId: roleId, receipt: receipt, beforeMutation: null);
+                        _ = ReadSummaryCoreStrict(roleId: roleId, receipt: receipt, beforeMutation: null);
                         PersistedDto dto = new() { Summary = summary, RoleId = roleId };
-                        string json = JsonConvert.SerializeObject(dto, JsonSettings);
-                        AtomicWriteAllText(path, json, cancellationToken);
+                        string json = JsonConvert.SerializeObject(value: dto, settings: JsonSettings);
+                        AtomicWriteAllText(path: path, contents: json, cancellationToken: cancellationToken);
                     });
-                    outcome.Pending = state.RecordMutation(this);
+                    outcome.Pending = state.RecordMutation(owner: this);
                 }
                 catch (Exception ex)
                 {
@@ -488,8 +511,9 @@ namespace CoreAI.Ai
                 }
                 finally
                 {
-                    if (outcome.Pending == null && receipt.Mutated) outcome.Pending = state.RecordMutation(this);
+                    if (outcome.Pending == null && receipt.Mutated) outcome.Pending = state.RecordMutation(owner: this);
                 }
+
                 return outcome;
             }
             finally
@@ -501,18 +525,18 @@ namespace CoreAI.Ai
         private void WriteSummaryCore(string path, string summary, string roleId)
         {
             PersistedDto dto = new() { Summary = summary, RoleId = roleId };
-            string json = JsonConvert.SerializeObject(dto, JsonSettings);
+            string json = JsonConvert.SerializeObject(value: dto, settings: JsonSettings);
             try
             {
                 // WHY the directory is created inside this try: failing to create it IS a write
                 // failure, and outside the try it was the one storage error that reached the caller
                 // with nothing in the log — the same failure through the file itself was logged.
                 EnsureDir();
-                AtomicWriteAllText(path, json);
+                AtomicWriteAllText(path: path, contents: json);
             }
             catch (Exception ex)
             {
-                LogStorageFailure("Save", ex);
+                LogStorageFailure(operation: "Save", ex: ex);
                 throw;
             }
         }
@@ -520,13 +544,20 @@ namespace CoreAI.Ai
         private void ConfirmDurabilitySync()
         {
             bool confirmed;
-            try { confirmed = _afterWrite == null || _afterWrite(); }
-            catch (Exception ex) { throw UnconfirmedDurability(ex); }
+            try
+            {
+                confirmed = _afterWrite == null || _afterWrite();
+            }
+            catch (Exception ex)
+            {
+                throw UnconfirmedDurability(cause: ex);
+            }
+
             if (!confirmed)
             {
                 IOException failure = new(
-                    "[FileConversationSummaryStore] VFS write committed but durability was not confirmed.");
-                LogStorageFailure("Save", failure);
+                    message: "[FileConversationSummaryStore] VFS write committed but durability was not confirmed.");
+                LogStorageFailure(operation: "Save", ex: failure);
                 throw failure;
             }
         }
@@ -539,49 +570,50 @@ namespace CoreAI.Ai
                 // WHY: committed mutation is already durable in-process; the host confirmation must be
                 // awaited uncancelled so a caller cancelling after commit still learns the real outcome.
                 confirmed = _afterWriteAsync != null
-                    ? await _afterWriteAsync(CancellationToken.None)
+                    ? await _afterWriteAsync(arg: CancellationToken.None)
                     : _afterWrite == null || _afterWrite();
             }
-            catch (Exception ex) { throw UnconfirmedDurability(ex); }
+            catch (Exception ex)
+            {
+                throw UnconfirmedDurability(cause: ex);
+            }
 
             if (!confirmed)
-            {
                 throw new IOException(
-                    "[FileConversationSummaryStore] VFS write committed but durability was not confirmed.");
-            }
+                    message: "[FileConversationSummaryStore] VFS write committed but durability was not confirmed.");
         }
 
-        private static IOException UnconfirmedDurability(Exception cause) => new(
-            "[FileConversationSummaryStore] VFS write committed but durability was not confirmed.", cause);
+        private static IOException UnconfirmedDurability(Exception cause)
+        {
+            return new IOException(
+                message: "[FileConversationSummaryStore] VFS write committed but durability was not confirmed.",
+                innerException: cause);
+        }
 
         private void RequireSynchronousConfirmation()
         {
             if (_afterWrite == null && _afterWriteAsync != null)
-                throw new InvalidOperationException("Only async durability confirmation is configured; use the async summary API.");
+                throw new InvalidOperationException(
+                    message: "Only async durability confirmation is configured; use the async summary API.");
         }
 
         /// <inheritdoc />
         public void ClearSummary(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             EnterOperation();
             try
             {
                 RequireSynchronousConfirmation();
-                string path = GetPath(roleId);
-                using SharedPathStateRegistry<PathState>.Lease pathLease = AcquirePath(path);
+                string path = GetPath(roleId: roleId);
+                using SharedPathStateRegistry<PathState>.Lease pathLease = AcquirePath(path: path);
                 PathState state = pathLease.State;
                 SemaphoreSlim gate = state.Gate;
-                if (!gate.Wait(0))
-                {
+                if (!gate.Wait(millisecondsTimeout: 0))
                     throw new InvalidOperationException(
-                        "[FileConversationSummaryStore] Target file is busy with an active async operation; " +
-                        "await the async API instead of blocking the calling (Unity main) thread on sync I/O.");
-                }
+                        message: "[FileConversationSummaryStore] Target file is busy with an active async operation; " +
+                                 "await the async API instead of blocking the calling (Unity main) thread on sync I/O.");
 
                 DurabilityRequest pending = null;
                 Exception failure = null;
@@ -590,9 +622,9 @@ namespace CoreAI.Ai
                 {
                     try
                     {
-                        EnsureLegacyMigration(roleId, receipt, null);
-                        DeleteSummaryCore(path);
-                        pending = state.RecordMutation(this);
+                        EnsureLegacyMigration(roleId: roleId, receipt: receipt, beforeMutation: null);
+                        DeleteSummaryCore(path: path);
+                        pending = state.RecordMutation(owner: this);
                     }
                     catch (Exception ex)
                     {
@@ -600,7 +632,7 @@ namespace CoreAI.Ai
                     }
                     finally
                     {
-                        if (pending == null && receipt.Mutated) pending = state.RecordMutation(this);
+                        if (pending == null && receipt.Mutated) pending = state.RecordMutation(owner: this);
                     }
                 }
                 finally
@@ -609,7 +641,7 @@ namespace CoreAI.Ai
                 }
 
                 // WHY: A retry after unconfirmed deletion must flush again even when the VFS file is already absent.
-                SettleSync(state, pending, failure, "Clear");
+                SettleSync(state: state, pending: pending, failure: failure, operation: "Clear");
             }
             finally
             {
@@ -623,10 +655,7 @@ namespace CoreAI.Ai
         /// </summary>
         public async Task ClearSummaryAsync(string roleId, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             ThrowIfDisposed();
             cancellationToken.ThrowIfCancellationRequested();
@@ -635,14 +664,15 @@ namespace CoreAI.Ai
             {
                 // WHY: awaited with default capture so durability confirmation and logging below run on
                 // the original entry context outside the file gate.
-                string path = GetPath(roleId);
-                using SharedPathStateRegistry<PathState>.Lease clearLease = AcquirePath(path);
-                MutationOutcome outcome = await CommitClearAsync(path, roleId, clearLease.State, cancellationToken);
-                await SettleAsync(clearLease.State, outcome, "Clear");
+                string path = GetPath(roleId: roleId);
+                using SharedPathStateRegistry<PathState>.Lease clearLease = AcquirePath(path: path);
+                MutationOutcome outcome = await CommitClearAsync(path: path, roleId: roleId, state: clearLease.State,
+                    cancellationToken: cancellationToken);
+                await SettleAsync(state: clearLease.State, outcome: outcome, operation: "Clear");
             }
             catch (Exception ex) when (!(ex is OperationCanceledException))
             {
-                LogStorageFailure("Clear", ex);
+                LogStorageFailure(operation: "Clear", ex: ex);
                 throw;
             }
             finally
@@ -657,7 +687,7 @@ namespace CoreAI.Ai
             MutationOutcome outcome = new();
             MigrationReceipt receipt = new();
             SemaphoreSlim gate = state.Gate;
-            await gate.WaitAsync(cancellationToken);
+            await gate.WaitAsync(cancellationToken: cancellationToken);
             try
             {
                 try
@@ -666,10 +696,10 @@ namespace CoreAI.Ai
                     await RunOffThread(() =>
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        EnsureLegacyMigration(roleId, receipt, null);
-                        return TryDeleteFile(path);
+                        EnsureLegacyMigration(roleId: roleId, receipt: receipt, beforeMutation: null);
+                        return TryDeleteFile(path: path);
                     });
-                    outcome.Pending = state.RecordMutation(this);
+                    outcome.Pending = state.RecordMutation(owner: this);
                 }
                 catch (Exception ex)
                 {
@@ -677,8 +707,9 @@ namespace CoreAI.Ai
                 }
                 finally
                 {
-                    if (outcome.Pending == null && receipt.Mutated) outcome.Pending = state.RecordMutation(this);
+                    if (outcome.Pending == null && receipt.Mutated) outcome.Pending = state.RecordMutation(owner: this);
                 }
+
                 return outcome;
             }
             finally
@@ -694,10 +725,12 @@ namespace CoreAI.Ai
             SharedPathStateRegistry<PathState>.Lease lease = null;
             try
             {
-                string path = GetPath(roleId);
-                lease = AcquirePath(path);
+                string path = GetPath(roleId: roleId);
+                lease = AcquirePath(path: path);
                 PathState state = lease.State;
-                if (!state.Gate.Wait(0)) throw new InvalidOperationException("Summary file is busy; use asynchronous context preparation.");
+                if (!state.Gate.Wait(millisecondsTimeout: 0))
+                    throw new InvalidOperationException(
+                        message: "Summary file is busy; use asynchronous context preparation.");
                 string summary = null;
                 long baseline = 0;
                 DurabilityRequest pending = null;
@@ -707,8 +740,11 @@ namespace CoreAI.Ai
                 {
                     try
                     {
-                        if (state.Pending != null) throw new InvalidOperationException("Summary durability is unconfirmed; use asynchronous context preparation.");
-                        summary = ReadSummaryCoreStrict(roleId, receipt, RequireSynchronousConfirmation);
+                        if (state.Pending != null)
+                            throw new InvalidOperationException(
+                                message: "Summary durability is unconfirmed; use asynchronous context preparation.");
+                        summary = ReadSummaryCoreStrict(roleId: roleId, receipt: receipt,
+                            beforeMutation: RequireSynchronousConfirmation);
                     }
                     catch (Exception ex)
                     {
@@ -716,34 +752,50 @@ namespace CoreAI.Ai
                     }
                     finally
                     {
-                        if (receipt.Mutated) pending = state.RecordMutation(this);
+                        if (receipt.Mutated) pending = state.RecordMutation(owner: this);
                     }
+
                     baseline = state.Revision;
                 }
-                finally { state.Gate.Release(); }
-                SettleSync(state, pending, failure, "Load");
+                finally
+                {
+                    state.Gate.Release();
+                }
+
+                SettleSync(state: state, pending: pending, failure: failure, operation: "Load");
                 if (state.Revision != baseline)
-                    throw new InvalidOperationException("Summary changed while migration durability was being confirmed; reopen the transaction.");
-                return CreateTransaction(roleId, path, state, baseline, summary, lease);
+                    throw new InvalidOperationException(
+                        message:
+                        "Summary changed while migration durability was being confirmed; reopen the transaction.");
+                return CreateTransaction(roleId: roleId, path: path, state: state, baseline: baseline, summary: summary,
+                    lease: lease);
             }
-            catch { lease?.Dispose(); throw; }
-            finally { ExitOperation(); }
+            catch
+            {
+                lease?.Dispose();
+                throw;
+            }
+            finally
+            {
+                ExitOperation();
+            }
         }
 
         /// <inheritdoc />
-        public async Task<ConversationSummaryTransaction> OpenSummaryTransactionAsync(string roleId, CancellationToken cancellationToken = default)
+        public async Task<ConversationSummaryTransaction> OpenSummaryTransactionAsync(string roleId,
+            CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             EnterOperation();
             SharedPathStateRegistry<PathState>.Lease lease = null;
             try
             {
-                string path = GetPath(roleId);
-                lease = AcquirePath(path);
+                string path = GetPath(roleId: roleId);
+                lease = AcquirePath(path: path);
                 PathState state = lease.State;
                 while (true)
                 {
-                    await state.Gate.WaitAsync(cancellationToken);
+                    await state.Gate.WaitAsync(cancellationToken: cancellationToken);
                     string summary = null;
                     long baseline;
                     DurabilityRequest pending = null;
@@ -756,7 +808,7 @@ namespace CoreAI.Ai
                             summary = await RunOffThread(() =>
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                return ReadSummaryCoreStrict(roleId, receipt, null);
+                                return ReadSummaryCoreStrict(roleId: roleId, receipt: receipt, beforeMutation: null);
                             });
                         }
                         catch (Exception ex)
@@ -765,63 +817,88 @@ namespace CoreAI.Ai
                         }
                         finally
                         {
-                            if (receipt.Mutated) pending = state.RecordMutation(this);
+                            if (receipt.Mutated) pending = state.RecordMutation(owner: this);
                             else if (failure == null) pending = state.Pending;
                         }
+
                         baseline = state.Revision;
                     }
-                    finally { state.Gate.Release(); }
+                    finally
+                    {
+                        state.Gate.Release();
+                    }
 
                     if (pending != null)
-                    {
-                        try { await ConfirmPendingAsync(state, pending); }
+                        try
+                        {
+                            await ConfirmPendingAsync(state: state, pending: pending);
+                        }
                         catch (Exception confirmationFailure)
                         {
                             if (failure == null) throw;
-                            LogStorageFailure("Load", confirmationFailure);
+                            LogStorageFailure(operation: "Load", ex: confirmationFailure);
                         }
-                    }
-                    if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
-                    if (pending == null) return CreateTransaction(roleId, path, state, baseline, summary, lease);
+
+                    if (failure != null) ExceptionDispatchInfo.Capture(source: failure).Throw();
+                    if (pending == null)
+                        return CreateTransaction(roleId: roleId, path: path, state: state, baseline: baseline,
+                            summary: summary, lease: lease);
                 }
             }
-            catch { lease?.Dispose(); throw; }
-            finally { ExitOperation(); }
+            catch
+            {
+                lease?.Dispose();
+                throw;
+            }
+            finally
+            {
+                ExitOperation();
+            }
         }
 
         private ConversationSummaryTransaction CreateTransaction(string roleId, string path, PathState state,
             long baseline, string summary, IDisposable lease)
         {
             DurabilityRequest ownPending = null;
+
             bool Commit(string value)
             {
                 EnterOperation();
                 try
                 {
                     RequireSynchronousConfirmation();
-                    if (!state.Gate.Wait(0)) throw new InvalidOperationException("Summary file is busy; use asynchronous context preparation.");
+                    if (!state.Gate.Wait(millisecondsTimeout: 0))
+                        throw new InvalidOperationException(
+                            message: "Summary file is busy; use asynchronous context preparation.");
                     try
                     {
                         if (state.Revision != (ownPending?.Generation ?? baseline)) return false;
                         if (ownPending == null)
                         {
-                            WriteSummaryCore(path, value, roleId);
-                            ownPending = state.RecordMutation(this);
+                            WriteSummaryCore(path: path, summary: value, roleId: roleId);
+                            ownPending = state.RecordMutation(owner: this);
                         }
                     }
-                    finally { state.Gate.Release(); }
-                    ConfirmPendingSync(state, ownPending);
+                    finally
+                    {
+                        state.Gate.Release();
+                    }
+
+                    ConfirmPendingSync(state: state, pending: ownPending);
                     return state.Revision == ownPending.Generation;
                 }
-                finally { ExitOperation(); }
+                finally
+                {
+                    ExitOperation();
+                }
             }
 
-            async Task<bool> CommitAsync(string value, CancellationToken token)
+            async Task<bool> CommitAsync(string value, CancellationToken token, IAiTurnCommitGuard guard)
             {
                 EnterOperation();
                 try
                 {
-                    await state.Gate.WaitAsync(token);
+                    await state.Gate.WaitAsync(cancellationToken: token);
                     try
                     {
                         if (state.Revision != (ownPending?.Generation ?? baseline)) return false;
@@ -831,59 +908,86 @@ namespace CoreAI.Ai
                             {
                                 token.ThrowIfCancellationRequested();
                                 PersistedDto dto = new() { Summary = value, RoleId = roleId };
-                                AtomicWriteAllText(path, JsonConvert.SerializeObject(dto, JsonSettings), token);
+                                AtomicWriteAllText(path: path,
+                                    contents: JsonConvert.SerializeObject(value: dto, settings: JsonSettings),
+                                    cancellationToken: token, guard: guard);
                             });
-                            ownPending = state.RecordMutation(this);
+                            ownPending = state.RecordMutation(owner: this);
                         }
                     }
-                    finally { state.Gate.Release(); }
-                    await ConfirmPendingAsync(state, ownPending);
+                    finally
+                    {
+                        state.Gate.Release();
+                    }
+
+                    await ConfirmPendingAsync(state: state, pending: ownPending);
                     return state.Revision == ownPending.Generation;
                 }
-                finally { ExitOperation(); }
+                finally
+                {
+                    ExitOperation();
+                }
             }
-            return new ConversationSummaryTransaction(summary, Commit, CommitAsync, lease);
+            // WHY: The plain delegate keeps unguarded turns on the existing path; the guarded one re-checks the turn at publication.
+            return new ConversationSummaryTransaction(summary: summary, commit: Commit,
+                commitAsync: (value, token) => CommitAsync(value, token, null), lease: lease,
+                guardedCommitAsync: CommitAsync);
         }
 
         private bool DeleteSummaryCore(string path)
         {
             try
             {
-                return TryDeleteFile(path);
+                return TryDeleteFile(path: path);
             }
             catch (Exception ex)
             {
-                LogStorageFailure("Clear", ex);
+                LogStorageFailure(operation: "Clear", ex: ex);
                 throw;
             }
         }
 
         private static bool TryDeleteFile(string path)
         {
-            ValidateExistingParent(path);
-            try { _ = File.GetAttributes(path); }
-            catch (FileNotFoundException) { return false; }
-            catch (DirectoryNotFoundException) { return false; }
-            File.Delete(path);
+            ValidateExistingParent(path: path);
+            try
+            {
+                _ = File.GetAttributes(path: path);
+            }
+            catch (FileNotFoundException)
+            {
+                return false;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return false;
+            }
+
+            File.Delete(path: path);
             return true;
         }
 
         /// <summary>Distinguishes an absent directory from an unreadable path or a file used as a directory.</summary>
         private static void ValidateExistingParent(string path)
         {
-            string parent = Path.GetDirectoryName(path);
-            while (!string.IsNullOrEmpty(parent))
+            string parent = Path.GetDirectoryName(path: path);
+            while (!string.IsNullOrEmpty(value: parent))
             {
                 try
                 {
-                    FileAttributes attributes = File.GetAttributes(parent);
+                    FileAttributes attributes = File.GetAttributes(path: parent);
                     if ((attributes & FileAttributes.Directory) == 0)
-                        throw new IOException("Summary storage parent is not a directory.");
+                        throw new IOException(message: "Summary storage parent is not a directory.");
                     return;
                 }
-                catch (FileNotFoundException) { }
-                catch (DirectoryNotFoundException) { }
-                parent = Path.GetDirectoryName(parent);
+                catch (FileNotFoundException)
+                {
+                }
+                catch (DirectoryNotFoundException)
+                {
+                }
+
+                parent = Path.GetDirectoryName(path: parent);
             }
         }
 
@@ -891,7 +995,7 @@ namespace CoreAI.Ai
         {
             // WHY: roleId may be a scoped persistence key and exception messages commonly repeat the
             // filesystem path. Keep diagnostics actionable without disclosing either identity data or keys.
-            _log?.Error($"[FileConversationSummaryStore] {operation} failed ({ex.GetType().Name}).");
+            _log?.Error(message: $"[FileConversationSummaryStore] {operation} failed ({ex.GetType().Name}).");
         }
 
         /// <summary>
@@ -910,10 +1014,7 @@ namespace CoreAI.Ai
         {
             lock (_lifeLock)
             {
-                if (_disposed)
-                {
-                    throw new ObjectDisposedException(nameof(FileConversationSummaryStore));
-                }
+                if (_disposed) throw new ObjectDisposedException(objectName: nameof(FileConversationSummaryStore));
             }
         }
 
@@ -921,10 +1022,7 @@ namespace CoreAI.Ai
         {
             lock (_lifeLock)
             {
-                if (_disposed)
-                {
-                    throw new ObjectDisposedException(nameof(FileConversationSummaryStore));
-                }
+                if (_disposed) throw new ObjectDisposedException(objectName: nameof(FileConversationSummaryStore));
 
                 _activeCount++;
             }
@@ -940,15 +1038,15 @@ namespace CoreAI.Ai
 
         private static SharedPathStateRegistry<PathState>.Lease AcquirePath(string path)
         {
-            SharedPathStateRegistry<PathState>.Lease lease = MutationGates.Acquire(path);
+            SharedPathStateRegistry<PathState>.Lease lease = MutationGates.Acquire(path: path);
             for (ConfirmationFrame frame = CurrentConfirmation.Value; frame != null; frame = frame.Previous)
-            {
-                if (ReferenceEquals(frame.State, lease.State))
+                if (ReferenceEquals(objA: frame.State, objB: lease.State))
                 {
                     lease.Dispose();
-                    throw new InvalidOperationException("A summary durability callback cannot reenter the same summary file.");
+                    throw new InvalidOperationException(
+                        message: "A summary durability callback cannot reenter the same summary file.");
                 }
-            }
+
             return lease;
         }
 
@@ -959,9 +1057,12 @@ namespace CoreAI.Ai
             try
             {
                 await pending.ConfirmAsync();
-                state.Confirmed(pending);
+                state.Confirmed(request: pending);
             }
-            finally { CurrentConfirmation.Value = previous; }
+            finally
+            {
+                CurrentConfirmation.Value = previous;
+            }
         }
 
         private static void ConfirmPendingSync(PathState state, DurabilityRequest pending)
@@ -980,14 +1081,17 @@ namespace CoreAI.Ai
                 // synchronous save poisoned the file and the next synchronous read threw - on the live
                 // chat-history reset and session-inspector paths. A hook that says false still throws
                 // above and leaves the mark, which is the guarantee worth keeping.
-                state.Confirmed(pending);
+                state.Confirmed(request: pending);
             }
-            finally { CurrentConfirmation.Value = previous; }
+            finally
+            {
+                CurrentConfirmation.Value = previous;
+            }
         }
 
         private string GetPath(string roleId)
         {
-            return Path.Combine(_dir, $"{SanitizedFileStem(roleId)}.json");
+            return Path.Combine(path1: _dir, path2: $"{SanitizedFileStem(roleId: roleId)}.json");
         }
 
         /// <summary>
@@ -997,55 +1101,60 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string SanitizedFileStem(string roleId)
         {
-            return AgentMemoryFileKey.FileStem(roleId);
+            return AgentMemoryFileKey.FileStem(roleId: roleId);
         }
 
         private void EnsureLegacyMigration(string roleId, MigrationReceipt receipt, Action beforeMutation)
         {
-            AgentMemoryFileKey.MigrateLegacy(_dir, roleId, ".json", path =>
+            AgentMemoryFileKey.MigrateLegacy(directory: _dir, roleId: roleId, extension: ".json", path =>
             {
-                PersistedDto dto = JsonConvert.DeserializeObject<PersistedDto>(File.ReadAllText(path), JsonSettings)
-                    ?? throw new InvalidDataException("Legacy summary is corrupt.");
-                if (dto.RoleId != null ? !string.Equals(dto.RoleId, roleId, StringComparison.Ordinal)
-                    : !AgentMemoryFileKey.CanAdoptUntaggedLegacy(roleId, path, ".json"))
-                    throw new InvalidDataException("Legacy summary identity is ambiguous; explicit identity repair is required.");
-            }, receipt, beforeMutation);
+                PersistedDto dto =
+                    JsonConvert.DeserializeObject<PersistedDto>(value: File.ReadAllText(path: path),
+                        settings: JsonSettings)
+                    ?? throw new InvalidDataException(message: "Legacy summary is corrupt.");
+                if (dto.RoleId != null
+                        ? !string.Equals(a: dto.RoleId, b: roleId, comparisonType: StringComparison.Ordinal)
+                        : !AgentMemoryFileKey.CanAdoptUntaggedLegacy(roleId: roleId, path: path, extension: ".json"))
+                    throw new InvalidDataException(
+                        message: "Legacy summary identity is ambiguous; explicit identity repair is required.");
+            }, receipt: receipt, beforeMutation: beforeMutation);
         }
 
         private void SettleSync(PathState state, DurabilityRequest pending, Exception failure, string operation)
         {
             if (pending != null)
-            {
-                try { ConfirmPendingSync(state, pending); }
+                try
+                {
+                    ConfirmPendingSync(state: state, pending: pending);
+                }
                 catch (Exception confirmationFailure)
                 {
                     if (failure == null) throw;
-                    LogStorageFailure(operation, confirmationFailure);
+                    LogStorageFailure(operation: operation, ex: confirmationFailure);
                 }
-            }
-            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+
+            if (failure != null) ExceptionDispatchInfo.Capture(source: failure).Throw();
         }
 
         private async Task SettleAsync(PathState state, MutationOutcome outcome, string operation)
         {
             if (outcome.Pending != null)
-            {
-                try { await ConfirmPendingAsync(state, outcome.Pending); }
+                try
+                {
+                    await ConfirmPendingAsync(state: state, pending: outcome.Pending);
+                }
                 catch (Exception confirmationFailure)
                 {
                     if (outcome.Error == null) throw;
-                    LogStorageFailure(operation, confirmationFailure);
+                    LogStorageFailure(operation: operation, ex: confirmationFailure);
                 }
-            }
-            if (outcome.Error != null) ExceptionDispatchInfo.Capture(outcome.Error).Throw();
+
+            if (outcome.Error != null) ExceptionDispatchInfo.Capture(source: outcome.Error).Throw();
         }
 
         private void EnsureDir()
         {
-            if (!Directory.Exists(_dir))
-            {
-                Directory.CreateDirectory(_dir);
-            }
+            if (!Directory.Exists(path: _dir)) Directory.CreateDirectory(path: _dir);
         }
 
         /// <summary>
@@ -1055,41 +1164,41 @@ namespace CoreAI.Ai
         /// file name and JSON shape are unchanged. Callers hold the per-path gate, so the
         /// exists/replace-versus-move decision cannot race another in-process writer for the same target.
         /// </summary>
-        private static void AtomicWriteAllText(string path, string contents, CancellationToken cancellationToken = default)
+        private static void AtomicWriteAllText(string path, string contents,
+            CancellationToken cancellationToken = default, IAiTurnCommitGuard guard = null)
         {
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
+            string dir = Path.GetDirectoryName(path: path);
+            if (!string.IsNullOrEmpty(value: dir) && !Directory.Exists(path: dir)) Directory.CreateDirectory(path: dir);
 
-            string tmpPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            string tmpPath = path + "." + Guid.NewGuid().ToString(format: "N") + ".tmp";
             try
             {
-                File.WriteAllText(tmpPath, contents);
-                cancellationToken.ThrowIfCancellationRequested();
-                if (File.Exists(path))
+                File.WriteAllText(path: tmpPath, contents: contents);
+                // WHY: The guard shares the swap's critical section so a retired turn cannot publish a new generation.
+                if (!AiTurnCommit.Try(guard: guard, commit: () =>
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        if (File.Exists(path: path))
+                            File.Replace(sourceFileName: tmpPath, destinationFileName: path,
+                                destinationBackupFileName: null);
+                        else
+                            File.Move(sourceFileName: tmpPath, destFileName: path);
+                    }))
                 {
-                    File.Replace(tmpPath, path, null);
-                }
-                else
-                {
-                    File.Move(tmpPath, path);
+                    throw new AiTurnCommit.RevokedException();
                 }
             }
             finally
             {
-                if (File.Exists(tmpPath))
-                {
+                if (File.Exists(path: tmpPath))
                     try
                     {
-                        File.Delete(tmpPath);
+                        File.Delete(path: tmpPath);
                     }
                     catch
                     {
                         /* best-effort cleanup */
                     }
-                }
             }
         }
     }

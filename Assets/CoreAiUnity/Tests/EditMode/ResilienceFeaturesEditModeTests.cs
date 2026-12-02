@@ -1,6 +1,7 @@
 #if COREAI_LLM
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CoreAI;
@@ -55,9 +56,6 @@ namespace CoreAI.Tests.EditMode
 
             public int MaxToolCallRoundtripsOverride { get; set; } = 10;
             public int MaxToolCallRoundtrips => MaxToolCallRoundtripsOverride;
-
-            public int MaxToolCallHistoryMessagesOverride { get; set; } = 20;
-            public int MaxToolCallHistoryMessages => MaxToolCallHistoryMessagesOverride;
         }
 
         /// <summary>
@@ -77,17 +75,15 @@ namespace CoreAI.Tests.EditMode
 
         private static MEAI.FunctionCallContent MakeToolCall(string name)
         {
-            return new MEAI.FunctionCallContent($"call_{name}_{Guid.NewGuid():N}", name);
+            return new MEAI.FunctionCallContent(callId: $"call_{name}_{Guid.NewGuid():N}", name: name);
         }
 
         private static MEAI.ChatOptions MakeChatOptions(params (string name, Delegate func)[] tools)
         {
             MEAI.ChatOptions opts = new() { Tools = new List<MEAI.AITool>() };
             foreach ((string name, Delegate func) in tools)
-            {
-                opts.Tools.Add(MEAI.AIFunctionFactory.Create(func,
-                    new MEAI.AIFunctionFactoryOptions { Name = name, Description = $"Tool {name}" }));
-            }
+                opts.Tools.Add(item: MEAI.AIFunctionFactory.Create(method: func,
+                    options: new MEAI.AIFunctionFactoryOptions { Name = name, Description = $"Tool {name}" }));
 
             return opts;
         }
@@ -98,21 +94,31 @@ namespace CoreAI.Tests.EditMode
         public async Task ToolResultTruncation_LargeResult_IsSoftTruncated()
         {
             ResilienceSettings settings = new() { MaxToolResultCharsOverride = 100 };
-            string bigResult = new('A', 500);
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool>(), true, "test", 3);
+            string bigResult = new(c: 'A', count: 500);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool>(), allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<string> func = () => bigResult;
             MEAI.ChatOptions opts = MakeChatOptions(("big_tool", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("big_tool"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "big_tool"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded);
+            Assert.IsTrue(condition: result.Succeeded);
             string text = result.Result.Result?.ToString() ?? "";
-            Assert.That(text, Does.Contain("truncated"), "Should have truncation notice");
-            Assert.That(text, Does.Contain("500"), "Should mention original length");
-            Assert.That(text.Length, Is.LessThan(300), "Should be much smaller than original");
+            Assert.That(actual: text, expression: Does.Contain(expected: "truncated"),
+                message: "Should have truncation notice");
+            Assert.That(actual: text, expression: Does.Contain(expected: "500"),
+                message: "Should mention original length");
+            // WHY: the head note and end marker are fixed overhead; the kept payload is what the cap limits.
+            Assert.That(actual: text, expression: Does.Contain(expected: new string(c: 'A', count: 100)),
+                message: "Should keep the first 100 characters");
+            Assert.That(actual: text, expression: Does.Not.Contain(expected: new string(c: 'A', count: 101)),
+                message: "Should cut the payload at the cap");
+            Assert.That(actual: text.Length, expression: Is.LessThan(expected: bigResult.Length),
+                message: "Should be smaller than original");
         }
 
         [Test]
@@ -120,37 +126,42 @@ namespace CoreAI.Tests.EditMode
         {
             ResilienceSettings settings = new() { MaxToolResultCharsOverride = 8000 };
             string smallResult = "OK, crafted Iron Sword.";
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool>(), true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool>(), allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<string> func = () => smallResult;
             MEAI.ChatOptions opts = MakeChatOptions(("small_tool", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("small_tool"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "small_tool"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded);
-            Assert.AreEqual(smallResult, result.Result.Result?.ToString(),
-                "Small result should not be truncated");
+            Assert.IsTrue(condition: result.Succeeded);
+            Assert.AreEqual(expected: smallResult, actual: result.Result.Result?.ToString(),
+                message: "Small result should not be truncated");
         }
 
         [Test]
-        public async Task ToolResultTruncation_DisabledWhenZero()
+        public async Task ToolResultHardCap_DisabledWhenZero()
         {
             ResilienceSettings settings = new() { MaxToolResultCharsOverride = 0 };
-            string bigResult = new('X', 50_000);
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool>(), true, "test", 3);
+            string bigResult = new(c: 'X', count: 50_000);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool>(), allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<string> func = () => bigResult;
             MEAI.ChatOptions opts = MakeChatOptions(("huge_tool", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("huge_tool"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "huge_tool"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded);
-            Assert.AreEqual(bigResult, result.Result.Result?.ToString(),
-                "Zero maxToolResultChars should disable truncation");
+            Assert.IsTrue(condition: result.Succeeded);
+            string delivered = result.Result.Result.ToString();
+            StringAssert.StartsWith(expected: bigResult + "\n[Result size: 50000 characters", actual: delivered);
+            StringAssert.DoesNotContain(expected: "truncated", actual: delivered);
         }
 
         // ==================== Per-Tool Timeout ====================
@@ -159,55 +170,62 @@ namespace CoreAI.Tests.EditMode
         public async Task ToolTimeout_SlowTool_ReturnsTimeoutError()
         {
             ResilienceSettings settings = new() { DefaultToolTimeoutMsOverride = 200 }; // 200ms
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool>(), true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool>(), allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<CancellationToken, Task<string>> func = async ct =>
             {
-                await Task.Delay(10_000, ct); // 10 seconds — should be cancelled
+                await Task.Delay(millisecondsDelay: 10_000, cancellationToken: ct); // 10 seconds — should be cancelled
                 return "done";
             };
             MEAI.ChatOptions opts = MakeChatOptions(("slow_tool", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("slow_tool"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "slow_tool"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(result.Succeeded, "Slow tool should fail");
+            Assert.IsFalse(condition: result.Succeeded, message: "Slow tool should fail");
             string text = result.Result.Result?.ToString() ?? "";
-            Assert.That(text, Does.Contain("timed out"), "Should mention timeout");
+            Assert.That(actual: text, expression: Does.Contain(expected: "timed out"),
+                message: "Should mention timeout");
         }
 
         [Test]
         public async Task ToolTimeout_FastTool_Succeeds()
         {
             ResilienceSettings settings = new() { DefaultToolTimeoutMsOverride = 5000 }; // 5s
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool>(), true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool>(), allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<string> func = () => "fast-result";
             MEAI.ChatOptions opts = MakeChatOptions(("fast_tool", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("fast_tool"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "fast_tool"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded);
-            Assert.AreEqual("fast-result", result.Result.Result?.ToString());
+            Assert.IsTrue(condition: result.Succeeded);
+            Assert.AreEqual(expected: "fast-result", actual: result.Result.Result?.ToString());
         }
 
         [Test]
         public async Task ToolTimeout_DisabledWhenZero_NoTimeout()
         {
             ResilienceSettings settings = new() { DefaultToolTimeoutMsOverride = 0 };
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool>(), true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool>(), allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<string> func = () => "no-timeout-ok";
             MEAI.ChatOptions opts = MakeChatOptions(("tool", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("tool"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "tool"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded);
+            Assert.IsTrue(condition: result.Succeeded);
         }
 
         // ==================== Per-Tool Timeout Override ====================
@@ -221,22 +239,25 @@ namespace CoreAI.Tests.EditMode
         {
             ResilienceSettings settings = new() { DefaultToolTimeoutMsOverride = 200 };
             TimeoutStubTool waitingTool = new() { Name = "spawn_quiz", ToolTimeoutMsOverride = 10_000 };
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool> { waitingTool }, true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool> { waitingTool }, allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             // Outlives the 200 ms global budget on purpose: this is the student still reading the card.
             Func<CancellationToken, Task<string>> func = async ct =>
             {
-                await Task.Delay(600, ct);
+                await Task.Delay(millisecondsDelay: 600, cancellationToken: ct);
                 return "student-answered";
             };
             MEAI.ChatOptions opts = MakeChatOptions(("spawn_quiz", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("spawn_quiz"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "spawn_quiz"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded, "A tool with its own longer budget must not die on the global one");
-            Assert.AreEqual("student-answered", result.Result.Result?.ToString());
+            Assert.IsTrue(condition: result.Succeeded,
+                message: "A tool with its own longer budget must not die on the global one");
+            Assert.AreEqual(expected: "student-answered", actual: result.Result.Result?.ToString());
         }
 
         [Test]
@@ -244,24 +265,26 @@ namespace CoreAI.Tests.EditMode
         {
             ResilienceSettings settings = new() { DefaultToolTimeoutMsOverride = 30_000 };
             TimeoutStubTool impatientTool = new() { Name = "quick_tool", ToolTimeoutMsOverride = 200 };
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool> { impatientTool }, true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool> { impatientTool }, allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<CancellationToken, Task<string>> func = async ct =>
             {
-                await Task.Delay(10_000, ct);
+                await Task.Delay(millisecondsDelay: 10_000, cancellationToken: ct);
                 return "done";
             };
             MEAI.ChatOptions opts = MakeChatOptions(("quick_tool", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("quick_tool"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "quick_tool"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(result.Succeeded, "The override must cap the call, not only extend it");
+            Assert.IsFalse(condition: result.Succeeded, message: "The override must cap the call, not only extend it");
             string text = result.Result.Result?.ToString() ?? "";
-            Assert.That(text, Does.Contain("timed out"));
-            Assert.That(text, Does.Contain("200ms"),
-                "The error must report the budget that actually fired, or the log sends debugging astray");
+            Assert.That(actual: text, expression: Does.Contain(expected: "timed out"));
+            Assert.That(actual: text, expression: Does.Contain(expected: "200ms"),
+                message: "The error must report the budget that actually fired, or the log sends debugging astray");
         }
 
         [Test]
@@ -270,30 +293,33 @@ namespace CoreAI.Tests.EditMode
             ResilienceSettings settings = new() { DefaultToolTimeoutMsOverride = 200 };
             TimeoutStubTool waitingTool = new() { Name = "spawn_drag_and_drop", ToolTimeoutMsOverride = 0 };
             TimeoutStubTool ordinaryTool = new() { Name = "http_tool" };
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool> { waitingTool, ordinaryTool }, true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool> { waitingTool, ordinaryTool }, allowDuplicateToolCalls: true,
+                roleId: "test", maxConsecutiveErrors: 3);
 
             Func<CancellationToken, Task<string>> waiting = async ct =>
             {
-                await Task.Delay(600, ct);
+                await Task.Delay(millisecondsDelay: 600, cancellationToken: ct);
                 return "student-answered";
             };
             Func<CancellationToken, Task<string>> ordinary = async ct =>
             {
-                await Task.Delay(10_000, ct);
+                await Task.Delay(millisecondsDelay: 10_000, cancellationToken: ct);
                 return "never";
             };
             MEAI.ChatOptions opts =
                 MakeChatOptions(("spawn_drag_and_drop", waiting), ("http_tool", ordinary));
 
             ToolExecutionPolicy.ToolCallResult waited = await policy.ExecuteSingleAsync(
-                MakeToolCall("spawn_drag_and_drop"), opts, CancellationToken.None);
+                fc: MakeToolCall(name: "spawn_drag_and_drop"), chatOptions: opts,
+                cancellationToken: CancellationToken.None);
             ToolExecutionPolicy.ToolCallResult capped = await policy.ExecuteSingleAsync(
-                MakeToolCall("http_tool"), opts, CancellationToken.None);
+                fc: MakeToolCall(name: "http_tool"), chatOptions: opts, cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(waited.Succeeded, "0 must mean 'no per-call deadline', same as it does globally");
-            Assert.IsFalse(capped.Succeeded,
-                "Disabling one tool's deadline must not disarm the global one for every other tool");
+            Assert.IsTrue(condition: waited.Succeeded,
+                message: "0 must mean 'no per-call deadline', same as it does globally");
+            Assert.IsFalse(condition: capped.Succeeded,
+                message: "Disabling one tool's deadline must not disarm the global one for every other tool");
         }
 
         [Test]
@@ -301,21 +327,24 @@ namespace CoreAI.Tests.EditMode
         {
             ResilienceSettings settings = new() { DefaultToolTimeoutMsOverride = 200 };
             TimeoutStubTool plainTool = new() { Name = "slow_tool" };
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool> { plainTool }, true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool> { plainTool }, allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<CancellationToken, Task<string>> func = async ct =>
             {
-                await Task.Delay(10_000, ct);
+                await Task.Delay(millisecondsDelay: 10_000, cancellationToken: ct);
                 return "done";
             };
             MEAI.ChatOptions opts = MakeChatOptions(("slow_tool", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("slow_tool"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "slow_tool"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(result.Succeeded, "A tool declaring no override must behave exactly as before");
-            Assert.That(result.Result.Result?.ToString() ?? "", Does.Contain("200ms"));
+            Assert.IsFalse(condition: result.Succeeded,
+                message: "A tool declaring no override must behave exactly as before");
+            Assert.That(actual: result.Result.Result?.ToString() ?? "", expression: Does.Contain(expected: "200ms"));
         }
 
         [Test]
@@ -326,21 +355,23 @@ namespace CoreAI.Tests.EditMode
             // would silently fall back to the global budget on exactly those calls.
             ResilienceSettings settings = new() { DefaultToolTimeoutMsOverride = 200 };
             TimeoutStubTool waitingTool = new() { Name = "spawn_quiz", ToolTimeoutMsOverride = 10_000 };
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool> { waitingTool }, true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool> { waitingTool }, allowDuplicateToolCalls: true, roleId: "test",
+                maxConsecutiveErrors: 3);
 
             Func<CancellationToken, Task<string>> func = async ct =>
             {
-                await Task.Delay(600, ct);
+                await Task.Delay(millisecondsDelay: 600, cancellationToken: ct);
                 return "student-answered";
             };
             MEAI.ChatOptions opts = MakeChatOptions(("spawn_quiz", func));
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(MakeToolCall("Spawn_Quiz"), opts, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "Spawn_Quiz"), chatOptions: opts,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded);
-            Assert.AreEqual("student-answered", result.Result.Result?.ToString());
+            Assert.IsTrue(condition: result.Succeeded);
+            Assert.AreEqual(expected: "student-answered", actual: result.Result.Result?.ToString());
         }
 
         // ==================== CoreAISettings Static Proxy ====================
@@ -355,14 +386,14 @@ namespace CoreAI.Tests.EditMode
 
             try
             {
-                Assert.AreEqual(8000, CoreAISettings.MaxToolResultChars,
-                    "Default MaxToolResultChars should be 8000");
-                Assert.AreEqual(30000, CoreAISettings.DefaultToolTimeoutMs,
-                    "Default DefaultToolTimeoutMs should be 30000");
-                Assert.AreEqual(0, CoreAISettings.MaxResponseChars,
-                    "Default MaxResponseChars should be 0 (disabled)");
-                Assert.AreEqual(20, CoreAISettings.MaxToolCallRoundtrips,
-                    "Default MaxToolCallRoundtrips should be 20");
+                Assert.AreEqual(expected: 0, actual: CoreAISettings.MaxToolResultChars);
+                Assert.AreEqual(expected: 32_000, actual: CoreAISettings.ToolResultWarnChars);
+                Assert.AreEqual(expected: 30000, actual: CoreAISettings.DefaultToolTimeoutMs,
+                    message: "Default DefaultToolTimeoutMs should be 30000");
+                Assert.AreEqual(expected: 0, actual: CoreAISettings.MaxResponseChars,
+                    message: "Default MaxResponseChars should be 0 (disabled)");
+                Assert.AreEqual(expected: 0, actual: CoreAISettings.MaxToolCallRoundtrips,
+                    message: "Default MaxToolCallRoundtrips should be unlimited");
             }
             finally
             {
@@ -379,31 +410,49 @@ namespace CoreAI.Tests.EditMode
 
             try
             {
-                CoreAISettings.MaxToolResultChars = 500;
-                Assert.AreEqual(500, CoreAISettings.MaxToolResultChars);
+                CoreAISettings.Instance = new CoreAISettingsOptions
+                    { MaxToolResultChars = 500, ToolResultWarnChars = 1000, AssumedContextWindowTokens = 0 };
+                Assert.AreEqual(expected: 500, actual: CoreAISettings.MaxToolResultChars);
+                Assert.AreEqual(expected: 1000, actual: CoreAISettings.ToolResultWarnChars);
+                Assert.AreEqual(expected: 0, actual: CoreAISettings.AssumedContextWindowTokens);
 
                 CoreAISettings.DefaultToolTimeoutMs = 1000;
-                Assert.AreEqual(1000, CoreAISettings.DefaultToolTimeoutMs);
+                Assert.AreEqual(expected: 1000, actual: CoreAISettings.DefaultToolTimeoutMs);
 
                 CoreAISettings.MaxResponseChars = 2000;
-                Assert.AreEqual(2000, CoreAISettings.MaxResponseChars);
+                Assert.AreEqual(expected: 2000, actual: CoreAISettings.MaxResponseChars);
 
                 CoreAISettings.MaxToolCallRoundtrips = 5;
-                Assert.AreEqual(5, CoreAISettings.MaxToolCallRoundtrips);
+                Assert.AreEqual(expected: 5, actual: CoreAISettings.MaxToolCallRoundtrips);
 
                 CoreAISettings.ResetOverrides();
-                Assert.AreEqual(8000, CoreAISettings.MaxToolResultChars, "Should reset to default");
+                CoreAISettings.Instance = null;
+                Assert.AreEqual(expected: 0, actual: CoreAISettings.MaxToolResultChars);
+                Assert.AreEqual(expected: 32_000, actual: CoreAISettings.ToolResultWarnChars);
+                Assert.AreEqual(expected: 32_768, actual: CoreAISettings.AssumedContextWindowTokens);
             }
             finally
             {
                 CoreAISettings.Instance = original;
                 CoreAISettings.ResetOverrides();
             }
+        }
+
+        [Test]
+        public void SettingsOptions_CopyKeepsTheWarningHardCapAndWindowAssumption()
+        {
+            CoreAISettingsOptions source = new()
+                { MaxToolResultChars = 8000, ToolResultWarnChars = 18_000, AssumedContextWindowTokens = 8192 };
+            CoreAISettingsOptions copy = CoreAISettingsOptions.From(source: source);
+
+            Assert.AreEqual(expected: 8000, actual: copy.MaxToolResultChars);
+            Assert.AreEqual(expected: 18_000, actual: copy.ToolResultWarnChars);
+            Assert.AreEqual(expected: 8192, actual: copy.AssumedContextWindowTokens);
         }
         // ==================== Tool Call History Truncation (v2.2.0) ====================
 
         [Test]
-        public void CoreAISettings_MaxToolCallHistoryMessages_DefaultIs20()
+        public void CoreAISettings_CompactionSettings_HaveTheirDefaults()
         {
             CoreAISettings.ResetOverrides();
             ICoreAISettings original = CoreAISettings.Instance;
@@ -411,8 +460,14 @@ namespace CoreAI.Tests.EditMode
 
             try
             {
-                Assert.AreEqual(20, CoreAISettings.MaxToolCallHistoryMessages,
-                    "Default MaxToolCallHistoryMessages should be 20 (0 = explicit opt-out, unlimited)");
+                Assert.IsTrue(condition: CoreAISettings.EnableConversationHistorySummarization,
+                    message: "Automatic compaction is on by default.");
+                Assert.AreEqual(expected: ICoreAISettings.DefaultConversationRolledSummaryMaxTokens,
+                    actual: CoreAISettings.ConversationRolledSummaryMaxTokens);
+                Assert.AreEqual(expected: "", actual: CoreAISettings.ConversationCompactionRoutingProfileId,
+                    message: "The summary goes through the session's own route by default.");
+                Assert.AreEqual(expected: ConversationCompactionFallback.DropOldest,
+                    actual: CoreAISettings.ConversationCompactionFallback);
             }
             finally
             {
@@ -421,7 +476,7 @@ namespace CoreAI.Tests.EditMode
         }
 
         [Test]
-        public void CoreAISettings_MaxToolCallHistoryMessages_OverrideWorks()
+        public void CoreAISettings_CompactionSettings_OffOnOff()
         {
             CoreAISettings.ResetOverrides();
             ICoreAISettings original = CoreAISettings.Instance;
@@ -429,15 +484,23 @@ namespace CoreAI.Tests.EditMode
 
             try
             {
-                CoreAISettings.MaxToolCallHistoryMessages = 6;
-                Assert.AreEqual(6, CoreAISettings.MaxToolCallHistoryMessages);
+                CoreAISettings.EnableConversationHistorySummarization = false;
+                CoreAISettings.ConversationCompactionFallback = ConversationCompactionFallback.None;
+                CoreAISettings.ConversationCompactionRoutingProfileId = "cheap";
+                CoreAISettings.ConversationRolledSummaryMaxTokens = 512;
+                Assert.IsFalse(condition: CoreAISettings.EnableConversationHistorySummarization);
+                Assert.AreEqual(expected: ConversationCompactionFallback.None,
+                    actual: CoreAISettings.ConversationCompactionFallback);
+                Assert.AreEqual(expected: "cheap", actual: CoreAISettings.ConversationCompactionRoutingProfileId);
+                Assert.AreEqual(expected: 512, actual: CoreAISettings.ConversationRolledSummaryMaxTokens);
 
-                CoreAISettings.MaxToolCallHistoryMessages = 0;
-                Assert.AreEqual(0, CoreAISettings.MaxToolCallHistoryMessages,
-                    "0 must be honored as an explicit opt-out (unlimited)");
+                CoreAISettings.EnableConversationHistorySummarization = true;
+                Assert.IsTrue(condition: CoreAISettings.EnableConversationHistorySummarization);
 
                 CoreAISettings.ResetOverrides();
-                Assert.AreEqual(20, CoreAISettings.MaxToolCallHistoryMessages, "Should reset to default (20)");
+                Assert.IsTrue(condition: CoreAISettings.EnableConversationHistorySummarization);
+                Assert.AreEqual(expected: ConversationCompactionFallback.DropOldest,
+                    actual: CoreAISettings.ConversationCompactionFallback);
             }
             finally
             {
@@ -451,37 +514,38 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void RateLimiterMetrics_Struct_HoldsValues()
         {
-            RateLimiterMetrics m = new(10, 60, 3, 7);
-            Assert.AreEqual(10, m.MaxRequestsPerWindow);
-            Assert.AreEqual(60, m.WindowSeconds);
-            Assert.AreEqual(3, m.AcceptedInWindow);
-            Assert.AreEqual(7, m.TotalRejected);
+            RateLimiterMetrics m = new(maxRequestsPerWindow: 10, windowSeconds: 60, acceptedInWindow: 3,
+                totalRejected: 7);
+            Assert.AreEqual(expected: 10, actual: m.MaxRequestsPerWindow);
+            Assert.AreEqual(expected: 60, actual: m.WindowSeconds);
+            Assert.AreEqual(expected: 3, actual: m.AcceptedInWindow);
+            Assert.AreEqual(expected: 7, actual: m.TotalRejected);
         }
 
         [Test]
         public async Task RateLimiterMetrics_InGameLlmChatService_TracksRejections()
         {
             // Create a service with max 2 requests per 60s window
-            StubLlmClient stubLlm = new("pong");
+            StubLlmClient stubLlm = new(response: "pong");
             StubSystemPromptProvider stubPrompts = new();
-            InGameLlmChatService service = new(stubLlm, stubPrompts, 24,
-                2, 60);
+            InGameLlmChatService service = new(llm: stubLlm, systemPrompts: stubPrompts, maxMessages: 24,
+                maxRequestsPerWindow: 2, rateLimitWindowSeconds: 60);
 
             // First two should succeed (rate limiter accepts)
-            LlmCompletionResult r1 = await service.SendPlayerMessageAsync("msg1");
-            LlmCompletionResult r2 = await service.SendPlayerMessageAsync("msg2");
+            LlmCompletionResult r1 = await service.SendPlayerMessageAsync(message: "msg1");
+            LlmCompletionResult r2 = await service.SendPlayerMessageAsync(message: "msg2");
 
             // Third should be rate-limited
-            LlmCompletionResult r3 = await service.SendPlayerMessageAsync("msg3");
-            Assert.IsFalse(r3.Ok, "Third request should be rate-limited");
-            Assert.That(r3.Error, Does.Contain("rate_limited"));
+            LlmCompletionResult r3 = await service.SendPlayerMessageAsync(message: "msg3");
+            Assert.IsFalse(condition: r3.Ok, message: "Third request should be rate-limited");
+            Assert.That(actual: r3.Error, expression: Does.Contain(expected: "rate_limited"));
 
             // Check metrics
             RateLimiterMetrics metrics = service.GetRateLimiterMetrics();
-            Assert.AreEqual(2, metrics.MaxRequestsPerWindow);
-            Assert.AreEqual(60, metrics.WindowSeconds);
-            Assert.AreEqual(2, metrics.AcceptedInWindow);
-            Assert.AreEqual(1, metrics.TotalRejected, "Should have 1 rejection");
+            Assert.AreEqual(expected: 2, actual: metrics.MaxRequestsPerWindow);
+            Assert.AreEqual(expected: 60, actual: metrics.WindowSeconds);
+            Assert.AreEqual(expected: 2, actual: metrics.AcceptedInWindow);
+            Assert.AreEqual(expected: 1, actual: metrics.TotalRejected, message: "Should have 1 rejection");
         }
 
         // ==================== Helpers for rate limiter tests ====================
@@ -497,7 +561,7 @@ namespace CoreAI.Tests.EditMode
 
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = _response });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = _response });
             }
 
             public IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(LlmCompletionRequest request,
@@ -521,140 +585,138 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task Fallback_PrimarySucceeds_SecondaryNotCalled()
         {
-            StubLlmClient primary = new("primary-ok");
-            CountingLlmClient secondary = new("secondary-ok");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StubLlmClient primary = new(response: "primary-ok");
+            CountingLlmClient secondary = new(response: "secondary-ok");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             LlmCompletionResult result =
-                await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "test" });
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("primary-ok", result.Content);
-            Assert.AreEqual(0, secondary.CallCount, "Secondary should not be called when primary succeeds");
-            Assert.AreEqual(0, fallback.FallbackCount);
+                await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "test" });
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "primary-ok", actual: result.Content);
+            Assert.AreEqual(expected: 0, actual: secondary.CallCount,
+                message: "Secondary should not be called when primary succeeds");
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount);
         }
 
         [Test]
         public async Task Fallback_PrimaryFails_SecondaryIsCalled()
         {
             FailingLlmClient primary = new();
-            StubLlmClient secondary = new("secondary-ok");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StubLlmClient secondary = new(response: "secondary-ok");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             LlmCompletionResult result =
-                await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "test" });
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("secondary-ok", result.Content);
-            Assert.AreEqual(1, fallback.FallbackCount);
+                await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "test" });
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "secondary-ok", actual: result.Content);
+            Assert.AreEqual(expected: 1, actual: fallback.FallbackCount);
         }
 
         [Test]
         public async Task Fallback_PrimaryReturnsRetryableError_SecondaryIsCalled()
         {
-            ErrorResultLlmClient primary = new(LlmErrorCode.BackendUnavailable);
-            StubLlmClient secondary = new("fallback-success");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            ErrorResultLlmClient primary = new(code: LlmErrorCode.BackendUnavailable);
+            StubLlmClient secondary = new(response: "fallback-success");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             LlmCompletionResult result =
-                await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "test" });
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("fallback-success", result.Content);
-            Assert.AreEqual(1, fallback.FallbackCount);
+                await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "test" });
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "fallback-success", actual: result.Content);
+            Assert.AreEqual(expected: 1, actual: fallback.FallbackCount);
         }
 
         [Test]
         public async Task Fallback_PrimaryReturnsRetryableErrorAfterToolExecution_SecondaryNotCalled()
         {
-            ErrorResultLlmClient primary = new(LlmErrorCode.BackendUnavailable, true);
-            CountingLlmClient secondary = new("secondary");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            ErrorResultLlmClient primary = new(code: LlmErrorCode.BackendUnavailable, withExecutedToolCall: true);
+            CountingLlmClient secondary = new(response: "secondary");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             LlmCompletionResult result =
-                await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "test" });
+                await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "test" });
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(1, result.ExecutedToolCalls.Count);
-            Assert.AreEqual(0, secondary.CallCount);
-            Assert.AreEqual(0, fallback.FallbackCount);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: 1, actual: result.ExecutedToolCalls.Count);
+            Assert.AreEqual(expected: 0, actual: secondary.CallCount);
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount);
         }
 
         [Test]
         public async Task Fallback_PrimaryReturnsNonRetryableError_SecondaryNotCalled()
         {
-            ErrorResultLlmClient primary = new(LlmErrorCode.InvalidRequest);
-            CountingLlmClient secondary = new("secondary");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            ErrorResultLlmClient primary = new(code: LlmErrorCode.InvalidRequest);
+            CountingLlmClient secondary = new(response: "secondary");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             LlmCompletionResult result =
-                await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "test" });
+                await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "test" });
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(LlmErrorCode.InvalidRequest, result.ErrorCode);
-            Assert.AreEqual(0, fallback.FallbackCount, "Non-retryable errors should not trigger fallback.");
-            Assert.AreEqual(0, secondary.CallCount, "Secondary must not be called for non-retryable error.");
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.InvalidRequest, actual: result.ErrorCode);
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount,
+                message: "Non-retryable errors should not trigger fallback.");
+            Assert.AreEqual(expected: 0, actual: secondary.CallCount,
+                message: "Secondary must not be called for non-retryable error.");
         }
 
         [Test]
         public async Task Fallback_PrimaryStreamingCompletesWithoutChunks_SecondaryStreamingIsCalled()
         {
             EmptyStreamingLlmClient primary = new();
-            StreamingCountingLlmClient secondary = new("secondary-stream");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StreamingCountingLlmClient secondary = new(text: "secondary-stream");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in fallback.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "test" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "test" }))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, fallback.FallbackCount);
-            Assert.AreEqual(1, secondary.StreamingCallCount);
-            Assert.AreEqual(2, chunks.Count);
-            Assert.AreEqual("secondary-stream", chunks[0].Text);
-            Assert.IsTrue(chunks[1].IsDone);
+            Assert.AreEqual(expected: 1, actual: fallback.FallbackCount);
+            Assert.AreEqual(expected: 1, actual: secondary.StreamingCallCount);
+            Assert.AreEqual(expected: 2, actual: chunks.Count);
+            Assert.AreEqual(expected: "secondary-stream", actual: chunks[index: 0].Text);
+            Assert.IsTrue(condition: chunks[index: 1].IsDone);
         }
 
         [Test]
         public async Task Fallback_PrimaryStreamingThrows_SecondaryStreamingIsCalled()
         {
             ThrowingStreamingLlmClient primary = new();
-            StreamingCountingLlmClient secondary = new("secondary-stream");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StreamingCountingLlmClient secondary = new(text: "secondary-stream");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in fallback.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "test" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "test" }))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, fallback.FallbackCount);
-            Assert.AreEqual(1, secondary.StreamingCallCount);
-            Assert.AreEqual(2, chunks.Count);
-            Assert.AreEqual("secondary-stream", chunks[0].Text);
-            Assert.IsTrue(chunks[1].IsDone);
+            Assert.AreEqual(expected: 1, actual: fallback.FallbackCount);
+            Assert.AreEqual(expected: 1, actual: secondary.StreamingCallCount);
+            Assert.AreEqual(expected: 2, actual: chunks.Count);
+            Assert.AreEqual(expected: "secondary-stream", actual: chunks[index: 0].Text);
+            Assert.IsTrue(condition: chunks[index: 1].IsDone);
         }
 
         [Test]
         public async Task Fallback_PrimaryStreamingNonRetryableErrorChunk_IsNotFallbacked()
         {
-            ErrorStreamingLlmClient primary = new(LlmErrorCode.InvalidRequest);
-            StreamingCountingLlmClient secondary = new("secondary-stream");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            ErrorStreamingLlmClient primary = new(code: LlmErrorCode.InvalidRequest);
+            StreamingCountingLlmClient secondary = new(text: "secondary-stream");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in fallback.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "test" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "test" }))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(0, fallback.FallbackCount);
-            Assert.AreEqual(0, secondary.StreamingCallCount);
-            Assert.AreEqual(1, chunks.Count, "Primary non-retryable error chunk should be preserved.");
-            Assert.AreEqual("primary-error", chunks[0].Error);
-            Assert.AreEqual(LlmErrorCode.InvalidRequest, chunks[0].ErrorCode);
-            Assert.IsFalse(chunks[0].IsDone);
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount);
+            Assert.AreEqual(expected: 0, actual: secondary.StreamingCallCount);
+            Assert.AreEqual(expected: 1, actual: chunks.Count,
+                message: "Primary non-retryable error chunk should be preserved.");
+            Assert.AreEqual(expected: "primary-error", actual: chunks[index: 0].Error);
+            Assert.AreEqual(expected: LlmErrorCode.InvalidRequest, actual: chunks[index: 0].ErrorCode);
+            Assert.IsFalse(condition: chunks[index: 0].IsDone);
         }
 
         [Test]
@@ -665,34 +727,36 @@ namespace CoreAI.Tests.EditMode
 
             // FailingLlmClient checks ct.ThrowIfCancellationRequested() first
             FailingLlmClient primary = new();
-            CountingLlmClient secondary = new("secondary");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            CountingLlmClient secondary = new(response: "secondary");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             try
             {
-                await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "test" }, cts.Token);
-                Assert.Fail("expected OperationCanceledException");
+                await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "test" },
+                    cancellationToken: cts.Token);
+                Assert.Fail(message: "expected OperationCanceledException");
             }
             catch (OperationCanceledException)
             {
             }
 
-            Assert.AreEqual(0, secondary.CallCount, "Secondary should not be called on cancellation");
-            Assert.AreEqual(0, fallback.FallbackCount);
+            Assert.AreEqual(expected: 0, actual: secondary.CallCount,
+                message: "Secondary should not be called on cancellation");
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount);
         }
 
         [Test]
         public async Task Fallback_MultipleFails_CounterIncrements()
         {
             FailingLlmClient primary = new();
-            StubLlmClient secondary = new("ok");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StubLlmClient secondary = new(response: "ok");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
-            await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "a" });
-            await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "b" });
-            await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "c" });
+            await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "a" });
+            await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "b" });
+            await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "c" });
 
-            Assert.AreEqual(3, fallback.FallbackCount);
+            Assert.AreEqual(expected: 3, actual: fallback.FallbackCount);
         }
 
         // ==================== FallbackLlmClientDecorator: commit-aware streaming fallback (F-09) ====================
@@ -701,55 +765,54 @@ namespace CoreAI.Tests.EditMode
         public async Task Fallback_ControlChunkThenInternalTimeout_FallsBackToSecondary()
         {
             ControlThenTimeoutStreamingLlmClient primary = new();
-            StreamingCountingLlmClient secondary = new("secondary-stream");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StreamingCountingLlmClient secondary = new(text: "secondary-stream");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in fallback.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "test" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "test" }))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, primary.StreamingCallCount);
-            Assert.AreEqual(1, fallback.FallbackCount,
-                "An internal timeout before any visible content must still fall back");
-            Assert.AreEqual(1, secondary.StreamingCallCount);
+            Assert.AreEqual(expected: 1, actual: primary.StreamingCallCount);
+            Assert.AreEqual(expected: 1, actual: fallback.FallbackCount,
+                message: "An internal timeout before any visible content must still fall back");
+            Assert.AreEqual(expected: 1, actual: secondary.StreamingCallCount);
 
             // First chunk is primary's benign control chunk (no visible text), then the full secondary stream.
-            Assert.AreEqual(3, chunks.Count);
-            Assert.IsTrue(string.IsNullOrEmpty(chunks[0].Text), "Control chunk carries no visible text");
-            Assert.AreEqual("secondary-stream", chunks[1].Text);
-            Assert.IsTrue(chunks[2].IsDone);
+            Assert.AreEqual(expected: 3, actual: chunks.Count);
+            Assert.IsTrue(condition: string.IsNullOrEmpty(value: chunks[index: 0].Text),
+                message: "Control chunk carries no visible text");
+            Assert.AreEqual(expected: "secondary-stream", actual: chunks[index: 1].Text);
+            Assert.IsTrue(condition: chunks[index: 2].IsDone);
         }
 
         [Test]
         public async Task Fallback_FirstTextChunkThenTimeout_DoesNotFallback_NoDoubleExecution()
         {
             TextThenTimeoutStreamingLlmClient primary = new();
-            StreamingCountingLlmClient secondary = new("secondary-stream");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StreamingCountingLlmClient secondary = new(text: "secondary-stream");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             List<LlmStreamChunk> chunks = new();
             try
             {
                 await foreach (LlmStreamChunk chunk in fallback.CompleteStreamingAsync(
-                                   new LlmCompletionRequest { AgentRoleId = "test" }))
-                {
-                    chunks.Add(chunk);
-                }
+                                   request: new LlmCompletionRequest { AgentRoleId = "test" }))
+                    chunks.Add(item: chunk);
 
-                Assert.Fail("Expected the internal timeout to propagate once content was already committed");
+                Assert.Fail(message: "Expected the internal timeout to propagate once content was already committed");
             }
             catch (OperationCanceledException)
             {
             }
 
-            Assert.AreEqual(1, chunks.Count, "Only the already-committed text chunk should have been yielded");
-            Assert.AreEqual("primary-text", chunks[0].Text);
-            Assert.AreEqual(0, fallback.FallbackCount, "Must not fall back once content was already committed");
-            Assert.AreEqual(0, secondary.StreamingCallCount,
-                "Secondary must not run - it would duplicate already-streamed content");
+            Assert.AreEqual(expected: 1, actual: chunks.Count,
+                message: "Only the already-committed text chunk should have been yielded");
+            Assert.AreEqual(expected: "primary-text", actual: chunks[index: 0].Text);
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount,
+                message: "Must not fall back once content was already committed");
+            Assert.AreEqual(expected: 0, actual: secondary.StreamingCallCount,
+                message: "Secondary must not run - it would duplicate already-streamed content");
         }
 
         [Test]
@@ -758,25 +821,27 @@ namespace CoreAI.Tests.EditMode
             CancellationTokenSource cts = new();
             cts.Cancel();
 
-            StreamingCountingLlmClient primary = new("primary-text");
-            StreamingCountingLlmClient secondary = new("secondary-text");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StreamingCountingLlmClient primary = new(text: "primary-text");
+            StreamingCountingLlmClient secondary = new(text: "secondary-text");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             try
             {
                 await foreach (LlmStreamChunk chunk in fallback.CompleteStreamingAsync(
-                                   new LlmCompletionRequest { AgentRoleId = "test" }, cts.Token))
+                                   request: new LlmCompletionRequest { AgentRoleId = "test" },
+                                   cancellationToken: cts.Token))
                 {
                 }
 
-                Assert.Fail("expected OperationCanceledException");
+                Assert.Fail(message: "expected OperationCanceledException");
             }
             catch (OperationCanceledException)
             {
             }
 
-            Assert.AreEqual(0, secondary.StreamingCallCount, "Secondary must not run on caller cancellation");
-            Assert.AreEqual(0, fallback.FallbackCount);
+            Assert.AreEqual(expected: 0, actual: secondary.StreamingCallCount,
+                message: "Secondary must not run on caller cancellation");
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount);
         }
 
         [Test]
@@ -787,16 +852,18 @@ namespace CoreAI.Tests.EditMode
 
             // The primary ignores the token and reports its failure as a result - the shape a transport that
             // swallows cancellation produces.
-            ErrorResultLlmClient primary = new(LlmErrorCode.Timeout);
-            CountingLlmClient secondary = new("secondary");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            ErrorResultLlmClient primary = new(code: LlmErrorCode.Timeout);
+            CountingLlmClient secondary = new(response: "secondary");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             LlmCompletionResult result =
-                await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "test" }, cts.Token);
+                await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "test" },
+                    cancellationToken: cts.Token);
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(0, secondary.CallCount, "Nobody is waiting for the secondary's answer.");
-            Assert.AreEqual(0, fallback.FallbackCount);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: 0, actual: secondary.CallCount,
+                message: "Nobody is waiting for the secondary's answer.");
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount);
         }
 
         [Test]
@@ -806,25 +873,27 @@ namespace CoreAI.Tests.EditMode
             cts.Cancel();
 
             EmptyStreamingLlmClient primary = new();
-            StreamingCountingLlmClient secondary = new("secondary-stream");
-            FallbackLlmClientDecorator fallback = new(primary, secondary);
+            StreamingCountingLlmClient secondary = new(text: "secondary-stream");
+            FallbackLlmClientDecorator fallback = new(primary: primary, secondary: secondary);
 
             try
             {
                 await foreach (LlmStreamChunk _ in fallback.CompleteStreamingAsync(
-                                   new LlmCompletionRequest { AgentRoleId = "test" }, cts.Token))
+                                   request: new LlmCompletionRequest { AgentRoleId = "test" },
+                                   cancellationToken: cts.Token))
                 {
                 }
 
-                Assert.Fail("expected OperationCanceledException");
+                Assert.Fail(message: "expected OperationCanceledException");
             }
             catch (OperationCanceledException)
             {
             }
 
-            Assert.AreEqual(0, secondary.StreamingCallCount,
+            Assert.AreEqual(expected: 0, actual: secondary.StreamingCallCount,
+                message:
                 "An empty primary stream after the caller cancelled is the cancellation, not a failed primary.");
-            Assert.AreEqual(0, fallback.FallbackCount);
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount);
         }
 
         [Test]
@@ -835,31 +904,36 @@ namespace CoreAI.Tests.EditMode
 
             // Both primaries throw a provider fault regardless of the token - the fallout a transport reports
             // while the caller is cancelling.
-            CountingLlmClient secondary = new("secondary");
-            FallbackLlmClientDecorator fallback = new(new FaultOnCompleteLlmClient(), secondary);
+            CountingLlmClient secondary = new(response: "secondary");
+            FallbackLlmClientDecorator fallback = new(primary: new FaultOnCompleteLlmClient(), secondary: secondary);
 
             OperationCanceledException caught = null;
             try
             {
-                await fallback.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "test" }, cts.Token);
+                await fallback.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "test" },
+                    cancellationToken: cts.Token);
             }
             catch (OperationCanceledException ex)
             {
                 caught = ex;
             }
 
-            Assert.IsNotNull(caught, "A failure after the caller cancelled must surface as the cancellation.");
-            Assert.IsInstanceOf<LlmClientException>(caught.InnerException, "The primary's fault stays attached.");
-            Assert.AreEqual(0, secondary.CallCount);
-            Assert.AreEqual(0, fallback.FallbackCount);
+            Assert.IsNotNull(anObject: caught,
+                message: "A failure after the caller cancelled must surface as the cancellation.");
+            Assert.IsInstanceOf<LlmClientException>(actual: caught.InnerException,
+                message: "The primary's fault stays attached.");
+            Assert.AreEqual(expected: 0, actual: secondary.CallCount);
+            Assert.AreEqual(expected: 0, actual: fallback.FallbackCount);
 
-            StreamingCountingLlmClient streamingSecondary = new("secondary-stream");
-            FallbackLlmClientDecorator streamingFallback = new(new ThrowingStreamingLlmClient(), streamingSecondary);
+            StreamingCountingLlmClient streamingSecondary = new(text: "secondary-stream");
+            FallbackLlmClientDecorator streamingFallback =
+                new(primary: new ThrowingStreamingLlmClient(), secondary: streamingSecondary);
             caught = null;
             try
             {
                 await foreach (LlmStreamChunk _ in streamingFallback.CompleteStreamingAsync(
-                                   new LlmCompletionRequest { AgentRoleId = "test" }, cts.Token))
+                                   request: new LlmCompletionRequest { AgentRoleId = "test" },
+                                   cancellationToken: cts.Token))
                 {
                 }
             }
@@ -868,9 +942,9 @@ namespace CoreAI.Tests.EditMode
                 caught = ex;
             }
 
-            Assert.IsNotNull(caught, "The streaming path follows the same rule.");
-            Assert.AreEqual(0, streamingSecondary.StreamingCallCount);
-            Assert.AreEqual(0, streamingFallback.FallbackCount);
+            Assert.IsNotNull(anObject: caught, message: "The streaming path follows the same rule.");
+            Assert.AreEqual(expected: 0, actual: streamingSecondary.StreamingCallCount);
+            Assert.AreEqual(expected: 0, actual: streamingFallback.FallbackCount);
         }
 
         private sealed class FaultOnCompleteLlmClient : ILlmClient
@@ -878,7 +952,8 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request, CancellationToken ct = default)
             {
                 return Task.FromException<LlmCompletionResult>(
-                    new LlmClientException("socket disposed", LlmErrorCode.ProviderError));
+                    exception: new LlmClientException(message: "socket disposed",
+                        errorCode: LlmErrorCode.ProviderError));
             }
         }
 
@@ -897,7 +972,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request, CancellationToken ct = default)
             {
                 CallCount++;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = _response });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = _response });
             }
 
             public IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(LlmCompletionRequest request,
@@ -911,7 +986,7 @@ namespace CoreAI.Tests.EditMode
         {
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = false, Error = "empty" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = false, Error = "empty" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -936,7 +1011,7 @@ namespace CoreAI.Tests.EditMode
 
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = _text });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = _text });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -958,13 +1033,13 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request, CancellationToken ct = default)
             {
                 ct.ThrowIfCancellationRequested();
-                throw new LlmClientException("primary down", LlmErrorCode.ProviderError);
+                throw new LlmClientException(message: "primary down", errorCode: LlmErrorCode.ProviderError);
             }
 
             public IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(LlmCompletionRequest request,
                 CancellationToken ct = default)
             {
-                throw new LlmClientException("primary down", LlmErrorCode.ProviderError);
+                throw new LlmClientException(message: "primary down", errorCode: LlmErrorCode.ProviderError);
             }
         }
 
@@ -981,13 +1056,16 @@ namespace CoreAI.Tests.EditMode
 
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = false,
                     Error = "backend error",
                     ErrorCode = _code,
                     ExecutedToolCalls = _withExecutedToolCall
-                        ? new[] { new LlmToolCallTrace("world_tool", true, 1d, "native") }
+                        ? new[]
+                        {
+                            new LlmToolCallTrace(name: "world_tool", success: true, durationMs: 1d, source: "native")
+                        }
                         : Array.Empty<LlmToolCallTrace>()
                 });
             }
@@ -1006,7 +1084,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
                 CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = false, Error = "streaming exception" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = false, Error = "streaming exception" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -1016,7 +1094,7 @@ namespace CoreAI.Tests.EditMode
             {
                 StreamingCallCount++;
                 await Task.Yield();
-                throw new LlmClientException("primary stream fault", LlmErrorCode.ProviderError);
+                throw new LlmClientException(message: "primary stream fault", errorCode: LlmErrorCode.ProviderError);
 #pragma warning disable CS0162
                 yield return default;
 #pragma warning restore CS0162
@@ -1033,7 +1111,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
                 CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = false, Error = "n/a" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = false, Error = "n/a" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -1058,7 +1136,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
                 CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "primary-text" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "primary-text" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -1088,7 +1166,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
                 CancellationToken ct = default)
             {
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                     { Ok = false, Error = "primary async error", ErrorCode = _code });
             }
 
@@ -1114,17 +1192,17 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void BackoffJitter_DelayWithinBaseBounds()
         {
-            Random random = new(12345);
+            Random random = new(Seed: 12345);
             for (int attempt = 0; attempt < 8; attempt++)
             {
-                int baseDelay = LoggingLlmClientDecorator.ComputeBackoffBase(attempt);
+                int baseDelay = LoggingLlmClientDecorator.ComputeBackoffBase(attempt: attempt);
                 for (int i = 0; i < 200; i++)
                 {
-                    int delay = LoggingLlmClientDecorator.ComputeBackoffDelay(attempt, random);
-                    Assert.That(delay, Is.GreaterThanOrEqualTo(0),
-                        $"attempt={attempt}: jittered delay must be >= 0");
-                    Assert.That(delay, Is.LessThanOrEqualTo(baseDelay),
-                        $"attempt={attempt}: jittered delay must be <= base ({baseDelay}s)");
+                    int delay = LoggingLlmClientDecorator.ComputeBackoffDelay(attempt: attempt, random: random);
+                    Assert.That(actual: delay, expression: Is.GreaterThanOrEqualTo(expected: 0),
+                        message: $"attempt={attempt}: jittered delay must be >= 0");
+                    Assert.That(actual: delay, expression: Is.LessThanOrEqualTo(expected: baseDelay),
+                        message: $"attempt={attempt}: jittered delay must be <= base ({baseDelay}s)");
                 }
             }
         }
@@ -1135,27 +1213,27 @@ namespace CoreAI.Tests.EditMode
             int previous = 0;
             for (int attempt = 0; attempt < 12; attempt++)
             {
-                int baseDelay = LoggingLlmClientDecorator.ComputeBackoffBase(attempt);
-                Assert.That(baseDelay, Is.GreaterThanOrEqualTo(previous),
-                    $"Base delay must grow monotonically (attempt {attempt})");
-                Assert.That(baseDelay, Is.LessThanOrEqualTo(30), "Base delay must respect the 30s cap");
+                int baseDelay = LoggingLlmClientDecorator.ComputeBackoffBase(attempt: attempt);
+                Assert.That(actual: baseDelay, expression: Is.GreaterThanOrEqualTo(expected: previous),
+                    message: $"Base delay must grow monotonically (attempt {attempt})");
+                Assert.That(actual: baseDelay, expression: Is.LessThanOrEqualTo(expected: 30),
+                    message: "Base delay must respect the 30s cap");
                 previous = baseDelay;
             }
 
-            Assert.AreEqual(2, LoggingLlmClientDecorator.ComputeBackoffBase(0));
-            Assert.AreEqual(4, LoggingLlmClientDecorator.ComputeBackoffBase(1));
-            Assert.AreEqual(30, LoggingLlmClientDecorator.ComputeBackoffBase(10), "Large attempts hit the cap");
+            Assert.AreEqual(expected: 2, actual: LoggingLlmClientDecorator.ComputeBackoffBase(attempt: 0));
+            Assert.AreEqual(expected: 4, actual: LoggingLlmClientDecorator.ComputeBackoffBase(attempt: 1));
+            Assert.AreEqual(expected: 30, actual: LoggingLlmClientDecorator.ComputeBackoffBase(attempt: 10),
+                message: "Large attempts hit the cap");
         }
 
         [Test]
         public void BackoffJitter_NullRandom_ReturnsDeterministicBase()
         {
             for (int attempt = 0; attempt < 6; attempt++)
-            {
                 Assert.AreEqual(
-                    LoggingLlmClientDecorator.ComputeBackoffBase(attempt),
-                    LoggingLlmClientDecorator.ComputeBackoffDelay(attempt, null));
-            }
+                    expected: LoggingLlmClientDecorator.ComputeBackoffBase(attempt: attempt),
+                    actual: LoggingLlmClientDecorator.ComputeBackoffDelay(attempt: attempt, random: null));
         }
 
         // ==================== Tool Name Repair Counter (v3.x) ====================
@@ -1178,21 +1256,25 @@ namespace CoreAI.Tests.EditMode
         {
             ToolExecutionPolicy.ResetToolNameRepairCount();
             ResilienceSettings settings = new();
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool> { new StubLlmTool("craft_item") }, true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool> { new StubLlmTool(name: "craft_item") },
+                allowDuplicateToolCalls: true, roleId: "test", maxConsecutiveErrors: 3);
 
             MEAI.FunctionCallContent repaired =
-                policy.TryRepairToolName(new MEAI.FunctionCallContent("c1", "Craft_Item"));
+                policy.TryRepairToolName(fc: new MEAI.FunctionCallContent(callId: "c1", name: "Craft_Item"));
 
-            Assert.IsNotNull(repaired);
-            Assert.AreEqual("craft_item", repaired.Name);
-            Assert.AreEqual(1, ToolExecutionPolicy.ToolNameRepairCount, "Repair should increment counter");
+            Assert.IsNotNull(anObject: repaired);
+            Assert.AreEqual(expected: "craft_item", actual: repaired.Name);
+            Assert.AreEqual(expected: 1, actual: ToolExecutionPolicy.ToolNameRepairCount,
+                message: "Repair should increment counter");
 
-            policy.TryRepairToolName(new MEAI.FunctionCallContent("c2", "CRAFT_ITEM"));
-            Assert.AreEqual(2, ToolExecutionPolicy.ToolNameRepairCount, "Each repair increments counter");
+            policy.TryRepairToolName(fc: new MEAI.FunctionCallContent(callId: "c2", name: "CRAFT_ITEM"));
+            Assert.AreEqual(expected: 2, actual: ToolExecutionPolicy.ToolNameRepairCount,
+                message: "Each repair increments counter");
 
             ToolExecutionPolicy.ResetToolNameRepairCount();
-            Assert.AreEqual(0, ToolExecutionPolicy.ToolNameRepairCount, "Reset should zero the counter");
+            Assert.AreEqual(expected: 0, actual: ToolExecutionPolicy.ToolNameRepairCount,
+                message: "Reset should zero the counter");
         }
 
         [Test]
@@ -1200,20 +1282,21 @@ namespace CoreAI.Tests.EditMode
         {
             ToolExecutionPolicy.ResetToolNameRepairCount();
             ResilienceSettings settings = new();
-            ToolExecutionPolicy policy = new(NullLog.Instance, settings,
-                new List<ILlmTool> { new StubLlmTool("craft_item") }, true, "test", 3);
+            ToolExecutionPolicy policy = new(logger: NullLog.Instance, settings: settings,
+                originalTools: new List<ILlmTool> { new StubLlmTool(name: "craft_item") },
+                allowDuplicateToolCalls: true, roleId: "test", maxConsecutiveErrors: 3);
 
             // Exact match: no repair needed
             MEAI.FunctionCallContent exact =
-                policy.TryRepairToolName(new MEAI.FunctionCallContent("c1", "craft_item"));
-            Assert.IsNotNull(exact);
-            Assert.AreEqual(0, ToolExecutionPolicy.ToolNameRepairCount);
+                policy.TryRepairToolName(fc: new MEAI.FunctionCallContent(callId: "c1", name: "craft_item"));
+            Assert.IsNotNull(anObject: exact);
+            Assert.AreEqual(expected: 0, actual: ToolExecutionPolicy.ToolNameRepairCount);
 
             // Genuinely unknown: no repair possible
             MEAI.FunctionCallContent unknown =
-                policy.TryRepairToolName(new MEAI.FunctionCallContent("c2", "no_such_tool"));
-            Assert.IsNull(unknown);
-            Assert.AreEqual(0, ToolExecutionPolicy.ToolNameRepairCount);
+                policy.TryRepairToolName(fc: new MEAI.FunctionCallContent(callId: "c2", name: "no_such_tool"));
+            Assert.IsNull(anObject: unknown);
+            Assert.AreEqual(expected: 0, actual: ToolExecutionPolicy.ToolNameRepairCount);
         }
 
         // ==================== Error-Feedback Lifecycle (v3.x) ====================
@@ -1224,7 +1307,7 @@ namespace CoreAI.Tests.EditMode
 
             public ScriptedChatClient(params Func<MEAI.ChatResponse>[] script)
             {
-                _script = new Queue<Func<MEAI.ChatResponse>>(script);
+                _script = new Queue<Func<MEAI.ChatResponse>>(collection: script);
             }
 
             /// <summary>Snapshot of the message list observed on each inner call.</summary>
@@ -1235,8 +1318,8 @@ namespace CoreAI.Tests.EditMode
                 MEAI.ChatOptions options = null,
                 CancellationToken cancellationToken = default)
             {
-                ObservedMessages.Add(new List<MEAI.ChatMessage>(messages));
-                return Task.FromResult(_script.Dequeue()());
+                ObservedMessages.Add(item: new List<MEAI.ChatMessage>(collection: messages));
+                return Task.FromResult(result: _script.Dequeue()());
             }
 
             public IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -1259,8 +1342,8 @@ namespace CoreAI.Tests.EditMode
 
         private static MEAI.ChatResponse AssistantToolCallResponse(string callId, string toolName)
         {
-            return new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant,
-                new List<MEAI.AIContent> { new MEAI.FunctionCallContent(callId, toolName) }));
+            return new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                contents: new List<MEAI.AIContent> { new MEAI.FunctionCallContent(callId: callId, name: toolName) }));
         }
 
         private static void AssertToolCallPairingValid(List<MEAI.ChatMessage> messages)
@@ -1268,42 +1351,34 @@ namespace CoreAI.Tests.EditMode
             for (int i = 0; i < messages.Count; i++)
             {
                 bool hasCall = false;
-                foreach (object c in messages[i].Contents)
-                {
+                foreach (object c in messages[index: i].Contents)
                     if (c is MEAI.FunctionCallContent)
-                    {
                         hasCall = true;
-                    }
-                }
 
                 if (hasCall)
                 {
-                    Assert.That(i + 1, Is.LessThan(messages.Count),
-                        "Assistant tool-call message must be followed by a Tool result message");
-                    Assert.AreEqual(MEAI.ChatRole.Tool, messages[i + 1].Role,
-                        "Assistant tool-call message must be immediately followed by a Tool message");
+                    Assert.That(actual: i + 1, expression: Is.LessThan(expected: messages.Count),
+                        message: "Assistant tool-call message must be followed by a Tool result message");
+                    Assert.AreEqual(expected: MEAI.ChatRole.Tool, actual: messages[index: i + 1].Role,
+                        message: "Assistant tool-call message must be immediately followed by a Tool message");
                 }
 
-                if (messages[i].Role == MEAI.ChatRole.Tool)
+                if (messages[index: i].Role == MEAI.ChatRole.Tool)
                 {
-                    Assert.That(i, Is.GreaterThan(0));
+                    Assert.That(actual: i, expression: Is.GreaterThan(expected: 0));
                     bool prevHasCall = false;
-                    foreach (object c in messages[i - 1].Contents)
-                    {
+                    foreach (object c in messages[index: i - 1].Contents)
                         if (c is MEAI.FunctionCallContent)
-                        {
                             prevHasCall = true;
-                        }
-                    }
 
-                    Assert.IsTrue(prevHasCall,
-                        "Tool result message must be preceded by an assistant tool-call message");
+                    Assert.IsTrue(condition: prevHasCall,
+                        message: "Tool result message must be preceded by an assistant tool-call message");
                 }
             }
         }
 
         [Test]
-        public async Task ErrorFeedback_RemovedAfterSuccessfulRetry_HistoryStaysPaired()
+        public async Task ErrorFeedback_RetainedAfterSuccessfulRetry_HistoryStaysPaired()
         {
             ResilienceSettings settings = new();
             // fail_tool returns a structured failure; ok_tool succeeds.
@@ -1312,104 +1387,107 @@ namespace CoreAI.Tests.EditMode
             MEAI.ChatOptions opts = MakeChatOptions(("fail_tool", failFunc), ("ok_tool", okFunc));
 
             ScriptedChatClient inner = new(
-                () => AssistantToolCallResponse("call_fail_1", "fail_tool"),
-                () => AssistantToolCallResponse("call_ok_1", "ok_tool"),
-                () => new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "done")));
+                () => AssistantToolCallResponse(callId: "call_fail_1", toolName: "fail_tool"),
+                () => AssistantToolCallResponse(callId: "call_ok_1", toolName: "ok_tool"),
+                () => new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                    content: "done")));
 
-            SmartToolCallingChatClient client = new(inner, NullLog.Instance, settings,
-                true, new List<ILlmTool>(), "test", 3);
+            SmartToolCallingChatClient client = new(innerClient: inner, logger: NullLog.Instance, settings: settings,
+                allowDuplicateToolCalls: true, tools: new List<ILlmTool>(), roleId: "test", maxConsecutiveErrors: 3);
 
             MEAI.ChatResponse response = await client.GetResponseAsync(
-                new List<MEAI.ChatMessage> { new(MEAI.ChatRole.User, "hi") }, opts);
+                chatMessages: new List<MEAI.ChatMessage> { new(role: MEAI.ChatRole.User, content: "hi") },
+                options: opts);
 
-            Assert.AreEqual("done", response.Text);
-            Assert.AreEqual(3, inner.ObservedMessages.Count);
+            Assert.AreEqual(expected: "done", actual: response.Text);
+            Assert.AreEqual(expected: 3, actual: inner.ObservedMessages.Count);
 
-            // 2nd inner call still sees the error feedback (so the model can retry)
-            List<MEAI.ChatMessage> duringRetry = inner.ObservedMessages[1];
-            Assert.IsTrue(duringRetry.Exists(m => m.Role == MEAI.ChatRole.Tool),
-                "Error feedback must be present while retrying");
+            List<MEAI.ChatMessage> duringRetry = inner.ObservedMessages[index: 1];
+            List<MEAI.ChatMessage> afterRetry = inner.ObservedMessages[index: 2];
+            // WHY: The failed exchange already reached the provider. Removing it would rewrite the cached prefix.
+            Assert.AreEqual(
+                expected: Newtonsoft.Json.JsonConvert.SerializeObject(value:
+                    MeaiOpenAiChatClient.BuildMessagesPayloadForTests(msgs: duringRetry)),
+                actual: Newtonsoft.Json.JsonConvert.SerializeObject(value:
+                    MeaiOpenAiChatClient.BuildMessagesPayloadForTests(
+                        msgs: afterRetry.GetRange(index: 0, count: duringRetry.Count))));
 
-            // 3rd inner call: failed pair removed after the successful retry
-            List<MEAI.ChatMessage> afterRetry = inner.ObservedMessages[2];
-            foreach (MEAI.ChatMessage m in afterRetry)
-            {
-                foreach (object c in m.Contents)
-                {
-                    if (c is MEAI.FunctionCallContent fcc)
-                    {
-                        Assert.AreNotEqual("fail_tool", fcc.Name,
-                            "Failed tool-call message should be removed after successful retry");
-                    }
-                }
-            }
-
-            // Exactly one tool-call pair (the successful one) remains, and pairing is valid.
-            int toolMsgCount = afterRetry.FindAll(m => m.Role == MEAI.ChatRole.Tool).Count;
-            Assert.AreEqual(1, toolMsgCount, "Only the successful tool pair should remain");
-            AssertToolCallPairingValid(afterRetry);
-
-            // Original user message is untouched.
-            Assert.AreEqual(MEAI.ChatRole.User, afterRetry[0].Role);
+            string[] callIds = { "call_fail_1", "call_ok_1" };
+            CollectionAssert.AreEqual(expected: callIds, actual: afterRetry
+                .SelectMany(message => message.Contents.OfType<MEAI.FunctionCallContent>()).Select(call => call.CallId));
+            CollectionAssert.AreEqual(expected: callIds, actual: afterRetry
+                .SelectMany(message => message.Contents.OfType<MEAI.FunctionResultContent>()).Select(result => result.CallId));
+            AssertToolCallPairingValid(messages: afterRetry);
         }
 
         [Test]
-        public async Task TrimToolCallHistory_OddOverflow_KeepsPairsCoupled()
+        public async Task LoopCompactionFallback_EveryRoundtrip_KeepsPairsCoupled()
         {
-            // Cap allows 3 tool-related messages. Each successful tool iteration appends 2
-            // (Assistant tool-call + Tool result), so after the 2nd iteration there are 4, forcing
-            // a single-message overflow. Removing that one message individually (the old behaviour)
-            // would orphan a Tool result whose Assistant tool_calls turn was dropped, which the
-            // provider rejects on the next request. The trim must instead drop the whole oldest unit.
-            ResilienceSettings settings = new() { MaxToolCallHistoryMessagesOverride = 3 };
+            // Each successful tool iteration appends 2 messages (Assistant tool-call + Tool result). Removing one
+            // message individually would orphan a Tool result whose Assistant tool_calls turn was dropped, which
+            // the provider rejects on the next request. The fallback trim drops whole units only.
+            ResilienceSettings settings = new();
             Func<string> okA = () => "a-ok";
             Func<string> okB = () => "b-ok";
             Func<string> okC = () => "c-ok";
             MEAI.ChatOptions opts = MakeChatOptions(("tool_a", okA), ("tool_b", okB), ("tool_c", okC));
 
             ScriptedChatClient inner = new(
-                () => AssistantToolCallResponse("call_a", "tool_a"),
-                () => AssistantToolCallResponse("call_b", "tool_b"),
-                () => AssistantToolCallResponse("call_c", "tool_c"),
-                () => new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "done")));
+                () => AssistantToolCallResponse(callId: "call_a", toolName: "tool_a"),
+                () => AssistantToolCallResponse(callId: "call_b", toolName: "tool_b"),
+                () => AssistantToolCallResponse(callId: "call_c", toolName: "tool_c"),
+                () => new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                    content: "done")));
 
-            SmartToolCallingChatClient client = new(inner, NullLog.Instance, settings,
-                true, new List<ILlmTool>(), "test", 3);
+            // WHY a ten-token window with compaction off: every roundtrip is over the threshold, so the loop's
+            // fallback trims before each request; the pairing must survive every one of them.
+            SmartToolCallingChatClient client = new(innerClient: inner, logger: NullLog.Instance, settings: settings,
+                allowDuplicateToolCalls: true, tools: new List<ILlmTool>(), roleId: "test", maxConsecutiveErrors: 3)
+            {
+                LoopCompaction = new ToolLoopCompactionOptions
+                    { ContextWindowTokens = 10, AutoCompaction = false, ReservedOutputTokens = 1 }
+            };
 
             MEAI.ChatResponse response = await client.GetResponseAsync(
-                new List<MEAI.ChatMessage> { new(MEAI.ChatRole.User, "hi") }, opts);
+                chatMessages: new List<MEAI.ChatMessage> { new(role: MEAI.ChatRole.User, content: "hi") },
+                options: opts);
 
-            Assert.AreEqual("done", response.Text);
-            Assert.AreEqual(4, inner.ObservedMessages.Count);
+            Assert.AreEqual(expected: "done", actual: response.Text);
+            Assert.AreEqual(expected: 4, actual: inner.ObservedMessages.Count);
 
             // Every request the provider sees must keep tool results paired with their tool_calls turn.
             foreach (List<MEAI.ChatMessage> observed in inner.ObservedMessages)
-            {
-                AssertToolCallPairingValid(observed);
-            }
+                AssertToolCallPairingValid(messages: observed);
 
             // The final request (after the 3rd tool unit was appended and the oldest trimmed) must
             // hold whole units only, never a stray Tool message. tool_a (the oldest unit) is gone.
-            List<MEAI.ChatMessage> finalRequest = inner.ObservedMessages[3];
+            List<MEAI.ChatMessage> finalRequest = inner.ObservedMessages[index: 3];
             int finalToolMsgCount = finalRequest.FindAll(m => m.Role == MEAI.ChatRole.Tool).Count;
             int finalAssistantCallCount = finalRequest.FindAll(m =>
-                m.Role == MEAI.ChatRole.Assistant && HasFunctionCall(m)).Count;
-            Assert.AreEqual(finalAssistantCallCount, finalToolMsgCount,
-                "Each surviving tool result must have a matching assistant tool-call message");
-            Assert.IsFalse(finalRequest.Exists(m => HasFunctionCall(m) && CallName(m) == "tool_a"),
-                "Oldest tool unit (tool_a) should have been trimmed as a whole");
-            Assert.AreEqual(MEAI.ChatRole.User, finalRequest[0].Role, "Original user message is preserved");
+                m.Role == MEAI.ChatRole.Assistant && HasFunctionCall(message: m)).Count;
+            Assert.AreEqual(expected: finalAssistantCallCount, actual: finalToolMsgCount,
+                message: "Each surviving tool result must have a matching assistant tool-call message");
+            Assert.IsFalse(
+                condition: finalRequest.Exists(m => HasFunctionCall(message: m) && CallName(message: m) == "tool_a"),
+                message: "Oldest tool unit (tool_a) should have been trimmed as a whole");
+            Assert.AreEqual(expected: MEAI.ChatRole.User, actual: finalRequest[index: 0].Role,
+                message: "Original user message is preserved");
+        }
+
+        /// <summary>The loop's fallback trim: every exchange older than the newest one, from <paramref name="loopStart"/>.</summary>
+        private static int TrimToNewest(List<MEAI.ChatMessage> messages, int loopStart)
+        {
+            int newest = messages.FindLastIndex(m => m.Role == MEAI.ChatRole.Assistant && HasFunctionCall(message: m));
+            return ToolLoopCompaction.TrimOldest(messages: messages, loopStart: loopStart,
+                keepFrom: Math.Max(val1: loopStart, val2: newest), targetTokens: 0, chatOptions: null,
+                estimator: new HeuristicTokenEstimator());
         }
 
         private static bool HasFunctionCall(MEAI.ChatMessage message)
         {
             foreach (object c in message.Contents)
-            {
                 if (c is MEAI.FunctionCallContent)
-                {
                     return true;
-                }
-            }
 
             return false;
         }
@@ -1417,12 +1495,8 @@ namespace CoreAI.Tests.EditMode
         private static string CallName(MEAI.ChatMessage message)
         {
             foreach (object c in message.Contents)
-            {
                 if (c is MEAI.FunctionCallContent fcc)
-                {
                     return fcc.Name;
-                }
-            }
 
             return null;
         }
@@ -1430,64 +1504,71 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void RemoveResolvedErrorFeedback_AlreadyTrimmedEntries_AreSkipped()
         {
-            MEAI.ChatMessage user = new(MEAI.ChatRole.User, "hi");
-            MEAI.ChatMessage failedAssistant = new(MEAI.ChatRole.Assistant,
-                new List<MEAI.AIContent> { new MEAI.FunctionCallContent("c1", "fail_tool") });
-            MEAI.ChatMessage failedTool = new(MEAI.ChatRole.Tool,
-                new List<MEAI.AIContent> { new MEAI.FunctionResultContent("c1", "Error: boom") });
+            MEAI.ChatMessage user = new(role: MEAI.ChatRole.User, content: "hi");
+            MEAI.ChatMessage failedAssistant = new(role: MEAI.ChatRole.Assistant,
+                contents: new List<MEAI.AIContent> { new MEAI.FunctionCallContent(callId: "c1", name: "fail_tool") });
+            MEAI.ChatMessage failedTool = new(role: MEAI.ChatRole.Tool,
+                contents: new List<MEAI.AIContent>
+                    { new MEAI.FunctionResultContent(callId: "c1", result: "Error: boom") });
 
             // failedAssistant was already removed by general history trim; only failedTool remains.
             List<MEAI.ChatMessage> messages = new() { user, failedTool };
             List<MEAI.ChatMessage> pending = new() { failedAssistant, failedTool };
 
-            int removed = ToolCallHistoryTrimmer.RemoveResolvedErrorFeedback(messages, pending);
+            int removed =
+                ToolCallHistoryTrimmer.RemoveResolvedErrorFeedback(messages: messages, feedbackMessages: pending);
 
-            Assert.AreEqual(1, removed, "Only the message still present should count as removed");
-            Assert.AreEqual(0, pending.Count, "Pending list must be cleared");
-            CollectionAssert.AreEqual(new List<MEAI.ChatMessage> { user }, messages);
+            Assert.AreEqual(expected: 1, actual: removed,
+                message: "Only the message still present should count as removed");
+            Assert.AreEqual(expected: 0, actual: pending.Count, message: "Pending list must be cleared");
+            CollectionAssert.AreEqual(expected: new List<MEAI.ChatMessage> { user }, actual: messages);
         }
 
         // ==================== ToolCallHistoryTrimmer (shared, F1) ====================
 
         private static MEAI.ChatMessage ToolCallUnitAssistant(string callId, string toolName)
         {
-            return new MEAI.ChatMessage(MEAI.ChatRole.Assistant,
-                new List<MEAI.AIContent> { new MEAI.FunctionCallContent(callId, toolName) });
+            return new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                contents: new List<MEAI.AIContent> { new MEAI.FunctionCallContent(callId: callId, name: toolName) });
         }
 
         private static MEAI.ChatMessage ToolCallUnitResult(string callId, string result)
         {
-            return new MEAI.ChatMessage(MEAI.ChatRole.Tool,
-                new List<MEAI.AIContent> { new MEAI.FunctionResultContent(callId, result) });
+            return new MEAI.ChatMessage(role: MEAI.ChatRole.Tool,
+                contents: new List<MEAI.AIContent> { new MEAI.FunctionResultContent(callId: callId, result: result) });
         }
 
         [Test]
         public void Trimmer_KeepsSystemAndUserMessages_TrimsOldestUnitsFirst()
         {
-            MEAI.ChatMessage system = new(MEAI.ChatRole.System, "sys");
-            MEAI.ChatMessage user = new(MEAI.ChatRole.User, "build a castle");
+            MEAI.ChatMessage system = new(role: MEAI.ChatRole.System, content: "sys");
+            MEAI.ChatMessage user = new(role: MEAI.ChatRole.User, content: "build a castle");
             List<MEAI.ChatMessage> messages = new()
             {
                 system,
                 user,
-                ToolCallUnitAssistant("c1", "tool_a"),
-                ToolCallUnitResult("c1", "a-ok"),
-                ToolCallUnitAssistant("c2", "tool_b"),
-                ToolCallUnitResult("c2", "b-ok"),
-                ToolCallUnitAssistant("c3", "tool_c"),
-                ToolCallUnitResult("c3", "c-ok")
+                ToolCallUnitAssistant(callId: "c1", toolName: "tool_a"),
+                ToolCallUnitResult(callId: "c1", result: "a-ok"),
+                ToolCallUnitAssistant(callId: "c2", toolName: "tool_b"),
+                ToolCallUnitResult(callId: "c2", result: "b-ok"),
+                ToolCallUnitAssistant(callId: "c3", toolName: "tool_c"),
+                ToolCallUnitResult(callId: "c3", result: "c-ok")
             };
 
-            // Cap 4 tool-related messages: 6 present, so exactly the OLDEST unit (2 messages) goes.
-            int removed = ToolCallHistoryTrimmer.Trim(messages, 4);
+            // The fallback drops every exchange older than the newest one, oldest first, whole units only.
+            int removed = TrimToNewest(messages: messages, loopStart: 2);
 
-            Assert.AreEqual(2, removed, "One whole oldest unit (assistant + tool result) is removed");
-            Assert.AreSame(system, messages[0], "System message must always be kept");
-            Assert.AreSame(user, messages[1], "Original user message must always be kept");
-            Assert.IsFalse(messages.Exists(m => HasFunctionCall(m) && CallName(m) == "tool_a"),
-                "The oldest tool exchange must be trimmed first");
-            Assert.IsTrue(messages.Exists(m => HasFunctionCall(m) && CallName(m) == "tool_c"),
-                "The newest tool exchange must survive");
+            Assert.AreEqual(expected: 4, actual: removed,
+                message: "The two older units (assistant + tool result each) are removed");
+            Assert.AreSame(expected: system, actual: messages[index: 0], message: "System message must always be kept");
+            Assert.AreSame(expected: user, actual: messages[index: 1],
+                message: "Original user message must always be kept");
+            Assert.IsFalse(
+                condition: messages.Exists(m => HasFunctionCall(message: m) && CallName(message: m) == "tool_a"),
+                message: "The oldest tool exchange must be trimmed first");
+            Assert.IsTrue(
+                condition: messages.Exists(m => HasFunctionCall(message: m) && CallName(message: m) == "tool_c"),
+                message: "The newest tool exchange must survive");
         }
 
         [Test]
@@ -1495,55 +1576,57 @@ namespace CoreAI.Tests.EditMode
         {
             // A unit with MULTIPLE tool results must be removed whole - dropping only the assistant
             // message (or only some results) produces the orphaned-tool-message HTTP 400.
-            MEAI.ChatMessage user = new(MEAI.ChatRole.User, "hi");
-            MEAI.ChatMessage multiAssistant = new(MEAI.ChatRole.Assistant,
-                new List<MEAI.AIContent>
+            MEAI.ChatMessage user = new(role: MEAI.ChatRole.User, content: "hi");
+            MEAI.ChatMessage multiAssistant = new(role: MEAI.ChatRole.Assistant,
+                contents: new List<MEAI.AIContent>
                 {
-                    new MEAI.FunctionCallContent("m1", "tool_x"),
-                    new MEAI.FunctionCallContent("m2", "tool_x")
+                    new MEAI.FunctionCallContent(callId: "m1", name: "tool_x"),
+                    new MEAI.FunctionCallContent(callId: "m2", name: "tool_x")
                 });
             List<MEAI.ChatMessage> messages = new()
             {
                 user,
                 multiAssistant,
-                ToolCallUnitResult("m1", "x1-ok"),
-                ToolCallUnitResult("m2", "x2-ok"),
-                ToolCallUnitAssistant("c2", "tool_y"),
-                ToolCallUnitResult("c2", "y-ok")
+                ToolCallUnitResult(callId: "m1", result: "x1-ok"),
+                ToolCallUnitResult(callId: "m2", result: "x2-ok"),
+                ToolCallUnitAssistant(callId: "c2", toolName: "tool_y"),
+                ToolCallUnitResult(callId: "c2", result: "y-ok")
             };
 
-            // Cap 2: the first unit (assistant + BOTH tool results, 3 tool messages) must go whole.
-            ToolCallHistoryTrimmer.Trim(messages, 2);
+            // The first unit (assistant + BOTH tool results) must go whole.
+            TrimToNewest(messages: messages, loopStart: 1);
 
             for (int i = 0; i < messages.Count; i++)
-            {
-                if (messages[i].Role == MEAI.ChatRole.Tool)
+                if (messages[index: i].Role == MEAI.ChatRole.Tool)
                 {
-                    Assert.Greater(i, 0);
-                    Assert.IsTrue(ToolCallHistoryTrimmer.HasFunctionCallContent(messages[i - 1]),
-                        "Every surviving Tool message must directly follow its assistant tool_calls message");
+                    Assert.Greater(arg1: i, arg2: 0);
+                    Assert.IsTrue(
+                        condition: ToolCallHistoryTrimmer.HasFunctionCallContent(message: messages[index: i - 1]),
+                        message: "Every surviving Tool message must directly follow its assistant tool_calls message");
                 }
-            }
 
-            Assert.IsFalse(messages.Contains(multiAssistant), "The whole oldest unit is removed together");
-            Assert.IsTrue(messages.Exists(m => HasFunctionCall(m) && CallName(m) == "tool_y"));
+            Assert.IsFalse(condition: messages.Contains(item: multiAssistant),
+                message: "The whole oldest unit is removed together");
+            Assert.IsTrue(condition: messages.Exists(m =>
+                HasFunctionCall(message: m) && CallName(message: m) == "tool_y"));
         }
 
         [Test]
-        public void Trimmer_ZeroOrNegativeCap_IsUnlimited_NoTrimming()
+        public void Trimmer_RequestUnderTheTarget_NoTrimming()
         {
             List<MEAI.ChatMessage> messages = new()
             {
-                new MEAI.ChatMessage(MEAI.ChatRole.User, "hi"),
-                ToolCallUnitAssistant("c1", "tool_a"),
-                ToolCallUnitResult("c1", "a-ok"),
-                ToolCallUnitAssistant("c2", "tool_b"),
-                ToolCallUnitResult("c2", "b-ok")
+                new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: "hi"),
+                ToolCallUnitAssistant(callId: "c1", toolName: "tool_a"),
+                ToolCallUnitResult(callId: "c1", result: "a-ok"),
+                ToolCallUnitAssistant(callId: "c2", toolName: "tool_b"),
+                ToolCallUnitResult(callId: "c2", result: "b-ok")
             };
 
-            Assert.AreEqual(0, ToolCallHistoryTrimmer.Trim(messages, 0), "0 = explicit opt-out (unlimited)");
-            Assert.AreEqual(0, ToolCallHistoryTrimmer.Trim(messages, -1), "Negative caps must be inert too");
-            Assert.AreEqual(5, messages.Count, "Nothing may be removed when trimming is disabled");
+            Assert.AreEqual(expected: 0, actual: ToolLoopCompaction.TrimOldest(messages: messages, loopStart: 1,
+                    keepFrom: 3, targetTokens: int.MaxValue, chatOptions: null, estimator: new HeuristicTokenEstimator()),
+                message: "A request that already fits loses nothing");
+            Assert.AreEqual(expected: 5, actual: messages.Count);
         }
 
         [Test]
@@ -1551,37 +1634,76 @@ namespace CoreAI.Tests.EditMode
         {
             List<MEAI.ChatMessage> messages = new()
             {
-                new MEAI.ChatMessage(MEAI.ChatRole.User, "hi"),
-                ToolCallUnitAssistant("c1", "tool_a"),
-                ToolCallUnitResult("c1", "a-ok")
+                new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: "hi"),
+                ToolCallUnitAssistant(callId: "c1", toolName: "tool_a"),
+                ToolCallUnitResult(callId: "c1", result: "a-ok")
             };
 
-            Assert.AreEqual(0, ToolCallHistoryTrimmer.Trim(messages, 20));
-            Assert.AreEqual(3, messages.Count);
+            Assert.AreEqual(expected: 0, actual: TrimToNewest(messages: messages, loopStart: 1),
+                message: "The only exchange is the newest one, and it always stays");
+            Assert.AreEqual(expected: 3, actual: messages.Count);
         }
 
+#if UNITY_5_3_OR_NEWER
         [Test]
-        public void SettingsAsset_MaxToolCallHistoryMessages_DefaultIs20_ZeroIsExplicitOptOut()
+        public void SettingsAsset_CompactionSetters_OffOnOff()
         {
             CoreAISettingsAsset asset = UnityEngine.ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             try
             {
-                Assert.AreEqual(20, asset.MaxToolCallHistoryMessages,
-                    "A fresh settings asset must default to a bounded (20) tool-call history");
+                Assert.IsTrue(condition: asset.EnableConversationHistorySummarization);
+                asset.SetEnableConversationHistorySummarization(value: false);
+                asset.SetConversationCompactionFallback(fallback: ConversationCompactionFallback.None);
+                asset.SetConversationCompactionRoutingProfileId(profileId: " cheap ");
+                asset.SetConversationRolledSummaryMaxTokens(value: -3);
+                asset.SetConversationCompactionTriggerRatio(value: 2f);
+                asset.SetEnableContextPruning(value: false);
+                Assert.IsFalse(condition: asset.EnableConversationHistorySummarization);
+                Assert.AreEqual(expected: ConversationCompactionFallback.None, actual: asset.ConversationCompactionFallback);
+                Assert.AreEqual(expected: "cheap", actual: asset.ConversationCompactionRoutingProfileId);
+                Assert.AreEqual(expected: 0, actual: asset.ConversationRolledSummaryMaxTokens);
+                Assert.AreEqual(expected: 1f, actual: asset.ConversationCompactionTriggerRatio);
+                Assert.IsFalse(condition: asset.EnableContextPruning);
 
-                asset.SetMaxToolCallHistoryMessages(0);
-                Assert.AreEqual(0, asset.MaxToolCallHistoryMessages,
-                    "0 must be honored as an explicit opt-out (unlimited)");
+                asset.SetEnableConversationHistorySummarization(value: true);
+                asset.SetConversationCompactionFallback(fallback: ConversationCompactionFallback.DropOldest);
+                asset.SetEnableContextPruning(value: true);
+                Assert.IsTrue(condition: asset.EnableConversationHistorySummarization);
+                Assert.AreEqual(expected: ConversationCompactionFallback.DropOldest,
+                    actual: asset.ConversationCompactionFallback);
+                Assert.IsTrue(condition: asset.EnableContextPruning);
 
-                asset.SetMaxToolCallHistoryMessages(-5);
-                Assert.AreEqual(20, asset.MaxToolCallHistoryMessages,
-                    "Negative (corrupt) values fall back to the default 20");
+                asset.SetEnableConversationHistorySummarization(value: false);
+                Assert.IsFalse(condition: asset.EnableConversationHistorySummarization);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(asset);
+                UnityEngine.Object.DestroyImmediate(obj: asset);
             }
         }
+
+        [Test]
+        public void SettingsAsset_TraceReasoningMaxChars_OffOnOff()
+        {
+            CoreAISettingsAsset asset = UnityEngine.ScriptableObject.CreateInstance<CoreAISettingsAsset>();
+            try
+            {
+                Assert.AreEqual(expected: ICoreAISettings.DefaultTraceReasoningMaxChars,
+                    actual: asset.TraceReasoningMaxChars);
+                asset.SetTraceReasoningMaxChars(value: 0);
+                Assert.AreEqual(expected: 0, actual: asset.TraceReasoningMaxChars);
+                asset.SetTraceReasoningMaxChars(value: 600);
+                Assert.AreEqual(expected: 600, actual: asset.TraceReasoningMaxChars);
+                asset.SetTraceReasoningMaxChars(value: -1);
+                Assert.AreEqual(expected: 0, actual: asset.TraceReasoningMaxChars);
+                Assert.AreEqual(expected: 0, actual: CoreAISettingsOptions.From(source: asset).TraceReasoningMaxChars);
+            }
+            finally
+            {
+                UnityEngine.Object.DestroyImmediate(obj: asset);
+            }
+        }
+#endif
 
         // ==================== Cumulative usage in the non-streaming loop (F5) ====================
 
@@ -1606,22 +1728,30 @@ namespace CoreAI.Tests.EditMode
             // Two tool roundtrips + a final text turn, each reporting its own usage: the returned
             // response must carry the SUM (30/12/42), not just the last roundtrip's (10/2/12).
             ScriptedChatClient inner = new(
-                () => WithUsage(AssistantToolCallResponse("call_1", "ok_tool"), 10, 4),
-                () => WithUsage(AssistantToolCallResponse("call_2", "ok_tool"), 10, 6),
-                () => WithUsage(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "done")),
-                    10, 2));
+                () => WithUsage(response: AssistantToolCallResponse(callId: "call_1", toolName: "ok_tool"), input: 10,
+                    output: 4),
+                () => WithUsage(response: AssistantToolCallResponse(callId: "call_2", toolName: "ok_tool"), input: 10,
+                    output: 6),
+                () => WithUsage(
+                    response: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "done")),
+                    input: 10, output: 2));
 
-            SmartToolCallingChatClient client = new(inner, NullLog.Instance, settings,
-                true, new List<ILlmTool>(), "test", 3);
+            SmartToolCallingChatClient client = new(innerClient: inner, logger: NullLog.Instance, settings: settings,
+                allowDuplicateToolCalls: true, tools: new List<ILlmTool>(), roleId: "test", maxConsecutiveErrors: 3);
 
             MEAI.ChatResponse response = await client.GetResponseAsync(
-                new List<MEAI.ChatMessage> { new(MEAI.ChatRole.User, "hi") }, opts);
+                chatMessages: new List<MEAI.ChatMessage> { new(role: MEAI.ChatRole.User, content: "hi") },
+                options: opts);
 
-            Assert.AreEqual("done", response.Text);
-            Assert.IsNotNull(response.Usage, "The terminal response must carry usage");
-            Assert.AreEqual(30, (int)(response.Usage.InputTokenCount ?? 0), "Input tokens must be summed");
-            Assert.AreEqual(12, (int)(response.Usage.OutputTokenCount ?? 0), "Output tokens must be summed");
-            Assert.AreEqual(42, (int)(response.Usage.TotalTokenCount ?? 0), "Total tokens must be summed");
+            Assert.AreEqual(expected: "done", actual: response.Text);
+            Assert.IsNotNull(anObject: response.Usage, message: "The terminal response must carry usage");
+            Assert.AreEqual(expected: 30, actual: (int)(response.Usage.InputTokenCount ?? 0),
+                message: "Input tokens must be summed");
+            Assert.AreEqual(expected: 12, actual: (int)(response.Usage.OutputTokenCount ?? 0),
+                message: "Output tokens must be summed");
+            Assert.AreEqual(expected: 42, actual: (int)(response.Usage.TotalTokenCount ?? 0),
+                message: "Total tokens must be summed");
         }
 
         [Test]
@@ -1632,20 +1762,23 @@ namespace CoreAI.Tests.EditMode
             MEAI.ChatOptions opts = MakeChatOptions(("ok_tool", okFunc));
 
             ScriptedChatClient inner = new(
-                () => AssistantToolCallResponse("call_1", "ok_tool"), // provider omitted usage
-                () => WithUsage(new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "done")),
-                    7, 3));
+                () => AssistantToolCallResponse(callId: "call_1", toolName: "ok_tool"), // provider omitted usage
+                () => WithUsage(
+                    response: new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: "done")),
+                    input: 7, output: 3));
 
-            SmartToolCallingChatClient client = new(inner, NullLog.Instance, settings,
-                true, new List<ILlmTool>(), "test", 3);
+            SmartToolCallingChatClient client = new(innerClient: inner, logger: NullLog.Instance, settings: settings,
+                allowDuplicateToolCalls: true, tools: new List<ILlmTool>(), roleId: "test", maxConsecutiveErrors: 3);
 
             MEAI.ChatResponse response = await client.GetResponseAsync(
-                new List<MEAI.ChatMessage> { new(MEAI.ChatRole.User, "hi") }, opts);
+                chatMessages: new List<MEAI.ChatMessage> { new(role: MEAI.ChatRole.User, content: "hi") },
+                options: opts);
 
-            Assert.AreEqual("done", response.Text);
-            Assert.IsNotNull(response.Usage);
-            Assert.AreEqual(7, (int)(response.Usage.InputTokenCount ?? 0));
-            Assert.AreEqual(3, (int)(response.Usage.OutputTokenCount ?? 0));
+            Assert.AreEqual(expected: "done", actual: response.Text);
+            Assert.IsNotNull(anObject: response.Usage);
+            Assert.AreEqual(expected: 7, actual: (int)(response.Usage.InputTokenCount ?? 0));
+            Assert.AreEqual(expected: 3, actual: (int)(response.Usage.OutputTokenCount ?? 0));
         }
     }
 }

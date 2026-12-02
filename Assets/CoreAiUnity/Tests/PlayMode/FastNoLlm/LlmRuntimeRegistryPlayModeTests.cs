@@ -37,13 +37,9 @@ namespace CoreAI.Tests.PlayMode
                 CancellationToken cancellationToken = default)
             {
                 if (_gate != null)
-                {
                     await _gate;
-                }
                 else
-                {
                     await Task.Yield();
-                }
 
                 return new LlmCompletionResult { Ok = true, Content = _name };
             }
@@ -59,7 +55,7 @@ namespace CoreAI.Tests.PlayMode
             {
                 _statusCode = statusCode;
                 _expectedAuthorization = expectedAuthorization;
-                _listener = new TcpListener(IPAddress.Loopback, 0);
+                _listener = new TcpListener(localaddr: IPAddress.Loopback, port: 0);
                 _listener.Start();
                 Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
                 _ = ServeOnceAsync();
@@ -72,19 +68,20 @@ namespace CoreAI.Tests.PlayMode
                 using TcpClient client = await _listener.AcceptTcpClientAsync();
                 using NetworkStream stream = client.GetStream();
                 byte[] requestBytes = new byte[8192];
-                int read = await stream.ReadAsync(requestBytes, 0, requestBytes.Length);
-                string request = Encoding.ASCII.GetString(requestBytes, 0, read);
-                bool validPath = request.StartsWith("GET /v1/models ", System.StringComparison.Ordinal);
-                bool validAuthorization = string.IsNullOrEmpty(_expectedAuthorization) ||
-                                          request.IndexOf("Authorization: " + _expectedAuthorization,
-                                              System.StringComparison.OrdinalIgnoreCase) >= 0;
+                int read = await stream.ReadAsync(buffer: requestBytes, offset: 0, count: requestBytes.Length);
+                string request = Encoding.ASCII.GetString(bytes: requestBytes, index: 0, count: read);
+                bool validPath = request.StartsWith(value: "GET /v1/models ",
+                    comparisonType: System.StringComparison.Ordinal);
+                bool validAuthorization = string.IsNullOrEmpty(value: _expectedAuthorization) ||
+                                          request.IndexOf(value: "Authorization: " + _expectedAuthorization,
+                                              comparisonType: System.StringComparison.OrdinalIgnoreCase) >= 0;
                 int code = validPath && validAuthorization ? _statusCode : 400;
                 string reason = code == 200 ? "OK" : "Error";
-                byte[] body = Encoding.UTF8.GetBytes(code == 200 ? "{\"data\":[]}" : "{}");
+                byte[] body = Encoding.UTF8.GetBytes(s: code == 200 ? "{\"data\":[]}" : "{}");
                 byte[] response = Encoding.ASCII.GetBytes(
-                    $"HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
-                await stream.WriteAsync(response, 0, response.Length);
-                await stream.WriteAsync(body, 0, body.Length);
+                    s: $"HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(buffer: response, offset: 0, count: response.Length);
+                await stream.WriteAsync(buffer: body, offset: 0, count: body.Length);
             }
 
             public void Dispose()
@@ -108,7 +105,7 @@ namespace CoreAI.Tests.PlayMode
                 _modelsStatus = modelsStatus;
                 _completionsStatus = completionsStatus;
                 _expectedAuthorization = expectedAuthorization;
-                _listener = new TcpListener(IPAddress.Loopback, 0);
+                _listener = new TcpListener(localaddr: IPAddress.Loopback, port: 0);
                 _listener.Start();
                 Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
                 _ = ServeAsync();
@@ -120,11 +117,11 @@ namespace CoreAI.Tests.PlayMode
             {
                 try
                 {
-                    await ServeRequestAsync("GET /v1/models ", _modelsStatus);
+                    await ServeRequestAsync(expectedPath: "GET /v1/models ", configuredStatus: _modelsStatus);
                     if (_modelsStatus is 404 or 405)
-                    {
-                        await ServeRequestAsync("POST /v1/chat/completions ", _completionsStatus);
-                    }
+                        for (int attempt = 0; attempt < 4; attempt++)
+                            await ServeRequestAsync(expectedPath: "POST /v1/chat/completions ",
+                                configuredStatus: _completionsStatus);
                 }
                 catch (System.ObjectDisposedException)
                 {
@@ -139,19 +136,20 @@ namespace CoreAI.Tests.PlayMode
                 using TcpClient client = await _listener.AcceptTcpClientAsync();
                 using NetworkStream stream = client.GetStream();
                 byte[] requestBytes = new byte[8192];
-                int read = await stream.ReadAsync(requestBytes, 0, requestBytes.Length);
-                string request = Encoding.ASCII.GetString(requestBytes, 0, read);
-                bool validPath = request.StartsWith(expectedPath, System.StringComparison.Ordinal);
-                bool validAuthorization = string.IsNullOrEmpty(_expectedAuthorization) ||
-                                          request.IndexOf("Authorization: " + _expectedAuthorization,
-                                              System.StringComparison.OrdinalIgnoreCase) >= 0;
+                int read = await stream.ReadAsync(buffer: requestBytes, offset: 0, count: requestBytes.Length);
+                string request = Encoding.ASCII.GetString(bytes: requestBytes, index: 0, count: read);
+                bool validPath =
+                    request.StartsWith(value: expectedPath, comparisonType: System.StringComparison.Ordinal);
+                bool validAuthorization = string.IsNullOrEmpty(value: _expectedAuthorization) ||
+                                          request.IndexOf(value: "Authorization: " + _expectedAuthorization,
+                                              comparisonType: System.StringComparison.OrdinalIgnoreCase) >= 0;
                 int code = !validPath ? 404 : validAuthorization ? configuredStatus : 401;
                 string reason = code is >= 200 and < 300 ? "OK" : "Error";
-                byte[] body = Encoding.UTF8.GetBytes("{}");
+                byte[] body = Encoding.UTF8.GetBytes(s: "{}");
                 byte[] response = Encoding.ASCII.GetBytes(
-                    $"HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
-                await stream.WriteAsync(response, 0, response.Length);
-                await stream.WriteAsync(body, 0, body.Length);
+                    s: $"HTTP/1.1 {code} {reason}\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+                await stream.WriteAsync(buffer: response, offset: 0, count: response.Length);
+                await stream.WriteAsync(buffer: body, offset: 0, count: body.Length);
             }
 
             public void Dispose()
@@ -170,7 +168,7 @@ namespace CoreAI.Tests.PlayMode
             {
                 _statusCode = statusCode;
                 _respond = respond;
-                _listener = new TcpListener(IPAddress.Loopback, 0);
+                _listener = new TcpListener(localaddr: IPAddress.Loopback, port: 0);
                 _listener.Start();
                 Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
                 _ = ServeAsync();
@@ -186,38 +184,39 @@ namespace CoreAI.Tests.PlayMode
                     using TcpClient client = await _listener.AcceptTcpClientAsync();
                     using NetworkStream stream = client.GetStream();
                     byte[] requestBytes = new byte[8192];
-                    int read = await stream.ReadAsync(requestBytes, 0, requestBytes.Length);
+                    int read = await stream.ReadAsync(buffer: requestBytes, offset: 0, count: requestBytes.Length);
                     if (!_respond)
                     {
                         try
                         {
                             byte[] closeProbe = new byte[1];
-                            int closeRead = await stream.ReadAsync(closeProbe, 0, closeProbe.Length);
-                            Disconnected.TrySetResult(closeRead == 0);
+                            int closeRead = await stream.ReadAsync(buffer: closeProbe, offset: 0,
+                                count: closeProbe.Length);
+                            Disconnected.TrySetResult(result: closeRead == 0);
                         }
                         catch (IOException)
                         {
-                            Disconnected.TrySetResult(true);
+                            Disconnected.TrySetResult(result: true);
                         }
                         catch (SocketException)
                         {
-                            Disconnected.TrySetResult(true);
+                            Disconnected.TrySetResult(result: true);
                         }
 
                         return;
                     }
 
-                    string request = Encoding.ASCII.GetString(requestBytes, 0, read);
+                    string request = Encoding.ASCII.GetString(bytes: requestBytes, index: 0, count: read);
                     bool validPath = request.StartsWith(
-                        "POST /v1/chat/completions ",
-                        System.StringComparison.Ordinal);
+                        value: "POST /v1/chat/completions ",
+                        comparisonType: System.StringComparison.Ordinal);
                     int code = validPath ? _statusCode : 404;
-                    byte[] body = Encoding.UTF8.GetBytes("{}");
+                    byte[] body = Encoding.UTF8.GetBytes(s: "{}");
                     byte[] response = Encoding.ASCII.GetBytes(
-                        $"HTTP/1.1 {code} Result\r\nContent-Type: application/json\r\n" +
-                        $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n");
-                    await stream.WriteAsync(response, 0, response.Length);
-                    await stream.WriteAsync(body, 0, body.Length);
+                        s: $"HTTP/1.1 {code} Result\r\nContent-Type: application/json\r\n" +
+                           $"Content-Length: {body.Length}\r\nConnection: close\r\n\r\n");
+                    await stream.WriteAsync(buffer: response, offset: 0, count: response.Length);
+                    await stream.WriteAsync(buffer: body, offset: 0, count: body.Length);
                 }
                 catch (System.ObjectDisposedException)
                 {
@@ -249,7 +248,7 @@ namespace CoreAI.Tests.PlayMode
             {
                 Calls++;
                 LastRequest = request;
-                return Task.FromResult(new LlmToolChannelProbeResult
+                return Task.FromResult(result: new LlmToolChannelProbeResult
                 {
                     Outcome = LlmToolChannelProbeOutcome.Accepted,
                     StatusCode = 200,
@@ -266,9 +265,9 @@ namespace CoreAI.Tests.PlayMode
                 string sessionApiKey,
                 CancellationToken cancellationToken)
             {
-                return Task.FromResult(new LlmEndpointClientActivation
+                return Task.FromResult(result: new LlmEndpointClientActivation
                 {
-                    Client = new NamedClient(string.IsNullOrWhiteSpace(descriptor.Model)
+                    Client = new NamedClient(name: string.IsNullOrWhiteSpace(value: descriptor.Model)
                         ? descriptor.EndpointId
                         : descriptor.Model),
                     Mode = LlmExecutionMode.Offline
@@ -288,9 +287,9 @@ namespace CoreAI.Tests.PlayMode
                 string sessionApiKey,
                 CancellationToken cancellationToken)
             {
-                return Task.FromResult(new LlmEndpointClientActivation
+                return Task.FromResult(result: new LlmEndpointClientActivation
                 {
-                    Client = new ConcurrentClient(this, descriptor.Model),
+                    Client = new ConcurrentClient(owner: this, name: descriptor.Model),
                     Mode = LlmExecutionMode.Offline
                 });
             }
@@ -310,10 +309,8 @@ namespace CoreAI.Tests.PlayMode
                     LlmCompletionRequest request,
                     CancellationToken cancellationToken = default)
                 {
-                    if (Interlocked.Increment(ref _owner._entered) == 2)
-                    {
-                        _owner.BothEntered.TrySetResult(true);
-                    }
+                    if (Interlocked.Increment(location: ref _owner._entered) == 2)
+                        _owner.BothEntered.TrySetResult(result: true);
 
                     await _owner.Release.Task;
                     return new LlmCompletionResult { Ok = true, Content = _name };
@@ -333,26 +330,24 @@ namespace CoreAI.Tests.PlayMode
                 CancellationToken cancellationToken)
             {
                 if (descriptor.Model == "bad")
-                {
                     return Task.FromException<LlmEndpointClientActivation>(
-                        new System.InvalidOperationException("candidate failed"));
-                }
+                        exception: new System.InvalidOperationException(message: "candidate failed"));
 
-                return BuildAsync(descriptor);
+                return BuildAsync(descriptor: descriptor);
             }
 
             private async Task<LlmEndpointClientActivation> BuildAsync(LlmEndpointDescriptor descriptor)
             {
                 if (descriptor.Model == "new")
                 {
-                    NewEntered.TrySetResult(true);
+                    NewEntered.TrySetResult(result: true);
                     await NewReady.Task;
                 }
 
                 return new LlmEndpointClientActivation
                 {
-                    Client = new NamedClient(descriptor.Model,
-                        descriptor.Model == "old" ? OldGate.Task : null),
+                    Client = new NamedClient(name: descriptor.Model,
+                        gate: descriptor.Model == "old" ? OldGate.Task : null),
                     Mode = LlmExecutionMode.Offline
                 };
             }
@@ -361,19 +356,12 @@ namespace CoreAI.Tests.PlayMode
         [TearDown]
         public void TearDown()
         {
-            for (int i = _registries.Count - 1; i >= 0; i--)
-            {
-                _registries[i]?.Dispose();
-            }
+            for (int i = _registries.Count - 1; i >= 0; i--) _registries[index: i]?.Dispose();
 
             _registries.Clear();
             for (int i = _settingsAssets.Count - 1; i >= 0; i--)
-            {
-                if (_settingsAssets[i] != null)
-                {
-                    Object.DestroyImmediate(_settingsAssets[i]);
-                }
-            }
+                if (_settingsAssets[index: i] != null)
+                    Object.DestroyImmediate(obj: _settingsAssets[index: i]);
 
             _settingsAssets.Clear();
         }
@@ -383,66 +371,71 @@ namespace CoreAI.Tests.PlayMode
         {
             CoreAISettingsAsset settings = CreateSettings();
             ConcurrentFactory factory = new();
-            LlmClientRegistry registry = CreateRegistry(settings, factory);
-            RoutingLlmClient routing = new(registry);
-            Task setup = SetupAsync(registry);
-            yield return PlayModeTestAwait.WaitTask(setup, AsyncTimeoutSeconds, "registry setup");
+            LlmClientRegistry registry = CreateRegistry(settings: settings, factory: factory);
+            RoutingLlmClient routing = new(registry: registry);
+            Task setup = SetupAsync(registry: registry);
+            yield return PlayModeTestAwait.WaitTask(task: setup, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "registry setup");
 
-            Assert.IsFalse(setup.IsFaulted, setup.Exception?.ToString());
-            Task<LlmCompletionResult> api = routing.CompleteAsync(new LlmCompletionRequest
+            Assert.IsFalse(condition: setup.IsFaulted, message: setup.Exception?.ToString());
+            Task<LlmCompletionResult> api = routing.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "CloudAgent"
             });
-            Task<LlmCompletionResult> local = routing.CompleteAsync(new LlmCompletionRequest
+            Task<LlmCompletionResult> local = routing.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "LocalAgent"
             });
             yield return PlayModeTestAwait.WaitTask(
-                factory.BothEntered.Task, AsyncTimeoutSeconds, "both endpoint requests to start");
+                task: factory.BothEntered.Task, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "both endpoint requests to start");
 
-            Assert.IsFalse(api.IsCompleted);
-            Assert.IsFalse(local.IsCompleted);
-            factory.Release.SetResult(true);
+            Assert.IsFalse(condition: api.IsCompleted);
+            Assert.IsFalse(condition: local.IsCompleted);
+            factory.Release.SetResult(result: true);
             Task all = Task.WhenAll(api, local);
-            yield return PlayModeTestAwait.WaitTask(all, AsyncTimeoutSeconds, "both endpoint requests");
+            yield return PlayModeTestAwait.WaitTask(task: all, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "both endpoint requests");
 
-            Assert.AreEqual("api", api.Result.Content);
-            Assert.AreEqual("local", local.Result.Content);
+            Assert.AreEqual(expected: "api", actual: api.Result.Content);
+            Assert.AreEqual(expected: "local", actual: local.Result.Content);
         }
 
         [UnityTest]
         public IEnumerator RouteSwitch_AffectsNextRequestWithoutRecreatingRegistry()
         {
             CoreAISettingsAsset settings = CreateSettings();
-            LlmClientRegistry registry = CreateRegistry(settings, new NamedFactory());
-            RoutingLlmClient routing = new(registry);
-            Task setup = SetupAsync(registry);
-            yield return PlayModeTestAwait.WaitTask(setup, AsyncTimeoutSeconds, "registry setup");
+            LlmClientRegistry registry = CreateRegistry(settings: settings, factory: new NamedFactory());
+            RoutingLlmClient routing = new(registry: registry);
+            Task setup = SetupAsync(registry: registry);
+            yield return PlayModeTestAwait.WaitTask(task: setup, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "registry setup");
 
-            registry.AssignRoleProfile("CloudAgent", "local");
-            Task<LlmCompletionResult> switched = routing.CompleteAsync(new LlmCompletionRequest
+            registry.AssignRoleProfile(rolePattern: "CloudAgent", profileId: "local");
+            Task<LlmCompletionResult> switched = routing.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "CloudAgent"
             });
-            yield return PlayModeTestAwait.WaitTask(switched, AsyncTimeoutSeconds, "switched route request");
+            yield return PlayModeTestAwait.WaitTask(task: switched, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "switched route request");
 
-            Assert.AreEqual("local", switched.Result.Content);
-            Assert.AreEqual("local", registry.GetRoleProfile("CloudAgent"));
+            Assert.AreEqual(expected: "local", actual: switched.Result.Content);
+            Assert.AreEqual(expected: "local", actual: registry.GetRoleProfile(roleId: "CloudAgent"));
         }
 
         [UnityTest]
         public IEnumerator ZeroEndpoints_AutomaticRouteUsesLegacyFallback()
         {
             CoreAISettingsAsset settings = CreateSettings();
-            LlmClientRegistry registry = CreateRegistry(settings, new NamedFactory());
-            registry.SetLegacyFallback(new NamedClient("legacy"));
+            LlmClientRegistry registry = CreateRegistry(settings: settings, factory: new NamedFactory());
+            registry.SetLegacyFallback(legacy: new NamedClient(name: "legacy"));
 
-            Task<LlmCompletionResult> completion = registry.ResolveClientForRole("Chat")
-                .CompleteAsync(new LlmCompletionRequest());
+            Task<LlmCompletionResult> completion = registry.ResolveClientForRole(roleId: "Chat")
+                .CompleteAsync(request: new LlmCompletionRequest());
             yield return PlayModeTestAwait.WaitTask(
-                completion, AsyncTimeoutSeconds, "legacy fallback request");
+                task: completion, timeoutSeconds: AsyncTimeoutSeconds, operationName: "legacy fallback request");
 
-            Assert.AreEqual("legacy", completion.Result.Content);
+            Assert.AreEqual(expected: "legacy", actual: completion.Result.Content);
         }
 
         [UnityTest]
@@ -455,42 +448,47 @@ namespace CoreAI.Tests.PlayMode
             // LocalHttpServer does not serve, and activation would hang until the probe timeout (15s).
             ScriptedToolChannelProbe toolProbe = new();
             LlmEndpointClientFactory factory = new(
-                settings, GameLoggerUnscopedFallback.Instance, null, null, toolProbe);
+                settings: settings, logger: GameLoggerUnscopedFallback.Instance, memoryStore: null,
+                readinessProbe: null, toolChannelProbe: toolProbe);
 #else
             LlmEndpointClientFactory factory = new(
                 settings, GameLoggerUnscopedFallback.Instance);
 #endif
-            using (LocalHttpServer server = new(200, "Bearer session-key"))
+            using (LocalHttpServer server = new(statusCode: 200, expectedAuthorization: "Bearer session-key"))
             {
                 Task<LlmEndpointClientActivation> success = factory.ActivateAsync(
-                    HttpDescriptor(server.Port), "session-key", CancellationToken.None);
+                    descriptor: HttpDescriptor(port: server.Port), sessionApiKey: "session-key",
+                    cancellationToken: CancellationToken.None);
                 yield return PlayModeTestAwait.WaitTask(
-                    success, AsyncTimeoutSeconds, "successful HTTP endpoint activation");
+                    task: success, timeoutSeconds: AsyncTimeoutSeconds,
+                    operationName: "successful HTTP endpoint activation");
 
-                Assert.IsFalse(success.IsFaulted, success.Exception?.ToString());
-                Assert.AreEqual(LlmExecutionMode.ClientOwnedApi, success.Result.Mode);
+                Assert.IsFalse(condition: success.IsFaulted, message: success.Exception?.ToString());
+                Assert.AreEqual(expected: LlmExecutionMode.ClientOwnedApi, actual: success.Result.Mode);
 #if COREAI_LLM
-                Assert.AreEqual(1, toolProbe.Calls);
-                Assert.AreEqual($"http://127.0.0.1:{server.Port}/v1", toolProbe.LastRequest.BaseUrl);
-                Assert.AreEqual("test", toolProbe.LastRequest.Model);
-                Assert.AreEqual("session-key", toolProbe.LastRequest.ApiKey);
+                Assert.AreEqual(expected: 1, actual: toolProbe.Calls);
+                Assert.AreEqual(expected: $"http://127.0.0.1:{server.Port}/v1", actual: toolProbe.LastRequest.BaseUrl);
+                Assert.AreEqual(expected: "test", actual: toolProbe.LastRequest.Model);
+                Assert.AreEqual(expected: "session-key", actual: toolProbe.LastRequest.ApiKey);
 #endif
             }
 
             foreach (int status in new[] { 401, 403, 500 })
             {
-                using LocalHttpServer server = new(status);
+                using LocalHttpServer server = new(statusCode: status);
                 Task<LlmEndpointClientActivation> failed = factory.ActivateAsync(
-                    HttpDescriptor(server.Port), "", CancellationToken.None);
+                    descriptor: HttpDescriptor(port: server.Port), sessionApiKey: "",
+                    cancellationToken: CancellationToken.None);
                 yield return PlayModeTestAwait.WaitUntil(
                     () => failed.IsCompleted,
-                    AsyncTimeoutSeconds,
-                    $"failed HTTP {status} endpoint activation");
+                    timeoutSeconds: AsyncTimeoutSeconds,
+                    operationName: $"failed HTTP {status} endpoint activation");
 
-                Assert.IsTrue(failed.IsFaulted, $"HTTP {status} must fail readiness.");
+                Assert.IsTrue(condition: failed.IsFaulted, message: $"HTTP {status} must fail readiness.");
             }
 #if COREAI_LLM
-            Assert.AreEqual(1, toolProbe.Calls, "Failed readiness must not consume the capability probe.");
+            Assert.AreEqual(expected: 1, actual: toolProbe.Calls,
+                message: "Failed readiness must not consume the capability probe.");
 #endif
         }
 
@@ -503,7 +501,8 @@ namespace CoreAI.Tests.PlayMode
             // (GET /models, POST /completions), and the channel probe would be a third request into nowhere.
             ScriptedToolChannelProbe toolProbe = new();
             LlmEndpointClientFactory factory = new(
-                settings, GameLoggerUnscopedFallback.Instance, null, null, toolProbe);
+                settings: settings, logger: GameLoggerUnscopedFallback.Instance, memoryStore: null,
+                readinessProbe: null, toolChannelProbe: toolProbe);
 #else
             LlmEndpointClientFactory factory = new(
                 settings, GameLoggerUnscopedFallback.Instance);
@@ -515,66 +514,78 @@ namespace CoreAI.Tests.PlayMode
             foreach (int modelsStatus in new[] { 404, 405 })
             {
                 using FallbackHttpServer server = new(
-                    modelsStatus, 400, "Bearer session-key");
+                    modelsStatus: modelsStatus, completionsStatus: 400, expectedAuthorization: "Bearer session-key");
                 Task<LlmEndpointClientActivation> success = factory.ActivateAsync(
-                    HttpDescriptor(server.Port), "session-key", CancellationToken.None);
+                    descriptor: HttpDescriptor(port: server.Port), sessionApiKey: "session-key",
+                    cancellationToken: CancellationToken.None);
                 yield return PlayModeTestAwait.WaitTask(
-                    success,
-                    AsyncTimeoutSeconds,
-                    $"HTTP {modelsStatus} completions fallback activation");
+                    task: success,
+                    timeoutSeconds: AsyncTimeoutSeconds,
+                    operationName: $"HTTP {modelsStatus} completions fallback activation");
 
-                Assert.IsFalse(success.IsFaulted, success.Exception?.ToString());
-                Assert.AreEqual(LlmExecutionMode.ClientOwnedApi, success.Result.Mode);
+                Assert.IsFalse(condition: success.IsFaulted, message: success.Exception?.ToString());
+                Assert.AreEqual(expected: LlmExecutionMode.ClientOwnedApi, actual: success.Result.Mode);
 #if COREAI_LLM
                 expectedProbeCalls++;
-                Assert.AreEqual(expectedProbeCalls, toolProbe.Calls);
-                Assert.AreEqual($"http://127.0.0.1:{server.Port}/v1", toolProbe.LastRequest.BaseUrl);
-                Assert.AreEqual("test", toolProbe.LastRequest.Model);
-                Assert.AreEqual("session-key", toolProbe.LastRequest.ApiKey);
+                Assert.AreEqual(expected: expectedProbeCalls, actual: toolProbe.Calls);
+                Assert.AreEqual(expected: $"http://127.0.0.1:{server.Port}/v1", actual: toolProbe.LastRequest.BaseUrl);
+                Assert.AreEqual(expected: "test", actual: toolProbe.LastRequest.Model);
+                Assert.AreEqual(expected: "session-key", actual: toolProbe.LastRequest.ApiKey);
 #endif
             }
         }
 
+#if COREAI_LLM
         [UnityTest]
-        public IEnumerator HttpFactory_CompletionsFallbackRejectsAuthAndServerFailures()
+        public IEnumerator ReadinessProbe_CompletionsFallbackRejectsAuthAndServerFailures()
         {
-            CoreAISettingsAsset settings = CreateSettings();
-            LlmEndpointClientFactory factory = new(
-                settings, GameLoggerUnscopedFallback.Instance);
-
+            // WHY the probe and not the factory: endpoint activation checks only the model list and accepts a
+            // missing one without spending a completion, so a completions refusal surfaces on the first turn. The
+            // fallback that does call completions must still reject auth and server failures.
+            UnityWebRequestOpenAiReadinessProbe probe = new();
             foreach (int status in new[] { 401, 403, 404, 500 })
             {
-                using FallbackHttpServer server = new(404, status);
-                Task<LlmEndpointClientActivation> failed = factory.ActivateAsync(
-                    HttpDescriptor(server.Port), "", CancellationToken.None);
-                yield return PlayModeTestAwait.WaitUntil(
-                    () => failed.IsCompleted,
-                    AsyncTimeoutSeconds,
-                    $"failed fallback HTTP {status} endpoint activation");
+                using FallbackHttpServer server = new(modelsStatus: 404, completionsStatus: status);
+                Task<LlmEndpointReadinessResult> task = probe.ProbeAsync(
+                    request: new LlmEndpointReadinessRequest
+                    {
+                        BaseUrl = $"http://127.0.0.1:{server.Port}/v1",
+                        Mode = LlmEndpointReadinessMode.ModelsThenCompletions,
+                        Model = "test"
+                    });
+                yield return PlayModeTestAwait.WaitTask(
+                    task: task,
+                    timeoutSeconds: AsyncTimeoutSeconds,
+                    operationName: $"fallback HTTP {status} readiness probe");
 
-                Assert.IsTrue(failed.IsFaulted, $"Fallback HTTP {status} must fail readiness.");
+                Assert.IsFalse(condition: task.IsFaulted, message: task.Exception?.ToString());
+                Assert.IsFalse(condition: task.Result.IsReady, message: $"Fallback HTTP {status} must fail readiness.");
+                Assert.AreEqual(expected: status, actual: task.Result.StatusCode,
+                    message: $"The failure must name the completions status, HTTP {status}.");
             }
         }
+#endif
 
         [UnityTest]
         public IEnumerator HttpFactory_ModelsProbeRejectsConnectionFailure()
         {
-            TcpListener reservation = new(IPAddress.Loopback, 0);
+            TcpListener reservation = new(localaddr: IPAddress.Loopback, port: 0);
             reservation.Start();
             int closedPort = ((IPEndPoint)reservation.LocalEndpoint).Port;
             reservation.Stop();
             CoreAISettingsAsset settings = CreateSettings();
             LlmEndpointClientFactory factory = new(
-                settings, GameLoggerUnscopedFallback.Instance);
+                settings: settings, logger: GameLoggerUnscopedFallback.Instance);
 
             Task<LlmEndpointClientActivation> failed = factory.ActivateAsync(
-                HttpDescriptor(closedPort), "", CancellationToken.None);
+                descriptor: HttpDescriptor(port: closedPort), sessionApiKey: "",
+                cancellationToken: CancellationToken.None);
             yield return PlayModeTestAwait.WaitUntil(
                 () => failed.IsCompleted,
-                AsyncTimeoutSeconds,
-                "connection-failed HTTP endpoint activation");
+                timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "connection-failed HTTP endpoint activation");
 
-            Assert.IsTrue(failed.IsFaulted);
+            Assert.IsTrue(condition: failed.IsFaulted);
         }
 
 #if COREAI_LLM
@@ -584,23 +595,23 @@ namespace CoreAI.Tests.PlayMode
             UnityWebRequestOpenAiReadinessProbe probe = new();
             foreach (int status in new[] { 200, 204, 400, 405, 422, 429, 302, 401, 403, 404, 500 })
             {
-                using CompletionHttpServer server = new(status);
+                using CompletionHttpServer server = new(statusCode: status);
                 Task<LlmEndpointReadinessResult> task = probe.ProbeAsync(
-                    new LlmEndpointReadinessRequest
+                    request: new LlmEndpointReadinessRequest
                     {
                         BaseUrl = $"http://127.0.0.1:{server.Port}/v1",
                         Mode = LlmEndpointReadinessMode.CompletionsOnly
                     });
                 yield return PlayModeTestAwait.WaitTask(
-                    task,
-                    AsyncTimeoutSeconds,
-                    $"HTTP {status} readiness probe");
+                    task: task,
+                    timeoutSeconds: AsyncTimeoutSeconds,
+                    operationName: $"HTTP {status} readiness probe");
 
-                Assert.IsFalse(task.IsFaulted, task.Exception?.ToString());
+                Assert.IsFalse(condition: task.IsFaulted, message: task.Exception?.ToString());
                 Assert.AreEqual(
-                    LlmEndpointReadinessPolicy.IsHandlerReached(status),
-                    task.Result.IsReady,
-                    $"HTTP {status}");
+                    expected: LlmEndpointReadinessPolicy.IsHandlerReached(status: status),
+                    actual: task.Result.IsReady,
+                    message: $"HTTP {status}");
             }
         }
 
@@ -608,30 +619,31 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator UnityReadinessProbe_CancellationAbortsInFlightRequest()
         {
             UnityWebRequestOpenAiReadinessProbe probe = new();
-            using CompletionHttpServer server = new(0, false);
+            using CompletionHttpServer server = new(statusCode: 0, respond: false);
             using CancellationTokenSource cancellation = new();
             Task<LlmEndpointReadinessResult> task = probe.ProbeAsync(
-                new LlmEndpointReadinessRequest
+                request: new LlmEndpointReadinessRequest
                 {
                     BaseUrl = $"http://127.0.0.1:{server.Port}/v1",
                     Mode = LlmEndpointReadinessMode.CompletionsOnly,
                     TimeoutSeconds = 10
                 },
-                cancellation.Token);
-            cancellation.CancelAfter(50);
+                cancellationToken: cancellation.Token);
+            cancellation.CancelAfter(millisecondsDelay: 50);
             yield return PlayModeTestAwait.WaitUntil(
                 () => task.IsCompleted,
-                AsyncTimeoutSeconds,
-                "canceled readiness probe");
+                timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "canceled readiness probe");
 
-            Assert.IsTrue(task.IsCanceled, task.Exception?.ToString());
+            Assert.IsTrue(condition: task.IsCanceled, message: task.Exception?.ToString());
             yield return PlayModeTestAwait.WaitTask(
-                server.Disconnected.Task,
-                2f,
-                "readiness probe connection abort");
+                task: server.Disconnected.Task,
+                timeoutSeconds: 2f,
+                operationName: "readiness probe connection abort");
 
-            Assert.IsTrue(server.Disconnected.Task.IsCompleted, "Abort must close the native HTTP connection.");
-            Assert.IsTrue(server.Disconnected.Task.Result);
+            Assert.IsTrue(condition: server.Disconnected.Task.IsCompleted,
+                message: "Abort must close the native HTTP connection.");
+            Assert.IsTrue(condition: server.Disconnected.Task.Result);
         }
 #endif
 
@@ -639,41 +651,44 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator DisabledEndpointWithoutAssignment_DoesNotBreakLegacyFallback()
         {
             CoreAISettingsAsset settings = CreateSettings();
-            LlmClientRegistry registry = CreateRegistry(settings, new NamedFactory());
-            registry.SetLegacyFallback(new NamedClient("legacy"));
-            LlmEndpointDescriptor disabled = Descriptor("disabled");
+            LlmClientRegistry registry = CreateRegistry(settings: settings, factory: new NamedFactory());
+            registry.SetLegacyFallback(legacy: new NamedClient(name: "legacy"));
+            LlmEndpointDescriptor disabled = Descriptor(id: "disabled");
             disabled.Active = false;
-            Task<LlmEndpointSnapshot> add = registry.AddOrUpdateEndpointAsync(disabled);
-            yield return PlayModeTestAwait.WaitTask(add, AsyncTimeoutSeconds, "disabled endpoint add");
+            Task<LlmEndpointSnapshot> add = registry.AddOrUpdateEndpointAsync(descriptor: disabled);
+            yield return PlayModeTestAwait.WaitTask(task: add, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "disabled endpoint add");
 
-            Task<LlmCompletionResult> completion = registry.ResolveClientForRole("Chat")
-                .CompleteAsync(new LlmCompletionRequest());
+            Task<LlmCompletionResult> completion = registry.ResolveClientForRole(roleId: "Chat")
+                .CompleteAsync(request: new LlmCompletionRequest());
             yield return PlayModeTestAwait.WaitTask(
-                completion, AsyncTimeoutSeconds, "disabled-endpoint legacy fallback request");
+                task: completion, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "disabled-endpoint legacy fallback request");
 
-            Assert.AreEqual("legacy", completion.Result.Content);
+            Assert.AreEqual(expected: "legacy", actual: completion.Result.Content);
         }
 
         [UnityTest]
         public IEnumerator ExplicitRequestProfile_WinsRoleAssignment()
         {
             CoreAISettingsAsset settings = CreateSettings();
-            LlmClientRegistry registry = CreateRegistry(settings, new NamedFactory());
-            RoutingLlmClient routing = new(registry);
-            Task setup = SetupAsync(registry);
-            yield return PlayModeTestAwait.WaitTask(setup, AsyncTimeoutSeconds, "registry setup");
+            LlmClientRegistry registry = CreateRegistry(settings: settings, factory: new NamedFactory());
+            RoutingLlmClient routing = new(registry: registry);
+            Task setup = SetupAsync(registry: registry);
+            yield return PlayModeTestAwait.WaitTask(task: setup, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "registry setup");
 
             LlmCompletionRequest request = new()
             {
                 AgentRoleId = "CloudAgent",
                 RoutingProfileId = "local"
             };
-            Task<LlmCompletionResult> completion = routing.CompleteAsync(request);
+            Task<LlmCompletionResult> completion = routing.CompleteAsync(request: request);
             yield return PlayModeTestAwait.WaitTask(
-                completion, AsyncTimeoutSeconds, "explicit profile request");
+                task: completion, timeoutSeconds: AsyncTimeoutSeconds, operationName: "explicit profile request");
 
-            Assert.AreEqual("local", completion.Result.Content);
-            Assert.AreEqual("local", request.RoutingProfileId);
+            Assert.AreEqual(expected: "local", actual: completion.Result.Content);
+            Assert.AreEqual(expected: "local", actual: request.RoutingProfileId);
         }
 
         [UnityTest]
@@ -681,42 +696,45 @@ namespace CoreAI.Tests.PlayMode
         {
             CoreAISettingsAsset settings = CreateSettings();
             HotSwapFactory factory = new();
-            LlmClientRegistry registry = CreateRegistry(settings, factory);
-            LlmEndpointDescriptor oldDescriptor = Descriptor("shared");
+            LlmClientRegistry registry = CreateRegistry(settings: settings, factory: factory);
+            LlmEndpointDescriptor oldDescriptor = Descriptor(id: "shared");
             oldDescriptor.Model = "old";
-            Task<LlmEndpointSnapshot> initial = registry.AddOrUpdateEndpointAsync(oldDescriptor);
+            Task<LlmEndpointSnapshot> initial = registry.AddOrUpdateEndpointAsync(descriptor: oldDescriptor);
             yield return PlayModeTestAwait.WaitTask(
-                initial, AsyncTimeoutSeconds, "initial endpoint activation");
+                task: initial, timeoutSeconds: AsyncTimeoutSeconds, operationName: "initial endpoint activation");
 
-            ILlmClient oldClient = registry.ResolveClientForRole("Agent", "shared");
-            Task<LlmCompletionResult> oldCall = oldClient.CompleteAsync(new LlmCompletionRequest());
-            LlmEndpointDescriptor replacement = Descriptor("shared");
+            ILlmClient oldClient = registry.ResolveClientForRole(roleId: "Agent", explicitProfileId: "shared");
+            Task<LlmCompletionResult> oldCall = oldClient.CompleteAsync(request: new LlmCompletionRequest());
+            LlmEndpointDescriptor replacement = Descriptor(id: "shared");
             replacement.Model = "new";
-            Task<LlmEndpointSnapshot> update = registry.AddOrUpdateEndpointAsync(replacement);
+            Task<LlmEndpointSnapshot> update = registry.AddOrUpdateEndpointAsync(descriptor: replacement);
             yield return PlayModeTestAwait.WaitTask(
-                factory.NewEntered.Task, AsyncTimeoutSeconds, "replacement endpoint activation to start");
+                task: factory.NewEntered.Task, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "replacement endpoint activation to start");
 
-            Task<LlmCompletionResult> duringWarmup = registry.ResolveClientForRole("Agent", "shared")
-                .CompleteAsync(new LlmCompletionRequest());
-            Assert.IsFalse(update.IsCompleted);
-            Assert.IsFalse(duringWarmup.IsCompleted);
-            factory.NewReady.SetResult(true);
+            Task<LlmCompletionResult> duringWarmup = registry
+                .ResolveClientForRole(roleId: "Agent", explicitProfileId: "shared")
+                .CompleteAsync(request: new LlmCompletionRequest());
+            Assert.IsFalse(condition: update.IsCompleted);
+            Assert.IsFalse(condition: duringWarmup.IsCompleted);
+            factory.NewReady.SetResult(result: true);
             yield return PlayModeTestAwait.WaitTask(
-                update, AsyncTimeoutSeconds, "replacement endpoint activation");
+                task: update, timeoutSeconds: AsyncTimeoutSeconds, operationName: "replacement endpoint activation");
 
-            Task<LlmCompletionResult> newCall = registry.ResolveClientForRole("Agent", "shared")
-                .CompleteAsync(new LlmCompletionRequest());
+            Task<LlmCompletionResult> newCall = registry
+                .ResolveClientForRole(roleId: "Agent", explicitProfileId: "shared")
+                .CompleteAsync(request: new LlmCompletionRequest());
             yield return PlayModeTestAwait.WaitTask(
-                newCall, AsyncTimeoutSeconds, "new-generation request");
+                task: newCall, timeoutSeconds: AsyncTimeoutSeconds, operationName: "new-generation request");
 
-            Assert.AreEqual("new", newCall.Result.Content);
-            Assert.IsFalse(oldCall.IsCompleted);
-            factory.OldGate.SetResult(true);
+            Assert.AreEqual(expected: "new", actual: newCall.Result.Content);
+            Assert.IsFalse(condition: oldCall.IsCompleted);
+            factory.OldGate.SetResult(result: true);
             yield return PlayModeTestAwait.WaitTask(
-                oldCall, AsyncTimeoutSeconds, "old-generation in-flight request");
+                task: oldCall, timeoutSeconds: AsyncTimeoutSeconds, operationName: "old-generation in-flight request");
 
-            Assert.AreEqual("old", oldCall.Result.Content);
-            Assert.Greater(update.Result.Generation, initial.Result.Generation);
+            Assert.AreEqual(expected: "old", actual: oldCall.Result.Content);
+            Assert.Greater(arg1: update.Result.Generation, arg2: initial.Result.Generation);
         }
 
         [UnityTest]
@@ -724,42 +742,45 @@ namespace CoreAI.Tests.PlayMode
         {
             CoreAISettingsAsset settings = CreateSettings();
             HotSwapFactory factory = new();
-            factory.OldGate.SetResult(true);
-            LlmClientRegistry registry = CreateRegistry(settings, factory);
-            LlmEndpointDescriptor oldDescriptor = Descriptor("shared");
+            factory.OldGate.SetResult(result: true);
+            LlmClientRegistry registry = CreateRegistry(settings: settings, factory: factory);
+            LlmEndpointDescriptor oldDescriptor = Descriptor(id: "shared");
             oldDescriptor.Model = "old";
-            Task<LlmEndpointSnapshot> initial = registry.AddOrUpdateEndpointAsync(oldDescriptor);
+            Task<LlmEndpointSnapshot> initial = registry.AddOrUpdateEndpointAsync(descriptor: oldDescriptor);
             yield return PlayModeTestAwait.WaitTask(
-                initial, AsyncTimeoutSeconds, "initial endpoint activation");
+                task: initial, timeoutSeconds: AsyncTimeoutSeconds, operationName: "initial endpoint activation");
 
-            LlmEndpointDescriptor failed = Descriptor("shared");
+            LlmEndpointDescriptor failed = Descriptor(id: "shared");
             failed.Model = "bad";
-            Task<LlmEndpointSnapshot> update = registry.AddOrUpdateEndpointAsync(failed);
+            Task<LlmEndpointSnapshot> update = registry.AddOrUpdateEndpointAsync(descriptor: failed);
             yield return PlayModeTestAwait.WaitTask(
-                update, AsyncTimeoutSeconds, "failed replacement endpoint activation");
+                task: update, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "failed replacement endpoint activation");
 
-            Assert.AreEqual(LlmEndpointLifecycleState.Failed, update.Result.State);
-            Task<LlmCompletionResult> afterFailure = registry.ResolveClientForRole("Agent", "shared")
-                .CompleteAsync(new LlmCompletionRequest());
+            Assert.AreEqual(expected: LlmEndpointLifecycleState.Failed, actual: update.Result.State);
+            Task<LlmCompletionResult> afterFailure = registry
+                .ResolveClientForRole(roleId: "Agent", explicitProfileId: "shared")
+                .CompleteAsync(request: new LlmCompletionRequest());
             yield return PlayModeTestAwait.WaitTask(
-                afterFailure, AsyncTimeoutSeconds, "request after failed replacement");
+                task: afterFailure, timeoutSeconds: AsyncTimeoutSeconds,
+                operationName: "request after failed replacement");
 
-            Assert.AreEqual("old", afterFailure.Result.Content);
-            Assert.AreEqual(initial.Result.Generation, registry.GetEndpoints()[0].Generation);
+            Assert.AreEqual(expected: "old", actual: afterFailure.Result.Content);
+            Assert.AreEqual(expected: initial.Result.Generation, actual: registry.GetEndpoints()[index: 0].Generation);
         }
 
         private static async Task SetupAsync(LlmClientRegistry registry)
         {
-            await registry.AddOrUpdateEndpointAsync(Descriptor("api"));
-            await registry.AddOrUpdateEndpointAsync(Descriptor("local"));
-            registry.AssignRoleProfile("CloudAgent", "api");
-            registry.AssignRoleProfile("LocalAgent", "local");
+            await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "api"));
+            await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "local"));
+            registry.AssignRoleProfile(rolePattern: "CloudAgent", profileId: "api");
+            registry.AssignRoleProfile(rolePattern: "LocalAgent", profileId: "local");
         }
 
         private CoreAISettingsAsset CreateSettings()
         {
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            _settingsAssets.Add(settings);
+            _settingsAssets.Add(item: settings);
             return settings;
         }
 
@@ -768,8 +789,9 @@ namespace CoreAI.Tests.PlayMode
             ILlmEndpointClientFactory factory)
         {
             LlmClientRegistry registry = new(
-                GameLoggerUnscopedFallback.Instance, settings, null, null, factory);
-            _registries.Add(registry);
+                logger: GameLoggerUnscopedFallback.Instance, settings: settings, memoryStore: null,
+                persistenceStore: null, endpointClientFactory: factory);
+            _registries.Add(item: registry);
             return registry;
         }
 
@@ -796,7 +818,10 @@ namespace CoreAI.Tests.PlayMode
                 BaseUrl = $"http://127.0.0.1:{port}/v1",
                 Model = "test",
                 ContextWindowTokens = 4096,
-                Active = true
+                Active = true,
+                // WHY: activation now runs vision discovery whenever ResolveVision() is unresolved, and the fake
+                // servers in these tests answer only their readiness routes; an explicit false short-circuits it.
+                VisionOverride = false
             };
         }
     }

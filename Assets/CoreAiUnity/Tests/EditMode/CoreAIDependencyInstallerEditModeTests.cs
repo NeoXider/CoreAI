@@ -20,11 +20,13 @@ namespace CoreAI.Tests.EditMode
         {
             const string manifest = "{\n  \"dependencies\": {}\n}";
 
-            Assert.IsTrue(CoreAIDependencyInstaller.TryAddDependency(manifest, Key, Url, out string updated));
+            Assert.IsTrue(condition: CoreAIDependencyInstaller.TryAddDependency(manifestText: manifest, key: Key,
+                url: Url, updated: out string updated));
 
-            JObject parsed = JObject.Parse(updated);
-            Assert.AreEqual(Url, (string)parsed["dependencies"][Key]);
-            Assert.IsFalse(updated.Contains(",\n}"), "An empty dependencies object must not gain a trailing comma.");
+            JObject parsed = JObject.Parse(json: updated);
+            Assert.AreEqual(expected: Url, actual: (string)parsed[propertyName: "dependencies"][key: Key]);
+            Assert.IsFalse(condition: updated.Contains(value: ",\n}"),
+                message: "An empty dependencies object must not gain a trailing comma.");
         }
 
         [Test]
@@ -32,10 +34,11 @@ namespace CoreAI.Tests.EditMode
         {
             const string manifest = "{\n  \"dependencies\": {\n  }\n}";
 
-            Assert.IsTrue(CoreAIDependencyInstaller.TryAddDependency(manifest, Key, Url, out string updated));
+            Assert.IsTrue(condition: CoreAIDependencyInstaller.TryAddDependency(manifestText: manifest, key: Key,
+                url: Url, updated: out string updated));
 
-            JObject parsed = JObject.Parse(updated);
-            Assert.AreEqual(Url, (string)parsed["dependencies"][Key]);
+            JObject parsed = JObject.Parse(json: updated);
+            Assert.AreEqual(expected: Url, actual: (string)parsed[propertyName: "dependencies"][key: Key]);
         }
 
         [Test]
@@ -44,11 +47,13 @@ namespace CoreAI.Tests.EditMode
             const string manifest =
                 "{\n  \"dependencies\": {\n    \"com.unity.ugui\": \"1.0.0\"\n  }\n}";
 
-            Assert.IsTrue(CoreAIDependencyInstaller.TryAddDependency(manifest, Key, Url, out string updated));
+            Assert.IsTrue(condition: CoreAIDependencyInstaller.TryAddDependency(manifestText: manifest, key: Key,
+                url: Url, updated: out string updated));
 
-            JObject parsed = JObject.Parse(updated);
-            Assert.AreEqual(Url, (string)parsed["dependencies"][Key]);
-            Assert.AreEqual("1.0.0", (string)parsed["dependencies"]["com.unity.ugui"]);
+            JObject parsed = JObject.Parse(json: updated);
+            Assert.AreEqual(expected: Url, actual: (string)parsed[propertyName: "dependencies"][key: Key]);
+            Assert.AreEqual(expected: "1.0.0",
+                actual: (string)parsed[propertyName: "dependencies"][key: "com.unity.ugui"]);
         }
 
         [Test]
@@ -56,13 +61,16 @@ namespace CoreAI.Tests.EditMode
         {
             const string manifest = "{\n  \"dependencies\": {}\n}";
 
-            Assert.IsTrue(CoreAIDependencyInstaller.TryAddDependency(manifest, Key, Url, out string once));
-            Assert.IsTrue(CoreAIDependencyInstaller.TryAddDependency(once, "jp.hadashikick.vcontainer", "https://x",
-                out string twice));
+            Assert.IsTrue(condition: CoreAIDependencyInstaller.TryAddDependency(manifestText: manifest, key: Key,
+                url: Url, updated: out string once));
+            Assert.IsTrue(condition: CoreAIDependencyInstaller.TryAddDependency(manifestText: once,
+                key: "jp.hadashikick.vcontainer", url: "https://x",
+                updated: out string twice));
 
-            JObject parsed = JObject.Parse(twice);
-            Assert.AreEqual(Url, (string)parsed["dependencies"][Key]);
-            Assert.AreEqual("https://x", (string)parsed["dependencies"]["jp.hadashikick.vcontainer"]);
+            JObject parsed = JObject.Parse(json: twice);
+            Assert.AreEqual(expected: Url, actual: (string)parsed[propertyName: "dependencies"][key: Key]);
+            Assert.AreEqual(expected: "https://x",
+                actual: (string)parsed[propertyName: "dependencies"][key: "jp.hadashikick.vcontainer"]);
         }
 
         [Test]
@@ -72,7 +80,8 @@ namespace CoreAI.Tests.EditMode
                 "{\n  \"dependencies\": {\n    \"com.unity.ugui\": \"1.0.0\"\n  },\n" +
                 $"  \"testables\": [\n    \"{Key}\"\n  ]\n}}";
 
-            Assert.IsFalse(CoreAIDependencyInstaller.DependenciesSectionContainsKey(manifest, Key));
+            Assert.IsFalse(
+                condition: CoreAIDependencyInstaller.DependenciesSectionContainsKey(manifestText: manifest, key: Key));
         }
 
         [Test]
@@ -80,7 +89,8 @@ namespace CoreAI.Tests.EditMode
         {
             string manifest = $"{{\n  \"dependencies\": {{\n    \"{Key}\": \"{Url}\"\n  }}\n}}";
 
-            Assert.IsTrue(CoreAIDependencyInstaller.DependenciesSectionContainsKey(manifest, Key));
+            Assert.IsTrue(
+                condition: CoreAIDependencyInstaller.DependenciesSectionContainsKey(manifestText: manifest, key: Key));
         }
 
         [Test]
@@ -90,10 +100,11 @@ namespace CoreAI.Tests.EditMode
                 "{\n  \"dependencies\": {},\n" +
                 $"  \"testables\": [\n    \"{Key}\"\n  ]\n}}";
 
-            Assert.IsTrue(CoreAIDependencyInstaller.TryAddDependency(manifest, Key, Url, out string updated));
+            Assert.IsTrue(condition: CoreAIDependencyInstaller.TryAddDependency(manifestText: manifest, key: Key,
+                url: Url, updated: out string updated));
 
-            JObject parsed = JObject.Parse(updated);
-            Assert.AreEqual(Url, (string)parsed["dependencies"][Key]);
+            JObject parsed = JObject.Parse(json: updated);
+            Assert.AreEqual(expected: Url, actual: (string)parsed[propertyName: "dependencies"][key: Key]);
         }
     }
 }

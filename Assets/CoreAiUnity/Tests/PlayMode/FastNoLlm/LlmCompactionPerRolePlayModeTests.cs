@@ -24,7 +24,7 @@ namespace CoreAI.Tests.PlayMode
 
             public FlatTok(int n)
             {
-                _n = Math.Max(1, n);
+                _n = Math.Max(val1: 1, val2: n);
             }
 
             public int EstimateText(string text)
@@ -39,12 +39,13 @@ namespace CoreAI.Tests.PlayMode
 
             public FixedHistoryBudgetPolicy(int h)
             {
-                _h = Math.Max(1, h);
+                _h = Math.Max(val1: 1, val2: h);
             }
 
             public ContextBudget Compute(ContextBudgetRequest req, ITokenEstimator e)
             {
-                return new ContextBudget(8192, 256, 50, _h, 0);
+                return new ContextBudget(maxContextTokens: 8192, reservedForCompletion: 256,
+                    estimatedFixedPromptTokens: 50, historyTokenBudget: _h, reservedSlackTokens: 0);
             }
         }
 
@@ -54,34 +55,31 @@ namespace CoreAI.Tests.PlayMode
 
             public int CompactionCompletes;
 
-            /// <summary>Last auxiliary compaction request only (role <see cref="BuiltInAgentRoleIds.ContextCompactionAux"/>).</summary>
+            /// <summary>The last summarizing request of a compaction (its trace id ends with <c>:compact</c>).</summary>
             public LlmCompletionRequest LastCompactionRequest { get; private set; }
 
             public SplitCountingLlm(ILlmClient inner)
             {
-                _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+                _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
             }
 
             public void SetTools(IReadOnlyList<ILlmTool> tools)
             {
-                _inner.SetTools(tools);
+                _inner.SetTools(tools: tools);
             }
 
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request,
                 System.Threading.CancellationToken ct = default)
             {
-                if (string.Equals(
-                        request.AgentRoleId,
-                        BuiltInAgentRoleIds.ContextCompactionAux,
-                        StringComparison.Ordinal))
+                if ((request.TraceId ?? "").EndsWith(value: ":compact", comparisonType: StringComparison.Ordinal))
                 {
                     CompactionCompletes++;
                     LastCompactionRequest = request;
-                    return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "rollup" });
+                    return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "rollup" });
                 }
 
-                return _inner.CompleteAsync(request, ct);
+                return _inner.CompleteAsync(request: request, cancellationToken: ct);
             }
         }
 
@@ -98,7 +96,7 @@ namespace CoreAI.Tests.PlayMode
                 System.Threading.CancellationToken ct = default)
             {
                 LastRequest = request;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
         }
 
@@ -127,13 +125,13 @@ namespace CoreAI.Tests.PlayMode
 
             public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
             {
-                Appended.Add((role, content, persistToDisk));
+                Appended.Add(item: (role, content, persistToDisk));
             }
 
             public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
             {
                 return maxMessages > 0 && Rows.Count > maxMessages
-                    ? Rows.GetRange(Rows.Count - maxMessages, maxMessages).ToArray()
+                    ? Rows.GetRange(index: Rows.Count - maxMessages, count: maxMessages).ToArray()
                     : Rows.ToArray();
             }
         }
@@ -173,7 +171,6 @@ namespace CoreAI.Tests.PlayMode
 
         private sealed class StubSet : ICoreAISettings
         {
-            public bool EnableLlmContextCompaction => true;
             public int MaxLuaRepairRetries => 1;
             public bool EnableMeaiDebugLogging => false;
             public float LlmRequestTimeoutSeconds => 60f;
@@ -197,71 +194,73 @@ namespace CoreAI.Tests.PlayMode
         private static AgentMemoryPolicy MakePolicy(string roleId)
         {
             AgentMemoryPolicy p = new();
-            p.DisableMemoryTool(roleId);
-            p.SetToolsForRole(roleId, Array.Empty<ILlmTool>());
-            p.ConfigureChatHistory(roleId, true, 8192, false, 50);
+            p.DisableMemoryTool(roleId: roleId);
+            p.SetToolsForRole(roleId: roleId, tools: Array.Empty<ILlmTool>());
+            p.ConfigureChatHistory(roleId: roleId, enabled: true, tokens: 8192, persist: false,
+                maxChatHistoryMessages: 50);
             return p;
         }
 
         private static void Seed(Mem mem, int count)
         {
             for (int i = 0; i < count; i++)
-            {
-                mem.Rows.Add(new ChatMessage
+                mem.Rows.Add(item: new ChatMessage
                 {
                     Role = i % 2 == 0 ? "user" : "assistant",
-                    Content = $"{i}: ".PadRight(36, '-')
+                    Content = $"{i}: ".PadRight(totalWidth: 36, paddingChar: '-')
                 });
-            }
         }
 
         [UnityTest]
-        public IEnumerator Orchestrator_PlayMode_ChatSource_EnablesProgrammerShortTermHistory()
+        public IEnumerator Orchestrator_PlayMode_ChatSource_EnablesAgentShortTermHistory()
         {
             StubSet settings = new();
             CaptureLlm llm = new();
             Mem mem = new();
-            mem.Rows.Add(new ChatMessage
+            mem.Rows.Add(item: new ChatMessage
             {
                 Role = "user",
                 Content = "{\"hint\":\"отвечай на русском\",\"ai_task_source\":\"Chat\"}"
             });
-            mem.Rows.Add(new ChatMessage
+            mem.Rows.Add(item: new ChatMessage
             {
                 Role = "assistant",
                 Content = "Понял, буду отвечать на русском языке."
             });
 
             AgentMemoryPolicy policy = new();
-            policy.DisableMemoryTool(BuiltInAgentRoleIds.Programmer);
-            policy.SetToolsForRole(BuiltInAgentRoleIds.Programmer, Array.Empty<ILlmTool>());
+            policy.DisableMemoryTool(roleId: BuiltInAgentRoleIds.Agent);
+            policy.SetToolsForRole(roleId: BuiltInAgentRoleIds.Agent, tools: Array.Empty<ILlmTool>());
             AiOrchestrator orchestrator = new(
-                new SoloAuthorityHost(),
-                llm,
-                new Sink(),
-                new Telemetry(),
-                new AiPromptComposer(new PromptSys(), new PromptUsr(), null, null, policy, settings),
-                mem,
-                policy,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("compaction-history-test"));
+                authority: new SoloAuthorityHost(),
+                llm: llm,
+                commandSink: new Sink(),
+                telemetry: new Telemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new PromptSys(), userTemplates: new PromptUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: policy, settings: settings),
+                memoryStore: mem,
+                memoryPolicy: policy,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "compaction-history-test"));
 
-            Task task = orchestrator.RunTaskAsync(new AiTaskRequest
+            Task task = orchestrator.RunTaskAsync(task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Programmer,
+                RoleId = BuiltInAgentRoleIds.Agent,
                 Hint = "какие моды есть",
                 SourceTag = "Chat"
             });
-            yield return PlayModeTestAwait.WaitTask(task, 60f, "programmer chat history");
+            yield return PlayModeTestAwait.WaitTask(task: task, timeoutSeconds: 60f,
+                operationName: "agent chat history");
 
-            Assert.IsNotNull(llm.LastRequest?.ChatHistory);
-            Assert.AreEqual(2, llm.LastRequest.ChatHistory.Count);
-            StringAssert.Contains("отвечай на русском", llm.LastRequest.ChatHistory[0].Text);
-            Assert.AreEqual(2, mem.Appended.Count);
-            Assert.IsFalse(mem.Appended[0].Persist);
-            Assert.IsFalse(mem.Appended[1].Persist);
+            Assert.IsNotNull(anObject: llm.LastRequest?.ChatHistory);
+            Assert.AreEqual(expected: 2, actual: llm.LastRequest.ChatHistory.Count);
+            StringAssert.Contains(expected: "отвечай на русском", actual: llm.LastRequest.ChatHistory[index: 0].Text);
+            Assert.AreEqual(expected: 2, actual: mem.Appended.Count);
+            // WHY persisted: the Agent's chat session is kept between starts by default since the universal agent.
+            Assert.IsTrue(condition: mem.Appended[index: 0].Persist);
+            Assert.IsTrue(condition: mem.Appended[index: 1].Persist);
         }
 
         [UnityTest]
@@ -269,80 +268,82 @@ namespace CoreAI.Tests.PlayMode
         {
             const string smartRole = "pm_smart_compact";
             StubSet settings = new();
-            ITokenEstimator compactEst = new FlatTok(10);
+            ITokenEstimator compactEst = new FlatTok(n: 10);
 
             StubLlmClient stubMain = new();
-            SplitCountingLlm counting1 = new(stubMain);
+            SplitCountingLlm counting1 = new(inner: stubMain);
             Mem mem1 = new();
-            Seed(mem1, 9);
-            AgentMemoryPolicy policy1 = MakePolicy(smartRole);
+            Seed(mem: mem1, count: 9);
+            AgentMemoryPolicy policy1 = MakePolicy(roleId: smartRole);
+            // WHY a limit of four: nine stored messages are over it, so the turn compacts before it is sent.
+            policy1.ConfigureChatHistory(roleId: smartRole, enabled: true, tokens: 8192, persist: false,
+                maxChatHistoryMessages: 4);
             AiOrchestrator o1 = new(
-                new SoloAuthorityHost(),
-                counting1,
-                new Sink(),
-                new Telemetry(),
-                new AiPromptComposer(new PromptSys(), new PromptUsr(), null, null, policy1, settings),
-                mem1,
-                policy1,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("compaction-smart-playmode-test"),
-                ConversationContextManagerFactories.Create(
-                    true,
-                    new InMemoryConversationSummaryStore(),
-                    compactEst,
-                    counting1,
-                    null),
-                null,
-                new FixedHistoryBudgetPolicy(28));
+                authority: new SoloAuthorityHost(),
+                llm: counting1,
+                commandSink: new Sink(),
+                telemetry: new Telemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new PromptSys(), userTemplates: new PromptUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: policy1, settings: settings),
+                memoryStore: mem1,
+                memoryPolicy: policy1,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "compaction-smart-playmode-test"),
+                contextManager: new CheckpointConversationContextManager(
+                    summaryStore: new InMemoryConversationSummaryStore(), tokenEstimator: compactEst),
+                traceSink: null,
+                contextBudgetPolicy: new FixedHistoryBudgetPolicy(h: 28));
 
-            Task t1 = o1.RunTaskAsync(new AiTaskRequest { RoleId = smartRole, Hint = "playmode" });
-            yield return PlayModeTestAwait.WaitTask(t1, 120f, "smart role compaction");
+            Task t1 = o1.RunTaskAsync(task: new AiTaskRequest { RoleId = smartRole, Hint = "playmode" });
+            yield return PlayModeTestAwait.WaitTask(task: t1, timeoutSeconds: 120f,
+                operationName: "smart role compaction");
 
-            Assert.GreaterOrEqual(counting1.CompactionCompletes, 1,
-                "Compaction LLM expected for roles with smart compaction.");
-            Assert.IsNotNull(counting1.LastCompactionRequest);
-            Assert.IsNull(counting1.LastCompactionRequest.ChatHistory,
-                "Compaction auxiliary call must not replay MEAI chat tail.");
-            Assert.AreEqual(
-                LlmContextCompactionOptions.DefaultSystemPrompt,
-                counting1.LastCompactionRequest.SystemPrompt,
-                "Orchestrator main-role system must not be substituted for compaction system.");
-            StringAssert.StartsWith("## Prior rolling summary",
-                counting1.LastCompactionRequest.UserPayload.TrimStart());
+            Assert.AreEqual(expected: 1, actual: counting1.CompactionCompletes,
+                message: "One summarizing request for a role that compacts.");
+            Assert.IsNotNull(anObject: counting1.LastCompactionRequest);
+            Assert.AreEqual(expected: smartRole, actual: counting1.LastCompactionRequest.AgentRoleId,
+                message: "The summary goes through the session's own route, so it reads the conversation's cache.");
+            Assert.IsNotNull(anObject: counting1.LastCompactionRequest.ChatHistory,
+                message: "The summarizing request repeats the conversation's own prefix.");
+            Assert.AreEqual(expected: LlmToolChoiceMode.None, actual: counting1.LastCompactionRequest.ForcedToolMode);
+            StringAssert.StartsWith(expected: "COMPACTION REQUEST",
+                actual: counting1.LastCompactionRequest.UserPayload.TrimStart());
 
             StubLlmClient stub2 = new();
-            SplitCountingLlm counting2 = new(stub2);
+            SplitCountingLlm counting2 = new(inner: stub2);
             Mem mem2 = new();
-            Seed(mem2, 9);
-            string prog = BuiltInAgentRoleIds.Programmer;
-            AgentMemoryPolicy policy2 = MakePolicy(prog);
+            Seed(mem: mem2, count: 9);
+            string prog = BuiltInAgentRoleIds.Agent;
+            AgentMemoryPolicy policy2 = MakePolicy(roleId: prog);
+            policy2.ConfigureChatHistory(roleId: prog, enabled: true, tokens: 8192, persist: false,
+                maxChatHistoryMessages: 4);
+            policy2.ConfigureLlmContextCompaction(roleId: prog, enabled: false);
             AiOrchestrator o2 = new(
-                new SoloAuthorityHost(),
-                counting2,
-                new Sink(),
-                new Telemetry(),
-                new AiPromptComposer(new PromptSys(), new PromptUsr(), null, null, policy2, settings),
-                mem2,
-                policy2,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("compaction-programmer-playmode-test"),
-                ConversationContextManagerFactories.Create(
-                    true,
-                    new InMemoryConversationSummaryStore(),
-                    compactEst,
-                    counting2,
-                    null),
-                null,
-                new FixedHistoryBudgetPolicy(28));
+                authority: new SoloAuthorityHost(),
+                llm: counting2,
+                commandSink: new Sink(),
+                telemetry: new Telemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new PromptSys(), userTemplates: new PromptUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: policy2, settings: settings),
+                memoryStore: mem2,
+                memoryPolicy: policy2,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "compaction-agent-playmode-test"),
+                contextManager: new CheckpointConversationContextManager(
+                    summaryStore: new InMemoryConversationSummaryStore(), tokenEstimator: compactEst),
+                traceSink: null,
+                contextBudgetPolicy: new FixedHistoryBudgetPolicy(h: 28));
 
-            Task t2 = o2.RunTaskAsync(new AiTaskRequest { RoleId = prog, Hint = "playmode" });
-            yield return PlayModeTestAwait.WaitTask(t2, 120f, "programmer no compaction");
+            Task t2 = o2.RunTaskAsync(task: new AiTaskRequest { RoleId = prog, Hint = "playmode" });
+            yield return PlayModeTestAwait.WaitTask(task: t2, timeoutSeconds: 120f,
+                operationName: "role without automatic compaction");
 
-            Assert.AreEqual(0, counting2.CompactionCompletes, "Programmer should not invoke auxiliary compaction.");
+            Assert.AreEqual(expected: 0, actual: counting2.CompactionCompletes,
+                message: "A role that opted out of automatic compaction takes the fallback window instead.");
         }
     }
 }

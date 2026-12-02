@@ -25,7 +25,7 @@ namespace CoreAI.Tests.EditMode
 
             public void Save(string roleId, AgentMemoryState state)
             {
-                SavedKeys.Add(roleId);
+                SavedKeys.Add(item: roleId);
             }
 
             public void Clear(string roleId)
@@ -63,51 +63,71 @@ namespace CoreAI.Tests.EditMode
 
         private static ActorContext NamedActor(string actorId, AgentMemoryScope scope, string roleId = "Teacher")
         {
-            return new LocalActorIdentityProvider(actorId, "connection-1", "", ActorGrantSet.None, scope)
-                .GetActorContext(roleId);
+            return new LocalActorIdentityProvider(actorId: actorId, sessionId: "connection-1", worldId: "",
+                    grants: ActorGrantSet.None, memoryScope: scope)
+                .GetActorContext(roleId: roleId);
         }
 
         private static string KeyInsideTurn(ActorContext actor, IAgentMemoryScopeProvider provider)
         {
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, provider);
-            using (AgentMemoryActorScope.Enter(actor))
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store, scopeProvider: provider);
+            using (AgentMemoryActorScope.Enter(actorContext: actor))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            return store.SavedKeys[0];
+            return store.SavedKeys[index: 0];
         }
 
         private static string KeyOutsideTurn(IAgentMemoryScopeProvider provider)
         {
             KeyCapturingStore store = new();
-            new ScopedAgentMemoryStoreDecorator(store, provider).Save("Teacher", new AgentMemoryState());
-            return store.SavedKeys[0];
+            new ScopedAgentMemoryStoreDecorator(inner: store, scopeProvider: provider).Save(roleId: "Teacher",
+                state: new AgentMemoryState());
+            return store.SavedKeys[index: 0];
         }
 
         [Test]
         public void NamedActor_TwoTopicsOfTheSameActor_DoNotShareMemory()
         {
             IAgentMemoryScopeProvider host = new DefaultAgentMemoryScopeProvider();
-            string lesson1 = KeyInsideTurn(NamedActor("player-42", new AgentMemoryScope("school", "u1", "", "lesson-1")), host);
-            string lesson2 = KeyInsideTurn(NamedActor("player-42", new AgentMemoryScope("school", "u1", "", "lesson-2")), host);
+            string lesson1 =
+                KeyInsideTurn(
+                    actor: NamedActor(actorId: "player-42",
+                        scope: new AgentMemoryScope(tenantId: "school", userId: "u1", sessionId: "",
+                            topicId: "lesson-1")), provider: host);
+            string lesson2 =
+                KeyInsideTurn(
+                    actor: NamedActor(actorId: "player-42",
+                        scope: new AgentMemoryScope(tenantId: "school", userId: "u1", sessionId: "",
+                            topicId: "lesson-2")), provider: host);
 
-            Assert.AreNotEqual(lesson1, lesson2,
+            Assert.AreNotEqual(expected: lesson1, actual: lesson2,
+                message:
                 "The scope fields used to be dropped for a named actor: two lessons shared one file, even though " +
                 "ActorContext.MemoryScope is documented as part of the key.");
-            StringAssert.IsMatch("^actor-v1-[0-9a-f]{64}$", lesson1);
-            StringAssert.IsMatch("^actor-v1-[0-9a-f]{64}$", lesson2);
+            StringAssert.IsMatch(pattern: "^actor-v1-[0-9a-f]{64}$", actual: lesson1);
+            StringAssert.IsMatch(pattern: "^actor-v1-[0-9a-f]{64}$", actual: lesson2);
         }
 
         [Test]
         public void NamedActor_TwoTenantsWithTheSameActorId_DoNotShareMemory()
         {
             IAgentMemoryScopeProvider host = new DefaultAgentMemoryScopeProvider();
-            string tenantA = KeyInsideTurn(NamedActor("player-1", new AgentMemoryScope("tenant-a", "", "", "")), host);
-            string tenantB = KeyInsideTurn(NamedActor("player-1", new AgentMemoryScope("tenant-b", "", "", "")), host);
+            string tenantA =
+                KeyInsideTurn(
+                    actor: NamedActor(actorId: "player-1",
+                        scope: new AgentMemoryScope(tenantId: "tenant-a", userId: "", sessionId: "", topicId: "")),
+                    provider: host);
+            string tenantB =
+                KeyInsideTurn(
+                    actor: NamedActor(actorId: "player-1",
+                        scope: new AgentMemoryScope(tenantId: "tenant-b", userId: "", sessionId: "", topicId: "")),
+                    provider: host);
 
-            Assert.AreNotEqual(tenantA, tenantB,
+            Assert.AreNotEqual(expected: tenantA, actual: tenantB,
+                message:
                 "The same actor id under two tenants is ordinary (a connection counter); their memory must never be mixed.");
         }
 
@@ -120,21 +140,23 @@ namespace CoreAI.Tests.EditMode
             // see it. Two tenants sharing an ActorId (a connection counter, say) must never share memory.
             IAgentMemoryScopeProvider host = new DefaultAgentMemoryScopeProvider();
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, host);
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store, scopeProvider: host);
 
-            using (AgentMemoryActorScope.Enter(NamedActor("player-1", new AgentMemoryScope("tenant-a", "", "", ""))))
+            using (AgentMemoryActorScope.Enter(actorContext: NamedActor(actorId: "player-1",
+                       scope: new AgentMemoryScope(tenantId: "tenant-a", userId: "", sessionId: "", topicId: ""))))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            using (AgentMemoryActorScope.Enter(NamedActor("player-1", new AgentMemoryScope("tenant-b", "", "", ""))))
+            using (AgentMemoryActorScope.Enter(actorContext: NamedActor(actorId: "player-1",
+                       scope: new AgentMemoryScope(tenantId: "tenant-b", userId: "", sessionId: "", topicId: ""))))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            Assert.AreEqual(2, store.SavedKeys.Count,
-                "A single long-lived decorator must not merge two tenants that happen to share an ActorId.");
-            Assert.AreNotEqual(store.SavedKeys[0], store.SavedKeys[1]);
+            Assert.AreEqual(expected: 2, actual: store.SavedKeys.Count,
+                message: "A single long-lived decorator must not merge two tenants that happen to share an ActorId.");
+            Assert.AreNotEqual(expected: store.SavedKeys[index: 0], actual: store.SavedKeys[index: 1]);
         }
 
         [Test]
@@ -142,33 +164,42 @@ namespace CoreAI.Tests.EditMode
         {
             IAgentMemoryScopeProvider host = new DefaultAgentMemoryScopeProvider();
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, host);
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store, scopeProvider: host);
 
             using (AgentMemoryActorScope.Enter(
-                       NamedActor("player-42", new AgentMemoryScope("school", "u1", "", "lesson-1"))))
+                       actorContext: NamedActor(actorId: "player-42",
+                           scope: new AgentMemoryScope(tenantId: "school", userId: "u1", sessionId: "",
+                               topicId: "lesson-1"))))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
             using (AgentMemoryActorScope.Enter(
-                       NamedActor("player-42", new AgentMemoryScope("school", "u1", "", "lesson-2"))))
+                       actorContext: NamedActor(actorId: "player-42",
+                           scope: new AgentMemoryScope(tenantId: "school", userId: "u1", sessionId: "",
+                               topicId: "lesson-2"))))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            Assert.AreEqual(2, store.SavedKeys.Count,
-                "A single long-lived decorator must not merge two topics of the same actor into one lesson.");
-            Assert.AreNotEqual(store.SavedKeys[0], store.SavedKeys[1]);
+            Assert.AreEqual(expected: 2, actual: store.SavedKeys.Count,
+                message: "A single long-lived decorator must not merge two topics of the same actor into one lesson.");
+            Assert.AreNotEqual(expected: store.SavedKeys[index: 0], actual: store.SavedKeys[index: 1]);
         }
 
         [Test]
         public void NamedActor_WithoutOwnScope_TakesTheHostDeclaredScope()
         {
-            ActorContext actor = NamedActor("player-7", AgentMemoryScope.Empty);
-            string learnerA = KeyInsideTurn(actor, new FixedScopeProvider(new AgentMemoryScope("school", "learner-a", "", "")));
-            string learnerB = KeyInsideTurn(actor, new FixedScopeProvider(new AgentMemoryScope("school", "learner-b", "", "")));
+            ActorContext actor = NamedActor(actorId: "player-7", scope: AgentMemoryScope.Empty);
+            string learnerA = KeyInsideTurn(actor: actor,
+                provider: new FixedScopeProvider(scope: new AgentMemoryScope(tenantId: "school", userId: "learner-a",
+                    sessionId: "", topicId: "")));
+            string learnerB = KeyInsideTurn(actor: actor,
+                provider: new FixedScopeProvider(scope: new AgentMemoryScope(tenantId: "school", userId: "learner-b",
+                    sessionId: "", topicId: "")));
 
-            Assert.AreNotEqual(learnerA, learnerB,
+            Assert.AreNotEqual(expected: learnerA, actual: learnerB,
+                message:
                 "The identity provider left the scope empty, but the host declared the learner through IAgentMemoryScopeProvider: " +
                 "two learners sharing one actor id must not read each other.");
         }
@@ -177,50 +208,60 @@ namespace CoreAI.Tests.EditMode
         public void NamedActor_EmptyScopeEverywhere_KeepsTheLegacyActorKey()
         {
             // WHY: files of already existing named actors with no scope (server hosts) must not be orphaned.
-            string legacy = KeyInsideTurn(NamedActor("durable-actor", AgentMemoryScope.Empty), new DefaultAgentMemoryScopeProvider());
-            string again = KeyInsideTurn(NamedActor("durable-actor", AgentMemoryScope.Empty), new DefaultAgentMemoryScopeProvider());
+            string legacy = KeyInsideTurn(actor: NamedActor(actorId: "durable-actor", scope: AgentMemoryScope.Empty),
+                provider: new DefaultAgentMemoryScopeProvider());
+            string again = KeyInsideTurn(actor: NamedActor(actorId: "durable-actor", scope: AgentMemoryScope.Empty),
+                provider: new DefaultAgentMemoryScopeProvider());
 
-            Assert.AreEqual(legacy, again);
-            StringAssert.IsMatch("^actor-v1-[0-9a-f]{64}$", legacy);
+            Assert.AreEqual(expected: legacy, actual: again);
+            StringAssert.IsMatch(pattern: "^actor-v1-[0-9a-f]{64}$", actual: legacy);
         }
 
         [Test]
         public void NamedActor_OutsideTurn_HostReproducesTheInTurnKeyByEnteringTheActor()
         {
-            FixedScopeProvider host = new(new AgentMemoryScope("school", "learner-a", "", ""));
-            ActorContext actor = NamedActor("player-7", new AgentMemoryScope("school", "learner-a", "", "lesson-3"));
+            FixedScopeProvider host =
+                new(scope: new AgentMemoryScope(tenantId: "school", userId: "learner-a", sessionId: "", topicId: ""));
+            ActorContext actor = NamedActor(actorId: "player-7",
+                scope: new AgentMemoryScope(tenantId: "school", userId: "learner-a", sessionId: "",
+                    topicId: "lesson-3"));
 
-            string inside = KeyInsideTurn(actor, host);
-            string outsideWithoutActor = KeyOutsideTurn(host);
-            string outsideEntered = KeyInsideTurn(actor, host); // the same entry point the host has outside a turn
+            string inside = KeyInsideTurn(actor: actor, provider: host);
+            string outsideWithoutActor = KeyOutsideTurn(provider: host);
+            string outsideEntered =
+                KeyInsideTurn(actor: actor, provider: host); // the same entry point the host has outside a turn
 
-            Assert.AreNotEqual(inside, outsideWithoutActor,
+            Assert.AreNotEqual(expected: inside, actual: outsideWithoutActor,
+                message:
                 "Outside a turn there is no actor and the key is derived from the provider: a host with named actors read and " +
                 "cleared a different file than the turn wrote. The divergence is honest, and the entry below closes it.");
-            Assert.AreEqual(inside, outsideEntered,
-                "AgentMemoryActorScope.Enter yields from the outside exactly the key the turn writes under.");
+            Assert.AreEqual(expected: inside, actual: outsideEntered,
+                message: "AgentMemoryActorScope.Enter yields from the outside exactly the key the turn writes under.");
         }
 
         [Test]
         public void Enter_RejectsAContextThatNoProviderIssued()
         {
-            Assert.Throws<InvalidOperationException>(() => AgentMemoryActorScope.Enter(default(ActorContext)),
-                "A hand-assembled context must not unlock somebody else's memory.");
+            Assert.Throws<InvalidOperationException>(
+                () => AgentMemoryActorScope.Enter(actorContext: default),
+                message: "A hand-assembled context must not unlock somebody else's memory.");
         }
 
         [Test]
         public void Enter_WithPlainScope_MatchesTheProviderKeyForThatScope()
         {
-            AgentMemoryScope scope = new("school", "learner-z", "s1", "");
+            AgentMemoryScope scope = new(tenantId: "school", userId: "learner-z", sessionId: "s1", topicId: "");
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, new DefaultAgentMemoryScopeProvider());
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store,
+                scopeProvider: new DefaultAgentMemoryScopeProvider());
 
-            using (AgentMemoryActorScope.Enter(scope))
+            using (AgentMemoryActorScope.Enter(scope: scope))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            Assert.AreEqual(KeyOutsideTurn(new FixedScopeProvider(scope)), store.SavedKeys[0]);
+            Assert.AreEqual(expected: KeyOutsideTurn(provider: new FixedScopeProvider(scope: scope)),
+                actual: store.SavedKeys[index: 0]);
         }
     }
 }

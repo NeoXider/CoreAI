@@ -63,8 +63,8 @@ A test that cannot fail for a real defect is noise. Do not write or keep:
   private by engine convention; invoking one via reflection is acceptable only when its
   documented failure mode (e.g. throwing under a given Active Input Handling config) is the
   contract under test — not to probe ordinary private helpers.
-- **Assertion-free tests.** `DoesNotThrow` is legitimate only when throwing is the
-  *documented failure mode under test* and the call path is meaningful. A method trivially
+- **Assertion-free tests.** `DoesNotThrow` is legitimate only when throwing is the *documented failure mode under test*
+  and the call path is meaningful. A method trivially
   incapable of throwing does not earn such a test.
 - **Coached / answer-shaped fixtures.** See A2.
 - **Brittle constant pinning.** Do not hard-pin incidental UI geometry, capacities, or timing
@@ -170,14 +170,14 @@ model, without real I/O.
 
 EditMode assemblies (all Editor-only, gated by `UNITY_INCLUDE_TESTS`):
 
-| Folder | Assembly |
-|--------|----------|
-| `Assets/CoreAiUnity/Tests/` (`EditMode/` and the root) | `CoreAI.Tests` |
-| `Assets/CoreAI/Tests/EditMode/` | `CoreAI.Core.Tests` |
-| `Assets/CoreAIMods/Tests/` (`EditMode/`) | `CoreAI.Mods.Tests` |
-| `Assets/CoreAIMcp/Tests/EditMode/` | `CoreAI.Mcp.Tests` |
-| `Assets/CoreAIMirror/Tests/EditMode/` | `CoreAI.Net.Mirror.Tests` (also requires `MIRROR`) |
-| `Assets/_exampleGame/Tests/EditMode/` | `CoreAI.ExampleGame.Tests` |
+| Folder                                                 | Assembly                                           |
+|--------------------------------------------------------|----------------------------------------------------|
+| `Assets/CoreAiUnity/Tests/` (`EditMode/` and the root) | `CoreAI.Tests`                                     |
+| `Assets/CoreAI/Tests/EditMode/`                        | `CoreAI.Core.Tests`                                |
+| `Assets/CoreAIMods/Tests/` (`EditMode/`)               | `CoreAI.Mods.Tests`                                |
+| `Assets/CoreAIMcp/Tests/EditMode/`                     | `CoreAI.Mcp.Tests`                                 |
+| `Assets/CoreAIMirror/Tests/EditMode/`                  | `CoreAI.Net.Mirror.Tests` (also requires `MIRROR`) |
+| `Assets/_exampleGame/Tests/EditMode/`                  | `CoreAI.ExampleGame.Tests`                         |
 
 ## B1. Scope
 
@@ -236,14 +236,14 @@ separately.
 
 ## C1. Layout
 
-| Folder | Assembly | Purpose |
-|--------|----------|---------|
-| `FastNoLlm/` | `CoreAI.Tests.PlayMode.FastNoLlm` | Fast checks with **stub** LLMs / orchestrator-only — no model load, CI smoke. Includes `UnityMainThreadLlmAsyncMarshalerPlayModeTests` (`isPlaying`: `SwitchToThreadPool`, then marshaler restores the main `ManagedThreadId`); its EditMode companion covers the `!isPlaying` inline path. |
-| `LlmVerification/` | `CoreAI.Tests.PlayMode.LlmVerification` | Narrow **live-model** probes (streaming, HTTP, memory, pipelines, tooling). `Assert.Ignore` when no backend is configured. |
-| `Scenarios/` | `CoreAI.Tests.PlayMode.Scenarios` | Longer **game-style flows** (multi-agent crafting, merchants, deterministic craft memory). Requires LLM/env per test docs. |
-| `Assets/CoreAIMods/Tests/PlayMode/RbxApi/` | `CoreAI.Mods.PlayModeTests` | Runtime world and mod integration checks. |
-| `Assets/CoreAIMcp/Tests/PlayMode/` | `CoreAI.Mcp.PlayModeTests` | MCP runtime integration checks. |
-| `Assets/CoreAIBenchmark/Tests/PlayMode/` | `CoreAI.Benchmark.Tests` | Benchmark harness checks and the explicit live game-creation benchmark. |
+| Folder                                     | Assembly                                | Purpose                                                                                                                                                                                                                                                                                     |
+|--------------------------------------------|-----------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `FastNoLlm/`                               | `CoreAI.Tests.PlayMode.FastNoLlm`       | Fast checks with **stub** LLMs / orchestrator-only — no model load, CI smoke. Includes `UnityMainThreadLlmAsyncMarshalerPlayModeTests` (`isPlaying`: `SwitchToThreadPool`, then marshaler restores the main `ManagedThreadId`); its EditMode companion covers the `!isPlaying` inline path. |
+| `LlmVerification/`                         | `CoreAI.Tests.PlayMode.LlmVerification` | Narrow **live-model** probes (streaming, HTTP, memory, pipelines, tooling). `Assert.Ignore` when no backend is configured.                                                                                                                                                                  |
+| `Scenarios/`                               | `CoreAI.Tests.PlayMode.Scenarios`       | Longer **game-style flows** (multi-agent crafting, merchants, deterministic craft memory). Requires LLM/env per test docs.                                                                                                                                                                  |
+| `Assets/CoreAIMods/Tests/PlayMode/RbxApi/` | `CoreAI.Mods.PlayModeTests`             | Runtime world and mod integration checks.                                                                                                                                                                                                                                                   |
+| `Assets/CoreAIMcp/Tests/PlayMode/`         | `CoreAI.Mcp.PlayModeTests`              | MCP runtime integration checks.                                                                                                                                                                                                                                                             |
+| `Assets/CoreAIBenchmark/Tests/PlayMode/`   | `CoreAI.Benchmark.Tests`                | Benchmark harness checks and the explicit live game-creation benchmark.                                                                                                                                                                                                                     |
 
 Support DLLs: `Shared/` (`CoreAI.Tests.PlayMode.Shared`), `LlmInfra/`
 (`CoreAI.Tests.PlayMode.LlmInfra` — `SharedLlmUnity`, `PlayModeProductionLikeLlmFactory`,
@@ -299,16 +299,17 @@ require a player test run.
 - Fixtures on this pattern: every live fixture in `LlmVerification` and `Scenarios` —
   `AgentMemoryOpenAiApiPlayModeTests`, `AgentMemoryWithRealModelPlayModeTests`, `AiAttachmentLivePlayModeTests`,
   `AiOrchestratorBuiltInRolesProductionLlmPlayModeTests` (through the shared role harness),
-  `AllToolCallsPlayModeTests`, `BuilderAgentCastleBuildLivePlayModeTests`, `ChatSpeedDirectVsAgentPlayModeTests`,
+  `AllToolCallsPlayModeTests`, `ChatSpeedDirectVsAgentPlayModeTests`,
   `MerchantWithToolCallingPlayModeTests` (`ChatWithToolCallingPlayModeTests.cs`), `CompatibilityToolPlayModeTests`,
   `CoreAiChatDemoRealModelWebGlPlayModeTests`, `CoreAiChatServiceIntegrationPlayModeTests`,
   `CreatorAndLuaCastleBuildLivePlayModeTests`, `CustomAgentsPlayModeTests`, `FullPipelineResiliencePlayModeTests`,
   `MeaiLlmClientPlayModeTests`, `MixedBackendParallelAgentsPlayModeTests`, `ParallelHttpAgentsPlayModeTests`,
-  `MultiToolChainPlayModeTests`, `ProgrammerLuaModsLivePlayModeTests`, `RbxCastleMaterialsShowcaseLivePlayModeTests`,
+  `MultiToolChainPlayModeTests`, `AgentLuaModsLivePlayModeTests`, `RbxCastleMaterialsShowcaseLivePlayModeTests`,
   `RuntimeBackendSwitchLivePlayModeTests` and `PromptCacheLivePlayModeTests` (both in
   `RuntimeBackendSwitchLivePlayModeTests.cs`), `SkillSetReadSkillVerificationPlayModeTests`,
   `SkillSetRealToolCallingPlayModeTests`, `SkillSetToolDiscoveryPlayModeTests`, `SmartChatAndAINpcPlayModeTests`,
   `StreamingPlayModeTests`, `StreamingToolCallingPlayModeTests`, `TokensPerSecondPlayModeTests`,
+  `UniversalAgentLiveChecklistPlayModeTests` (the Agent's [Explicit] live checklist),
   `ToolNameRepairPlayModeTests`, `WorldCommandPlayModeTests`, `CraftingMemoryViaLlmUnityPlayModeTests`,
   `CraftingMemoryViaOpenAiPlayModeTests`, `MultiAgentCraftingWorkflowPlayModeTests`, `FullPipelineE2EPlayModeTests`,
   and `MerchantBehaviorChatWithToolsPlayModeTests`. The scripted-client test
@@ -341,7 +342,8 @@ passes `allowOfflineFallback: true`.
 For the HTTP backend, set `COREAI_TEST_BASE_URL`, `COREAI_TEST_MODEL`, and
 `COREAI_TEST_API_KEY` when required. `TestAgentSetup` ignores `COREAI_PLAYMODE_LLM_BACKEND` and switches
 on the settings asset's backend type alone, so select HTTP there (or install a settings instance with
-`CoreAISettingsAsset.SetInstance`, as `TestAgentSetupHttpRoutingPlayModeTests` does). See [Running the LIVE PlayMode test suite](../Docs/RUNNING_LIVE_TESTS.md) for the
+`CoreAISettingsAsset.SetInstance`, as `TestAgentSetupHttpRoutingPlayModeTests` does).
+See [Running the LIVE PlayMode test suite](../Docs/RUNNING_LIVE_TESTS.md) for the
 configuration precedence and gitignored local config file. Environment variables must be set
 in the Unity Editor process; changing them in a shell after the Editor starts does not update
 that process. Run via Unity Test Runner → PlayMode, filtered by assembly when narrowing a run.

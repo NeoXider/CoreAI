@@ -15,13 +15,14 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void EndpointIdHelpers_DeriveSlugAndUniqueSuffix()
         {
-            Assert.AreEqual("production-api-v2", LlmEndpointDescriptor.DeriveEndpointSlug(" Production API / v2 "));
-            Assert.AreEqual("", LlmEndpointDescriptor.DeriveEndpointSlug("  "));
+            Assert.AreEqual(expected: "production-api-v2",
+                actual: LlmEndpointDescriptor.DeriveEndpointSlug(displayName: " Production API / v2 "));
+            Assert.AreEqual(expected: "", actual: LlmEndpointDescriptor.DeriveEndpointSlug(displayName: "  "));
             Assert.AreEqual(
-                "production-api-3",
-                LlmEndpointDescriptor.EnsureUniqueEndpointId(
-                    "production-api",
-                    new[] { "production-api", "production-api-2" }));
+                expected: "production-api-3",
+                actual: LlmEndpointDescriptor.EnsureUniqueEndpointId(
+                    slug: "production-api",
+                    existingIds: new[] { "production-api", "production-api-2" }));
         }
 
         [Test]
@@ -37,58 +38,61 @@ namespace CoreAI.Tests.EditMode
                 ParallelSlots = 0
             };
 
-            string expected = string.Join(" ", endpoint.Validate());
+            string expected = string.Join(separator: " ", values: endpoint.Validate());
             MethodInfo validate = typeof(HubSettingsPage).GetMethod(
-                "ValidateEndpoint",
-                BindingFlags.Static | BindingFlags.NonPublic);
-            string actual = (string)validate.Invoke(null, new object[] { endpoint });
+                name: "ValidateEndpoint",
+                bindingAttr: BindingFlags.Static | BindingFlags.NonPublic);
+            string actual = (string)validate.Invoke(obj: null, parameters: new object[] { endpoint });
 
-            Assert.AreEqual(expected, actual);
+            Assert.AreEqual(expected: expected, actual: actual);
         }
 
         [Test]
         public async Task SaveEndpointAsync_ReturnsSavedAndReady()
         {
-            LlmEndpointRegistryUiController controller = new(new FakeRegistry
+            LlmEndpointRegistryUiController controller = new(registry: new FakeRegistry
             {
-                Snapshot = Snapshot(LlmEndpointLifecycleState.Ready)
+                Snapshot = Snapshot(state: LlmEndpointLifecycleState.Ready)
             });
 
-            CoreAiRoutingUiResult result = await controller.SaveEndpointAsync(Descriptor(), null);
+            CoreAiRoutingUiResult result =
+                await controller.SaveEndpointAsync(endpoint: Descriptor(), sessionApiKey: null);
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual(CoreAiRoutingUiSaveStatus.SavedAndReady, result.SaveStatus);
-            Assert.AreEqual("Saved and ready.", result.Message);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: CoreAiRoutingUiSaveStatus.SavedAndReady, actual: result.SaveStatus);
+            Assert.AreEqual(expected: "Saved and ready.", actual: result.Message);
         }
 
         [Test]
         public async Task SaveEndpointAsync_ReturnsSavedActivationFailed()
         {
-            LlmEndpointRegistryUiController controller = new(new FakeRegistry
+            LlmEndpointRegistryUiController controller = new(registry: new FakeRegistry
             {
-                Snapshot = Snapshot(LlmEndpointLifecycleState.Failed, "Probe timed out.")
+                Snapshot = Snapshot(state: LlmEndpointLifecycleState.Failed, error: "Probe timed out.")
             });
 
-            CoreAiRoutingUiResult result = await controller.SaveEndpointAsync(Descriptor(), null);
+            CoreAiRoutingUiResult result =
+                await controller.SaveEndpointAsync(endpoint: Descriptor(), sessionApiKey: null);
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual(CoreAiRoutingUiSaveStatus.SavedActivationFailed, result.SaveStatus);
-            Assert.AreEqual("Saved; activation failed: Probe timed out.", result.Message);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: CoreAiRoutingUiSaveStatus.SavedActivationFailed, actual: result.SaveStatus);
+            Assert.AreEqual(expected: "Saved; activation failed: Probe timed out.", actual: result.Message);
         }
 
         [Test]
         public async Task SaveEndpointAsync_ReturnsNotSaved()
         {
-            LlmEndpointRegistryUiController controller = new(new FakeRegistry
+            LlmEndpointRegistryUiController controller = new(registry: new FakeRegistry
             {
-                SaveException = new InvalidOperationException("Store unavailable.")
+                SaveException = new InvalidOperationException(message: "Store unavailable.")
             });
 
-            CoreAiRoutingUiResult result = await controller.SaveEndpointAsync(Descriptor(), null);
+            CoreAiRoutingUiResult result =
+                await controller.SaveEndpointAsync(endpoint: Descriptor(), sessionApiKey: null);
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(CoreAiRoutingUiSaveStatus.NotSaved, result.SaveStatus);
-            Assert.AreEqual("Store unavailable.", result.Message);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: CoreAiRoutingUiSaveStatus.NotSaved, actual: result.SaveStatus);
+            Assert.AreEqual(expected: "Store unavailable.", actual: result.Message);
         }
 
         private static LlmEndpointDescriptor Descriptor()
@@ -134,12 +138,9 @@ namespace CoreAI.Tests.EditMode
                 string sessionApiKey = null,
                 CancellationToken cancellationToken = default)
             {
-                if (SaveException != null)
-                {
-                    return Task.FromException<LlmEndpointSnapshot>(SaveException);
-                }
+                if (SaveException != null) return Task.FromException<LlmEndpointSnapshot>(exception: SaveException);
 
-                return Task.FromResult(Snapshot);
+                return Task.FromResult(result: Snapshot);
             }
 
             public Task<LlmEndpointSnapshot> SetEndpointActiveAsync(
@@ -148,7 +149,7 @@ namespace CoreAI.Tests.EditMode
                 bool keepWarm = false,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(Snapshot);
+                return Task.FromResult(result: Snapshot);
             }
 
             public Task<bool> RemoveEndpointAsync(
@@ -157,7 +158,7 @@ namespace CoreAI.Tests.EditMode
                 string replacementEndpointId = null,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(false);
+                return Task.FromResult(result: false);
             }
 
             public void AddOrUpdateProfile(LlmRuntimeProfile profile)

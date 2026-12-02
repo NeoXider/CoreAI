@@ -1,0 +1,72 @@
+.coreai-chat-overlay__status,
+.coreai-chat-overlay__line--task-status .coreai-chat-overlay__text {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.coreai-chat-overlay__status {
+  width: 100%;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+.coreai-chat-overlay__line--task-status .coreai-chat-overlay__text {
+  flex-grow: 1;
+  margin: 0;
+  padding: 0;
+  border-width: 0;
+  background-color: transparent;
+  -unity-text-align: upper-left;
+}
+
+.coreai-chat-overlay--open .coreai-chat-overlay__line--task-status .coreai-chat-overlay__text:hover,
+.coreai-chat-overlay--open .coreai-chat-overlay__line--task-status .coreai-chat-overlay__text:focus {
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.coreai-chat-overlay__line--task-status-expanded .coreai-chat-overlay__text {
+  white-space: normal;
+  text-overflow: clip;
+  overflow-wrap: anywhere;
+}
+.coreai-chat-overlay__questions {
+    max-height: 280px;
+    background-color: rgba(0, 0, 0, 0.8);
+    padding: 4px 8px;
+}
+
+.coreai-chat-overlay__questions--empty,
+.coreai-chat-overlay__questions .coreai-ask-user__empty {
+    display: none;
+}
+
+.coreai-chat-overlay__questions .coreai-ask-user__header {
+    -unity-font-style: bold;
+}
+
+.coreai-chat-overlay__questions .coreai-ask-user__prompt,
+.coreai-chat-overlay__questions .coreai-ask-user__option,
+.coreai-chat-overlay__questions .coreai-ask-user__hint,
+.coreai-chat-overlay__questions .coreai-ask-user__reply {
+    white-space: normal;
+}
+
+.coreai-chat-overlay__questions .coreai-ask-user__option--selected {
+    background-color: rgb(46, 87, 117);
+    color: white;
+}
+
+.coreai-chat-overlay__questions .coreai-ask-user__tooltip {
+    display: none;
+    white-space: normal;
+    background-color: rgb(26, 42, 60);
+    color: white;
+    padding: 3px 8px;
+}
+
+.coreai-chat-overlay__questions .coreai-ask-user__tooltip--visible {
+    display: flex;
+}

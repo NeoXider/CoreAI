@@ -27,39 +27,30 @@ namespace CoreAI.Editor
             List<string> offenders = new();
             foreach (CoreAISettingsAsset asset in FindResourcesSettingsAssets())
             {
-                if (asset == null)
-                {
-                    continue;
-                }
+                if (asset == null) continue;
 
-                bool hasPrimary = !string.IsNullOrEmpty(asset.ApiKey);
-                bool hasSecondary = !string.IsNullOrEmpty(asset.SecondaryApiKey);
-                if (!hasPrimary && !hasSecondary)
-                {
-                    continue;
-                }
+                bool hasPrimary = !string.IsNullOrEmpty(value: asset.ApiKey);
+                bool hasSecondary = !string.IsNullOrEmpty(value: asset.SecondaryApiKey);
+                if (!hasPrimary && !hasSecondary) continue;
 
-                string path = AssetDatabase.GetAssetPath(asset);
+                string path = AssetDatabase.GetAssetPath(assetObject: asset);
                 string which = hasPrimary && hasSecondary
                     ? "apiKey and secondaryApiKey"
                     : hasPrimary
                         ? "apiKey"
                         : "secondaryApiKey";
 
-                offenders.Add($"'{path}' ({which})");
+                offenders.Add(item: $"'{path}' ({which})");
             }
 
-            if (offenders.Count == 0)
-            {
-                return;
-            }
+            if (offenders.Count == 0) return;
 
             throw new BuildFailedException(
-                "[CoreAI] Build aborted: CoreAISettings asset(s) under a Resources folder carry a non-empty " +
-                $"API key: {string.Join(", ", offenders)}. Resources assets are packed into the build and the " +
-                "key is recoverable from the shipped player. Clear the key on the committed Resources asset and " +
-                "supply it at runtime from an environment variable or secure storage (e.g. " +
-                "CoreAISettings.Instance / a local-only config).");
+                message: "[CoreAI] Build aborted: CoreAISettings asset(s) under a Resources folder carry a non-empty " +
+                         $"API key: {string.Join(separator: ", ", values: offenders)}. Resources assets are packed into the build and the " +
+                         "key is recoverable from the shipped player. Clear the key on the committed Resources asset and " +
+                         "supply it at runtime from an environment variable or secure storage (e.g. " +
+                         "CoreAISettings.Instance / a local-only config).");
         }
 
         /// <summary>
@@ -68,33 +59,24 @@ namespace CoreAI.Editor
         /// </summary>
         private static IEnumerable<CoreAISettingsAsset> FindResourcesSettingsAssets()
         {
-            string[] guids = AssetDatabase.FindAssets("t:CoreAISettingsAsset");
-            if (guids == null)
-            {
-                yield break;
-            }
+            string[] guids = AssetDatabase.FindAssets(filter: "t:CoreAISettingsAsset");
+            if (guids == null) yield break;
 
             foreach (string guid in guids)
             {
-                string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (string.IsNullOrEmpty(path) || !IsUnderResources(path))
-                {
-                    continue;
-                }
+                string path = AssetDatabase.GUIDToAssetPath(guid: guid);
+                if (string.IsNullOrEmpty(value: path) || !IsUnderResources(assetPath: path)) continue;
 
-                CoreAISettingsAsset asset = AssetDatabase.LoadAssetAtPath<CoreAISettingsAsset>(path);
-                if (asset != null)
-                {
-                    yield return asset;
-                }
+                CoreAISettingsAsset asset = AssetDatabase.LoadAssetAtPath<CoreAISettingsAsset>(assetPath: path);
+                if (asset != null) yield return asset;
             }
         }
 
         private static bool IsUnderResources(string assetPath)
         {
-            string normalized = assetPath.Replace('\\', '/');
-            return normalized.Contains("/Resources/") ||
-                   normalized.StartsWith("Resources/", System.StringComparison.Ordinal);
+            string normalized = assetPath.Replace(oldChar: '\\', newChar: '/');
+            return normalized.Contains(value: "/Resources/") ||
+                   normalized.StartsWith(value: "Resources/", comparisonType: System.StringComparison.Ordinal);
         }
     }
 }

@@ -7,11 +7,17 @@ Editor setup menus.
 The agent logic itself lives in the engine-free [`com.neoxider.coreai`](../CoreAI/README.md). This
 package is the adapter layer that puts it on a scene.
 
-| Package | Depends on | Version |
-|---|---|---|
+| Package                    | Depends on                                     | Version                            |
+|----------------------------|------------------------------------------------|------------------------------------|
 | `com.neoxider.coreaiunity` | `com.neoxider.coreai` (same version, lockstep) | see [`package.json`](package.json) |
 
-For supplied player identities, follow [multiplayer sessions](../../Docs/CoreAI/MULTIPLAYER_SESSIONS.md). `IInGameLlmChatServiceFactory.Resolve(actor)` selects and tracks a legacy `IInGameLlmChatService`: it supports `SendPlayerMessageAsync(message, callerToken)`, `ClearHistory()` and history/rate metrics. Actor-aware requests, persisted-history restore, clear options and stop operations belong to the separate `CoreAI.Chat.CoreAiChatService`; supply the admitted `ActorContext` to those operations or compose that service with a connection-bound identity provider. Factory lifetime keying does not bind later orchestration calls or adapt between the two APIs. Roles may be shared across players; the host owns authentication and connection/view transitions.
+For supplied player identities, follow [multiplayer sessions](../../Docs/CoreAI/MULTIPLAYER_SESSIONS.md).
+`IInGameLlmChatServiceFactory.Resolve(actor)` selects and tracks a legacy `IInGameLlmChatService`: it supports
+`SendPlayerMessageAsync(message, callerToken)`, `ClearHistory()` and history/rate metrics. Actor-aware requests,
+persisted-history restore, clear options and stop operations belong to the separate `CoreAI.Chat.CoreAiChatService`;
+supply the admitted `ActorContext` to those operations or compose that service with a connection-bound identity
+provider. Factory lifetime keying does not bind later orchestration calls or adapt between the two APIs. Roles may be
+shared across players; the host owns authentication and connection/view transitions.
 
 See the [changelog](CHANGELOG.md) for release history. The
 [Gateway Client](../../Docs/CoreAI/GATEWAY_CLIENT.md) supports scoped server-managed HTTP clients;
@@ -57,7 +63,20 @@ CoreAI → Setup → Create Chat Demo Scene
 That creates `CoreAILifetimeScope`, a `CoreAiChatPanel`, panel settings and a `CoreAiChatConfig_Demo`
 asset. Set your backend in `CoreAI → Settings` and press **Play**.
 
-**3. Call the model from any script** — no DI boilerplate:
+**3. Talk to the player's agent from any script** — the same agent, history and session as the T overlay and the
+F2 chat, no DI boilerplate:
+
+```csharp
+string answer = await CoreAi.Agent.AskAsync("Build a red tower next to me");
+await foreach (string text in CoreAi.Agent.StreamAsync("Explain the last mod")) Debug.Log(text);
+string idea = await CoreAi.Agent.AskAsync("Name this level", new AgentAskOptions { UseSession = false });
+```
+
+`UseSession = false` is a one-off that leaves the conversation untouched. Without a model, `AskAsync` throws
+`AgentNotConfiguredException` with what to set; `AskResultAsync` returns `Ok = false` instead. Members and rules:
+[AGENT_BUILDER, CoreAi.Agent](../CoreAI/Docs/AGENT_BUILDER.md#coreaiagent-the-players-agent-from-code).
+
+The role-addressed calls reach any role by id:
 
 ```csharp
 using CoreAI;
@@ -104,16 +123,16 @@ Reference: [AGENT_BUILDER](../CoreAI/Docs/AGENT_BUILDER.md) · [COREAI_SINGLETON
 
 ## What this package adds on top of the core
 
-| Area | What you get |
-|---|---|
-| **Composition** | `CoreAILifetimeScope` (VContainer), `CoreServicesInstaller`, MessagePipe brokers, `link.xml` for IL2CPP |
-| **Static facade** | `CoreAi.AskAsync` / `StreamAsync` / `StreamChunksAsync` / `OrchestrateAsync`, tool-call events, `AddSkillForRole` |
-| **Chat UI** | `CoreAiChatPanel` (UI Toolkit), `CoreAiChatService`, typing indicator, cancel, error presentation split between player and log |
-| **Providers** | `MeaiLlmClient` (streaming tool loop), `OpenAiChatLlmClient` (HTTP APIs, and on-device GGUF through LLMUnity's built-in OpenAI-compatible server via `LlmUnityServerHttpSettings`), routing/timeout/retry/fallback decorators |
-| **WebGL** | `FetchSseOpenAiTransport` + `CoreAiSseFetch.jslib` for real incremental SSE, `UnityWebRequestOpenAiTransport` fallback, `UnityMainThreadLlmAsyncMarshaler` |
-| **Persistence** | `FileAgentMemoryStore`, `FileConversationSummaryStore`, `FileSkillStore` under one `CoreAiStorageRoot` (default `persistentDataPath`, overridable by the host; tests redirect it to a temporary folder); on WebGL the engine persists (`config.autoSyncPersistentDataPath = true`) and `CoreAiWebGlPersistence` only reports whether it is armed |
-| **Unity-only tools** | `world_command` (`WorldLlmTool`), `component_command` (`ComponentLlmTool`), `scene_tool` (`SceneLlmTool`), `camera` (`Vision.CameraLlmTool`: `camera_capture` / `screenshot`), `camera_tool` (`Infrastructure.World.CameraLlmTool`: `capture_camera`) |
-| **Editor** | `CoreAI → Setup → …` scene/asset wizards, Settings window, Agent Session Inspector, production-settings validation |
+| Area                 | What you get                                                                                                                                                                                                                                                                                                                                     |
+|----------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Composition**      | `CoreAILifetimeScope` (VContainer), `CoreServicesInstaller`, MessagePipe brokers, `link.xml` for IL2CPP                                                                                                                                                                                                                                          |
+| **Static facade**    | `CoreAi.AskAsync` / `StreamAsync` / `StreamChunksAsync` / `OrchestrateAsync`, tool-call events, `AddSkillForRole`                                                                                                                                                                                                                                |
+| **Chat UI**          | `CoreAiChatPanel` (UI Toolkit), `CoreAiChatService`, typing indicator, cancel, error presentation split between player and log                                                                                                                                                                                                                   |
+| **Providers**        | `MeaiLlmClient` (streaming tool loop), `OpenAiChatLlmClient` (HTTP APIs, and on-device GGUF through LLMUnity's built-in OpenAI-compatible server via `LlmUnityServerHttpSettings`), routing/timeout/retry/fallback decorators                                                                                                                    |
+| **WebGL**            | `FetchSseOpenAiTransport` + `CoreAiSseFetch.jslib` for real incremental SSE, `UnityWebRequestOpenAiTransport` fallback, `UnityMainThreadLlmAsyncMarshaler`                                                                                                                                                                                       |
+| **Persistence**      | `FileAgentMemoryStore`, `FileConversationSummaryStore`, `FileSkillStore` under one `CoreAiStorageRoot` (default `persistentDataPath`, overridable by the host; tests redirect it to a temporary folder); on WebGL the engine persists (`config.autoSyncPersistentDataPath = true`) and `CoreAiWebGlPersistence` only reports whether it is armed |
+| **Unity-only tools** | `world_command` (`WorldLlmTool`), `component_command` (`ComponentLlmTool`), `scene_tool` (`SceneLlmTool`), `camera` (`Vision.CameraLlmTool`: `camera_capture` / `screenshot` / `camera_look` / `camera_orbit` / `camera_list`)                                                                                                                   |
+| **Editor**           | `CoreAI → Setup → …` scene/asset wizards, Settings window, Agent Session Inspector, production-settings validation                                                                                                                                                                                                                               |
 
 Tools that are **not** in this package: `memory`, `game_config`, `game_state`, `get_inventory`,
 `read_skill`, `call_skill_tool`, `manage_skills`, `wait` — those are in the engine-free core.
@@ -125,14 +144,14 @@ Tools that are **not** in this package: `memory`, `game_config`, `game_state`, `
 
 Base install is core + this package. Everything else is independent and additive:
 
-| Package | Adds | If absent |
-|---|---|---|
-| `com.neoxider.coreaimods` | Lua sandbox, `execute_lua`, `manage_mods`, mod runtime, RbxApi | Nothing in the base references it; the project compiles unchanged |
-| `com.neoxider.coreaihub` | Tabbed Hub window (Chat / AI Settings / Statistics / Mods) | `HubPageRegistry` still exists in the core; the Mods↔Hub bridge assembly compiles out via `defineConstraints: ["COREAI_HAS_HUB"]` — silently, so check the Hub page is really gone before filing a bug |
-| `com.neoxider.coreaimcp` | [In-game MCP server](../CoreAIMcp/README.md) | Leaf package — nothing depends on it |
-| `com.neoxider.coreaimirror` | Mirror networking transport | Assemblies carry `defineConstraints: ["MIRROR"]`; without Mirror installed they never build |
-| `com.neoxider.coreaibenchmark` | PlayMode game-creation benchmark (G1–G8) | Only the benchmark scenarios disappear; the report types ship inside the core |
-| `ai.undream.llm` (LLMUnity) | On-device GGUF inference | `COREAI_HAS_LLMUNITY` stays undefined; the HTTP paths are unaffected |
+| Package                        | Adds                                                           | If absent                                                                                                                                                                                              |
+|--------------------------------|----------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `com.neoxider.coreaimods`      | Lua sandbox, `execute_lua`, `manage_mods`, mod runtime, RbxApi | Nothing in the base references it; the project compiles unchanged                                                                                                                                      |
+| `com.neoxider.coreaihub`       | Tabbed Hub window (Chat / AI Settings / Statistics / Mods)     | `HubPageRegistry` still exists in the core; the Mods↔Hub bridge assembly compiles out via `defineConstraints: ["COREAI_HAS_HUB"]` — silently, so check the Hub page is really gone before filing a bug |
+| `com.neoxider.coreaimcp`       | [In-game MCP server](../CoreAIMcp/README.md)                   | Leaf package — nothing depends on it                                                                                                                                                                   |
+| `com.neoxider.coreaimirror`    | Mirror networking transport                                    | Assemblies carry `defineConstraints: ["MIRROR"]`; without Mirror installed they never build                                                                                                            |
+| `com.neoxider.coreaibenchmark` | PlayMode game-creation benchmark (G1–G8)                       | Only the benchmark scenarios disappear; the report types ship inside the core                                                                                                                          |
+| `ai.undream.llm` (LLMUnity)    | On-device GGUF inference                                       | `COREAI_HAS_LLMUNITY` stays undefined; the HTTP paths are unaffected                                                                                                                                   |
 
 Two project-level scripting symbols, **both opt-in and absent by default**: `COREAI_LLM` (provider-backed
 HTTP/MEAI/LLMUnity execution) and `COREAI_LUA`. Toggle them from `CoreAI → Setup → Modules` (the menu
@@ -207,7 +226,8 @@ user identifier reaches a filename or an error log. Both setters throw after bui
   Template`** — it copies the template shipped inside this package into `Assets/WebGLTemplates/CoreAI`
   and selects it. A player that deliberately ships without CoreAI's persistent storage opts out with
   the scripting define symbol **`COREAI_WEBGL_NO_PERSISTENCE`** on the Web platform; the refusal is
-  logged on every build.
+  logged on every build. What the template does (full-window canvas, loading screen, error panel, input,
+  Player Settings fields, iframe embedding): [WebGLTemplates~/README.md](WebGLTemplates~/README.md).
 - **Cross-origin endpoints need CORS**, and a non-empty `API Key` on a `CoreAISettings` asset under
   `Resources/` aborts the build on purpose — inject keys at runtime.
 - **Model quality is your problem, not the framework's.** Deterministic EditMode suites use stubs;
@@ -244,14 +264,14 @@ Requirements for writing tests here: [Tests/README.md](Tests/README.md) and
 
 ## Documentation
 
-| Level | Documents |
-|---|---|
-| Start | [QUICK_START](Docs/QUICK_START.md) · [QUICK_START_FULL](Docs/QUICK_START_FULL.md) · [COREAI_SINGLETON_API](Docs/COREAI_SINGLETON_API.md) · [COREAI_SETTINGS](Docs/COREAI_SETTINGS.md) · [EXAMPLES](Docs/EXAMPLES.md) |
-| Chat & streaming | [README_CHAT](Runtime/Source/Features/Chat/README_CHAT.md) · [STREAMING_ARCHITECTURE](Docs/STREAMING_ARCHITECTURE.md) · [HTTP_TRANSPORT_SPEC](Docs/HTTP_TRANSPORT_SPEC.md) |
-| Agents, tools, memory | [AGENT_BUILDER](../CoreAI/Docs/AGENT_BUILDER.md) · [TOOL_CALL_SPEC](Docs/TOOL_CALL_SPEC.md) · [MemorySystem](Docs/MemorySystem.md) · [AI_AGENT_ROLES](Docs/AI_AGENT_ROLES.md) |
-| Backends & shipping | [RUNTIME_BACKEND_SWITCHING](Docs/RUNTIME_BACKEND_SWITCHING.md) · [LLMUNITY_SETUP_AND_MODELS](Docs/LLMUNITY_SETUP_AND_MODELS.md) · [SHIPPING_PLAYER_MACHINES](Docs/SHIPPING_PLAYER_MACHINES.md) · [CLOUD_COST_BUDGETING](Docs/CLOUD_COST_BUDGETING.md) · [OPTIONAL_MODULES](Docs/OPTIONAL_MODULES.md) |
-| Architecture | [ARCHITECTURE](Docs/ARCHITECTURE.md) · [DEVELOPER_GUIDE](Docs/DEVELOPER_GUIDE.md) · [DGF_SPEC](Docs/DGF_SPEC.md) · [MULTIPLAYER_AI](Docs/MULTIPLAYER_AI.md) |
-| When it breaks | [TROUBLESHOOTING](Docs/TROUBLESHOOTING.md) · [KNOWN_ISSUES](Docs/KNOWN_ISSUES.md) · [WEBGL_BUILD_TROUBLESHOOTING](Docs/WEBGL_BUILD_TROUBLESHOOTING.md) |
+| Level                 | Documents                                                                                                                                                                                                                                                                                            |
+|-----------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Start                 | [QUICK_START](Docs/QUICK_START.md) · [QUICK_START_FULL](Docs/QUICK_START_FULL.md) · [COREAI_SINGLETON_API](Docs/COREAI_SINGLETON_API.md) · [COREAI_SETTINGS](Docs/COREAI_SETTINGS.md) · [EXAMPLES](Docs/EXAMPLES.md)                                                                                 |
+| Chat & streaming      | [README_CHAT](Runtime/Source/Features/Chat/README_CHAT.md) · [STREAMING_ARCHITECTURE](Docs/STREAMING_ARCHITECTURE.md) · [HTTP_TRANSPORT_SPEC](Docs/HTTP_TRANSPORT_SPEC.md)                                                                                                                           |
+| Agents, tools, memory | [AGENT_BUILDER](../CoreAI/Docs/AGENT_BUILDER.md) · [TOOL_CALL_SPEC](Docs/TOOL_CALL_SPEC.md) · [MemorySystem](Docs/MemorySystem.md) · [AI_AGENT_ROLES](Docs/AI_AGENT_ROLES.md)                                                                                                                        |
+| Backends & shipping   | [RUNTIME_BACKEND_SWITCHING](Docs/RUNTIME_BACKEND_SWITCHING.md) · [LLMUNITY_SETUP_AND_MODELS](Docs/LLMUNITY_SETUP_AND_MODELS.md) · [SHIPPING_PLAYER_MACHINES](Docs/SHIPPING_PLAYER_MACHINES.md) · [CLOUD_COST_BUDGETING](Docs/CLOUD_COST_BUDGETING.md) · [OPTIONAL_MODULES](Docs/OPTIONAL_MODULES.md) |
+| Architecture          | [ARCHITECTURE](Docs/ARCHITECTURE.md) · [DEVELOPER_GUIDE](Docs/DEVELOPER_GUIDE.md) · [DGF_SPEC](Docs/DGF_SPEC.md) · [MULTIPLAYER_AI](Docs/MULTIPLAYER_AI.md)                                                                                                                                          |
+| When it breaks        | [TROUBLESHOOTING](Docs/TROUBLESHOOTING.md) · [KNOWN_ISSUES](Docs/KNOWN_ISSUES.md) · [WEBGL_BUILD_TROUBLESHOOTING](Docs/WEBGL_BUILD_TROUBLESHOOTING.md)                                                                                                                                               |
 
 Full map: [DOCS_INDEX](Docs/DOCS_INDEX.md). Release notes: [CHANGELOG.md](CHANGELOG.md) — versions live
 in `package.json`, not in this file.
@@ -265,4 +285,8 @@ keep PolyForm Small Business 1.0.0, and earlier releases keep the license they w
 
 ## Scoped Gateway Client
 
-The optional [Gateway Client](../../Docs/CoreAI/GATEWAY_CLIENT.md) runs in portable CoreAI.Core; CoreAI Unity adds the opt-in RegisterCoreAiGatewayClient installer and bounded UnityWebRequest service transport. Explicit auth/header/refresher bindings are scope-owned and shared by primary/profile construction. Existing ServerManagedAuthorization hooks remain the legacy fallback. Gateway mode does not select the game's network topology and needs no account, student, Hub, Mods or Mirror system.
+The optional [Gateway Client](../../Docs/CoreAI/GATEWAY_CLIENT.md) runs in portable CoreAI.Core; CoreAI Unity adds the
+opt-in RegisterCoreAiGatewayClient installer and bounded UnityWebRequest service transport. Explicit
+auth/header/refresher bindings are scope-owned and shared by primary/profile construction. Existing
+ServerManagedAuthorization hooks remain the legacy fallback. Gateway mode does not select the game's network topology
+and needs no account, student, Hub, Mods or Mirror system.

@@ -21,12 +21,11 @@ using UnityEngine.TestTools;
 namespace CoreAI.Tests.PlayMode
 {
     /// <summary>
-    /// Live end-to-end castle gates that complement <see cref="BuilderAgentCastleBuildLivePlayModeTests"/>
-    /// by exercising the Creator path and a host's opt-in classic Lua compatibility path:
+    /// Live end-to-end castle gates over the Creator path and a host's opt-in classic Lua compatibility path:
     /// <list type="bullet">
-    /// <item>the built-in <see cref="BuiltInAgentRoleIds.Creator"/> role building a castle through the real
+    /// <item>the example <see cref="ExampleAgentRoleIds.Creator"/> role building a castle through the real
     /// <c>world_command</c> tool (Creator's system prompt forbids emitting code, so it must place objects itself);</item>
-    /// <item>the built-in <see cref="BuiltInAgentRoleIds.Programmer"/> role building a castle through the
+    /// <item>the built-in <see cref="BuiltInAgentRoleIds.Agent"/> role building a castle through the
     /// opt-in classic Lua <c>coreai_world_spawn</c> API; the emitted world commands are
     /// replayed on the main thread into the production <see cref="CoreAiWorldCommandExecutor"/> and must leave
     /// at least 8 "Castle*" objects.</item>
@@ -42,7 +41,7 @@ namespace CoreAI.Tests.PlayMode
         // the 20 s LiveTestRequestScope reserve plus margin so the test's own cancelling wait fires first.
         private const int CreatorTimeoutMs = 1_800_000;
 
-        // WHY: 120 s optional GGUF load + one 600 s Programmer turn + main-thread replay = ~720 s; 900 s leaves
+        // WHY: 120 s optional GGUF load + one 600 s Agent turn + main-thread replay = ~720 s; 900 s leaves
         // the 20 s LiveTestRequestScope reserve plus margin.
         private const int LuaTimeoutMs = 900_000;
 
@@ -226,7 +225,7 @@ namespace CoreAI.Tests.PlayMode
             // WHY: DEFAULT policy keeps Creator's production config (built-in system prompt, unlimited
             // tool roundtrips); only the world tool is attached, exactly like production hosts do.
             AgentMemoryPolicy policy = new();
-            policy.SetToolsForRole(BuiltInAgentRoleIds.Creator, new List<ILlmTool>
+            policy.SetToolsForRole(ExampleAgentRoleIds.Creator, new List<ILlmTool>
             {
                 new WorldLlmTool(worldExecutor, settings, GameLoggerUnscopedFallback.Instance)
             });
@@ -237,7 +236,7 @@ namespace CoreAI.Tests.PlayMode
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint = CreatorPrompt,
                 MaxOutputTokens = 128000
             }, cts.Token));
@@ -270,7 +269,7 @@ namespace CoreAI.Tests.PlayMode
 
         [UnityTest]
         [Timeout(LuaTimeoutMs)]
-        public IEnumerator Programmer_BuildsCastle_ViaOptInClassicLuaWorldApi()
+        public IEnumerator Agent_BuildsCastle_ViaOptInClassicLuaWorldApi()
         {
             _requests = new LiveTestRequestScope(LuaTimeoutMs);
             LogAssert.ignoreFailingMessages = true;
@@ -319,7 +318,7 @@ namespace CoreAI.Tests.PlayMode
             settings.SetOrchestratorTimeoutSeconds(600);
 
             AgentMemoryPolicy policy = new();
-            policy.AddToolForRole(BuiltInAgentRoleIds.Programmer,
+            policy.AddToolForRole(BuiltInAgentRoleIds.Agent,
                 new LuaLlmTool(stack.ToolExecutor, settings, Log.Instance, new LuaGenerationRateLimiter()));
             // WHY: this fixture targets the opt-in classic API; production Rbx skill text
             // describes the default host and would contradict the explicitly enabled binding.
@@ -332,13 +331,13 @@ namespace CoreAI.Tests.PlayMode
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Programmer,
+                RoleId = BuiltInAgentRoleIds.Agent,
                 Hint = LuaPrompt,
                 MaxOutputTokens = 4096,
                 MaxToolCallRoundtrips = 24
             }, cts.Token));
 
-            yield return PlayModeTestAwait.WaitTask(task, _requests.Cap(600f), "Programmer lua castle build", cts);
+            yield return PlayModeTestAwait.WaitTask(task, _requests.Cap(600f), "Agent lua castle build", cts);
 
             // WHY: The model's Lua ran on the worker thread and published its world commands to the sink;
             // parse them to prove the Lua produced a castle's worth of DISTINCT 'Castle*' spawns. This is
@@ -411,7 +410,7 @@ namespace CoreAI.Tests.PlayMode
             TestContext.WriteLine("[LuaCastle] --------------------------------");
 
             Assert.GreaterOrEqual(castleSpawns.Count, MinCastleObjects,
-                $"Programmer's Lua must call coreai_world_spawn for at least {MinCastleObjects} distinct " +
+                $"Agent's Lua must call coreai_world_spawn for at least {MinCastleObjects} distinct " +
                 $"'{CastlePrefix}*' parts. Distinct Castle spawns: {castleSpawns.Count} " +
                 $"([{string.Join(", ", castleSpawns)}]); total world commands emitted: {commands.Count}.");
             Assert.GreaterOrEqual(newCastle, MinCastleObjects,

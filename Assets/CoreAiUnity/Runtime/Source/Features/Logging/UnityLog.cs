@@ -17,22 +17,22 @@ namespace CoreAI.Unity.Logging
 
         public void Debug(string message, string tag = null)
         {
-            _logger.LogDebug(MapTag(tag), message);
+            _logger.LogDebug(feature: MapTag(tag: tag), message: message);
         }
 
         public void Info(string message, string tag = null)
         {
-            _logger.LogInfo(MapTag(tag), message);
+            _logger.LogInfo(feature: MapTag(tag: tag), message: message);
         }
 
         public void Warn(string message, string tag = null)
         {
-            _logger.LogWarning(MapTag(tag), message);
+            _logger.LogWarning(feature: MapTag(tag: tag), message: message);
         }
 
         public void Error(string message, string tag = null)
         {
-            _logger.LogError(MapTag(tag), message);
+            _logger.LogError(feature: MapTag(tag: tag), message: message);
         }
 
         /// <summary>
@@ -40,10 +40,7 @@ namespace CoreAI.Unity.Logging
         /// </summary>
         private static GameLogFeature MapTag(string tag)
         {
-            if (string.IsNullOrEmpty(tag))
-            {
-                return GameLogFeature.Core;
-            }
+            if (string.IsNullOrEmpty(value: tag)) return GameLogFeature.Core;
 
             return tag switch
             {

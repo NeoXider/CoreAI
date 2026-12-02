@@ -11,7 +11,8 @@ A tool is described to the model on one of two paths, chosen by the backend:
 - **Native tool-calling path** (LM Studio, OpenAI-compatible servers, most modern providers). The JSON Schema
   for each tool is generated from the C# **delegate signature** by `AIFunctionFactory.Create(delegate, options)`,
   exposed as `AIFunction.JsonSchema`, and forwarded **verbatim** as the tool `parameters` in the request body
-  (`MeaiOpenAiChatClient.BuildToolsPayload` serializes `AIFunction.JsonSchema` straight into the payload). **Parameter descriptions reach the model only if the delegate parameters carry
+  (`MeaiOpenAiChatClient.BuildToolsPayload` serializes `AIFunction.JsonSchema` straight into the payload). **Parameter
+  descriptions reach the model only if the delegate parameters carry
   `[System.ComponentModel.Description("...")]` attributes** — that is where `AIFunctionFactory` reads them from.
 
 - **Text-shaped path** (older / non-native backends). Here the tool contract is injected into the system prompt
@@ -33,16 +34,16 @@ formatter passes `includeFullDefinitions = !supportsNativeToolCalling`). So on t
 
 From `ILlmTool.cs`:
 
-| Member | Source | Notes |
-|--------|--------|-------|
-| `Name` | abstract | Tool name the model emits. Self-explanatory (e.g. `world_command`). |
-| `Description` | abstract | One short paragraph; list the actions. Reaches the model on **both** paths. |
-| `ParametersSchema` | virtual, default `"{}"` | Reaches the model on the text path only; the policy also reads its `required` list. Keep in sync with the attributes. `JsonParams(...)` helper builds it. |
-| `AllowDuplicates` | virtual, default `false` | `false` is correct for almost every tool — see below. |
-| `IsMutating` | virtual, default `false` | `true` = the tool writes shared state; the policy never runs it concurrently with another mutating call — see below. |
-| `ToolTimeoutMsOverride` | virtual, default `null` | `null` = the global `DefaultToolTimeoutMs`. Only a tool that **waits for a human** needs its own — see below. |
-| `EndsTurn` | virtual, default `false` | `true` = a successful call is the LAST thing in the turn; the loop does not send the result back to the model — see below. |
-| `CreateAIFunction()` | `IAIFunctionLlmTool` | Builds the `AIFunction` via `AIFunctionFactory.Create`. |
+| Member                  | Source                   | Notes                                                                                                                                                     |
+|-------------------------|--------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Name`                  | abstract                 | Tool name the model emits. Self-explanatory (e.g. `world_command`).                                                                                       |
+| `Description`           | abstract                 | One short paragraph; list the actions. Reaches the model on **both** paths.                                                                               |
+| `ParametersSchema`      | virtual, default `"{}"`  | Reaches the model on the text path only; the policy also reads its `required` list. Keep in sync with the attributes. `JsonParams(...)` helper builds it. |
+| `AllowDuplicates`       | virtual, default `false` | `false` is correct for almost every tool — see below.                                                                                                     |
+| `IsMutating`            | virtual, default `false` | `true` = the tool writes shared state; the policy never runs it concurrently with another mutating call — see below.                                      |
+| `ToolTimeoutMsOverride` | virtual, default `null`  | `null` = the global `DefaultToolTimeoutMs`. Only a tool that **waits for a human** needs its own — see below.                                             |
+| `EndsTurn`              | virtual, default `false` | `true` = a successful call is the LAST thing in the turn; the loop does not send the result back to the model — see below.                                |
+| `CreateAIFunction()`    | `IAIFunctionLlmTool`     | Builds the `AIFunction` via `AIFunctionFactory.Create`.                                                                                                   |
 
 Implement `IAIFunctionLlmTool` for one function, or `IAIFunctionsLlmTool` (`CreateAIFunctions()`) when one
 tool exposes several functions. CoreAI does **not** discover `CreateAIFunction()` by reflection — implement the
@@ -52,8 +53,8 @@ explicit contract.
 built-in `camera` tool is called as `camera_capture`, `screenshot`, `camera_look` or `camera_list`, and
 `scene_tool` as `find_objects`, `get_hierarchy`, `get_transform`, `set_transform`. The policy maps each function
 name back to its wrapper, so the wrapper's `ToolTimeoutMsOverride`, `EndsTurn`, `IsMutating` and
-`AllowDuplicates` apply to every function; casing repair covers the function names; the "Available tools" list
-(in the prompt and in refusals) shows the function names; and text-shaped calls to them are extracted and
+`AllowDuplicates` apply to every function; casing repair covers the function names; the "Available tools" list (in the
+prompt and in refusals) shows the function names; and text-shaped calls to them are extracted and
 stripped like any other call. Arguments are validated against each function's own `AIFunction.JsonSchema`, so a
 wrapper may keep its metadata `ParametersSchema` as `{}`.
 
@@ -152,25 +153,26 @@ input instead of throwing.
 ## New-tool checklist
 
 - [ ] **`[Description]` on every meaningful delegate parameter.** This is the only thing that reaches the
-      native path. A bare `float fx = 0f` with no attribute shows up to the model as an unlabeled number it
-      will not know how to use.
+  native path. A bare `float fx = 0f` with no attribute shows up to the model as an unlabeled number it
+  will not know how to use.
 - [ ] **Keep `ParametersSchema` text in sync** with the attributes (same wording). The text path reads
-      `ParametersSchema`; the native path reads the attributes. If they drift, the two backends describe the
-      tool differently.
-- [ ] **First parameter is the action**, and its `[Description]` lists the **full action enum** in plain text
-      (e.g. `"Command: get, set"`). This is the model's map of what the tool can do.
+  `ParametersSchema`; the native path reads the attributes. If they drift, the two backends describe the
+  tool differently.
+- [ ] **First parameter is the action**, and its `[Description]` lists the **full action enum** in plain text (e.g.
+  `"Command: get, set"`). This is the model's map of what the tool can do.
 - [ ] **Concise `Description`** that names the actions. It is the only per-tool text that reaches both paths.
 - [ ] **Pick `AllowDuplicates` correctly** — almost always leave it `false` (the default). See the next section
-      so you do not set it `true` "to allow many calls".
+  so you do not set it `true` "to allow many calls".
 - [ ] **Set `IsMutating => true` if the tool writes anything shared** (world, save, memory, files, a server).
-      The default is `false` and means "safe to run concurrently with everything else in the turn".
+  The default is `false` and means "safe to run concurrently with everything else in the turn".
 - [ ] **Validate empty strings yourself.** Missing/`null` required arguments never reach you; `""` does.
 - [ ] `using System.ComponentModel;` is present (for `[Description]`).
 - [ ] Implement `IAIFunctionLlmTool` (or `IAIFunctionsLlmTool`); build the function with
-      `AIFunctionFactory.Create`.
+  `AIFunctionFactory.Create`.
 - [ ] **An awaiting body is returned through `MeaiToolTaskBridge.Publish(...)`** and does not use
-      `ConfigureAwait(false)`. Without it the tool works in the Editor and the turn hangs silently in a WebGL
-      player. Details: [MEAI_TOOL_CALLING.md §3.2](../../CoreAI/Docs/MEAI_TOOL_CALLING.md#32-webgl--publishing-an-awaiting-tool-body).
+  `ConfigureAwait(false)`. Without it the tool works in the Editor and the turn hangs silently in a WebGL
+  player.
+  Details: [MEAI_TOOL_CALLING.md §3.2](../../CoreAI/Docs/MEAI_TOOL_CALLING.md#32-webgl--publishing-an-awaiting-tool-body).
 
 ### Understanding `AllowDuplicates` (args-aware dedup)
 
@@ -190,6 +192,15 @@ Three consequences worth knowing before you touch the flag:
   legitimate request; signatures are only compared against earlier turns, never against sibling slots.
 - **Only success registers a signature.** A failed call stays repeatable with identical arguments, so a retry
   of exactly the call that failed is never blocked.
+- **A read repeated after a change runs again.** After a successful call that changes state, the signatures of
+  earlier reads are forgotten, because their results may be stale; a read in the same turn as the change is not
+  registered. A call changes state when its tool is mutating (`IsMutating` or a built-in mutating name), or,
+  for a tool whose calls differ, when the tool's `ILlmToolCallEffects.ChangesState(functionName, arguments)`
+  says so: `manage_mods` (only `list`, `get_source`, `export`, `versions`, `diagnostics` read), `memory`
+  (only `read`), `world_command` (`list_*` read), `component_command` (`list_components` reads), `camera`
+  (`camera_look` and `camera_orbit` change the view) and `scene_tool` (`set_transform`) implement it. A call
+  that changes state is never forgotten: an echoed mutation is not replayed. Read arguments with
+  `LlmToolCallArguments.GetString`/`GetAction`, which accept strings, `JsonElement` and `JToken` values.
 
 The key is per call and not per turn on purpose: a batch-wide key let the model slip an echo past the guard
 just by changing what it sent *alongside* the repeated call (turn 1 = `[A]`, turn 2 = `[A, B]` re-executed
@@ -221,16 +232,17 @@ Rules of thumb:
 
 - **The default is `false` and it means read-only.** An undeclared tool may overlap with any other call in the
   turn. If your tool has a side effect and you skip the flag, the guarantee simply does not apply to it.
-- **Do not go looking for a name list to edit.** The policy also recognizes the built-in mutating names
-  (`memory`, `manage_mods`, `manage_skills`, `world_command`, `component_command`, `execute_lua`,
+- **Do not go looking for a name list to edit.** The policy also recognizes the built-in mutating names (`memory`,
+  `manage_mods`, `manage_skills`, `world_command`, `component_command`, `execute_lua`,
   `call_skill_tool`) so hosts that registered them keep working unchanged. That list is backward compatibility,
   not an extension point — never patch package source to add a name to it.
 - **The flag is resolved by name from the role's tool list**, exactly like `ToolTimeoutMsOverride`. A tool
   reached through the skill proxy is covered twice over: the proxy itself is treated as mutating, and the
   policy also reads the resolved inner tool's own flag before scheduling the call.
-- **It is unrelated to echo suppression.** `IsMutating` decides ordering; `AllowDuplicates` decides whether a
-  repeat is suppressed. A read-only tool is still echo-suppressed, and a mutating tool with
-  `AllowDuplicates => true` is still exempt.
+- **It does not switch echo suppression on or off.** `IsMutating` decides ordering; `AllowDuplicates` decides
+  whether a repeat is suppressed. A read-only tool is still echo-suppressed, and a mutating tool with
+  `AllowDuplicates => true` is still exempt. The one link: without `ILlmToolCallEffects`, a call of a mutating
+  tool counts as a change, which makes earlier reads run again (above).
 
 ### Understanding `ToolTimeoutMsOverride` (tools that wait for a human)
 
@@ -299,7 +311,7 @@ render, a chart, a minimap) returns an `LlmToolImageResult`: `Text` is the tool 
 summary), `Images` are delivered to the model as image parts of a follow-up user message before the next
 request — *"Image returned by tool 'render_preview'. Inspect it and continue with the task."* Earlier images of
 other calls stay in the turn (a before/after comparison works; the newest 8 are kept). Only the camera tools
-(`camera_capture`, `screenshot`, `capture_camera`) replace their previous frame and use the camera prompt. No base64
+(`camera_capture`, `screenshot`) replace their previous frame and use the camera prompt. No base64
 anywhere — the encoder's bytes reach the provider serializer untouched, and each image is encoded once per turn.
 
 ```csharp
@@ -327,7 +339,7 @@ thread: do not `await` a thread-pool hop (`Task.Run`, `UniTask.SwitchToThreadPoo
 the capture. A tool that can also be invoked off the main thread (a custom host, a background agent) hops explicitly
 with `await UniTask.SwitchToMainThread(ct)` first, as `CameraLlmTool` does.
 
-The built-in `camera_capture` / `screenshot` and `capture_camera` tools use this path; an older tool that still
+The built-in `camera_capture` / `screenshot` functions use this path; an older tool that still
 returns a base64 `dataUrl` in its JSON is decoded once by the policy and delivered the same way. Hosts that observe
 tool calls (`CoreAi.OnToolExecuted`) receive the `LlmToolImageResult` itself as the result — read `.Images`;
 `ToString()` is only the summary.
@@ -347,7 +359,8 @@ never deduped, the only thing `true` buys you is letting the model repeat the *i
 tool that invites infinite loops on the same object. Keep it `false` unless repeating the exact same call is
 deliberately meaningful.
 
-**3. Relying on `ParametersSchema` for descriptions.** For the model, `ParametersSchema` is a **text-path-only** courtesy.
+**3. Relying on `ParametersSchema` for descriptions.** For the model, `ParametersSchema` is a **text-path-only**
+courtesy.
 Treat it as documentation for legacy backends and keep it in sync, but never assume it reaches a modern
 provider. The attributes are the source of truth on the native path.
 
@@ -361,5 +374,5 @@ Inspect the **actual request the model receives**, not the C# source:
   the same `parameters.properties.<param>.description` fields.
 
 If a parameter's `description` is missing or empty in that payload, the model is flying blind on that
-parameter — add the `[Description]` attribute and re-check. The presence of the text in `ParametersSchema` is
-**not** sufficient on the native path.
+parameter — add the `[Description]` attribute and re-check. The presence of the text in `ParametersSchema` is **not**
+sufficient on the native path.

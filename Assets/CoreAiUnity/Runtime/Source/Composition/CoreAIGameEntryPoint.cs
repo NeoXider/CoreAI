@@ -58,10 +58,7 @@ namespace CoreAI.Composition
 
             lock (StartGate)
             {
-                if (_started)
-                {
-                    return;
-                }
+                if (_started) return;
 
                 _started = true;
 
@@ -69,7 +66,7 @@ namespace CoreAI.Composition
                 {
                     // Another entry point already owns the facade; register as a standby owner
                     // so we can take over if that owner is later disposed (e.g. additive scene unload).
-                    StandbyInstances.Add(this);
+                    StandbyInstances.Add(item: this);
                     becomeOwner = false;
                 }
                 else
@@ -83,8 +80,9 @@ namespace CoreAI.Composition
             if (!becomeOwner)
             {
                 _logger.Debug(
+                    message:
                     "CoreAI already initialized in this process. This CoreAIGameEntryPoint is registered as a standby owner.",
-                    LogTag.Composition);
+                    tag: LogTag.Composition);
                 return;
             }
 
@@ -93,22 +91,20 @@ namespace CoreAI.Composition
 
         private void InitializeAsOwner()
         {
-            CoreAIAgent.Initialize(_orchestrator, _policy, _memoryStore, _actorIdentityProvider);
+            CoreAIAgent.Initialize(orchestrator: _orchestrator, policy: _policy, memoryStore: _memoryStore,
+                actorIdentityProvider: _actorIdentityProvider);
 
             _logger.Info(
-                "VContainer + MessagePipe (GlobalMessagePipe) + filtered ILog are registered.",
-                LogTag.Composition);
+                message: "VContainer + MessagePipe (GlobalMessagePipe) + filtered ILog are registered.",
+                tag: LogTag.Composition);
 
             if (AutoBootstrap)
-            {
                 FireBootstrapAiTask();
-            }
             else
-            {
                 _logger.Info(
-                    "AutoBootstrap is disabled; the orchestrator will not start the Creator agent automatically.",
-                    LogTag.Composition);
-            }
+                    message:
+                    "AutoBootstrap is disabled; the orchestrator will not start the Agent automatically.",
+                    tag: LogTag.Composition);
         }
 
         public void Dispose()
@@ -118,10 +114,7 @@ namespace CoreAI.Composition
 
             lock (StartGate)
             {
-                if (!_started)
-                {
-                    return;
-                }
+                if (!_started) return;
 
                 _started = false;
                 wasOwner = _isOwner;
@@ -133,14 +126,11 @@ namespace CoreAI.Composition
 
                     while (StandbyInstances.Count > 0)
                     {
-                        CoreAIGameEntryPoint candidate = StandbyInstances[0];
-                        StandbyInstances.RemoveAt(0);
+                        CoreAIGameEntryPoint candidate = StandbyInstances[index: 0];
+                        StandbyInstances.RemoveAt(index: 0);
 
                         // Skip standbys that were disposed while still waiting (never became owner).
-                        if (!candidate._started)
-                        {
-                            continue;
-                        }
+                        if (!candidate._started) continue;
 
                         candidate._isOwner = true;
                         _isInitialized = true;
@@ -150,23 +140,16 @@ namespace CoreAI.Composition
                 }
                 else
                 {
-                    StandbyInstances.Remove(this);
+                    StandbyInstances.Remove(item: this);
                 }
             }
 
-            if (!wasOwner)
-            {
-                return;
-            }
+            if (!wasOwner) return;
 
             if (promoted != null)
-            {
                 promoted.InitializeAsOwner();
-            }
             else
-            {
                 CoreAIAgent.Reset();
-            }
         }
 
         /// <summary>
@@ -193,15 +176,15 @@ namespace CoreAI.Composition
         {
             try
             {
-                await _orchestrator.RunTaskAsync(new AiTaskRequest
+                await _orchestrator.RunTaskAsync(task: new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.Creator,
+                    RoleId = BuiltInAgentRoleIds.Agent,
                     Hint = "bootstrap"
                 });
             }
             catch (Exception ex)
             {
-                _logger.Error($"Ai bootstrap: {ex}", LogTag.Composition);
+                _logger.Error(message: $"Ai bootstrap: {ex}", tag: LogTag.Composition);
             }
         }
     }

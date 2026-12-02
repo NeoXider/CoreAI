@@ -52,37 +52,32 @@ namespace CoreAI.Ai
     public sealed class InMemoryPromptVersionRegistry : IPromptVersionRegistry
     {
         private readonly object _lock = new();
-        private readonly Dictionary<string, List<PromptVersion>> _history = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, int> _activeIndex = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, Dictionary<string, string>> _variants = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, List<PromptVersion>> _history = new(comparer: StringComparer.Ordinal);
+        private readonly Dictionary<string, int> _activeIndex = new(comparer: StringComparer.Ordinal);
+
+        private readonly Dictionary<string, Dictionary<string, string>> _variants =
+            new(comparer: StringComparer.Ordinal);
 
         /// <inheritdoc />
         public string Register(string roleId, string promptText, string label = null)
         {
-            if (string.IsNullOrEmpty(roleId))
-            {
-                throw new ArgumentException("roleId required", nameof(roleId));
-            }
+            if (string.IsNullOrEmpty(value: roleId))
+                throw new ArgumentException(message: "roleId required", paramName: nameof(roleId));
 
-            if (string.IsNullOrEmpty(promptText))
-            {
-                throw new ArgumentException("promptText required", nameof(promptText));
-            }
+            if (string.IsNullOrEmpty(value: promptText))
+                throw new ArgumentException(message: "promptText required", paramName: nameof(promptText));
 
             lock (_lock)
             {
-                if (!_history.TryGetValue(roleId, out List<PromptVersion> list))
+                if (!_history.TryGetValue(key: roleId, value: out List<PromptVersion> list))
                 {
                     list = new List<PromptVersion>();
-                    _history[roleId] = list;
+                    _history[key: roleId] = list;
                 }
 
-                foreach (PromptVersion pv in list)
-                {
-                    pv.IsActive = false;
-                }
+                foreach (PromptVersion pv in list) pv.IsActive = false;
 
-                string versionId = ComputeHash(promptText);
+                string versionId = ComputeHash(input: promptText);
                 PromptVersion version = new()
                 {
                     VersionId = versionId,
@@ -92,8 +87,8 @@ namespace CoreAI.Ai
                     IsActive = true
                 };
 
-                list.Add(version);
-                _activeIndex[roleId] = list.Count - 1;
+                list.Add(item: version);
+                _activeIndex[key: roleId] = list.Count - 1;
                 return versionId;
             }
         }
@@ -103,12 +98,10 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                if (_history.TryGetValue(roleId, out List<PromptVersion> list) &&
-                    _activeIndex.TryGetValue(roleId, out int idx) &&
+                if (_history.TryGetValue(key: roleId, value: out List<PromptVersion> list) &&
+                    _activeIndex.TryGetValue(key: roleId, value: out int idx) &&
                     idx >= 0 && idx < list.Count)
-                {
-                    return list[idx].Text;
-                }
+                    return list[index: idx].Text;
 
                 return null;
             }
@@ -119,17 +112,15 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                if (!_history.TryGetValue(roleId, out List<PromptVersion> list) ||
-                    !_activeIndex.TryGetValue(roleId, out int idx) ||
+                if (!_history.TryGetValue(key: roleId, value: out List<PromptVersion> list) ||
+                    !_activeIndex.TryGetValue(key: roleId, value: out int idx) ||
                     idx <= 0)
-                {
                     return false;
-                }
 
-                list[idx].IsActive = false;
+                list[index: idx].IsActive = false;
                 idx--;
-                list[idx].IsActive = true;
-                _activeIndex[roleId] = idx;
+                list[index: idx].IsActive = true;
+                _activeIndex[key: roleId] = idx;
                 return true;
             }
         }
@@ -139,10 +130,8 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                if (_history.TryGetValue(roleId, out List<PromptVersion> list))
-                {
-                    return new List<PromptVersion>(list);
-                }
+                if (_history.TryGetValue(key: roleId, value: out List<PromptVersion> list))
+                    return new List<PromptVersion>(collection: list);
 
                 return Array.Empty<PromptVersion>();
             }
@@ -151,45 +140,36 @@ namespace CoreAI.Ai
         /// <inheritdoc />
         public string ResolveVariant(string roleId, string variantName = null)
         {
-            if (string.IsNullOrEmpty(variantName))
-            {
-                return GetActive(roleId);
-            }
+            if (string.IsNullOrEmpty(value: variantName)) return GetActive(roleId: roleId);
 
             lock (_lock)
             {
-                if (_variants.TryGetValue(roleId, out Dictionary<string, string> vars) &&
-                    vars.TryGetValue(variantName, out string promptText))
-                {
+                if (_variants.TryGetValue(key: roleId, value: out Dictionary<string, string> vars) &&
+                    vars.TryGetValue(key: variantName, value: out string promptText))
                     return promptText;
-                }
 
-                return GetActive(roleId);
+                return GetActive(roleId: roleId);
             }
         }
 
         /// <inheritdoc />
         public void AddVariant(string roleId, string variantName, string promptText)
         {
-            if (string.IsNullOrEmpty(roleId))
-            {
-                throw new ArgumentException("roleId required", nameof(roleId));
-            }
+            if (string.IsNullOrEmpty(value: roleId))
+                throw new ArgumentException(message: "roleId required", paramName: nameof(roleId));
 
-            if (string.IsNullOrEmpty(variantName))
-            {
-                throw new ArgumentException("variantName required", nameof(variantName));
-            }
+            if (string.IsNullOrEmpty(value: variantName))
+                throw new ArgumentException(message: "variantName required", paramName: nameof(variantName));
 
             lock (_lock)
             {
-                if (!_variants.TryGetValue(roleId, out Dictionary<string, string> vars))
+                if (!_variants.TryGetValue(key: roleId, value: out Dictionary<string, string> vars))
                 {
-                    vars = new Dictionary<string, string>(StringComparer.Ordinal);
-                    _variants[roleId] = vars;
+                    vars = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+                    _variants[key: roleId] = vars;
                 }
 
-                vars[variantName] = promptText;
+                vars[key: variantName] = promptText;
             }
         }
 
@@ -199,12 +179,9 @@ namespace CoreAI.Ai
             unchecked
             {
                 int hash = 17;
-                foreach (char c in input)
-                {
-                    hash = hash * 31 + c;
-                }
+                foreach (char c in input) hash = hash * 31 + c;
 
-                return hash.ToString("x8");
+                return hash.ToString(format: "x8");
             }
         }
     }

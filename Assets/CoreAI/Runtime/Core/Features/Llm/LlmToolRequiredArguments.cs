@@ -20,14 +20,11 @@ namespace CoreAI.Ai
     {
         public static List<string> Read(string parametersSchema)
         {
-            if (string.IsNullOrWhiteSpace(parametersSchema))
-            {
-                return new List<string>();
-            }
+            if (string.IsNullOrWhiteSpace(value: parametersSchema)) return new List<string>();
 
             try
             {
-                return Read(JObject.Parse(parametersSchema));
+                return Read(schema: JObject.Parse(json: parametersSchema));
             }
             catch (Newtonsoft.Json.JsonException)
             {
@@ -38,18 +35,12 @@ namespace CoreAI.Ai
         public static List<string> Read(JObject schema)
         {
             List<string> result = new();
-            if (!(schema?["required"] is JArray required))
-            {
-                return result;
-            }
+            if (!(schema?["required"] is JArray required)) return result;
 
             foreach (JToken token in required)
             {
                 string name = token.Type == JTokenType.String ? token.Value<string>()?.Trim() : null;
-                if (!string.IsNullOrEmpty(name) && !result.Contains(name))
-                {
-                    result.Add(name);
-                }
+                if (!string.IsNullOrEmpty(value: name) && !result.Contains(item: name)) result.Add(item: name);
             }
 
             return result;
@@ -64,19 +55,14 @@ namespace CoreAI.Ai
         {
             List<string> result = new();
             if (schema.ValueKind != JsonValueKind.Object ||
-                !schema.TryGetProperty("required", out JsonElement required) ||
+                !schema.TryGetProperty(propertyName: "required", value: out JsonElement required) ||
                 required.ValueKind != JsonValueKind.Array)
-            {
                 return result;
-            }
 
             foreach (JsonElement token in required.EnumerateArray())
             {
                 string name = token.ValueKind == JsonValueKind.String ? token.GetString()?.Trim() : null;
-                if (!string.IsNullOrEmpty(name) && !result.Contains(name))
-                {
-                    result.Add(name);
-                }
+                if (!string.IsNullOrEmpty(value: name) && !result.Contains(item: name)) result.Add(item: name);
             }
 
             return result;
@@ -101,13 +87,10 @@ namespace CoreAI.Ai
         {
             List<string> missing = new();
             foreach (string name in required)
-            {
-                if (arguments == null || !arguments.TryGetValue(name, StringComparison.Ordinal, out JToken value) ||
-                    IsMissing(value))
-                {
-                    missing.Add(name);
-                }
-            }
+                if (arguments == null || !arguments.TryGetValue(propertyName: name,
+                        comparison: StringComparison.Ordinal, value: out JToken value) ||
+                    IsMissing(value: value))
+                    missing.Add(item: name);
 
             return missing;
         }
@@ -116,12 +99,9 @@ namespace CoreAI.Ai
         {
             List<string> missing = new();
             foreach (string name in required)
-            {
-                if (arguments == null || !arguments.TryGetValue(name, out object value) || IsMissing(value))
-                {
-                    missing.Add(name);
-                }
-            }
+                if (arguments == null || !arguments.TryGetValue(key: name, value: out object value) ||
+                    IsMissing(value: value))
+                    missing.Add(item: name);
 
             return missing;
         }

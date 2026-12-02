@@ -31,11 +31,11 @@ A step-by-step guide from zero to a working AI agent in **10 minutes**.
 
 ### System requirements
 
-| | Minimum | Recommended |
-|--|---------|-------------|
-| **RAM** | 8 GB | 16 GB+ |
-| **GPU (VRAM)** | 4 GB | 8 GB+ |
-| **Disk** | 5 GB (for a 4B model) | 20 GB+ |
+|                | Minimum               | Recommended |
+|----------------|-----------------------|-------------|
+| **RAM**        | 8 GB                  | 16 GB+      |
+| **GPU (VRAM)** | 4 GB                  | 8 GB+       |
+| **Disk**       | 5 GB (for a 4B model) | 20 GB+      |
 
 ---
 
@@ -43,12 +43,12 @@ A step-by-step guide from zero to a working AI agent in **10 minutes**.
 
 ### Recommended models
 
-| Model | Size | Tool calling | Best for |
-|--------|--------|:------------:|----------|
+| Model                      | Size    | Tool calling | Best for                |
+|----------------------------|---------|:------------:|-------------------------|
 | ⭐ **Qwen3.5-4B** (Q4_K_M) | ~2.5 GB | ✅ Excellent | **Best starting point** |
-| **Qwen3.5-2B** (Q4_K_M) | ~1.5 GB | ⚠️ Basic | Weaker hardware |
-| **Gemma 4 26B** | ~15 GB | ✅ Excellent | Powerful hardware |
-| **Qwen3.5-35B MoE** | ~20 GB | ✅ Excellent | Production |
+| **Qwen3.5-2B** (Q4_K_M)    | ~1.5 GB |   ⚠️ Basic   | Weaker hardware         |
+| **Gemma 4 26B**            | ~15 GB  | ✅ Excellent | Powerful hardware       |
+| **Qwen3.5-35B MoE**        | ~20 GB  | ✅ Excellent | Production              |
 
 ### Step by step
 
@@ -127,7 +127,7 @@ Menu: CoreAI → Setup → Create Chat Demo Scene
 
 It creates `Assets/CoreAiUnity/Scenes/CoreAiChatDemo.unity` with `CoreAILifetimeScope` and the chat panel.
 
-For the F9 Programmer hotkey used in §5.2 Option B, open the example game instead (it exists only in the
+For the F9 Agent hotkey used in §5.2 Option B, open the example game instead (it exists only in the
 cloned CoreAI repository, under `Assets/_exampleGame`):
 
 ```
@@ -205,7 +205,7 @@ VContainer + MessagePipe (GlobalMessagePipe) + filtered ILog are registered.
 **Option A: From your own script**
 
 The static `CoreAi` facade finds the scene's `CoreAILifetimeScope`, so a plain `MonoBehaviour` needs no
-dependency injection. The Programmer role runs Lua, so this sample needs the Mods package and `COREAI_LUA`.
+dependency injection. The Agent role runs Lua, so this sample needs the Mods package and `COREAI_LUA`.
 
 ```csharp
 using CoreAI;
@@ -216,10 +216,10 @@ public class MyGameController : MonoBehaviour
 {
     private async void Start()
     {
-        // Ask the Programmer agent to generate and run Lua.
+        // Ask the Agent to generate and run Lua.
         string result = await CoreAi.OrchestrateAsync(new AiTaskRequest
         {
-            RoleId = BuiltInAgentRoleIds.Programmer,
+            RoleId = BuiltInAgentRoleIds.Agent,
             Hint = "Write a Lua script that reports 'Hello from AI!'"
         });
 
@@ -227,6 +227,18 @@ public class MyGameController : MonoBehaviour
     }
 }
 ```
+
+The shortest path to the same Agent is `CoreAi.Agent`, which shares the role, history and session with the T overlay
+and the F2 chat:
+
+```csharp
+string answer = await CoreAi.Agent.AskAsync("Build a red tower next to me");
+await foreach (string text in CoreAi.Agent.StreamAsync("Explain the last mod")) Debug.Log(text);
+string idea = await CoreAi.Agent.AskAsync("Name this level", new AgentAskOptions { UseSession = false });
+```
+
+Without a configured model `AskAsync` throws `AgentNotConfiguredException` ("No model endpoint is configured: open F2 >
+AI Settings and choose a model, ..."). Details: [AGENT_BUILDER.md](../../CoreAI/Docs/AGENT_BUILDER.md).
 
 > Advanced DI: `CoreAILifetimeScope` injects `[Inject]` fields only into scene objects it knows about.
 > To use `[Inject] private IAiOrchestrationService _orchestrator;` instead, add your GameObject to the
@@ -236,18 +248,20 @@ public class MyGameController : MonoBehaviour
 **Option B: Via hotkey (RogueliteArena example scene)**
 
 1. Open the `RogueliteArena` scene (§4.2); its `ExampleRogueliteEntry` adds `CoreAiLuaHotkey` at runtime
-2. In Play Mode, press **F9** — that queues a **Programmer** task
-3. The Programmer runs Lua through the `execute_lua` tool (needs `com.neoxider.coreaimods` and `COREAI_LUA`)
+2. In Play Mode, press **F9** — that queues a **Agent** task
+3. The Agent runs Lua through the `execute_lua` tool (needs `com.neoxider.coreaimods` and `COREAI_LUA`)
 4. Check the logs (turn on **Log Tool Calls** in CoreAISettings → Advanced Settings → Debug):
 
 ```
-LLM > traceId=abc123 role=Programmer backend=…
-[ToolCall] traceId=abc123 role=Programmer tool=execute_lua status=OK dur=…ms
+LLM > traceId=abc123 role=Agent backend=…
+[ToolCall] traceId=abc123 role=Agent tool=execute_lua status=OK dur=…ms
 [Lua report] lua from game F9
-LLM < traceId=abc123 role=Programmer backend=… wallMs=… | …
+LLM < traceId=abc123 role=Agent backend=… wallMs=… | …
 ```
 
 **Option C: Create a custom agent**
+
+`Merchant` here is your own role; CoreAI's built-in roles are Agent, Analyzer, AINpc, PlainChat and SmartChat.
 
 ```csharp
 // myInventory implements InventoryTool.IInventoryProvider (see EXAMPLES.md, Example 4).
@@ -264,7 +278,9 @@ merchant.AskWithCallback("Show me swords", response =>
 });
 ```
 
-> The callback is marshaled to the caller's `SynchronizationContext` when one exists (for example, the Unity main thread); when called from a thread without a `SynchronizationContext`, the callback may run on a background thread and must not touch `UnityEngine` APIs.
+> The callback is marshaled to the caller's `SynchronizationContext` when one exists (for example, the Unity main
+> thread); when called from a thread without a `SynchronizationContext`, the callback may run on a background thread and
+> must not touch `UnityEngine` APIs.
 
 ---
 
@@ -275,11 +291,11 @@ merchant.AskWithCallback("Show me swords", response =>
 ```
 ┌─ Unity Console ──────────────────────────────────────────────┐
 │                                                               │
-│ LLM > traceId=abc123 role=Programmer backend=…                │
-│ [ToolCall] traceId=abc123 role=Programmer tool=execute_lua    │
+│ LLM > traceId=abc123 role=Agent backend=…                │
+│ [ToolCall] traceId=abc123 role=Agent tool=execute_lua    │
 │            status=OK dur=…ms                                  │
 │ [Lua report] Hello from AI!                                   │
-│ LLM < traceId=abc123 role=Programmer backend=… wallMs=1200 |… │
+│ LLM < traceId=abc123 role=Agent backend=… wallMs=1200 |… │
 │ ✅ AI task completed: …                                       │
 │                                                               │
 └───────────────────────────────────────────────────────────────┘
@@ -287,12 +303,12 @@ merchant.AskWithCallback("Show me swords", response =>
 
 ### If something does not work
 
-| Issue | Quick fix |
-|----------|----------------|
-| No `LLM >` line / stub replies | Confirm LM Studio is running, `COREAI_LLM` is defined, and LLM Mode + Model are set; run **CoreAI → Setup → Validate Scene** |
-| `Connection refused` | Check port 1234 in LM Studio |
-| `Empty response` / timeout | Raise **LLM Timeout (sec)** (default 120) |
-| `[ToolCall] … status=FAIL` repeatedly | Model too small; use 4B+ |
+| Issue                                 | Quick fix                                                                                                                    |
+|---------------------------------------|------------------------------------------------------------------------------------------------------------------------------|
+| No `LLM >` line / stub replies        | Confirm LM Studio is running, `COREAI_LLM` is defined, and LLM Mode + Model are set; run **CoreAI → Setup → Validate Scene** |
+| `Connection refused`                  | Check port 1234 in LM Studio                                                                                                 |
+| `Empty response` / timeout            | Raise **LLM Timeout (sec)** (default 120)                                                                                    |
+| `[ToolCall] … status=FAIL` repeatedly | Model too small; use 4B+                                                                                                     |
 
 > 📖 Details: [TROUBLESHOOTING.md](TROUBLESHOOTING.md)
 
@@ -302,20 +318,20 @@ merchant.AskWithCallback("Show me swords", response =>
 
 ### 📚 Step-by-step guides
 
-| Task | Document |
-|--------|----------|
-| Build your own agent | [AGENT_BUILDER.md](../../CoreAI/Docs/AGENT_BUILDER.md) |
-| Control the world from Lua | [WORLD_COMMANDS.md](WORLD_COMMANDS.md) |
-| Configure memory | [MemorySystem.md](MemorySystem.md) |
-| Add a custom tool | [TOOL_CALL_SPEC.md](TOOL_CALL_SPEC.md) |
-| Understand architecture | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md) |
-| Roles and prompts | [AI_AGENT_ROLES.md](AI_AGENT_ROLES.md) |
-| Browse examples | [EXAMPLES.md](EXAMPLES.md) |
+| Task                       | Document                                               |
+|----------------------------|--------------------------------------------------------|
+| Build your own agent       | [AGENT_BUILDER.md](../../CoreAI/Docs/AGENT_BUILDER.md) |
+| Control the world from Lua | [WORLD_COMMANDS.md](WORLD_COMMANDS.md)                 |
+| Configure memory           | [MemorySystem.md](MemorySystem.md)                     |
+| Add a custom tool          | [TOOL_CALL_SPEC.md](TOOL_CALL_SPEC.md)                 |
+| Understand architecture    | [DEVELOPER_GUIDE.md](DEVELOPER_GUIDE.md)               |
+| Roles and prompts          | [AI_AGENT_ROLES.md](AI_AGENT_ROLES.md)                 |
+| Browse examples            | [EXAMPLES.md](EXAMPLES.md)                             |
 
 ### 🎯 Try this
 
 1. **Build an NPC merchant** with inventory → [CHAT_TOOL_CALLING.md](CHAT_TOOL_CALLING.md)
-2. **Craft weapons** via CoreMechanicAI → [EXAMPLES.md](EXAMPLES.md)
+2. **Craft weapons** with your own Crafting role → [EXAMPLES.md](EXAMPLES.md)
 3. **Spawn enemies** via World Commands → [WORLD_COMMANDS.md](WORLD_COMMANDS.md)
 4. **Run tests** → Window → General → Test Runner → EditMode → Run All
 
@@ -345,12 +361,15 @@ merchant.AskWithCallback("Show me swords", response =>
 
 To run a model **inside Unity** (no external server):
 
-1. Install LLMUnity: **CoreAI → Setup → Modules → LLMUnity → Enable + Update to latest** (it is not installed with CoreAI)
+1. Install LLMUnity: **CoreAI → Setup → Modules → LLMUnity → Enable + Update to latest** (it is not installed with
+   CoreAI)
 2. CoreAISettings → LLM Mode = **LocalModel** (or **Auto**)
-3. Pick a model in **GGUF Model**, or add a host with **CoreAI → Setup → Create LLMUnity Objects (LLM + LLMAgent)** and download a model in the **LLM** Inspector
+3. Pick a model in **GGUF Model**, or add a host with **CoreAI → Setup → Create LLMUnity Objects (LLM + LLMAgent)** and
+   download a model in the **LLM** Inspector
 4. Press Play
 
-> ⚠️ LLMUnity runs the model inside the Unity process (through its built-in OpenAI-compatible server) — no external tools, but it shares the machine with the game.
+> ⚠️ LLMUnity runs the model inside the Unity process (through its built-in OpenAI-compatible server) — no external
+> tools, but it shares the machine with the game.
 
 ### Option C: Cloud API (OpenAI, Qwen API)
 

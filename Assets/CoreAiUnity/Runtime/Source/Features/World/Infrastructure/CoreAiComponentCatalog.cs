@@ -23,36 +23,45 @@ namespace CoreAI.Infrastructure.World
 
         public static bool TryGet(string typeName, out Entry entry)
         {
-            string key = Normalize(typeName);
-            return Entries.TryGetValue(key, out entry);
+            string key = Normalize(value: typeName);
+            return Entries.TryGetValue(key: key, value: out entry);
         }
 
         private static Dictionary<string, Entry> BuildEntries()
         {
-            Dictionary<string, Entry> entries = new(StringComparer.Ordinal);
+            Dictionary<string, Entry> entries = new(comparer: StringComparer.Ordinal);
 
-            Register<Rigidbody>(entries, "rigidbody", RigidbodySetters(), "rb");
-            Register<Rigidbody2D>(entries, "rigidbody2d", Rigidbody2DSetters(), "rb2d");
-            Register<BoxCollider>(entries, "boxcollider", BoxColliderSetters(), "box", "box collider");
-            Register<SphereCollider>(entries, "spherecollider", SphereColliderSetters(), "sphere", "sphere collider");
-            Register<CapsuleCollider>(entries, "capsulecollider", CapsuleColliderSetters(), "capsule",
+            Register<Rigidbody>(entries: entries, key: "rigidbody", setters: RigidbodySetters(), "rb");
+            Register<Rigidbody2D>(entries: entries, key: "rigidbody2d", setters: Rigidbody2DSetters(), "rb2d");
+            Register<BoxCollider>(entries: entries, key: "boxcollider", setters: BoxColliderSetters(), "box",
+                "box collider");
+            Register<SphereCollider>(entries: entries, key: "spherecollider", setters: SphereColliderSetters(),
+                "sphere", "sphere collider");
+            Register<CapsuleCollider>(entries: entries, key: "capsulecollider", setters: CapsuleColliderSetters(),
+                "capsule",
                 "capsule collider");
-            Register<MeshCollider>(entries, "meshcollider", MeshColliderSetters(), "mesh collider");
-            Register<Light>(entries, "light", LightSetters());
-            Register<AudioSource>(entries, "audiosource", AudioSourceSetters(), "audio", "audio source");
-            Register<Camera>(entries, "camera", CameraSetters(), "cam");
-            Register<LineRenderer>(entries, "linerenderer", LineRendererSetters(), "line", "line renderer");
-            Register<TrailRenderer>(entries, "trailrenderer", TrailRendererSetters(), "trail", "trail renderer");
-            Register<TextMesh>(entries, "textmesh", TextMeshSetters(), "text", "text mesh");
-            Register<MeshRenderer>(entries, "meshrenderer",
-                new Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>>(StringComparer.Ordinal),
+            Register<MeshCollider>(entries: entries, key: "meshcollider", setters: MeshColliderSetters(),
+                "mesh collider");
+            Register<Light>(entries: entries, key: "light", setters: LightSetters());
+            Register<AudioSource>(entries: entries, key: "audiosource", setters: AudioSourceSetters(), "audio",
+                "audio source");
+            Register<Camera>(entries: entries, key: "camera", setters: CameraSetters(), "cam");
+            Register<LineRenderer>(entries: entries, key: "linerenderer", setters: LineRendererSetters(), "line",
+                "line renderer");
+            Register<TrailRenderer>(entries: entries, key: "trailrenderer", setters: TrailRendererSetters(), "trail",
+                "trail renderer");
+            Register<TextMesh>(entries: entries, key: "textmesh", setters: TextMeshSetters(), "text", "text mesh");
+            Register<MeshRenderer>(entries: entries, key: "meshrenderer",
+                setters: new Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>>(
+                    comparer: StringComparer.Ordinal),
                 "renderer", "mesh renderer");
-            Register<ParticleSystem>(entries, "particlesystem",
-                new Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>>(StringComparer.Ordinal),
+            Register<ParticleSystem>(entries: entries, key: "particlesystem",
+                setters: new Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>>(
+                    comparer: StringComparer.Ordinal),
                 "particles", "particle system");
 
-            entries["linerenderer"].Validate = ValidateLineRenderer;
-            entries["light"].Validate = ValidateLight;
+            entries[key: "linerenderer"].Validate = ValidateLineRenderer;
+            entries[key: "light"].Validate = ValidateLight;
             return entries;
         }
 
@@ -60,18 +69,13 @@ namespace CoreAI.Infrastructure.World
             CoreAiComponentCommandEnvelope env,
             CoreAiComponentCommandOptions options)
         {
-            if (Normalize(env.propertyName) != "positioncount")
-            {
-                return null;
-            }
+            if (Normalize(value: env.propertyName) != "positioncount") return null;
 
             float count = env.floatValue;
-            if (float.IsNaN(count) || float.IsInfinity(count) || count < 0f ||
+            if (float.IsNaN(f: count) || float.IsInfinity(f: count) || count < 0f ||
                 count > options.MaxLineRendererPositions || (double)count > int.MaxValue ||
-                Math.Truncate((double)count) != count)
-            {
+                Math.Truncate(d: (double)count) != count)
                 return $"positionCount must be a finite integer between 0 and {options.MaxLineRendererPositions}.";
-            }
 
             return null;
         }
@@ -80,18 +84,14 @@ namespace CoreAI.Infrastructure.World
             CoreAiComponentCommandEnvelope env,
             CoreAiComponentCommandOptions options)
         {
-            string property = Normalize(env.propertyName);
+            string property = Normalize(value: env.propertyName);
             if (property == "type" &&
-                (!Enum.TryParse(env.stringValue, true, out LightType lightType) ||
-                 !Enum.IsDefined(typeof(LightType), lightType)))
-            {
+                (!Enum.TryParse(value: env.stringValue, ignoreCase: true, result: out LightType lightType) ||
+                 !Enum.IsDefined(enumType: typeof(LightType), value: lightType)))
                 return "Light type is invalid.";
-            }
 
-            if (property == "color" && !ColorUtility.TryParseHtmlString(env.stringValue, out _))
-            {
+            if (property == "color" && !ColorUtility.TryParseHtmlString(htmlString: env.stringValue, color: out _))
                 return "Light color must be a valid HTML color.";
-            }
 
             return null;
         }
@@ -110,144 +110,142 @@ namespace CoreAI.Infrastructure.World
                 Setters = setters
             };
 
-            entries[Normalize(key)] = entry;
-            foreach (string alias in aliases)
-            {
-                entries[Normalize(alias)] = entry;
-            }
+            entries[key: Normalize(value: key)] = entry;
+            foreach (string alias in aliases) entries[key: Normalize(value: alias)] = entry;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> RigidbodySetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["mass"] = (component, env) => ((Rigidbody)component).mass = env.floatValue;
-            setters["usegravity"] = (component, env) => ((Rigidbody)component).useGravity = env.boolValue != 0;
-            setters["iskinematic"] = (component, env) => ((Rigidbody)component).isKinematic = env.boolValue != 0;
-            setters["drag"] = (component, env) => ((Rigidbody)component).linearDamping = env.floatValue;
-            setters["lineardamping"] = (component, env) => ((Rigidbody)component).linearDamping = env.floatValue;
-            setters["angulardrag"] = (component, env) => ((Rigidbody)component).angularDamping = env.floatValue;
-            setters["angulardamping"] = (component, env) => ((Rigidbody)component).angularDamping = env.floatValue;
+            setters[key: "mass"] = (component, env) => ((Rigidbody)component).mass = env.floatValue;
+            setters[key: "usegravity"] = (component, env) => ((Rigidbody)component).useGravity = env.boolValue != 0;
+            setters[key: "iskinematic"] = (component, env) => ((Rigidbody)component).isKinematic = env.boolValue != 0;
+            setters[key: "drag"] = (component, env) => ((Rigidbody)component).linearDamping = env.floatValue;
+            setters[key: "lineardamping"] = (component, env) => ((Rigidbody)component).linearDamping = env.floatValue;
+            setters[key: "angulardrag"] = (component, env) => ((Rigidbody)component).angularDamping = env.floatValue;
+            setters[key: "angulardamping"] = (component, env) => ((Rigidbody)component).angularDamping = env.floatValue;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> Rigidbody2DSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["mass"] = (component, env) => ((Rigidbody2D)component).mass = env.floatValue;
-            setters["gravityscale"] = (component, env) => ((Rigidbody2D)component).gravityScale = env.floatValue;
+            setters[key: "mass"] = (component, env) => ((Rigidbody2D)component).mass = env.floatValue;
+            setters[key: "gravityscale"] = (component, env) => ((Rigidbody2D)component).gravityScale = env.floatValue;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> BoxColliderSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["istrigger"] = (component, env) => ((BoxCollider)component).isTrigger = env.boolValue != 0;
-            setters["size"] = (component, env) => ((BoxCollider)component).size = new Vector3(env.x, env.y, env.z);
-            setters["center"] = (component, env) => ((BoxCollider)component).center = new Vector3(env.x, env.y, env.z);
+            setters[key: "istrigger"] = (component, env) => ((BoxCollider)component).isTrigger = env.boolValue != 0;
+            setters[key: "size"] = (component, env) =>
+                ((BoxCollider)component).size = new Vector3(x: env.x, y: env.y, z: env.z);
+            setters[key: "center"] = (component, env) =>
+                ((BoxCollider)component).center = new Vector3(x: env.x, y: env.y, z: env.z);
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> SphereColliderSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["istrigger"] = (component, env) => ((SphereCollider)component).isTrigger = env.boolValue != 0;
-            setters["radius"] = (component, env) => ((SphereCollider)component).radius = env.floatValue;
+            setters[key: "istrigger"] = (component, env) => ((SphereCollider)component).isTrigger = env.boolValue != 0;
+            setters[key: "radius"] = (component, env) => ((SphereCollider)component).radius = env.floatValue;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> CapsuleColliderSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["istrigger"] = (component, env) => ((CapsuleCollider)component).isTrigger = env.boolValue != 0;
-            setters["radius"] = (component, env) => ((CapsuleCollider)component).radius = env.floatValue;
-            setters["height"] = (component, env) => ((CapsuleCollider)component).height = env.floatValue;
+            setters[key: "istrigger"] = (component, env) => ((CapsuleCollider)component).isTrigger = env.boolValue != 0;
+            setters[key: "radius"] = (component, env) => ((CapsuleCollider)component).radius = env.floatValue;
+            setters[key: "height"] = (component, env) => ((CapsuleCollider)component).height = env.floatValue;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> MeshColliderSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["convex"] = (component, env) => ((MeshCollider)component).convex = env.boolValue != 0;
-            setters["istrigger"] = (component, env) => ((MeshCollider)component).isTrigger = env.boolValue != 0;
+            setters[key: "convex"] = (component, env) => ((MeshCollider)component).convex = env.boolValue != 0;
+            setters[key: "istrigger"] = (component, env) => ((MeshCollider)component).isTrigger = env.boolValue != 0;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> LightSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["type"] = (component, env) =>
+            setters[key: "type"] = (component, env) =>
             {
-                if (Enum.TryParse(env.stringValue, true, out LightType type))
-                {
+                if (Enum.TryParse(value: env.stringValue, ignoreCase: true, result: out LightType type))
                     ((Light)component).type = type;
-                }
             };
-            setters["intensity"] = (component, env) => ((Light)component).intensity = env.floatValue;
-            setters["range"] = (component, env) => ((Light)component).range = env.floatValue;
-            setters["color"] = (component, env) =>
+            setters[key: "intensity"] = (component, env) => ((Light)component).intensity = env.floatValue;
+            setters[key: "range"] = (component, env) => ((Light)component).range = env.floatValue;
+            setters[key: "color"] = (component, env) =>
             {
-                if (ColorUtility.TryParseHtmlString(env.stringValue, out Color color))
-                {
+                if (ColorUtility.TryParseHtmlString(htmlString: env.stringValue, color: out Color color))
                     ((Light)component).color = color;
-                }
             };
-            setters["spotangle"] = (component, env) => ((Light)component).spotAngle = env.floatValue;
+            setters[key: "spotangle"] = (component, env) => ((Light)component).spotAngle = env.floatValue;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> AudioSourceSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["volume"] = (component, env) => ((AudioSource)component).volume = Mathf.Clamp01(env.floatValue);
-            setters["pitch"] = (component, env) => ((AudioSource)component).pitch = env.floatValue;
-            setters["loop"] = (component, env) => ((AudioSource)component).loop = env.boolValue != 0;
-            setters["playonawake"] = (component, env) => ((AudioSource)component).playOnAwake = env.boolValue != 0;
-            setters["spatialblend"] =
-                (component, env) => ((AudioSource)component).spatialBlend = Mathf.Clamp01(env.floatValue);
+            setters[key: "volume"] = (component, env) =>
+                ((AudioSource)component).volume = Mathf.Clamp01(value: env.floatValue);
+            setters[key: "pitch"] = (component, env) => ((AudioSource)component).pitch = env.floatValue;
+            setters[key: "loop"] = (component, env) => ((AudioSource)component).loop = env.boolValue != 0;
+            setters[key: "playonawake"] = (component, env) => ((AudioSource)component).playOnAwake = env.boolValue != 0;
+            setters[key: "spatialblend"] =
+                (component, env) => ((AudioSource)component).spatialBlend = Mathf.Clamp01(value: env.floatValue);
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> CameraSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["fieldofview"] = (component, env) => ((Camera)component).fieldOfView = env.floatValue;
-            setters["orthographic"] = (component, env) => ((Camera)component).orthographic = env.boolValue != 0;
-            setters["orthographicsize"] = (component, env) => ((Camera)component).orthographicSize = env.floatValue;
+            setters[key: "fieldofview"] = (component, env) => ((Camera)component).fieldOfView = env.floatValue;
+            setters[key: "orthographic"] = (component, env) => ((Camera)component).orthographic = env.boolValue != 0;
+            setters[key: "orthographicsize"] =
+                (component, env) => ((Camera)component).orthographicSize = env.floatValue;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> LineRendererSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["startwidth"] = (component, env) => ((LineRenderer)component).startWidth = env.floatValue;
-            setters["endwidth"] = (component, env) => ((LineRenderer)component).endWidth = env.floatValue;
-            setters["positioncount"] =
+            setters[key: "startwidth"] = (component, env) => ((LineRenderer)component).startWidth = env.floatValue;
+            setters[key: "endwidth"] = (component, env) => ((LineRenderer)component).endWidth = env.floatValue;
+            setters[key: "positioncount"] =
                 (component, env) => ((LineRenderer)component).positionCount = (int)env.floatValue;
-            setters["loop"] = (component, env) => ((LineRenderer)component).loop = env.boolValue != 0;
+            setters[key: "loop"] = (component, env) => ((LineRenderer)component).loop = env.boolValue != 0;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> TrailRendererSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["time"] = (component, env) => ((TrailRenderer)component).time = env.floatValue;
-            setters["startwidth"] = (component, env) => ((TrailRenderer)component).startWidth = env.floatValue;
-            setters["endwidth"] = (component, env) => ((TrailRenderer)component).endWidth = env.floatValue;
+            setters[key: "time"] = (component, env) => ((TrailRenderer)component).time = env.floatValue;
+            setters[key: "startwidth"] = (component, env) => ((TrailRenderer)component).startWidth = env.floatValue;
+            setters[key: "endwidth"] = (component, env) => ((TrailRenderer)component).endWidth = env.floatValue;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> TextMeshSetters()
         {
             Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> setters = NewSetters();
-            setters["text"] = (component, env) => ((TextMesh)component).text = env.stringValue;
-            setters["fontsize"] = (component, env) => ((TextMesh)component).fontSize = (int)env.floatValue;
-            setters["charactersize"] = (component, env) => ((TextMesh)component).characterSize = env.floatValue;
+            setters[key: "text"] = (component, env) => ((TextMesh)component).text = env.stringValue;
+            setters[key: "fontsize"] = (component, env) => ((TextMesh)component).fontSize = (int)env.floatValue;
+            setters[key: "charactersize"] = (component, env) => ((TextMesh)component).characterSize = env.floatValue;
             return setters;
         }
 
         private static Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>> NewSetters()
         {
-            return new Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>>(StringComparer.Ordinal);
+            return new Dictionary<string, Action<Component, CoreAiComponentCommandEnvelope>>(
+                comparer: StringComparer.Ordinal);
         }
 
         private static string Normalize(string value)

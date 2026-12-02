@@ -26,30 +26,21 @@ namespace CoreAI.Infrastructure.Llm
             StringBuilder sb = new();
             bool hasContentType = false;
             if (headers != null)
-            {
                 foreach (KeyValuePair<string, string> h in headers)
                 {
-                    string name = SanitizeHeaderToken(h.Key);
-                    if (name.Length == 0)
-                    {
-                        continue;
-                    }
+                    string name = SanitizeHeaderToken(raw: h.Key);
+                    if (name.Length == 0) continue;
 
-                    if (string.Equals(name, "Content-Type", StringComparison.OrdinalIgnoreCase))
-                    {
+                    if (string.Equals(a: name, b: "Content-Type", comparisonType: StringComparison.OrdinalIgnoreCase))
                         hasContentType = true;
-                    }
 
-                    sb.Append(name).Append(':').Append(SanitizeHeaderToken(h.Value)).Append('\n');
+                    sb.Append(value: name).Append(value: ':').Append(value: SanitizeHeaderToken(raw: h.Value))
+                        .Append(value: '\n');
                 }
-            }
 
-            if (!hasContentType)
-            {
-                sb.Append("Content-Type:application/json\n");
-            }
+            if (!hasContentType) sb.Append(value: "Content-Type:application/json\n");
 
-            return sb.ToString().TrimEnd('\n');
+            return sb.ToString().TrimEnd(trimChar: '\n');
         }
 
         /// <summary>
@@ -58,36 +49,27 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static IReadOnlyDictionary<string, IEnumerable<string>> ParseFlatHeaders(string flat)
         {
-            Dictionary<string, IEnumerable<string>> map = new(StringComparer.OrdinalIgnoreCase);
-            if (string.IsNullOrEmpty(flat))
+            Dictionary<string, IEnumerable<string>> map = new(comparer: StringComparer.OrdinalIgnoreCase);
+            if (string.IsNullOrEmpty(value: flat)) return map;
+
+            foreach (string line in flat.Split(separator: '\n'))
             {
-                return map;
-            }
+                int idx = line.IndexOf(value: ':');
+                if (idx <= 0) continue;
 
-            foreach (string line in flat.Split('\n'))
-            {
-                int idx = line.IndexOf(':');
-                if (idx <= 0)
-                {
-                    continue;
-                }
+                string name = line.Substring(startIndex: 0, length: idx).Trim();
+                string value = line.Substring(startIndex: idx + 1).Trim();
+                if (string.IsNullOrEmpty(value: name)) continue;
 
-                string name = line.Substring(0, idx).Trim();
-                string value = line.Substring(idx + 1).Trim();
-                if (string.IsNullOrEmpty(name))
+                if (map.TryGetValue(key: name, value: out IEnumerable<string> existing))
                 {
-                    continue;
-                }
-
-                if (map.TryGetValue(name, out IEnumerable<string> existing))
-                {
-                    List<string> list = existing as List<string> ?? new List<string>(existing);
-                    list.Add(value);
-                    map[name] = list;
+                    List<string> list = existing as List<string> ?? new List<string>(collection: existing);
+                    list.Add(item: value);
+                    map[key: name] = list;
                 }
                 else
                 {
-                    map[name] = new List<string> { value };
+                    map[key: name] = new List<string> { value };
                 }
             }
 
@@ -101,28 +83,28 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static bool IsCancelledMessage(string message)
         {
-            return string.Equals(message, "cancelled", StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(message, "canceled", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(a: message, b: "cancelled", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(a: message, b: "canceled", comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         internal static Exception CreateTransportException(string message)
         {
-            if (IsCancelledMessage(message)) return new OperationCanceledException();
-            if (string.Equals(message, "Timeout", StringComparison.OrdinalIgnoreCase))
-                return new LlmClientException("SSE transport total timeout expired.", LlmErrorCode.Timeout);
-            if (string.Equals(message, "BacklogOverflow", StringComparison.Ordinal))
-                return new LlmClientException("SSE transport buffer capacity exceeded.", LlmErrorCode.BackendUnavailable);
-            return new LlmClientException("SSE browser transport failed.", LlmErrorCode.BackendUnavailable);
+            if (IsCancelledMessage(message: message)) return new OperationCanceledException();
+            if (string.Equals(a: message, b: "Timeout", comparisonType: StringComparison.OrdinalIgnoreCase))
+                return new LlmClientException(message: "SSE transport total timeout expired.",
+                    errorCode: LlmErrorCode.Timeout);
+            if (string.Equals(a: message, b: "BacklogOverflow", comparisonType: StringComparison.Ordinal))
+                return new LlmClientException(message: "SSE transport buffer capacity exceeded.",
+                    errorCode: LlmErrorCode.BackendUnavailable);
+            return new LlmClientException(message: "SSE browser transport failed.",
+                errorCode: LlmErrorCode.BackendUnavailable);
         }
 
         private static string SanitizeHeaderToken(string raw)
         {
-            if (string.IsNullOrEmpty(raw))
-            {
-                return "";
-            }
+            if (string.IsNullOrEmpty(value: raw)) return "";
 
-            return raw.Replace("\r", "").Replace("\n", "").Trim();
+            return raw.Replace(oldValue: "\r", newValue: "").Replace(oldValue: "\n", newValue: "").Trim();
         }
     }
 
@@ -130,8 +112,8 @@ namespace CoreAI.Infrastructure.Llm
     {
         internal const int DefaultMaxBufferedBytes = 1024 * 1024;
         internal const int DefaultMaxBufferedChunks = 1024;
-        private readonly object _gate = new object();
-        private readonly Queue<byte[]> _chunks = new Queue<byte[]>();
+        private readonly object _gate = new();
+        private readonly Queue<byte[]> _chunks = new();
         private readonly int _maxBytes;
         private readonly int _maxChunks;
         private byte[] _current;
@@ -141,23 +123,42 @@ namespace CoreAI.Infrastructure.Llm
 
         internal FetchSseBacklog(int maxBytes, int maxChunks)
         {
-            if (maxBytes <= 0) throw new ArgumentOutOfRangeException(nameof(maxBytes));
-            if (maxChunks <= 0) throw new ArgumentOutOfRangeException(nameof(maxChunks));
+            if (maxBytes <= 0) throw new ArgumentOutOfRangeException(paramName: nameof(maxBytes));
+            if (maxChunks <= 0) throw new ArgumentOutOfRangeException(paramName: nameof(maxChunks));
             _maxBytes = maxBytes;
             _maxChunks = maxChunks;
         }
 
-        internal int BufferedBytes { get { lock (_gate) return _bufferedBytes; } }
-        internal int BufferedChunks { get { lock (_gate) return _bufferedChunks; } }
+        internal int BufferedBytes
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _bufferedBytes;
+                }
+            }
+        }
+
+        internal int BufferedChunks
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _bufferedChunks;
+                }
+            }
+        }
 
         internal bool TryEnqueue(string chunk)
         {
-            if (string.IsNullOrEmpty(chunk)) return true;
+            if (string.IsNullOrEmpty(value: chunk)) return true;
             lock (_gate)
             {
-                int byteCount = Encoding.UTF8.GetByteCount(chunk);
+                int byteCount = Encoding.UTF8.GetByteCount(s: chunk);
                 if (byteCount > _maxBytes - _bufferedBytes || _bufferedChunks >= _maxChunks) return false;
-                _chunks.Enqueue(Encoding.UTF8.GetBytes(chunk));
+                _chunks.Enqueue(item: Encoding.UTF8.GetBytes(s: chunk));
                 _bufferedBytes += byteCount;
                 _bufferedChunks++;
                 return true;
@@ -166,9 +167,9 @@ namespace CoreAI.Infrastructure.Llm
 
         internal int Read(byte[] buffer, int offset, int count, out int acknowledgedBytes)
         {
-            if (buffer == null) throw new ArgumentNullException(nameof(buffer));
+            if (buffer == null) throw new ArgumentNullException(paramName: nameof(buffer));
             if (offset < 0 || count < 0 || offset > buffer.Length - count)
-                throw new ArgumentOutOfRangeException(nameof(count));
+                throw new ArgumentOutOfRangeException(paramName: nameof(count));
             acknowledgedBytes = 0;
             if (count == 0) return 0;
             lock (_gate)
@@ -180,8 +181,9 @@ namespace CoreAI.Infrastructure.Llm
                     _position = 0;
                 }
 
-                int copied = Math.Min(count, _current.Length - _position);
-                Array.Copy(_current, _position, buffer, offset, copied);
+                int copied = Math.Min(val1: count, val2: _current.Length - _position);
+                Array.Copy(sourceArray: _current, sourceIndex: _position, destinationArray: buffer,
+                    destinationIndex: offset, length: copied);
                 _position += copied;
                 if (_position == _current.Length)
                 {

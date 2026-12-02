@@ -2,7 +2,9 @@
 
 ## Concept
 
-**Merchant** is an NPC shopkeeper with tools:
+**Merchant** is an NPC shopkeeper with tools. It is a game's own role, not a built-in one: the game defines it with
+`AgentBuilder` (the built-in roles are Agent, Analyzer, AINpc, PlainChat and SmartChat). Its tools:
+
 - `get_inventory` — fetch the list of goods for sale
 - `memory` — remember what the player bought
 
@@ -22,13 +24,12 @@ Merchant: "Welcome! I have an Iron Sword for 50 coins, Health Potion for 25..."
 
 ### 1. Merchant agent
 
-`Merchant` is a built-in role (`BuiltInAgentRoleIds.Merchant`). Its built-in system prompt (abridged):
+The game writes the role's prompt itself, for example:
 
 ```
 You are a shopkeeper/merchant NPC. You have an inventory of items to sell to the player.
 When the player asks to buy, browse, or see what you have, FIRST call the get_inventory tool to check your stock.
 Then respond in-character as a merchant, listing items with prices from the tool result.
-...
 Remember what the player bought from you using the memory tool.
 ```
 
@@ -50,20 +51,21 @@ public class MyInventoryProvider : InventoryTool.IInventoryProvider
 
 ### 3. Configuring Merchant
 
-`get_inventory` is host-wired: give the built-in role its tool once CoreAI is running (for example from a
-scene component). The memory tool is already on for `Merchant` (`AgentMemoryPolicy.EnableMemoryTool` /
-`DisableMemoryTool` toggle it).
+Define the role once CoreAI is running (for example from a scene component):
 
 ```csharp
-CoreAIAgent.Policy.SetToolsForRole(BuiltInAgentRoleIds.Merchant, new List<ILlmTool>
-{
-    new InventoryLlmTool(new MyInventoryProvider())
-});
+new AgentBuilder("Merchant")
+    .WithSystemPrompt(merchantPrompt)
+    .WithTool(new InventoryLlmTool(new MyInventoryProvider()))
+    .WithMemory()
+    .Build()
+    .ApplyToPolicy(CoreAIAgent.Policy);
 ```
 
-`SetToolsForRole` replaces the role's custom tool list, so calling it again does not duplicate the tool.
-A custom agent can carry the same tool instead:
-`new AgentBuilder("Merchant").WithTool(new InventoryLlmTool(provider)).WithMemory().Build()`.
+Instead of `WithTool`, the role's definition can list the `inventory` tool profile
+(`BuiltInToolProfileIds.Inventory`); `WorldCommandsInstaller` registers `get_inventory` into it when the container
+holds an `InventoryTool.IInventoryProvider`. No built-in role lists that profile. A request for `"Merchant"` before
+the role is registered fails with "Unknown agent role 'Merchant': nothing registers it. ...".
 
 ## Architecture
 
@@ -87,8 +89,9 @@ Model: "I have an Iron Sword for 50 coins..."
 
 ## Testing
 
-`MerchantWithToolCallingPlayModeTests` picks its backend through `PlayModeProductionLikeLlmFactory`: the
-**LLM Backend** field of `CoreAISettingsAsset` (`BackendType`, not **LLM Mode**) decides — `LlmUnity` for a
+`MerchantWithToolCallingPlayModeTests` (in `ChatWithToolCallingPlayModeTests.cs`) builds the same `Merchant` role with
+`AgentBuilder` and picks its backend through `PlayModeProductionLikeLlmFactory`: the **LLM Backend**
+field of `CoreAISettingsAsset` (`BackendType`, not **LLM Mode**) decides — `LlmUnity` for a
 local GGUF model, `OpenAiHttp` for an OpenAI-compatible endpoint, `Auto` to try both.
 `COREAI_PLAYMODE_LLM_BACKEND` (`auto`, `http`, `llmunity`, `offline`) is read only when no settings asset is
 loaded.
@@ -99,14 +102,15 @@ Unity Test Runner → PlayMode → MerchantWithToolCallingPlayModeTests
 
 ## PlainChat vs SmartChat vs Merchant
 
-| Agent | Tools | Purpose |
-|-------|-------------|------------|
-| **PlainChat** | None by default | Simple chat helper; dialogue only |
-| **SmartChat** | memory (built-in) | Chat + durable facts via MemoryTool |
-| **Merchant** | memory; `get_inventory` once the host adds it | Shopkeeper with inventory and memory |
+| Agent                     | Tools                                           | Purpose                              |
+|---------------------------|-------------------------------------------------|--------------------------------------|
+| **PlainChat** (built in)  | None by default                                 | Simple chat helper; dialogue only    |
+| **SmartChat** (built in)  | memory                                          | Chat + durable facts via MemoryTool  |
+| **Merchant** (game's own) | what the game gives it: memory, `get_inventory` | Shopkeeper with inventory and memory |
 
-**PlainChat** has no MemoryTool by default — dialogue only. **SmartChat** exposes the memory tool for long-term recall.  
-**Merchant** is an NPC with tools for grounded replies.
+**PlainChat** has no MemoryTool by default — dialogue only. **SmartChat** exposes the memory tool for long-term
+recall. **Merchant** is an NPC the game defines, with tools for grounded replies. A chat without a named role answers
+with the **Agent** when the scene has the Lua tools, SmartChat otherwise (`DefaultChatRole.For(policy)`).
 
 ## Stream/non-stream parity
 
@@ -134,13 +138,14 @@ Every tool call gets a dedicated log line:
 
 Toggles in `CoreAISettingsAsset`:
 
-| Flag | Adds |
-|------|------|
-| `LogToolCalls` | the line itself (status + duration) |
-| `LogToolCallArguments` | the `args=` portion |
-| `LogToolCallResults` | a 240-char preview of the result |
+| Flag                   | Adds                                |
+|------------------------|-------------------------------------|
+| `LogToolCalls`         | the line itself (status + duration) |
+| `LogToolCallArguments` | the `args=` portion                 |
+| `LogToolCallResults`   | a 240-char preview of the result    |
 
-The `LLM <` summary line also gets a tail like `tools=[memory(ok,12ms),get_inventory(ok,4ms)]` listing every tool that ran in the turn.
+The `LLM <` summary line also gets a tail like `tools=[memory(ok,12ms),get_inventory(ok,4ms)]` listing every tool that
+ran in the turn.
 
 ### Defense-in-depth
 

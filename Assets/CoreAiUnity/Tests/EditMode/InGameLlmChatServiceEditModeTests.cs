@@ -36,71 +36,71 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task SendPlayerMessageAsync_EmptyMessage_ReturnsError()
         {
-            StubLlmClient llm = new("response");
-            StubPromptProvider prompts = new("You are a test bot.");
-            InGameLlmChatService service = new(llm, prompts, 24);
+            StubLlmClient llm = new(response: "response");
+            StubPromptProvider prompts = new(prompt: "You are a test bot.");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts, maxMessages: 24);
 
-            LlmCompletionResult result = await service.SendPlayerMessageAsync("");
+            LlmCompletionResult result = await service.SendPlayerMessageAsync(message: "");
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual("empty message", result.Error);
-            Assert.AreEqual(0, llm.CallCount, "LLM should not be called for empty message");
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: "empty message", actual: result.Error);
+            Assert.AreEqual(expected: 0, actual: llm.CallCount, message: "LLM should not be called for empty message");
         }
 
         [Test]
         public async Task SendPlayerMessageAsync_WhitespaceMessage_ReturnsError()
         {
-            StubLlmClient llm = new("response");
-            StubPromptProvider prompts = new("You are a test bot.");
-            InGameLlmChatService service = new(llm, prompts);
+            StubLlmClient llm = new(response: "response");
+            StubPromptProvider prompts = new(prompt: "You are a test bot.");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            LlmCompletionResult result = await service.SendPlayerMessageAsync("   ");
+            LlmCompletionResult result = await service.SendPlayerMessageAsync(message: "   ");
 
-            Assert.IsFalse(result.Ok);
+            Assert.IsFalse(condition: result.Ok);
         }
 
         [Test]
         public async Task SendPlayerMessageAsync_ValidMessage_CallsLlm()
         {
-            StubLlmClient llm = new("Hello, player!");
-            StubPromptProvider prompts = new("You are a test bot.");
-            InGameLlmChatService service = new(llm, prompts);
+            StubLlmClient llm = new(response: "Hello, player!");
+            StubPromptProvider prompts = new(prompt: "You are a test bot.");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            LlmCompletionResult result = await service.SendPlayerMessageAsync("Hi");
+            LlmCompletionResult result = await service.SendPlayerMessageAsync(message: "Hi");
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("Hello, player!", result.Content);
-            Assert.AreEqual(1, llm.CallCount);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "Hello, player!", actual: result.Content);
+            Assert.AreEqual(expected: 1, actual: llm.CallCount);
         }
 
         [Test]
         public async Task SendPlayerMessageAsync_TracksHistoryPairCount()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
-            InGameLlmChatService service = new(llm, prompts);
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            Assert.AreEqual(0, service.HistoryPairCount);
+            Assert.AreEqual(expected: 0, actual: service.HistoryPairCount);
 
-            await service.SendPlayerMessageAsync("msg1");
-            Assert.AreEqual(1, service.HistoryPairCount);
+            await service.SendPlayerMessageAsync(message: "msg1");
+            Assert.AreEqual(expected: 1, actual: service.HistoryPairCount);
 
-            await service.SendPlayerMessageAsync("msg2");
-            Assert.AreEqual(2, service.HistoryPairCount);
+            await service.SendPlayerMessageAsync(message: "msg2");
+            Assert.AreEqual(expected: 2, actual: service.HistoryPairCount);
         }
 
         [Test]
         public async Task SendPlayerMessageAsync_IncludesHistoryInRequest()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
-            InGameLlmChatService service = new(llm, prompts);
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            await service.SendPlayerMessageAsync("first");
-            await service.SendPlayerMessageAsync("second");
+            await service.SendPlayerMessageAsync(message: "first");
+            await service.SendPlayerMessageAsync(message: "second");
 
             // The second request must carry the history (2 previous + 1 new = 3 messages)
-            Assert.AreEqual(3, llm.LastChatHistoryCount);
+            Assert.AreEqual(expected: 3, actual: llm.LastChatHistoryCount);
         }
 
         #endregion
@@ -110,31 +110,31 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task ClearHistory_ResetsHistoryPairCount()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
-            InGameLlmChatService service = new(llm, prompts);
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            await service.SendPlayerMessageAsync("msg1");
-            await service.SendPlayerMessageAsync("msg2");
-            Assert.AreEqual(2, service.HistoryPairCount);
+            await service.SendPlayerMessageAsync(message: "msg1");
+            await service.SendPlayerMessageAsync(message: "msg2");
+            Assert.AreEqual(expected: 2, actual: service.HistoryPairCount);
 
             service.ClearHistory();
-            Assert.AreEqual(0, service.HistoryPairCount);
+            Assert.AreEqual(expected: 0, actual: service.HistoryPairCount);
         }
 
         [Test]
         public async Task ClearHistory_NextRequestHasNoHistory()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
-            InGameLlmChatService service = new(llm, prompts);
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            await service.SendPlayerMessageAsync("msg1");
+            await service.SendPlayerMessageAsync(message: "msg1");
             service.ClearHistory();
-            await service.SendPlayerMessageAsync("msg2");
+            await service.SendPlayerMessageAsync(message: "msg2");
 
             // After clear there is only 1 message (the new user message)
-            Assert.AreEqual(1, llm.LastChatHistoryCount);
+            Assert.AreEqual(expected: 1, actual: llm.LastChatHistoryCount);
         }
 
         #endregion
@@ -144,16 +144,17 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task HistoryTrimming_TrimsOldestPairsWhenOverLimit()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
             // maxMessages=4 -> at most 2 pairs (user+assistant)
-            InGameLlmChatService service = new(llm, prompts, 4);
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts, maxMessages: 4);
 
-            await service.SendPlayerMessageAsync("msg1");
-            await service.SendPlayerMessageAsync("msg2");
-            await service.SendPlayerMessageAsync("msg3"); // must push msg1 out
+            await service.SendPlayerMessageAsync(message: "msg1");
+            await service.SendPlayerMessageAsync(message: "msg2");
+            await service.SendPlayerMessageAsync(message: "msg3"); // must push msg1 out
 
-            Assert.AreEqual(2, service.HistoryPairCount, "Should keep only 2 pairs after trimming");
+            Assert.AreEqual(expected: 2, actual: service.HistoryPairCount,
+                message: "Should keep only 2 pairs after trimming");
         }
 
         #endregion
@@ -166,23 +167,24 @@ namespace CoreAI.Tests.EditMode
             // FINDING-15: requests started while another was in flight took a snapshot of the history before
             // the first turn had been written back, so the second request never saw the first pair of messages.
             BlockingStubLlmClient llm = new();
-            StubPromptProvider prompts = new("system");
-            InGameLlmChatService service = new(llm, prompts);
+            StubPromptProvider prompts = new(prompt: "system");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            Task<LlmCompletionResult> first = service.SendPlayerMessageAsync("first");
-            Task<LlmCompletionResult> second = service.SendPlayerMessageAsync("second");
+            Task<LlmCompletionResult> first = service.SendPlayerMessageAsync(message: "first");
+            Task<LlmCompletionResult> second = service.SendPlayerMessageAsync(message: "second");
 
             llm.ReleaseOne();
             llm.ReleaseOne();
             LlmCompletionResult[] results = await Task.WhenAll(first, second);
 
-            Assert.IsTrue(results[0].Ok);
-            Assert.IsTrue(results[1].Ok);
-            Assert.AreEqual(2, llm.HistoryCounts.Count);
-            Assert.AreEqual(1, llm.HistoryCounts[0], "First request sees only its own message.");
-            Assert.AreEqual(3, llm.HistoryCounts[1],
-                "Second request must see the completed first turn (user+assistant) plus its own message.");
-            Assert.AreEqual(2, service.HistoryPairCount);
+            Assert.IsTrue(condition: results[0].Ok);
+            Assert.IsTrue(condition: results[1].Ok);
+            Assert.AreEqual(expected: 2, actual: llm.HistoryCounts.Count);
+            Assert.AreEqual(expected: 1, actual: llm.HistoryCounts[index: 0],
+                message: "First request sees only its own message.");
+            Assert.AreEqual(expected: 3, actual: llm.HistoryCounts[index: 1],
+                message: "Second request must see the completed first turn (user+assistant) plus its own message.");
+            Assert.AreEqual(expected: 2, actual: service.HistoryPairCount);
         }
 
         #endregion
@@ -192,85 +194,85 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task RateLimit_ExceededInWindow_ReturnsRateLimitedError()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
             // A limit of 2 requests in a 60 second window
-            InGameLlmChatService service = new(llm, prompts, 24,
-                2,
-                60);
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts, maxMessages: 24,
+                maxRequestsPerWindow: 2,
+                rateLimitWindowSeconds: 60);
 
-            LlmCompletionResult r1 = await service.SendPlayerMessageAsync("msg1");
-            LlmCompletionResult r2 = await service.SendPlayerMessageAsync("msg2");
-            LlmCompletionResult r3 = await service.SendPlayerMessageAsync("msg3");
+            LlmCompletionResult r1 = await service.SendPlayerMessageAsync(message: "msg1");
+            LlmCompletionResult r2 = await service.SendPlayerMessageAsync(message: "msg2");
+            LlmCompletionResult r3 = await service.SendPlayerMessageAsync(message: "msg3");
 
-            Assert.IsTrue(r1.Ok);
-            Assert.IsTrue(r2.Ok);
-            Assert.IsFalse(r3.Ok, "The third request must be rejected by the rate limiter");
-            StringAssert.StartsWith("rate_limited", r3.Error,
-                "The error must carry the 'rate_limited' prefix");
-            Assert.AreEqual(2, llm.CallCount,
-                "The LLM must not be called once the rate limiter fires");
+            Assert.IsTrue(condition: r1.Ok);
+            Assert.IsTrue(condition: r2.Ok);
+            Assert.IsFalse(condition: r3.Ok, message: "The third request must be rejected by the rate limiter");
+            StringAssert.StartsWith(expected: "rate_limited", actual: r3.Error,
+                message: "The error must carry the 'rate_limited' prefix");
+            Assert.AreEqual(expected: 2, actual: llm.CallCount,
+                message: "The LLM must not be called once the rate limiter fires");
         }
 
         [Test]
         public async Task RateLimit_ZeroLimit_DisablesLimiter()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
-            InGameLlmChatService service = new(llm, prompts, 24,
-                0,
-                60);
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts, maxMessages: 24,
+                maxRequestsPerWindow: 0,
+                rateLimitWindowSeconds: 60);
 
             for (int i = 0; i < 20; i++)
             {
-                LlmCompletionResult r = await service.SendPlayerMessageAsync("msg" + i);
-                Assert.IsTrue(r.Ok, $"Request {i} must go through when the limit is 0");
+                LlmCompletionResult r = await service.SendPlayerMessageAsync(message: "msg" + i);
+                Assert.IsTrue(condition: r.Ok, message: $"Request {i} must go through when the limit is 0");
             }
 
-            Assert.AreEqual(20, llm.CallCount);
+            Assert.AreEqual(expected: 20, actual: llm.CallCount);
         }
 
         [Test]
         public async Task RateLimit_RejectedRequest_DoesNotAddToHistory()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
-            InGameLlmChatService service = new(llm, prompts, 24,
-                1,
-                60);
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts, maxMessages: 24,
+                maxRequestsPerWindow: 1,
+                rateLimitWindowSeconds: 60);
 
-            await service.SendPlayerMessageAsync("first");
-            Assert.AreEqual(1, service.HistoryPairCount);
+            await service.SendPlayerMessageAsync(message: "first");
+            Assert.AreEqual(expected: 1, actual: service.HistoryPairCount);
 
-            LlmCompletionResult rejected = await service.SendPlayerMessageAsync("second");
-            Assert.IsFalse(rejected.Ok);
+            LlmCompletionResult rejected = await service.SendPlayerMessageAsync(message: "second");
+            Assert.IsFalse(condition: rejected.Ok);
 
             // The history must not grow, because the second request was rejected
-            Assert.AreEqual(1, service.HistoryPairCount,
-                "A request rejected by the rate limiter must not land in the history");
+            Assert.AreEqual(expected: 1, actual: service.HistoryPairCount,
+                message: "A request rejected by the rate limiter must not land in the history");
         }
 
         [Test]
         public async Task RateLimit_ShortWindow_SlidesAndUnblocks()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("system");
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "system");
             // 1 request in a 1 second window is far too strict, but it is enough to exercise the sliding window
-            InGameLlmChatService service = new(llm, prompts, 24,
-                1,
-                1);
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts, maxMessages: 24,
+                maxRequestsPerWindow: 1,
+                rateLimitWindowSeconds: 1);
 
-            LlmCompletionResult first = await service.SendPlayerMessageAsync("msg1");
-            LlmCompletionResult blocked = await service.SendPlayerMessageAsync("msg2");
+            LlmCompletionResult first = await service.SendPlayerMessageAsync(message: "msg1");
+            LlmCompletionResult blocked = await service.SendPlayerMessageAsync(message: "msg2");
 
-            Assert.IsTrue(first.Ok);
-            Assert.IsFalse(blocked.Ok);
+            Assert.IsTrue(condition: first.Ok);
+            Assert.IsFalse(condition: blocked.Ok);
 
             // Wait longer than the window so the timestamp falls out of the sliding window
-            await Task.Delay(1200);
+            await Task.Delay(millisecondsDelay: 1200);
 
-            LlmCompletionResult allowed = await service.SendPlayerMessageAsync("msg3");
-            Assert.IsTrue(allowed.Ok, "Once the window has passed the request goes through again");
+            LlmCompletionResult allowed = await service.SendPlayerMessageAsync(message: "msg3");
+            Assert.IsTrue(condition: allowed.Ok, message: "Once the window has passed the request goes through again");
         }
 
         #endregion
@@ -280,25 +282,25 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task SystemPrompt_UsesProviderPrompt()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new("Custom system prompt");
-            InGameLlmChatService service = new(llm, prompts);
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: "Custom system prompt");
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            await service.SendPlayerMessageAsync("hello");
+            await service.SendPlayerMessageAsync(message: "hello");
 
-            Assert.AreEqual("Custom system prompt", llm.LastSystemPrompt);
+            Assert.AreEqual(expected: "Custom system prompt", actual: llm.LastSystemPrompt);
         }
 
         [Test]
         public async Task SystemPrompt_FallsBackToDefault_WhenProviderReturnsNull()
         {
-            StubLlmClient llm = new("reply");
-            StubPromptProvider prompts = new(null);
-            InGameLlmChatService service = new(llm, prompts);
+            StubLlmClient llm = new(response: "reply");
+            StubPromptProvider prompts = new(prompt: null);
+            InGameLlmChatService service = new(llm: llm, systemPrompts: prompts);
 
-            await service.SendPlayerMessageAsync("hello");
+            await service.SendPlayerMessageAsync(message: "hello");
 
-            Assert.AreEqual("You are a helpful in-game assistant.", llm.LastSystemPrompt);
+            Assert.AreEqual(expected: "You are a helpful in-game assistant.", actual: llm.LastSystemPrompt);
         }
 
         #endregion
@@ -325,7 +327,7 @@ namespace CoreAI.Tests.EditMode
                 LastSystemPrompt = request.SystemPrompt;
                 LastChatHistoryCount = request.ChatHistory?.Count ?? 0;
 
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = true,
                     Content = _response
@@ -335,7 +337,7 @@ namespace CoreAI.Tests.EditMode
 
         private sealed class BlockingStubLlmClient : ILlmClient
         {
-            private readonly SemaphoreSlim _release = new(0);
+            private readonly SemaphoreSlim _release = new(initialCount: 0);
             public readonly List<int> HistoryCounts = new();
 
             public void ReleaseOne()
@@ -349,10 +351,10 @@ namespace CoreAI.Tests.EditMode
             {
                 lock (HistoryCounts)
                 {
-                    HistoryCounts.Add(request.ChatHistory?.Count ?? 0);
+                    HistoryCounts.Add(item: request.ChatHistory?.Count ?? 0);
                 }
 
-                await _release.WaitAsync(cancellationToken);
+                await _release.WaitAsync(cancellationToken: cancellationToken);
                 return new LlmCompletionResult { Ok = true, Content = "reply" };
             }
         }
@@ -369,7 +371,7 @@ namespace CoreAI.Tests.EditMode
             public bool TryGetSystemPrompt(string roleId, out string prompt)
             {
                 prompt = _prompt;
-                return !string.IsNullOrWhiteSpace(_prompt);
+                return !string.IsNullOrWhiteSpace(value: _prompt);
             }
         }
 

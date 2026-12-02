@@ -19,53 +19,51 @@ namespace CoreAI.Features.Audit
             if (!GlobalMessagePipe.IsInitialized)
             {
                 Debug.LogWarning(
+                    message:
                     "[LlmAuditInterceptor] MessagePipe is not initialized; LLM audit events will not be captured.");
                 return;
             }
 
             _subscriptions.Add(
-                GlobalMessagePipe.GetSubscriber<LlmBackendSelected>()
-                    .Subscribe(evt => AuditContext.SetModel(evt.TraceId, evt.ClientType)));
+                item: GlobalMessagePipe.GetSubscriber<LlmBackendSelected>()
+                    .Subscribe(evt => AuditContext.SetModel(traceId: evt.TraceId, model: evt.ClientType)));
 
             _subscriptions.Add(
-                GlobalMessagePipe.GetSubscriber<LlmRequestStarted>()
+                item: GlobalMessagePipe.GetSubscriber<LlmRequestStarted>()
                     .Subscribe(evt =>
                     {
-                        _auditLog.Record(AuditEntry.ForLlmRequest(
-                            0,
-                            evt.TraceId,
-                            evt.ActorId,
-                            AuditContext.GetModel(evt.TraceId),
-                            AuditContext.GetPromptHash(evt.TraceId),
-                            evt.RoutingProfileId,
-                            evt.Streaming,
-                            evt.RoleId));
+                        _auditLog.Record(entry: AuditEntry.ForLlmRequest(
+                            seq: 0,
+                            traceId: evt.TraceId,
+                            actor: evt.ActorId,
+                            model: AuditContext.GetModel(traceId: evt.TraceId),
+                            promptHash: AuditContext.GetPromptHash(traceId: evt.TraceId),
+                            routingProfileId: evt.RoutingProfileId,
+                            streaming: evt.Streaming,
+                            role: evt.RoleId));
                     }));
 
             _subscriptions.Add(
-                GlobalMessagePipe.GetSubscriber<LlmRequestCompleted>()
+                item: GlobalMessagePipe.GetSubscriber<LlmRequestCompleted>()
                     .Subscribe(evt =>
                     {
-                        _auditLog.Record(AuditEntry.ForLlmResponse(
-                            0,
-                            evt.TraceId,
-                            evt.ActorId,
-                            AuditContext.GetModel(evt.TraceId),
-                            AuditContext.GetPromptHash(evt.TraceId),
-                            evt.Success,
-                            evt.Error,
-                            evt.RoleId));
+                        _auditLog.Record(entry: AuditEntry.ForLlmResponse(
+                            seq: 0,
+                            traceId: evt.TraceId,
+                            actor: evt.ActorId,
+                            model: AuditContext.GetModel(traceId: evt.TraceId),
+                            promptHash: AuditContext.GetPromptHash(traceId: evt.TraceId),
+                            success: evt.Success,
+                            error: evt.Error,
+                            role: evt.RoleId));
 
-                        AuditContext.Cleanup(evt.TraceId);
+                        AuditContext.Cleanup(traceId: evt.TraceId);
                     }));
         }
 
         public void Dispose()
         {
-            foreach (IDisposable sub in _subscriptions)
-            {
-                sub.Dispose();
-            }
+            foreach (IDisposable sub in _subscriptions) sub.Dispose();
 
             _subscriptions.Clear();
         }

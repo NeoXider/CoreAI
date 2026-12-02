@@ -17,7 +17,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static void SetProvider(IServerManagedAuthProvider provider)
         {
-            Volatile.Write(ref _provider, provider);
+            Volatile.Write(location: ref _provider, value: provider);
         }
 
         /// <summary>
@@ -26,20 +26,20 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static void SetRefresher(IServerManagedAuthRefresher refresher)
         {
-            Volatile.Write(ref _refresher, refresher);
+            Volatile.Write(location: ref _refresher, value: refresher);
         }
 
         /// <summary>Currently registered refresher, or <c>null</c> when none is configured.</summary>
-        public static IServerManagedAuthRefresher Refresher => Volatile.Read(ref _refresher);
+        public static IServerManagedAuthRefresher Refresher => Volatile.Read(location: ref _refresher);
 
         /// <summary>
         /// Registers a delegate that returns the full Authorization header value.
         /// </summary>
         public static void SetProvider(Func<string> authorizationHeaderFactory)
         {
-            Volatile.Write(ref _provider, authorizationHeaderFactory == null
+            Volatile.Write(location: ref _provider, value: authorizationHeaderFactory == null
                 ? null
-                : new DelegateServerManagedAuthProvider(authorizationHeaderFactory));
+                : new DelegateServerManagedAuthProvider(factory: authorizationHeaderFactory));
         }
 
         /// <summary>
@@ -52,13 +52,13 @@ namespace CoreAI.Infrastructure.Llm
         /// </remarks>
         public static void SetRequestHeaderProvider(IRequestHeaderProvider provider)
         {
-            Volatile.Write(ref _requestHeaderProvider, provider);
+            Volatile.Write(location: ref _requestHeaderProvider, value: provider);
         }
 
         /// <summary>Clears only the dynamic custom-header provider.</summary>
         public static void ClearRequestHeaderProvider()
         {
-            Volatile.Write(ref _requestHeaderProvider, null);
+            Volatile.Write(location: ref _requestHeaderProvider, value: null);
         }
 
         /// <summary>
@@ -66,8 +66,8 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static void ClearProvider()
         {
-            Volatile.Write(ref _provider, null);
-            Volatile.Write(ref _refresher, null);
+            Volatile.Write(location: ref _provider, value: null);
+            Volatile.Write(location: ref _refresher, value: null);
         }
 
         /// <summary>
@@ -75,11 +75,11 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static string GetAuthorizationHeader()
         {
-            return Volatile.Read(ref _provider)?.GetAuthorizationHeader() ?? "";
+            return Volatile.Read(location: ref _provider)?.GetAuthorizationHeader() ?? "";
         }
 
         internal static IRequestHeaderProvider RequestHeaderProvider =>
-            Volatile.Read(ref _requestHeaderProvider);
+            Volatile.Read(location: ref _requestHeaderProvider);
 
         private sealed class DelegateServerManagedAuthProvider : IServerManagedAuthProvider
         {

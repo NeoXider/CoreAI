@@ -23,71 +23,71 @@ namespace CoreAI.Tests.EditMode
 
             public Stream OpenRanks(BpeEncoding encoding)
             {
-                return new MemoryStream(System.Text.Encoding.UTF8.GetBytes(_data));
+                return new MemoryStream(buffer: System.Text.Encoding.UTF8.GetBytes(s: _data));
             }
         }
 
-        [TestCase("gpt-4o", BpeEncoding.O200kBase)]
-        [TestCase("gpt-4o-mini", BpeEncoding.O200kBase)]
-        [TestCase("o3-mini", BpeEncoding.O200kBase)]
-        [TestCase("gpt-4", BpeEncoding.Cl100kBase)]
-        [TestCase("gpt-3.5-turbo", BpeEncoding.Cl100kBase)]
-        [TestCase("text-embedding-3-small", BpeEncoding.Cl100kBase)]
-        [TestCase("mistral-7b", BpeEncoding.Unknown)]
-        [TestCase("", BpeEncoding.Unknown)]
-        [TestCase(null, BpeEncoding.Unknown)]
+        [TestCase(arg1: "gpt-4o", arg2: BpeEncoding.O200kBase)]
+        [TestCase(arg1: "gpt-4o-mini", arg2: BpeEncoding.O200kBase)]
+        [TestCase(arg1: "o3-mini", arg2: BpeEncoding.O200kBase)]
+        [TestCase(arg1: "gpt-4", arg2: BpeEncoding.Cl100kBase)]
+        [TestCase(arg1: "gpt-3.5-turbo", arg2: BpeEncoding.Cl100kBase)]
+        [TestCase(arg1: "text-embedding-3-small", arg2: BpeEncoding.Cl100kBase)]
+        [TestCase(arg1: "mistral-7b", arg2: BpeEncoding.Unknown)]
+        [TestCase(arg1: "", arg2: BpeEncoding.Unknown)]
+        [TestCase(arg1: null, arg2: BpeEncoding.Unknown)]
         public void EncodingResolver_MapsModelFamilies(string model, BpeEncoding expected)
         {
-            Assert.AreEqual(expected, BpeEncodingResolver.Resolve(model));
+            Assert.AreEqual(expected: expected, actual: BpeEncodingResolver.Resolve(modelName: model));
         }
 
         [Test]
         public void CountTokens_UnknownModel_UsesEstimatorFallback()
         {
             BpeTokenCounter counter = new(); // Null ranks provider, default estimator fallback.
-            Assert.AreEqual(counter.Fallback.EstimateText("hello world"),
-                counter.CountTokens("hello world", "llama-3"));
+            Assert.AreEqual(expected: counter.Fallback.EstimateText(text: "hello world"),
+                actual: counter.CountTokens(text: "hello world", modelName: "llama-3"));
         }
 
         [Test]
         public void CountTokens_KnownModelButNoData_FallsBackToEstimator()
         {
-            BpeTokenCounter counter = new(NullBpeRanksProvider.Instance);
-            Assert.AreEqual(counter.Fallback.EstimateText("hello world"),
-                counter.CountTokens("hello world", "gpt-4o"));
+            BpeTokenCounter counter = new(ranksProvider: NullBpeRanksProvider.Instance);
+            Assert.AreEqual(expected: counter.Fallback.EstimateText(text: "hello world"),
+                actual: counter.CountTokens(text: "hello world", modelName: "gpt-4o"));
         }
 
         [Test]
         public void CountTokens_NullOrEmpty_ReturnsZero()
         {
             BpeTokenCounter counter = new();
-            Assert.AreEqual(0, counter.CountTokens("", "gpt-4o"));
-            Assert.AreEqual(0, counter.CountTokens(null, "gpt-4o"));
+            Assert.AreEqual(expected: 0, actual: counter.CountTokens(text: "", modelName: "gpt-4o"));
+            Assert.AreEqual(expected: 0, actual: counter.CountTokens(text: null, modelName: "gpt-4o"));
         }
 
         [Test]
         public void CountTokens_RealBpe_NoMerge_CountsSingleByteTokens()
         {
-            string b64h = Convert.ToBase64String(new[] { (byte)'h' });
-            string b64i = Convert.ToBase64String(new[] { (byte)'i' });
+            string b64h = Convert.ToBase64String(inArray: new[] { (byte)'h' });
+            string b64i = Convert.ToBase64String(inArray: new[] { (byte)'i' });
             string ranks = b64h + " 0\n" + b64i + " 1\n";
-            BpeTokenCounter counter = new(new StubRanks(ranks));
+            BpeTokenCounter counter = new(ranksProvider: new StubRanks(data: ranks));
 
             // "hi" -> bytes h,i with no merge rank -> 2 single-byte tokens (real BPE, not the estimator).
-            Assert.AreEqual(2, counter.CountTokens("hi", "gpt-4"));
+            Assert.AreEqual(expected: 2, actual: counter.CountTokens(text: "hi", modelName: "gpt-4"));
         }
 
         [Test]
         public void CountTokens_RealBpe_WithMerge_MergesPair()
         {
-            string b64h = Convert.ToBase64String(new[] { (byte)'h' });
-            string b64i = Convert.ToBase64String(new[] { (byte)'i' });
-            string b64hi = Convert.ToBase64String(new[] { (byte)'h', (byte)'i' });
+            string b64h = Convert.ToBase64String(inArray: new[] { (byte)'h' });
+            string b64i = Convert.ToBase64String(inArray: new[] { (byte)'i' });
+            string b64hi = Convert.ToBase64String(inArray: new[] { (byte)'h', (byte)'i' });
             string ranks = b64h + " 0\n" + b64i + " 1\n" + b64hi + " 2\n";
-            BpeTokenCounter counter = new(new StubRanks(ranks));
+            BpeTokenCounter counter = new(ranksProvider: new StubRanks(data: ranks));
 
             // "hi" merges h+i into the rank-2 piece -> 1 token.
-            Assert.AreEqual(1, counter.CountTokens("hi", "gpt-4"));
+            Assert.AreEqual(expected: 1, actual: counter.CountTokens(text: "hi", modelName: "gpt-4"));
         }
     }
 
@@ -99,72 +99,72 @@ namespace CoreAI.Tests.EditMode
 
             public bool TryLoadScale(string modelKey, out double scale)
             {
-                return Values.TryGetValue(modelKey, out scale);
+                return Values.TryGetValue(key: modelKey, value: out scale);
             }
 
             public void SaveScale(string modelKey, double scale)
             {
-                Values[modelKey] = scale;
+                Values[key: modelKey] = scale;
             }
         }
 
         [Test]
         public void EstimateText_AllLatin_EqualsLegacyCharsDivFour()
         {
-            CalibratingTokenEstimator estimator = new(new CoreAISettingsOptions());
+            CalibratingTokenEstimator estimator = new(settings: new CoreAISettingsOptions());
             string text = "The quick brown fox jumps over the lazy dog. 12345!?";
 
-            Assert.AreEqual(LegacyEstimate(text), estimator.EstimateText(text));
+            Assert.AreEqual(expected: LegacyEstimate(text: text), actual: estimator.EstimateText(text: text));
         }
 
         [Test]
         public void EstimateText_Cyrillic_EstimatesMoreThanLegacyCharsDivFour()
         {
-            CalibratingTokenEstimator estimator = new(new CoreAISettingsOptions());
+            CalibratingTokenEstimator estimator = new(settings: new CoreAISettingsOptions());
             string text = "\u041f\u0440\u0438\u0432\u0435\u0442 \u043c\u0438\u0440, " +
                           "\u043f\u0440\u043e\u0432\u0435\u0440\u043a\u0430 " +
                           "\u0442\u043e\u043a\u0435\u043d\u043e\u0432";
 
-            Assert.Greater(estimator.EstimateText(text), LegacyEstimate(text));
+            Assert.Greater(arg1: estimator.EstimateText(text: text), arg2: LegacyEstimate(text: text));
         }
 
         [Test]
         public void RecordObservation_WhenEnabled_MovesScaleUpWithinClamp()
         {
-            CalibratingTokenEstimator estimator = new(new CoreAISettingsOptions());
+            CalibratingTokenEstimator estimator = new(settings: new CoreAISettingsOptions());
 
-            estimator.RecordObservation(100, 200);
+            estimator.RecordObservation(estimatedPromptTokens: 100, realPromptTokens: 200);
 
-            Assert.Greater(estimator.CurrentScale, 1.0d);
-            Assert.LessOrEqual(estimator.CurrentScale, 2.0d);
+            Assert.Greater(arg1: estimator.CurrentScale, arg2: 1.0d);
+            Assert.LessOrEqual(arg1: estimator.CurrentScale, arg2: 2.0d);
         }
 
         [Test]
         public void RecordObservation_WhenDisabled_LeavesScaleAtOne()
         {
-            CalibratingTokenEstimator estimator = new(new CoreAISettingsOptions
+            CalibratingTokenEstimator estimator = new(settings: new CoreAISettingsOptions
             {
                 EnableTokenCalibration = false
             });
 
-            estimator.RecordObservation(100, 200);
+            estimator.RecordObservation(estimatedPromptTokens: 100, realPromptTokens: 200);
 
-            Assert.AreEqual(1.0d, estimator.CurrentScale, 0.0001d);
+            Assert.AreEqual(expected: 1.0d, actual: estimator.CurrentScale, delta: 0.0001d);
         }
 
         [Test]
         public void EstimateText_AllLatinAfterObservation_ReflectsScale()
         {
-            CalibratingTokenEstimator estimator = new(new CoreAISettingsOptions());
-            string text = new('a', 100);
-            int legacy = LegacyEstimate(text);
+            CalibratingTokenEstimator estimator = new(settings: new CoreAISettingsOptions());
+            string text = new(c: 'a', count: 100);
+            int legacy = LegacyEstimate(text: text);
 
-            estimator.RecordObservation(100, 200);
+            estimator.RecordObservation(estimatedPromptTokens: 100, realPromptTokens: 200);
 
-            Assert.Greater(estimator.EstimateText(text), legacy);
+            Assert.Greater(arg1: estimator.EstimateText(text: text), arg2: legacy);
             Assert.AreEqual(
-                (int)Math.Ceiling(legacy * estimator.CurrentScale),
-                estimator.EstimateText(text));
+                expected: (int)Math.Ceiling(a: legacy * estimator.CurrentScale),
+                actual: estimator.EstimateText(text: text));
         }
 
         [Test]
@@ -176,18 +176,18 @@ namespace CoreAI.Tests.EditMode
                 TokenCalibrationModelKey = "qwen-test"
             };
 
-            CalibratingTokenEstimator first = new(settings, store);
-            first.RecordObservation(100, 200);
-            double saved = store.Values["qwen-test"];
+            CalibratingTokenEstimator first = new(settings: settings, store: store);
+            first.RecordObservation(estimatedPromptTokens: 100, realPromptTokens: 200);
+            double saved = store.Values[key: "qwen-test"];
 
-            CalibratingTokenEstimator second = new(settings, store);
+            CalibratingTokenEstimator second = new(settings: settings, store: store);
 
-            Assert.AreEqual(saved, second.CurrentScale, 0.0001d);
+            Assert.AreEqual(expected: saved, actual: second.CurrentScale, delta: 0.0001d);
         }
 
         private static int LegacyEstimate(string text)
         {
-            return string.IsNullOrEmpty(text) ? 0 : Math.Max(1, (text.Length + 3) / 4);
+            return string.IsNullOrEmpty(value: text) ? 0 : Math.Max(val1: 1, val2: (text.Length + 3) / 4);
         }
     }
 }
@@ -202,95 +202,100 @@ namespace CoreAI.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _directory = Path.Combine(Path.GetTempPath(), "CoreAiCalibration_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_directory);
-            _path = Path.Combine(_directory, "scales.json");
+            _directory = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAiCalibration_" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: _directory);
+            _path = Path.Combine(path1: _directory, path2: "scales.json");
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (Directory.Exists(_directory)) Directory.Delete(_directory, true);
+            if (Directory.Exists(path: _directory)) Directory.Delete(path: _directory, recursive: true);
         }
 
         [Test]
         public void SaveScale_IndependentStores_PreserveCommittedModelValues()
         {
-            CoreAI.Infrastructure.Llm.FileTokenCalibrationStore first = new(_path);
-            CoreAI.Infrastructure.Llm.FileTokenCalibrationStore second = new(Path.Combine(_directory, ".", "scales.json"));
-            Assert.IsFalse(second.TryLoadScale("second", out _));
+            Infrastructure.Llm.FileTokenCalibrationStore first = new(filePath: _path);
+            Infrastructure.Llm.FileTokenCalibrationStore second =
+                new(filePath: Path.Combine(path1: _directory, path2: ".", path3: "scales.json"));
+            Assert.IsFalse(condition: second.TryLoadScale(modelKey: "second", scale: out _));
 
-            first.SaveScale("first", 1.25d);
-            second.SaveScale("second", 1.5d);
+            first.SaveScale(modelKey: "first", scale: 1.25d);
+            second.SaveScale(modelKey: "second", scale: 1.5d);
 
-            Assert.IsTrue(first.TryLoadScale("second", out double secondScale));
-            Assert.AreEqual(1.5d, secondScale);
-            Assert.IsTrue(second.TryLoadScale("first", out double firstScale));
-            Assert.AreEqual(1.25d, firstScale);
+            Assert.IsTrue(condition: first.TryLoadScale(modelKey: "second", scale: out double secondScale));
+            Assert.AreEqual(expected: 1.5d, actual: secondScale);
+            Assert.IsTrue(condition: second.TryLoadScale(modelKey: "first", scale: out double firstScale));
+            Assert.AreEqual(expected: 1.25d, actual: firstScale);
         }
 
-        [TestCase("not json")]
-        [TestCase("null")]
+        [TestCase(arg: "not json")]
+        [TestCase(arg: "null")]
         public void SaveScale_UnreadableDocument_PreservesBytesAndDoesNotPublish(string contents)
         {
-            File.WriteAllText(_path, contents);
-            CoreAI.Infrastructure.Llm.FileTokenCalibrationStore store = new(_path);
+            File.WriteAllText(path: _path, contents: contents);
+            Infrastructure.Llm.FileTokenCalibrationStore store = new(filePath: _path);
 
-            store.SaveScale("model", 1.5d);
+            store.SaveScale(modelKey: "model", scale: 1.5d);
 
-            Assert.AreEqual(contents, File.ReadAllText(_path));
-            Assert.IsFalse(store.TryLoadScale("model", out double scale));
-            Assert.AreEqual(1d, scale);
+            Assert.AreEqual(expected: contents, actual: File.ReadAllText(path: _path));
+            Assert.IsFalse(condition: store.TryLoadScale(modelKey: "model", scale: out double scale));
+            Assert.AreEqual(expected: 1d, actual: scale);
         }
 
-        [TestCase("Infinity")]
-        [TestCase("-Infinity")]
-        [TestCase("NaN")]
-        [TestCase("0")]
-        [TestCase("-1")]
+        [TestCase(arg: "Infinity")]
+        [TestCase(arg: "-Infinity")]
+        [TestCase(arg: "NaN")]
+        [TestCase(arg: "0")]
+        [TestCase(arg: "-1")]
         public void TryLoadScale_InvalidPersistedNumber_ReturnsUncalibratedFallback(string value)
         {
-            File.WriteAllText(_path, "{\"model\":" + value + "}");
-            CoreAI.Infrastructure.Llm.FileTokenCalibrationStore store = new(_path);
+            File.WriteAllText(path: _path, contents: "{\"model\":" + value + "}");
+            Infrastructure.Llm.FileTokenCalibrationStore store = new(filePath: _path);
 
-            Assert.IsFalse(store.TryLoadScale("model", out double scale));
-            Assert.AreEqual(1d, scale);
+            Assert.IsFalse(condition: store.TryLoadScale(modelKey: "model", scale: out double scale));
+            Assert.AreEqual(expected: 1d, actual: scale);
         }
 
         [Test]
         public void SaveScale_FailedWrite_DoesNotPublishAndCanRetryAfterRecovery()
         {
-            string parentFile = Path.Combine(_directory, "parent");
-            File.WriteAllText(parentFile, "blocks the directory");
-            CoreAI.Infrastructure.Llm.FileTokenCalibrationStore store = new(Path.Combine(parentFile, "scales.json"));
+            string parentFile = Path.Combine(path1: _directory, path2: "parent");
+            File.WriteAllText(path: parentFile, contents: "blocks the directory");
+            Infrastructure.Llm.FileTokenCalibrationStore store =
+                new(filePath: Path.Combine(path1: parentFile, path2: "scales.json"));
 
-            store.SaveScale("model", 1.5d);
-            Assert.IsFalse(store.TryLoadScale("model", out double failedScale));
-            Assert.AreEqual(1d, failedScale);
+            store.SaveScale(modelKey: "model", scale: 1.5d);
+            Assert.IsFalse(condition: store.TryLoadScale(modelKey: "model", scale: out double failedScale));
+            Assert.AreEqual(expected: 1d, actual: failedScale);
 
-            File.Delete(parentFile);
-            store.SaveScale("model", 1.25d);
-            Assert.IsTrue(store.TryLoadScale("model", out double recoveredScale));
-            Assert.AreEqual(1.25d, recoveredScale);
-            Assert.IsEmpty(Directory.GetFiles(_directory, "*.tmp", SearchOption.AllDirectories));
+            File.Delete(path: parentFile);
+            store.SaveScale(modelKey: "model", scale: 1.25d);
+            Assert.IsTrue(condition: store.TryLoadScale(modelKey: "model", scale: out double recoveredScale));
+            Assert.AreEqual(expected: 1.25d, actual: recoveredScale);
+            Assert.IsEmpty(collection: Directory.GetFiles(path: _directory, searchPattern: "*.tmp",
+                searchOption: SearchOption.AllDirectories));
         }
 
         [Test]
         public void SaveScale_ConcurrentStores_PreserveEveryDistinctModel()
         {
-            System.Threading.Tasks.Parallel.For(0, 24, index =>
+            System.Threading.Tasks.Parallel.For(fromInclusive: 0, toExclusive: 24, index =>
             {
-                CoreAI.Infrastructure.Llm.FileTokenCalibrationStore writer = new(_path);
-                writer.SaveScale("model-" + index, 1d + index / 100d);
+                Infrastructure.Llm.FileTokenCalibrationStore writer = new(filePath: _path);
+                writer.SaveScale(modelKey: "model-" + index, scale: 1d + index / 100d);
             });
 
-            CoreAI.Infrastructure.Llm.FileTokenCalibrationStore reader = new(_path);
+            Infrastructure.Llm.FileTokenCalibrationStore reader = new(filePath: _path);
             for (int index = 0; index < 24; index++)
             {
-                Assert.IsTrue(reader.TryLoadScale("model-" + index, out double scale));
-                Assert.AreEqual(1d + index / 100d, scale);
+                Assert.IsTrue(condition: reader.TryLoadScale(modelKey: "model-" + index, scale: out double scale));
+                Assert.AreEqual(expected: 1d + index / 100d, actual: scale);
             }
-            Assert.IsEmpty(Directory.GetFiles(_directory, "*.tmp"));
+
+            Assert.IsEmpty(collection: Directory.GetFiles(path: _directory, searchPattern: "*.tmp"));
         }
     }
 }

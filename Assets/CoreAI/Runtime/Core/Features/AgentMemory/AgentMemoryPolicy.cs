@@ -1,24 +1,44 @@
 using System;
 using System.Collections.Generic;
 using CoreAI.AgentMemory;
+using CoreAI.Ai.SubAgents;
 
 namespace CoreAI.Ai
 {
     /// <summary>
     /// Mutable role policy for memory tools, chat history, prompt overlays, and per-role
-    /// LLM behaviour overrides.
+    /// LLM behaviour overrides. A fresh policy holds the shipped <see cref="BuiltInRoleDefinitions"/>; tools
+    /// reach a role directly (<see cref="AddToolForRole"/>) or through the tool profiles its definition lists
+    /// (<see cref="AddToolToProfile(string, ILlmTool)"/>).
     /// </summary>
-    public sealed class AgentMemoryPolicy
+    public sealed partial class AgentMemoryPolicy
     {
         private readonly object _lock = new();
         private readonly Dictionary<string, RoleMemoryConfig> _roleConfigs;
         private readonly Dictionary<string, List<ILlmTool>> _customTools = new();
 
         private readonly Dictionary<string, MutableSkillCatalog> _roleSkillCatalogs =
-            new(StringComparer.Ordinal);
+            new(comparer: StringComparer.Ordinal);
 
         private readonly Dictionary<string, IAgentRuntimeContextProvider> _runtimeContextProviders = new();
+        private IAiPromptContextProvider _projectContextProvider;
+
+        /// <summary>World-project context source, read fresh for each turn.</summary>
+        public IAiPromptContextProvider ProjectContextProvider
+        {
+            get => System.Threading.Volatile.Read(location: ref _projectContextProvider);
+            set => System.Threading.Volatile.Write(location: ref _projectContextProvider, value: value);
+        }
+
+        /// <summary>Releases a project context registration if it still owns the slot.</summary>
+        public void ClearProjectContextProvider(IAiPromptContextProvider provider) =>
+            System.Threading.Interlocked.CompareExchange(location1: ref _projectContextProvider, value: null,
+                comparand: provider);
+
         private static readonly MemoryLlmTool _memoryToolInstance = new();
+
+        /// <summary>World history routes shared by this policy's tools and sub-agent orchestration.</summary>
+        public SubAgentWorldHistoryRoutes WorldHistoryRoutes { get; } = new();
 
         /// <summary>
         /// Detached, fully validated role publication unit built by <see cref="AgentConfig"/>.
@@ -47,6 +67,18 @@ namespace CoreAI.Ai
             public bool? StreamingOverride;
             public string AdditionalPrompt;
             public MutableSkillCatalog LiveCatalog;
+
+            /// <summary>Tool profiles the role draws tools from; empty detaches it from every profile.</summary>
+            public List<string> ToolProfiles;
+
+            /// <summary>Skills that came from <see cref="ToolProfiles"/> and were merged into the live catalog.</summary>
+            public List<SkillSet> ProfileSkills;
+
+            /// <summary>The agent mode the policy enforces for the role, or null when none is enforced.</summary>
+            public AgentMode? EnforcedMode;
+
+            /// <summary>Runtime switch of the role's builder skill authoring, or null when the role has none.</summary>
+            public SkillAuthoringRuntime SkillAuthoring;
         }
 
         /// <summary>
@@ -57,83 +89,74 @@ namespace CoreAI.Ai
         /// </summary>
         internal void ApplyPreparedRole(PreparedAgentRole prepared)
         {
-            if (prepared == null)
-            {
-                throw new ArgumentNullException(nameof(prepared));
-            }
+            if (prepared == null) throw new ArgumentNullException(paramName: nameof(prepared));
 
             string roleId = (prepared.RoleId ?? "").Trim();
             if (roleId.Length == 0)
-            {
-                throw new ArgumentException("Role id is missing.", nameof(prepared));
-            }
+                throw new ArgumentException(message: "Role id is missing.", paramName: nameof(prepared));
 
             lock (_lock)
             {
                 if (prepared.LiveCatalog != null)
-                {
-                    _roleSkillCatalogs[roleId] = prepared.LiveCatalog;
-                }
+                    _roleSkillCatalogs[key: roleId] = prepared.LiveCatalog;
                 else
-                {
-                    _roleSkillCatalogs.Remove(roleId);
-                }
+                    _roleSkillCatalogs.Remove(key: roleId);
 
                 if (prepared.Tools == null || prepared.Tools.Count == 0)
-                {
-                    _customTools.Remove(roleId);
-                }
+                    _customTools.Remove(key: roleId);
                 else
-                {
-                    _customTools[roleId] = prepared.Tools;
-                }
+                    _customTools[key: roleId] = prepared.Tools;
 
-                ConfigureRole(roleId, useMemoryTool: null,
+                ConfigureRole(roleId: roleId, useMemoryTool: null,
                     defaultAction: prepared.MemoryDefaultAction,
                     allowDuplicateToolCalls: prepared.AllowDuplicateToolCalls);
                 if (prepared.Tools == null || prepared.Tools.Count == 0 || !prepared.HasMemoryTool)
-                {
-                    DisableMemoryTool(roleId);
-                }
+                    DisableMemoryTool(roleId: roleId);
 
-                ConfigureChatHistory(roleId, prepared.WithChatHistory,
-                    prepared.ContextWindowTokens, prepared.PersistChatHistory,
-                    prepared.MaxChatHistoryMessages);
-                ConfigureLlmContextCompaction(roleId, prepared.UseLlmContextCompaction);
-                SetMaxOutputTokens(roleId, prepared.MaxOutputTokens);
-                SetMaxToolCallRoundtrips(roleId, prepared.MaxToolCallRoundtrips);
-                SetTemperature(roleId, prepared.Temperature);
-                SetReasoning(roleId, prepared.Reasoning);
-                SetSampling(roleId, prepared.Sampling);
-                SetToolResultMemoryPolicy(roleId, prepared.ToolResultMemory);
-                SetCompactionTriggerRatio(roleId, prepared.CompactionTriggerRatio);
+                ConfigureChatHistory(roleId: roleId, enabled: prepared.WithChatHistory,
+                    tokens: prepared.ContextWindowTokens, persist: prepared.PersistChatHistory,
+                    maxChatHistoryMessages: prepared.MaxChatHistoryMessages);
+                ConfigureLlmContextCompaction(roleId: roleId, enabled: prepared.UseLlmContextCompaction);
+                SetMaxOutputTokens(roleId: roleId, maxOutputTokens: prepared.MaxOutputTokens);
+                SetMaxToolCallRoundtrips(roleId: roleId, maxRoundtrips: prepared.MaxToolCallRoundtrips);
+                SetTemperature(roleId: roleId, temperature: prepared.Temperature);
+                SetReasoning(roleId: roleId, reasoning: prepared.Reasoning);
+                SetSampling(roleId: roleId, sampling: prepared.Sampling);
+                SetToolResultMemoryPolicy(roleId: roleId, policy: prepared.ToolResultMemory);
+                SetCompactionTriggerRatio(roleId: roleId, ratio: prepared.CompactionTriggerRatio);
 
                 if (prepared.OverrideUniversalPrefix)
-                {
-                    _overrideUniversalPrefix.Add(roleId);
-                }
+                    _overrideUniversalPrefix.Add(item: roleId);
                 else
-                {
-                    _overrideUniversalPrefix.Remove(roleId);
-                }
+                    _overrideUniversalPrefix.Remove(item: roleId);
 
                 if (prepared.StreamingOverride.HasValue)
-                {
-                    _streamingOverrides[roleId] = prepared.StreamingOverride.Value;
-                }
+                    _streamingOverrides[key: roleId] = prepared.StreamingOverride.Value;
                 else
-                {
-                    _streamingOverrides.Remove(roleId);
-                }
+                    _streamingOverrides.Remove(key: roleId);
 
-                if (!string.IsNullOrWhiteSpace(prepared.AdditionalPrompt))
-                {
-                    _additionalSystemPrompts[roleId] = prepared.AdditionalPrompt.Trim();
-                }
+                if (!string.IsNullOrWhiteSpace(value: prepared.AdditionalPrompt))
+                    _additionalSystemPrompts[key: roleId] = prepared.AdditionalPrompt.Trim();
                 else
-                {
-                    _additionalSystemPrompts.Remove(roleId);
-                }
+                    _additionalSystemPrompts.Remove(key: roleId);
+
+                // WHY profiles follow the builder: an AgentBuilder for a role has always REPLACED its tools,
+                // installer tools included, so a role built without WithToolProfile keeps today's meaning and
+                // is detached from the profiles its definition listed.
+                SetRoleToolProfilesLocked(roleId: roleId,
+                    profileIds: RoleDefinition.NormalizeProfileIds(profileIds: prepared.ToolProfiles));
+                _roleInlineSkills.Remove(key: roleId);
+                if (prepared.LiveCatalog != null && prepared.ProfileSkills != null && prepared.ProfileSkills.Count > 0)
+                    _derivedSkills[key: roleId] = new List<SkillSet>(collection: prepared.ProfileSkills);
+                else
+                    _derivedSkills.Remove(key: roleId);
+
+                if (prepared.EnforcedMode.HasValue)
+                    _enforcedModes[key: roleId] = prepared.EnforcedMode.Value;
+                else
+                    _enforcedModes.Remove(key: roleId);
+
+                PublishBuilderSkillAuthoringLocked(roleId: roleId, runtime: prepared.SkillAuthoring);
             }
         }
 
@@ -142,29 +165,41 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                return _customTools.TryGetValue(roleId.Trim(), out List<ILlmTool> tools)
-                    ? new List<ILlmTool>(tools)
+                return _customTools.TryGetValue(key: roleId.Trim(), value: out List<ILlmTool> tools)
+                    ? new List<ILlmTool>(collection: tools)
                     : Array.Empty<ILlmTool>();
             }
         }
 
         /// <summary>
-        /// Replaces the direct tool list for a role; pass an empty list to clear custom tools.
+        /// Replaces the direct tool list for a role; pass an empty list to clear custom tools. The role is also
+        /// detached from its tool profiles, so the list passed here is the whole tool set (plus the memory tool
+        /// and skill meta-tools); use <see cref="AddToolForRole"/> to add a tool next to the profile tools.
         /// </summary>
         public void SetToolsForRole(string roleId, IReadOnlyList<ILlmTool> tools)
         {
             roleId = roleId?.Trim();
             lock (_lock)
             {
+                if (roleId != null) SetRoleToolProfilesLocked(roleId: roleId, profileIds: null);
+
                 List<ILlmTool> replacement = tools == null
                     ? new List<ILlmTool>()
-                    : new List<ILlmTool>(tools);
+                    : new List<ILlmTool>(collection: tools);
 
-                if (_roleSkillCatalogs.TryGetValue(roleId, out MutableSkillCatalog catalog))
+                if (_externalSkillCatalogs.TryGetValue(key: roleId, value: out ILiveSkillCatalog external))
                 {
-                    RemoveSkillMetaTools(replacement);
-                    replacement.Add(ReadSkillLlmTool.Create(catalog));
-                    replacement.Add(CallSkillToolLlmTool.Create(catalog, DirectToolsProviderFor(roleId)));
+                    RemoveSkillMetaTools(tools: replacement);
+                    replacement.Add(item: ReadSkillLlmTool.Create(skills: external));
+                    replacement.Add(item: CallSkillToolLlmTool.Create(skills: external,
+                        directToolsProvider: DirectToolsProviderFor(roleId: roleId)));
+                }
+                else if (_roleSkillCatalogs.TryGetValue(key: roleId, value: out MutableSkillCatalog catalog))
+                {
+                    RemoveSkillMetaTools(tools: replacement);
+                    replacement.Add(item: ReadSkillLlmTool.Create(skills: catalog));
+                    replacement.Add(item: CallSkillToolLlmTool.Create(skills: catalog,
+                        directToolsProvider: DirectToolsProviderFor(roleId: roleId)));
                 }
                 else
                 {
@@ -176,22 +211,18 @@ namespace CoreAI.Ai
                     // apologises in prose and moves on, with nothing thrown and nothing logged.
                     // Carrying the existing proxies across keeps skills reachable for the whole life
                     // of the role, whatever a host does to its tool list afterwards.
-                    List<ILlmTool> carried = CarriedSkillMetaTools(roleId, replacement);
+                    List<ILlmTool> carried = CarriedSkillMetaTools(roleId: roleId, replacement: replacement);
                     if (carried.Count > 0)
                     {
-                        RemoveSkillMetaTools(replacement);
-                        replacement.AddRange(carried);
+                        RemoveSkillMetaTools(tools: replacement);
+                        replacement.AddRange(collection: carried);
                     }
                 }
 
                 if (replacement.Count == 0)
-                {
-                    _customTools.Remove(roleId);
-                }
+                    _customTools.Remove(key: roleId);
                 else
-                {
-                    _customTools[roleId] = replacement;
-                }
+                    _customTools[key: roleId] = replacement;
             }
         }
 
@@ -199,13 +230,14 @@ namespace CoreAI.Ai
         private static bool IsSkillMetaTool(ILlmTool tool)
         {
             return tool != null &&
-                   (string.Equals(tool.Name, "read_skill", StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(tool.Name, "call_skill_tool", StringComparison.OrdinalIgnoreCase));
+                   (string.Equals(a: tool.Name, b: "read_skill", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(a: tool.Name, b: "call_skill_tool",
+                        comparisonType: StringComparison.OrdinalIgnoreCase));
         }
 
         private static void RemoveSkillMetaTools(List<ILlmTool> tools)
         {
-            tools.RemoveAll(IsSkillMetaTool);
+            tools.RemoveAll(match: IsSkillMetaTool);
         }
 
         /// <summary>
@@ -215,53 +247,95 @@ namespace CoreAI.Ai
         {
             List<ILlmTool> carried = new();
             foreach (ILlmTool tool in replacement)
-            {
-                if (IsSkillMetaTool(tool))
-                {
-                    carried.Add(tool);
-                }
-            }
+                if (IsSkillMetaTool(tool: tool))
+                    carried.Add(item: tool);
 
-            if (carried.Count > 0)
-            {
-                return carried;
-            }
+            if (carried.Count > 0) return carried;
 
-            if (roleId != null && _customTools.TryGetValue(roleId, out List<ILlmTool> existing))
-            {
+            if (roleId != null && _customTools.TryGetValue(key: roleId, value: out List<ILlmTool> existing))
                 foreach (ILlmTool tool in existing)
-                {
-                    if (IsSkillMetaTool(tool))
-                    {
-                        carried.Add(tool);
-                    }
-                }
-            }
+                    if (IsSkillMetaTool(tool: tool))
+                        carried.Add(item: tool);
 
             return carried;
         }
 
+        /// <summary>What <see cref="AddOrReplaceToolForRole"/> changed in a role's tool list.</summary>
+        public enum ToolRegistrationChange
+        {
+            /// <summary>Nothing changed: invalid arguments, or this very tool instance was already registered.</summary>
+            None = 0,
+
+            /// <summary>The tool was appended; the role had no tool with that name.</summary>
+            Added = 1,
+
+            /// <summary>A tool with the same name was replaced in place, keeping its position.</summary>
+            Replaced = 2
+        }
+
         /// <summary>
-        /// Append a single tool to an existing role's tool list (e.g. the <c>read_skill</c> meta-tool).
-        /// If no tools exist for the role yet, a new list is created.
+        /// Adds a single tool to a role's tool list (e.g. the <c>read_skill</c> meta-tool), replacing a tool of the
+        /// same <see cref="ILlmTool.Name"/> (ordinal) instead of appending a duplicate. If no tools exist for the
+        /// role yet, a new list is created. Use <see cref="AddOrReplaceToolForRole"/> to learn what changed.
         /// </summary>
         public void AddToolForRole(string roleId, ILlmTool tool)
         {
-            if (string.IsNullOrWhiteSpace(roleId) || tool == null)
-            {
-                return;
-            }
+            AddOrReplaceToolForRole(roleId: roleId, tool: tool);
+        }
+
+        /// <summary>
+        /// Adds <paramref name="tool"/> to <paramref name="roleId"/>, or replaces the registered tool with the same
+        /// name (ordinal) in place. Repeated registrations of one tool - e.g. <c>CoreAi.RegisterGameStateTool()</c>
+        /// in <c>OnEnable</c> - therefore keep exactly one function per name: strict providers reject a request that
+        /// declares a name twice. A tool with an empty name is always appended.
+        /// </summary>
+        public ToolRegistrationChange AddOrReplaceToolForRole(string roleId, ILlmTool tool)
+        {
+            if (string.IsNullOrWhiteSpace(value: roleId) || tool == null) return ToolRegistrationChange.None;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                if (!_customTools.TryGetValue(roleId, out List<ILlmTool> list))
+                if (!_customTools.TryGetValue(key: roleId, value: out List<ILlmTool> list))
                 {
                     list = new List<ILlmTool>();
-                    _customTools[roleId] = list;
+                    _customTools[key: roleId] = list;
                 }
 
-                list.Add(tool);
+                string name = tool.Name;
+                if (string.IsNullOrEmpty(value: name))
+                {
+                    list.Add(item: tool);
+                    return ToolRegistrationChange.Added;
+                }
+
+                int first = -1;
+                bool removedDuplicates = false;
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    if (list[index: i] == null || !string.Equals(a: list[index: i].Name, b: name,
+                            comparisonType: StringComparison.Ordinal)) continue;
+
+                    if (first >= 0)
+                    {
+                        list.RemoveAt(index: first);
+                        removedDuplicates = true;
+                    }
+
+                    first = i;
+                }
+
+                if (first < 0)
+                {
+                    list.Add(item: tool);
+                    return ToolRegistrationChange.Added;
+                }
+
+                if (ReferenceEquals(objA: list[index: first], objB: tool))
+                    return removedDuplicates ? ToolRegistrationChange.Replaced : ToolRegistrationChange.None;
+
+                list[index: first] = tool;
+                return ToolRegistrationChange.Replaced;
             }
         }
 
@@ -277,30 +351,23 @@ namespace CoreAI.Ai
         /// </summary>
         public void AddSkillForRole(string roleId, SkillSet skill)
         {
-            if (string.IsNullOrWhiteSpace(roleId) || skill == null)
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId) || skill == null) return;
 
             roleId = roleId.Trim();
             MutableSkillCatalog catalog;
             bool createdCatalog = false;
             lock (_lock)
             {
-                if (!_roleSkillCatalogs.TryGetValue(roleId, out catalog))
+                if (!_roleSkillCatalogs.TryGetValue(key: roleId, value: out catalog))
                 {
                     catalog = new MutableSkillCatalog();
-                    _roleSkillCatalogs[roleId] = catalog;
+                    _roleSkillCatalogs[key: roleId] = catalog;
                     createdCatalog = true;
                 }
             }
 
-            catalog.AddOrReplace(skill);
-            if (createdCatalog)
-            {
-                AddToolForRole(roleId, ReadSkillLlmTool.Create(catalog));
-                AddToolForRole(roleId, CallSkillToolLlmTool.Create(catalog, DirectToolsProviderFor(roleId)));
-            }
+            catalog.AddOrReplace(skill: skill);
+            if (createdCatalog) RegisterSkillCatalogTools(roleId: roleId, host: catalog);
         }
 
         /// <summary>
@@ -316,7 +383,7 @@ namespace CoreAI.Ai
         private Func<IReadOnlyList<ILlmTool>> DirectToolsProviderFor(string roleId)
         {
             string capturedRoleId = roleId;
-            return () => GetToolsForRole(capturedRoleId);
+            return () => GetToolsForRole(roleId: capturedRoleId);
         }
 
         /// <summary>
@@ -327,18 +394,20 @@ namespace CoreAI.Ai
         /// </summary>
         public IReadOnlyList<SkillSet> GetSkillsForRole(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return Array.Empty<SkillSet>();
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return Array.Empty<SkillSet>();
 
             roleId = roleId.Trim();
+            ILiveSkillCatalog external;
             lock (_lock)
             {
-                if (_roleSkillCatalogs.TryGetValue(roleId, out MutableSkillCatalog catalog))
-                {
-                    return new List<SkillSet>(catalog);
-                }
+                _externalSkillCatalogs.TryGetValue(key: roleId, value: out external);
+            }
+
+            if (external != null) return new List<SkillSet>(collection: external);
+            lock (_lock)
+            {
+                if (_roleSkillCatalogs.TryGetValue(key: roleId, value: out MutableSkillCatalog catalog))
+                    return new List<SkillSet>(collection: catalog);
             }
 
             return Array.Empty<SkillSet>();
@@ -347,48 +416,40 @@ namespace CoreAI.Ai
         /// <summary>Registers a runtime context provider for a single role.</summary>
         public void SetRuntimeContextProvider(string roleId, IAgentRuntimeContextProvider provider)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
                 if (provider == null)
                 {
-                    _runtimeContextProviders.Remove(roleId);
+                    _runtimeContextProviders.Remove(key: roleId);
                     return;
                 }
 
-                _runtimeContextProviders[roleId] = provider;
+                _runtimeContextProviders[key: roleId] = provider;
             }
         }
 
         /// <summary>Clears the runtime context provider for a single role.</summary>
         public void ClearRuntimeContextProvider(string roleId)
         {
-            if (!string.IsNullOrWhiteSpace(roleId))
-            {
+            if (!string.IsNullOrWhiteSpace(value: roleId))
                 lock (_lock)
                 {
-                    _runtimeContextProviders.Remove(roleId.Trim());
+                    _runtimeContextProviders.Remove(key: roleId.Trim());
                 }
-            }
         }
 
         /// <summary>Returns the runtime context provider for a role, when configured.</summary>
         public bool TryGetRuntimeContextProvider(string roleId, out IAgentRuntimeContextProvider provider)
         {
             provider = null;
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                roleId = BuiltInAgentRoleIds.Creator;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) roleId = BuiltInAgentRoleIds.Agent;
 
             lock (_lock)
             {
-                return _runtimeContextProviders.TryGetValue(roleId.Trim(), out provider);
+                return _runtimeContextProviders.TryGetValue(key: roleId.Trim(), value: out provider);
             }
         }
 
@@ -419,7 +480,10 @@ namespace CoreAI.Ai
             /// </summary>
             public int ContextTokens;
 
-            /// <summary>Max chat history messages.</summary>
+            /// <summary>
+            /// Messages since the last summary after which the conversation is compacted even below the token threshold;
+            /// 0 compacts by tokens only. Nothing is cut at this count: the history only grows between compactions.
+            /// </summary>
             public int MaxChatHistoryMessages;
 
             /// <summary>Per-role LLM response token cap; null = use per-call/global/provider fallback.</summary>
@@ -440,12 +504,14 @@ namespace CoreAI.Ai
             /// Set via <see cref="AgentBuilder.WithTemperature"/>.
             /// </summary>
             public float? Temperature;
+
             public LlmReasoningOptions? Reasoning;
             public LlmSamplingOptions Sampling;
 
             /// <summary>
-            /// When true, long chat history may be folded with an auxiliary LLM request (requires global <see cref="ICoreAISettings.EnableLlmContextCompaction"/>).
-            /// When false, only deterministic truncation/summary applies. Built-in <see cref="BuiltInAgentRoleIds.Programmer"/> defaults to false.
+            /// When true, the role compacts its history automatically at the threshold (with the global
+            /// <see cref="ICoreAISettings.EnableConversationHistorySummarization"/>); false takes the fallback window instead.
+            /// When false, only deterministic truncation/summary applies. Built-in <see cref="BuiltInAgentRoleIds.Agent"/> defaults to false.
             /// </summary>
             public bool UseLlmContextCompaction;
 
@@ -461,9 +527,12 @@ namespace CoreAI.Ai
                 bool? allowDuplicateToolCalls, int maxChatHistoryMessages, int? maxOutputTokens,
                 bool useLlmContextCompaction, float? temperature,
                 ToolResultMemoryPolicy toolResultMemory, float? compactionTriggerRatio)
-                : this(useMemoryTool, defaultAction, withChatHistory, persistChatHistory, contextTokens,
-                    allowDuplicateToolCalls, maxChatHistoryMessages, maxOutputTokens, useLlmContextCompaction,
-                    temperature, toolResultMemory, compactionTriggerRatio, null, null)
+                : this(useMemoryTool: useMemoryTool, defaultAction: defaultAction, withChatHistory: withChatHistory,
+                    persistChatHistory: persistChatHistory, contextTokens: contextTokens,
+                    allowDuplicateToolCalls: allowDuplicateToolCalls, maxChatHistoryMessages: maxChatHistoryMessages,
+                    maxOutputTokens: maxOutputTokens, useLlmContextCompaction: useLlmContextCompaction,
+                    temperature: temperature, toolResultMemory: toolResultMemory,
+                    compactionTriggerRatio: compactionTriggerRatio, reasoning: null, sampling: null)
             {
             }
 
@@ -471,7 +540,7 @@ namespace CoreAI.Ai
                 bool withChatHistory = true, bool persistChatHistory = false, int contextTokens = 0,
                 bool? allowDuplicateToolCalls = null, int maxChatHistoryMessages = 30, int? maxOutputTokens = null,
                 bool useLlmContextCompaction = true, float? temperature = null,
-                ToolResultMemoryPolicy toolResultMemory = ToolResultMemoryPolicy.CompactSummary,
+                ToolResultMemoryPolicy toolResultMemory = ToolResultMemoryPolicy.Full,
                 float? compactionTriggerRatio = null,
                 LlmReasoningOptions? reasoning = null, LlmSamplingOptions sampling = null)
             {
@@ -488,7 +557,7 @@ namespace CoreAI.Ai
                 Reasoning = reasoning;
                 Sampling = sampling;
                 ToolResultMemory = toolResultMemory;
-                CompactionTriggerRatio = NormalizeCompactionTriggerRatio(compactionTriggerRatio);
+                CompactionTriggerRatio = NormalizeCompactionTriggerRatio(ratio: compactionTriggerRatio);
                 MaxToolCallRoundtrips = null;
             }
         }
@@ -496,93 +565,59 @@ namespace CoreAI.Ai
         public void ConfigureChatHistory(string roleId, bool enabled, int tokens, bool persist,
             int maxChatHistoryMessages = 30)
         {
-            roleId = roleId?.Trim();
+            roleId = string.IsNullOrWhiteSpace(value: roleId) ? BuiltInAgentRoleIds.Agent : roleId.Trim();
             lock (_lock)
             {
-                if (!_roleConfigs.TryGetValue(roleId, out RoleMemoryConfig c))
-                {
-                    c = new RoleMemoryConfig(true, MemoryToolAction.Append);
-                }
+                if (!_roleConfigs.TryGetValue(key: roleId, value: out RoleMemoryConfig c))
+                    c = new RoleMemoryConfig(useMemoryTool: true, defaultAction: MemoryToolAction.Append);
 
                 c.WithChatHistory = enabled;
                 c.ContextTokens = tokens;
                 c.PersistChatHistory = persist;
                 c.MaxChatHistoryMessages = maxChatHistoryMessages;
-                _roleConfigs[roleId] = c;
+                _roleConfigs[key: roleId] = c;
             }
         }
 
         /// <summary>
-        /// Per-role opt-in/out for LLM-assisted transcript compaction (still requires global <see cref="ICoreAISettings.EnableLlmContextCompaction"/>).
+        /// Per-role switch for automatic compaction (with the global <see cref="ICoreAISettings.EnableConversationHistorySummarization"/>);
+        /// <c>/compact</c> and <see cref="IAiOrchestrationService.CompactConversationAsync"/> work either way.
         /// </summary>
         public void ConfigureLlmContextCompaction(string roleId, bool enabled)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                RoleMemoryConfig c = GetRoleConfigLocked(roleId);
+                RoleMemoryConfig c = GetRoleConfigLocked(roleId: roleId);
                 c.UseLlmContextCompaction = enabled;
-                _roleConfigs[roleId] = c;
+                _roleConfigs[key: roleId] = c;
             }
         }
 
 
+        /// <summary>Creates a policy holding the shipped <see cref="BuiltInRoleDefinitions"/>.</summary>
         public AgentMemoryPolicy()
         {
             _roleConfigs = new Dictionary<string, RoleMemoryConfig>();
+            foreach (RoleDefinition definition in BuiltInRoleDefinitions.CreateAll())
+                ApplyRoleDefinition(definition: definition);
+        }
 
-            foreach (string roleId in BuiltInAgentRoleIds.AllBuiltInRoles)
-            {
-                bool isProgrammer = roleId == BuiltInAgentRoleIds.Programmer;
-                bool needsExactToolOutput = isProgrammer || roleId == BuiltInAgentRoleIds.CoreMechanic;
-                bool smartCompaction = !isProgrammer;
-                // WHY: Programmer keeps history off by default; chat-source runs enable it per-run
-                // without mutating global policy (see AiOrchestratorHistoryEditModeTests).
-                // Code/mechanics agents need exact tool output across turns for iterative correctness.
-                RoleMemoryConfig builtIn = new(
-                    true,
-                    MemoryToolAction.Append,
-                    !isProgrammer,
-                    toolResultMemory: needsExactToolOutput
-                        ? ToolResultMemoryPolicy.Full
-                        : ToolResultMemoryPolicy.CompactSummary,
-                    useLlmContextCompaction: smartCompaction);
-
-                // WHY: The Programmer writes/iterates Lua and routinely needs many tool roundtrips in one turn
-                // (generate → run → read error → fix → re-run …), and the Creator/Builder orchestrate a whole
-                // build across many tool calls (one spawn per object). Cap them at 0 = unlimited so they are
-                // never cut off mid-task. Builder shares the Creator's tool-result memory treatment
-                // (CompactSummary + smart compaction) since it is not in needsExactToolOutput above. Other
-                // built-in roles inherit the global default (null = 20).
-                if (isProgrammer ||
-                    roleId == BuiltInAgentRoleIds.Creator ||
-                    roleId == BuiltInAgentRoleIds.Builder)
-                {
-                    builtIn.MaxToolCallRoundtrips = 0;
-                }
-
-                _roleConfigs[roleId] = builtIn;
-            }
-
-            // WHY: Built-in chat roles:
-            // - PlainChat: no MemoryTool by default, persistent chat history only.
-            // - SmartChat: MemoryTool + persistent chat history by default.
-            _roleConfigs[BuiltInAgentRoleIds.PlainChat] = new RoleMemoryConfig(
-                false,
-                withChatHistory: true,
-                persistChatHistory: true,
-                useLlmContextCompaction: true);
-            _roleConfigs[BuiltInAgentRoleIds.SmartChat] = new RoleMemoryConfig(
-                true,
-                MemoryToolAction.Append,
-                true,
-                true,
-                useLlmContextCompaction: true);
+        /// <summary>
+        /// Creates a policy holding the shipped built-in definitions, then applies <paramref name="definitions"/>
+        /// over them in order, so a host definition for a built-in role replaces the shipped one.
+        /// </summary>
+        /// <remarks>
+        /// A factory rather than a constructor on purpose: VContainer builds this type with its widest
+        /// constructor, and a parameterised one would change how every container resolves the policy.
+        /// </remarks>
+        public static AgentMemoryPolicy Create(IEnumerable<RoleDefinition> definitions)
+        {
+            AgentMemoryPolicy policy = new();
+            policy.ApplyRoleDefinitions(definitions: definitions);
+            return policy;
         }
 
         /// <summary>
@@ -590,19 +625,14 @@ namespace CoreAI.Ai
         /// </summary>
         public bool IsMemoryEnabled(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                roleId = BuiltInAgentRoleIds.Creator;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) roleId = BuiltInAgentRoleIds.Agent;
 
             roleId = roleId.Trim();
 
             lock (_lock)
             {
-                if (_roleConfigs.TryGetValue(roleId, out RoleMemoryConfig config))
-                {
+                if (_roleConfigs.TryGetValue(key: roleId, value: out RoleMemoryConfig config))
                     return config.UseMemoryTool;
-                }
             }
 
             return true;
@@ -614,16 +644,13 @@ namespace CoreAI.Ai
         /// </summary>
         public bool HasRole(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             roleId = roleId.Trim();
 
             lock (_lock)
             {
-                return _roleConfigs.ContainsKey(roleId);
+                return _roleConfigs.ContainsKey(key: roleId);
             }
         }
 
@@ -635,8 +662,8 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                List<string> roleIds = new(_roleConfigs.Keys);
-                roleIds.Sort(StringComparer.Ordinal);
+                List<string> roleIds = new(collection: _roleConfigs.Keys);
+                roleIds.Sort(comparer: StringComparer.Ordinal);
                 return roleIds;
             }
         }
@@ -646,28 +673,22 @@ namespace CoreAI.Ai
         /// </summary>
         public RoleMemoryConfig GetRoleConfig(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                roleId = BuiltInAgentRoleIds.Creator;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) roleId = BuiltInAgentRoleIds.Agent;
 
             roleId = roleId.Trim();
 
             lock (_lock)
             {
-                return GetRoleConfigLocked(roleId);
+                return GetRoleConfigLocked(roleId: roleId);
             }
         }
 
         /// <summary>Internal helper called under <see cref="_lock"/>.</summary>
         private RoleMemoryConfig GetRoleConfigLocked(string roleId)
         {
-            if (_roleConfigs.TryGetValue(roleId, out RoleMemoryConfig config))
-            {
-                return config;
-            }
+            if (_roleConfigs.TryGetValue(key: roleId, value: out RoleMemoryConfig config)) return config;
 
-            return new RoleMemoryConfig(true, MemoryToolAction.Append);
+            return new RoleMemoryConfig(useMemoryTool: true, defaultAction: MemoryToolAction.Append);
         }
 
         /// <summary>
@@ -679,18 +700,15 @@ namespace CoreAI.Ai
             MemoryToolAction? defaultAction = null,
             bool? allowDuplicateToolCalls = null)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
 
             lock (_lock)
             {
-                RoleMemoryConfig existing = GetRoleConfigLocked(roleId);
+                RoleMemoryConfig existing = GetRoleConfigLocked(roleId: roleId);
 
-                _roleConfigs[roleId] = new RoleMemoryConfig
+                _roleConfigs[key: roleId] = new RoleMemoryConfig
                 {
                     UseMemoryTool = useMemoryTool ?? existing.UseMemoryTool,
                     DefaultAction = defaultAction ?? existing.DefaultAction,
@@ -718,19 +736,16 @@ namespace CoreAI.Ai
         /// </summary>
         public void SetMaxOutputTokens(string roleId, int? maxOutputTokens)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                RoleMemoryConfig existing = GetRoleConfigLocked(roleId);
+                RoleMemoryConfig existing = GetRoleConfigLocked(roleId: roleId);
                 existing.MaxOutputTokens = maxOutputTokens.HasValue && maxOutputTokens.Value >= 0
                     ? maxOutputTokens.Value
                     : null;
-                _roleConfigs[roleId] = existing;
+                _roleConfigs[key: roleId] = existing;
             }
         }
 
@@ -740,53 +755,44 @@ namespace CoreAI.Ai
         /// </summary>
         public void SetMaxToolCallRoundtrips(string roleId, int? maxRoundtrips)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                RoleMemoryConfig existing = GetRoleConfigLocked(roleId);
+                RoleMemoryConfig existing = GetRoleConfigLocked(roleId: roleId);
                 existing.MaxToolCallRoundtrips = maxRoundtrips.HasValue && maxRoundtrips.Value >= 0
                     ? maxRoundtrips.Value
                     : null;
-                _roleConfigs[roleId] = existing;
+                _roleConfigs[key: roleId] = existing;
             }
         }
 
         /// <summary>Sets per-role reasoning overrides; null clears them.</summary>
         public void SetReasoning(string roleId, LlmReasoningOptions? reasoning)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                RoleMemoryConfig existing = GetRoleConfigLocked(roleId);
+                RoleMemoryConfig existing = GetRoleConfigLocked(roleId: roleId);
                 existing.Reasoning = reasoning;
-                _roleConfigs[roleId] = existing;
+                _roleConfigs[key: roleId] = existing;
             }
         }
 
         /// <summary>Sets per-role sampling overrides; null clears them.</summary>
         public void SetSampling(string roleId, LlmSamplingOptions sampling)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                RoleMemoryConfig existing = GetRoleConfigLocked(roleId);
+                RoleMemoryConfig existing = GetRoleConfigLocked(roleId: roleId);
                 existing.Sampling = sampling;
-                _roleConfigs[roleId] = existing;
+                _roleConfigs[key: roleId] = existing;
             }
         }
 
@@ -795,17 +801,14 @@ namespace CoreAI.Ai
         /// </summary>
         public void SetTemperature(string roleId, float? temperature)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                RoleMemoryConfig existing = GetRoleConfigLocked(roleId);
+                RoleMemoryConfig existing = GetRoleConfigLocked(roleId: roleId);
                 existing.Temperature = temperature;
-                _roleConfigs[roleId] = existing;
+                _roleConfigs[key: roleId] = existing;
             }
         }
 
@@ -814,17 +817,14 @@ namespace CoreAI.Ai
         /// </summary>
         public void SetToolResultMemoryPolicy(string roleId, ToolResultMemoryPolicy policy)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                RoleMemoryConfig existing = GetRoleConfigLocked(roleId);
+                RoleMemoryConfig existing = GetRoleConfigLocked(roleId: roleId);
                 existing.ToolResultMemory = policy;
-                _roleConfigs[roleId] = existing;
+                _roleConfigs[key: roleId] = existing;
             }
         }
 
@@ -833,32 +833,23 @@ namespace CoreAI.Ai
         /// </summary>
         public void SetCompactionTriggerRatio(string roleId, float? ratio)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
             lock (_lock)
             {
-                RoleMemoryConfig existing = GetRoleConfigLocked(roleId);
-                existing.CompactionTriggerRatio = NormalizeCompactionTriggerRatio(ratio);
-                _roleConfigs[roleId] = existing;
+                RoleMemoryConfig existing = GetRoleConfigLocked(roleId: roleId);
+                existing.CompactionTriggerRatio = NormalizeCompactionTriggerRatio(ratio: ratio);
+                _roleConfigs[key: roleId] = existing;
             }
         }
 
         private static float? NormalizeCompactionTriggerRatio(float? ratio)
         {
-            if (!ratio.HasValue)
-            {
-                return null;
-            }
+            if (!ratio.HasValue) return null;
 
             float value = ratio.Value;
-            if (value <= 0f || value > 1f || float.IsNaN(value) || float.IsInfinity(value))
-            {
-                return null;
-            }
+            if (value <= 0f || value > 1f || float.IsNaN(f: value) || float.IsInfinity(f: value)) return null;
 
             return value;
         }
@@ -868,7 +859,7 @@ namespace CoreAI.Ai
         /// </summary>
         public void EnableMemoryTool(string roleId)
         {
-            ConfigureRole(roleId, true);
+            ConfigureRole(roleId: roleId, useMemoryTool: true);
         }
 
         /// <summary>
@@ -876,7 +867,7 @@ namespace CoreAI.Ai
         /// </summary>
         public void DisableMemoryTool(string roleId)
         {
-            ConfigureRole(roleId, false);
+            ConfigureRole(roleId: roleId, useMemoryTool: false);
         }
 
         /// <summary>
@@ -885,9 +876,7 @@ namespace CoreAI.Ai
         public void SetMemoryToolForAll(bool enabled)
         {
             foreach (string roleId in BuiltInAgentRoleIds.AllBuiltInRoles)
-            {
-                ConfigureRole(roleId, enabled);
-            }
+                ConfigureRole(roleId: roleId, useMemoryTool: enabled);
         }
 
         /// <summary>
@@ -895,60 +884,91 @@ namespace CoreAI.Ai
         /// </summary>
         public bool ShouldInjectMemory(string roleId)
         {
-            return IsMemoryEnabled(roleId);
+            return IsMemoryEnabled(roleId: roleId);
         }
 
         /// <summary>
-        /// Returns the effective tools for a role, including the built-in memory tool when enabled.
+        /// Returns the effective tools for a role: the built-in memory tool when enabled, then the tools of the
+        /// role's tool profiles, then its direct tools (a direct tool wins over a profile tool of the same name),
+        /// filtered by the role's <see cref="AgentToolMode"/> (<see cref="SetToolMode"/>). A role whose
+        /// <see cref="AgentMode.ChatOnly"/> mode is enforced gets none.
         /// </summary>
         public IReadOnlyList<ILlmTool> GetToolsForRole(string roleId)
         {
-            roleId = roleId?.Trim();
+            return GetToolsForRole(roleId: roleId, pruneUnusedSkillProxies: true);
+        }
+
+        private IReadOnlyList<ILlmTool> GetToolsForRole(string roleId, bool pruneUnusedSkillProxies)
+        {
+            roleId = string.IsNullOrWhiteSpace(value: roleId) ? BuiltInAgentRoleIds.Agent : roleId.Trim();
+            List<PendingProfileTool> missing = CollectMissingProfileTools(roleId: roleId);
+            if (missing != null) MaterializeProfileTools(roleId: roleId, missing: missing);
+
+            bool warnUnknown;
+            IReadOnlyList<ILlmTool> result;
             lock (_lock)
             {
                 List<ILlmTool> tools = new();
 
-                if (_customTools.TryGetValue(roleId, out List<ILlmTool> custom) && custom != null && custom.Count > 0)
+                bool hasCustom = _customTools.TryGetValue(key: roleId, value: out List<ILlmTool> custom) &&
+                                 custom != null && custom.Count > 0;
+                warnUnknown = ShouldWarnUnknownRoleLocked(roleId: roleId);
+                if (IsChatOnlyEnforcedLocked(roleId: roleId))
                 {
-                    bool customHasMemory = ListContainsMemoryTool(custom);
-
-                    if (IsMemoryEnabledLocked(roleId) && !customHasMemory)
-                    {
-                        tools.Add(_memoryToolInstance);
-                    }
-
-                    tools.AddRange(custom);
+                    result = Array.Empty<ILlmTool>();
                 }
-                else if (IsMemoryEnabledLocked(roleId))
+                else
                 {
-                    tools.Add(_memoryToolInstance);
-                }
+                    List<ILlmTool> fromProfiles =
+                        ResolveProfileToolsLocked(roleId: roleId, directTools: hasCustom ? custom : null);
+                    bool hasMemory = (hasCustom && ListContainsMemoryTool(list: custom)) ||
+                                     ListContainsMemoryTool(list: fromProfiles);
+                    if (IsMemoryEnabledLocked(roleId: roleId) && !hasMemory) tools.Add(item: _memoryToolInstance);
 
-                return tools.Count > 0 ? tools : Array.Empty<ILlmTool>();
+                    tools.AddRange(collection: fromProfiles);
+                    if (hasCustom) tools.AddRange(collection: custom);
+                    result = tools;
+                }
             }
+
+            if (warnUnknown) WarnUnknownRole(roleId: roleId);
+
+            // WHY: with no skill tool to reach, call_skill_tool was only a second door into the role's own tools (a
+            // model used it to repeat a manage_mods call the duplicate guard had answered), also on a role that
+            // authors skills: a skill can only list tools the role already calls directly, and the first skill with
+            // tools brings the proxy back from the next turn. A read_skill over an empty catalog only costs tokens,
+            // except on an authoring role, which reads what it writes in the same turn. Pruned outside the lock
+            // because a live catalog may read its store to answer.
+            if (pruneUnusedSkillProxies && result is List<ILlmTool> list)
+            {
+                bool authors = list.Exists(tool => tool != null &&
+                                                   string.Equals(a: tool.Name, b: "manage_skills",
+                                                       comparisonType: StringComparison.Ordinal));
+                list.RemoveAll(tool => CallSkillToolLlmTool.OffersNoSkillTools(tool: tool) ||
+                                       (!authors && ReadSkillLlmTool.OffersNoSkills(tool: tool)));
+            }
+
+            result = ApplyToolMode(roleId: roleId, tools: result);
+            return result is List<ILlmTool> { Count: 0 } ? Array.Empty<ILlmTool>() : result;
         }
 
         /// <summary>Check memory enabled under <see cref="_lock"/>.</summary>
         private bool IsMemoryEnabledLocked(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                roleId = BuiltInAgentRoleIds.Creator;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) roleId = BuiltInAgentRoleIds.Agent;
 
             roleId = roleId.Trim();
-            return _roleConfigs.TryGetValue(roleId, out RoleMemoryConfig config) ? config.UseMemoryTool : true;
+            return _roleConfigs.TryGetValue(key: roleId, value: out RoleMemoryConfig config)
+                ? config.UseMemoryTool
+                : true;
         }
 
         private static bool ListContainsMemoryTool(List<ILlmTool> list)
         {
             foreach (ILlmTool t in list)
-            {
-                if (t != null && string.Equals(t.Name, "memory", StringComparison.OrdinalIgnoreCase))
-                {
+                if (t != null && string.Equals(a: t.Name, b: "memory",
+                        comparisonType: StringComparison.OrdinalIgnoreCase))
                     return true;
-                }
-            }
 
             return false;
         }
@@ -956,6 +976,7 @@ namespace CoreAI.Ai
         private readonly Dictionary<string, string> _additionalSystemPrompts = new();
 
         private readonly HashSet<string> _overrideUniversalPrefix = new();
+        private readonly HashSet<string> _persistedChatSessions = new(comparer: StringComparer.Ordinal);
 
         private readonly Dictionary<string, bool> _streamingOverrides = new();
 
@@ -964,23 +985,16 @@ namespace CoreAI.Ai
         /// </summary>
         public void SetAdditionalSystemPrompt(string roleId, string prompt)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
 
             lock (_lock)
             {
-                if (string.IsNullOrWhiteSpace(prompt))
-                {
-                    _additionalSystemPrompts.Remove(roleId);
-                }
+                if (string.IsNullOrWhiteSpace(value: prompt))
+                    _additionalSystemPrompts.Remove(key: roleId);
                 else
-                {
-                    _additionalSystemPrompts[roleId] = prompt.Trim();
-                }
+                    _additionalSystemPrompts[key: roleId] = prompt.Trim();
             }
         }
 
@@ -990,14 +1004,11 @@ namespace CoreAI.Ai
         public bool TryGetAdditionalSystemPrompt(string roleId, out string prompt)
         {
             prompt = null;
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             lock (_lock)
             {
-                return _additionalSystemPrompts.TryGetValue(roleId.Trim(), out prompt);
+                return _additionalSystemPrompts.TryGetValue(key: roleId.Trim(), value: out prompt);
             }
         }
 
@@ -1006,23 +1017,16 @@ namespace CoreAI.Ai
         /// </summary>
         public void SetOverrideUniversalPrefix(string roleId, bool shouldOverride)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
 
             lock (_lock)
             {
                 if (shouldOverride)
-                {
-                    _overrideUniversalPrefix.Add(roleId);
-                }
+                    _overrideUniversalPrefix.Add(item: roleId);
                 else
-                {
-                    _overrideUniversalPrefix.Remove(roleId);
-                }
+                    _overrideUniversalPrefix.Remove(item: roleId);
             }
         }
 
@@ -1031,14 +1035,11 @@ namespace CoreAI.Ai
         /// </summary>
         public bool IsUniversalPrefixOverridden(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             lock (_lock)
             {
-                return _overrideUniversalPrefix.Contains(roleId.Trim());
+                return _overrideUniversalPrefix.Contains(item: roleId.Trim());
             }
         }
 
@@ -1048,23 +1049,16 @@ namespace CoreAI.Ai
         /// </summary>
         public void SetStreamingEnabled(string roleId, bool? enabled)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             roleId = roleId.Trim();
 
             lock (_lock)
             {
                 if (enabled.HasValue)
-                {
-                    _streamingOverrides[roleId] = enabled.Value;
-                }
+                    _streamingOverrides[key: roleId] = enabled.Value;
                 else
-                {
-                    _streamingOverrides.Remove(roleId);
-                }
+                    _streamingOverrides.Remove(key: roleId);
             }
         }
 
@@ -1074,14 +1068,11 @@ namespace CoreAI.Ai
         public bool TryGetStreamingOverride(string roleId, out bool enabled)
         {
             enabled = false;
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             lock (_lock)
             {
-                return _streamingOverrides.TryGetValue(roleId.Trim(), out enabled);
+                return _streamingOverrides.TryGetValue(key: roleId.Trim(), value: out enabled);
             }
         }
 
@@ -1091,15 +1082,9 @@ namespace CoreAI.Ai
         /// </summary>
         public bool IsStreamingEnabled(string roleId, ICoreAISettings globalFallback = null)
         {
-            if (TryGetStreamingOverride(roleId, out bool overriden))
-            {
-                return overriden;
-            }
+            if (TryGetStreamingOverride(roleId: roleId, enabled: out bool overriden)) return overriden;
 
-            if (globalFallback != null)
-            {
-                return globalFallback.EnableStreaming;
-            }
+            if (globalFallback != null) return globalFallback.EnableStreaming;
 
             return CoreAISettings.EnableStreaming;
         }

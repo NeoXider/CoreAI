@@ -22,62 +22,81 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator TypedBufferedFailure_IsAdmittedWithoutCompletionEventOrLegacyExecution()
         {
-            GameObject go = new("TypedBufferedFailure");
-            go.SetActive(false);
+            GameObject go = new(name: "TypedBufferedFailure");
+            go.SetActive(value: false);
             PanelHarness panel = go.AddComponent<PanelHarness>();
-            panel.SetRuntimeOptions(new CoreAiChatOptions { RoleId = "Teacher", EnableStreaming = false,
-                WelcomeMessage = "", LoadPersistedChatOnStartup = false, EnableCameraTool = false });
+            panel.SetRuntimeOptions(options: new CoreAiChatOptions
+            {
+                RoleId = "Teacher", EnableStreaming = false,
+                WelcomeMessage = "", LoadPersistedChatOnStartup = false, EnableCameraTool = false
+            });
             BufferedTypedOrchestrator provider = new();
-            panel.ChatService = new CoreAiChatService(provider);
+            panel.ChatService = new CoreAiChatService(orchestrator: provider);
             // WHY the error is expected rather than avoided: this test needs a REAL activation, because
             // it later deactivates the object to prove the inactive-panel guard refuses a submission.
             // Activating runs OnEnable, and a panel with no UIDocument correctly reports that it cannot
             // bind its UI — the two sibling tests never hit it only because they skip activation and
             // simulate the lifecycle through a private field instead. An unhandled error log fails the
             // test, so the honest fix is to declare the one the harness deliberately causes.
-            LogAssert.Expect(LogType.Error,
-                new System.Text.RegularExpressions.Regex("UIDocument component not found"));
-            go.SetActive(true);
+            LogAssert.Expect(type: LogType.Error,
+                message: new System.Text.RegularExpressions.Regex(pattern: "UIDocument component not found"));
+            go.SetActive(value: true);
             int completed = 0;
             panel.OnAiResponseCompleted += _ => completed++;
             try
             {
-                Task<CoreAiChatExternalSubmitResult> task = panel.SubmitMessageFromExternalResultAsync("help",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                Task<CoreAiChatExternalSubmitResult> task = panel.SubmitMessageFromExternalResultAsync(
+                    messageText: "help",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
                 float deadline = Time.realtimeSinceStartup + 8;
                 while (!task.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
-                Assert.IsTrue(task.IsCompleted, "Buffered typed submission must finish.");
-                Assert.IsFalse(task.IsFaulted);
-                Assert.IsTrue(task.Result.Admitted);
-                Assert.IsFalse(task.Result.Completion.Ok);
-                Assert.AreEqual(LlmErrorCode.RateLimited, task.Result.Completion.ErrorCode);
-                Assert.AreEqual("partial", task.Result.Completion.Content);
-                Assert.AreEqual(31, task.Result.Completion.TotalTokens);
-                Assert.AreEqual(1, provider.Calls);
-                Assert.AreEqual(0, completed);
-                Assert.IsFalse(panel.IsBusy);
-                go.SetActive(false);
-                Task<CoreAiChatExternalSubmitResult> inactive = panel.SubmitMessageFromExternalResultAsync("later");
-                Assert.IsTrue(inactive.IsCompleted);
-                Assert.IsFalse(inactive.Result.Admitted);
-                Assert.AreEqual(CoreAiChatExternalSubmitRejection.Inactive, inactive.Result.Rejection);
-                Assert.AreEqual(1, provider.Calls);
+                Assert.IsTrue(condition: task.IsCompleted, message: "Buffered typed submission must finish.");
+                Assert.IsFalse(condition: task.IsFaulted);
+                Assert.IsTrue(condition: task.Result.Admitted);
+                Assert.IsFalse(condition: task.Result.Completion.Ok);
+                Assert.AreEqual(expected: LlmErrorCode.RateLimited, actual: task.Result.Completion.ErrorCode);
+                Assert.AreEqual(expected: "partial", actual: task.Result.Completion.Content);
+                Assert.AreEqual(expected: 31, actual: task.Result.Completion.TotalTokens);
+                Assert.AreEqual(expected: 1, actual: provider.Calls);
+                Assert.AreEqual(expected: 0, actual: completed);
+                Assert.IsFalse(condition: panel.IsBusy);
+                go.SetActive(value: false);
+                Task<CoreAiChatExternalSubmitResult> inactive =
+                    panel.SubmitMessageFromExternalResultAsync(messageText: "later");
+                Assert.IsTrue(condition: inactive.IsCompleted);
+                Assert.IsFalse(condition: inactive.Result.Admitted);
+                Assert.AreEqual(expected: CoreAiChatExternalSubmitRejection.Inactive,
+                    actual: inactive.Result.Rejection);
+                Assert.AreEqual(expected: 1, actual: provider.Calls);
             }
-            finally { Object.DestroyImmediate(go); }
+            finally
+            {
+                Object.DestroyImmediate(obj: go);
+            }
         }
 
         private sealed class BufferedTypedOrchestrator : IAiOrchestrationService, IAiTaskResultService
         {
             public int Calls;
+
             public Task<LlmCompletionResult> RunTaskResultAsync(AiTaskRequest task, CancellationToken token = default)
             {
                 Calls++;
-                return Task.FromResult(new LlmCompletionResult { Ok = false, Content = "partial", Error = "limited",
-                    ErrorCode = LlmErrorCode.RateLimited, HttpStatus = 429, TotalTokens = 31 });
+                return Task.FromResult(result: new LlmCompletionResult
+                {
+                    Ok = false, Content = "partial", Error = "limited",
+                    ErrorCode = LlmErrorCode.RateLimited, HttpStatus = 429, TotalTokens = 31
+                });
             }
-            public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken token = default) =>
-                throw new System.InvalidOperationException("Legacy execution must not run.");
-            public void CancelTasks(string scope) { }
+
+            public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken token = default)
+            {
+                throw new System.InvalidOperationException(message: "Legacy execution must not run.");
+            }
+
+            public void CancelTasks(string scope)
+            {
+            }
         }
 
         private sealed class PanelHarness : CoreAiChatPanel
@@ -100,7 +119,7 @@ namespace CoreAI.Tests.PlayMode
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(_text ?? "");
+                return Task.FromResult(result: _text ?? "");
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -121,66 +140,67 @@ namespace CoreAI.Tests.PlayMode
         private static void SetPrivateField<T>(CoreAiChatPanel panel, string fieldName, T value)
         {
             FieldInfo field =
-                typeof(CoreAiChatPanel).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, $"Field {fieldName}");
-            field.SetValue(panel, value);
+                typeof(CoreAiChatPanel).GetField(name: fieldName,
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: $"Field {fieldName}");
+            field.SetValue(obj: panel, value: value);
         }
 
         private static T GetPrivateField<T>(CoreAiChatPanel panel, string fieldName)
         {
             FieldInfo field =
-                typeof(CoreAiChatPanel).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, $"Field {fieldName}");
-            return (T)field.GetValue(panel);
+                typeof(CoreAiChatPanel).GetField(name: fieldName,
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: $"Field {fieldName}");
+            return (T)field.GetValue(obj: panel);
         }
 
         private static CoreAiChatConfig CreateChatConfig(bool streaming)
         {
             CoreAiChatConfig cfg = ScriptableObject.CreateInstance<CoreAiChatConfig>();
             FieldInfo f =
-                typeof(CoreAiChatConfig).GetField("_enableStreaming", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(f);
-            f.SetValue(cfg, streaming);
+                typeof(CoreAiChatConfig).GetField(name: "_enableStreaming",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: f);
+            f.SetValue(obj: cfg, value: streaming);
             return cfg;
         }
 
         [UnityTest]
-        [Timeout(120000)]
+        [Timeout(timeout: 120000)]
         public IEnumerator SubmitMessageFromExternal_NonStreaming_CompletesAndInvokesOnAiResponseCompleted()
         {
-            GameObject go = new("CoreAiChatPanel_NonStreaming_Test");
-            go.SetActive(false);
+            GameObject go = new(name: "CoreAiChatPanel_NonStreaming_Test");
+            go.SetActive(value: false);
 
             PanelHarness panel = go.AddComponent<PanelHarness>();
-            CoreAiChatConfig cfg = CreateChatConfig(false);
-            StubOrchestrator orchestrator = new("Hello from stub LLM");
-            CoreAiChatService svc = new(orchestrator);
-            panel.AssignTest(cfg, svc);
-            SetPrivateField(panel, "_cts", new CancellationTokenSource());
+            CoreAiChatConfig cfg = CreateChatConfig(streaming: false);
+            StubOrchestrator orchestrator = new(text: "Hello from stub LLM");
+            CoreAiChatService svc = new(orchestrator: orchestrator);
+            panel.AssignTest(cfg: cfg, svc: svc);
+            SetPrivateField(panel: panel, fieldName: "_cts", value: new CancellationTokenSource());
             // WHY: This no-UIDocument harness tests the turn pipeline, not OnEnable binding. Explicitly
             // model an active lifecycle so the production inactive-panel guard does not short-circuit it.
-            SetPrivateField(panel, "_lifecycleActive", true);
+            SetPrivateField(panel: panel, fieldName: "_lifecycleActive", value: true);
 
             string captured = null;
             panel.OnAiResponseCompleted += reply => captured = reply;
 
             Task<string?> work = panel.SubmitMessageFromExternalAsync(
-                "ping",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
-                CancellationToken.None);
+                messageText: "ping",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
+                cancellationToken: CancellationToken.None);
 
-            while (!work.IsCompleted)
-            {
-                yield return null;
-            }
+            while (!work.IsCompleted) yield return null;
 
-            Assert.IsFalse(work.IsFaulted, work.Exception?.ToString());
-            Assert.AreEqual("Hello from stub LLM", work.Result);
-            Assert.AreEqual("Hello from stub LLM", captured);
-            Assert.IsFalse(GetPrivateField<bool>(panel, "_isSending"), "_isSending must be false after turn.");
+            Assert.IsFalse(condition: work.IsFaulted, message: work.Exception?.ToString());
+            Assert.AreEqual(expected: "Hello from stub LLM", actual: work.Result);
+            Assert.AreEqual(expected: "Hello from stub LLM", actual: captured);
+            Assert.IsFalse(condition: GetPrivateField<bool>(panel: panel, fieldName: "_isSending"),
+                message: "_isSending must be false after turn.");
 
-            Object.DestroyImmediate(cfg);
-            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(obj: cfg);
+            Object.DestroyImmediate(obj: go);
         }
 
         private sealed class PanelEmptyFormat : CoreAiChatPanel
@@ -198,41 +218,39 @@ namespace CoreAI.Tests.PlayMode
         }
 
         [UnityTest]
-        [Timeout(120000)]
+        [Timeout(timeout: 120000)]
         public IEnumerator SubmitMessageFromExternal_NonStreaming_EmptyFormat_YieldsNullAndClearsSending()
         {
-            GameObject go = new("CoreAiChatPanel_NonStreaming_EmptyFmt_Test");
-            go.SetActive(false);
+            GameObject go = new(name: "CoreAiChatPanel_NonStreaming_EmptyFmt_Test");
+            go.SetActive(value: false);
 
             PanelEmptyFormat panel = go.AddComponent<PanelEmptyFormat>();
-            CoreAiChatConfig cfg = CreateChatConfig(false);
-            StubOrchestrator orchestrator = new("ignored body");
-            CoreAiChatService svc = new(orchestrator);
-            panel.AssignTest(cfg, svc);
-            SetPrivateField(panel, "_cts", new CancellationTokenSource());
+            CoreAiChatConfig cfg = CreateChatConfig(streaming: false);
+            StubOrchestrator orchestrator = new(text: "ignored body");
+            CoreAiChatService svc = new(orchestrator: orchestrator);
+            panel.AssignTest(cfg: cfg, svc: svc);
+            SetPrivateField(panel: panel, fieldName: "_cts", value: new CancellationTokenSource());
             // WHY: Exercise the formatter's empty-result branch rather than the inactive-panel early return.
-            SetPrivateField(panel, "_lifecycleActive", true);
+            SetPrivateField(panel: panel, fieldName: "_lifecycleActive", value: true);
 
             int completionCalls = 0;
             panel.OnAiResponseCompleted += _ => completionCalls++;
 
             Task<string?> work = panel.SubmitMessageFromExternalAsync(
-                "ping",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
-                CancellationToken.None);
+                messageText: "ping",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
+                cancellationToken: CancellationToken.None);
 
-            while (!work.IsCompleted)
-            {
-                yield return null;
-            }
+            while (!work.IsCompleted) yield return null;
 
-            Assert.IsFalse(work.IsFaulted, work.Exception?.ToString());
-            Assert.IsNull(work.Result, "Empty FormatResponseText → null return path.");
-            Assert.AreEqual(0, completionCalls, "OnAiResponseCompleted must not fire when formatted text is empty.");
-            Assert.IsFalse(GetPrivateField<bool>(panel, "_isSending"));
+            Assert.IsFalse(condition: work.IsFaulted, message: work.Exception?.ToString());
+            Assert.IsNull(anObject: work.Result, message: "Empty FormatResponseText → null return path.");
+            Assert.AreEqual(expected: 0, actual: completionCalls,
+                message: "OnAiResponseCompleted must not fire when formatted text is empty.");
+            Assert.IsFalse(condition: GetPrivateField<bool>(panel: panel, fieldName: "_isSending"));
 
-            Object.DestroyImmediate(cfg);
-            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(obj: cfg);
+            Object.DestroyImmediate(obj: go);
         }
     }
 }

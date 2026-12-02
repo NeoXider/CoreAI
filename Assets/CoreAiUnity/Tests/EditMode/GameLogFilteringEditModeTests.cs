@@ -24,7 +24,7 @@ namespace CoreAI.Tests.EditMode
         [TearDown]
         public void TearDown()
         {
-            GameLogFilter.UseAuthoredSettings(_savedFilter);
+            GameLogFilter.UseAuthoredSettings(authored: _savedFilter);
         }
 
         #region Feature Mask Arithmetic
@@ -32,21 +32,20 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void AllBuiltIn_ContainsMetrics()
         {
-            Assert.AreEqual(63, (int)GameLogFeature.AllBuiltIn,
-                "Core|Composition|MessagePipe|ExampleRoguelite|Llm|Metrics = 1+2+4+8+16+32");
-            Assert.IsTrue((GameLogFeature.AllBuiltIn & GameLogFeature.Metrics) != 0);
+            Assert.AreEqual(expected: 63, actual: (int)GameLogFeature.AllBuiltIn,
+                message: "Core|Composition|MessagePipe|ExampleRoguelite|Llm|Metrics = 1+2+4+8+16+32");
+            Assert.IsTrue(condition: (GameLogFeature.AllBuiltIn & GameLogFeature.Metrics) != 0);
         }
 
         [Test]
         public void All_ContainsEveryDeclaredCategory()
         {
-            Assert.AreEqual(831, (int)GameLogFeature.All, "AllBuiltIn(63) | CustomA(256) | CustomB(512)");
+            Assert.AreEqual(expected: 831, actual: (int)GameLogFeature.All,
+                message: "AllBuiltIn(63) | CustomA(256) | CustomB(512)");
 
-            foreach (GameLogFeature feature in Enum.GetValues(typeof(GameLogFeature)))
-            {
-                Assert.AreEqual(feature, GameLogFeature.All & feature,
-                    $"{feature} is not covered by GameLogFeature.All");
-            }
+            foreach (GameLogFeature feature in Enum.GetValues(enumType: typeof(GameLogFeature)))
+                Assert.AreEqual(expected: feature, actual: GameLogFeature.All & feature,
+                    message: $"{feature} is not covered by GameLogFeature.All");
         }
 
         [Test]
@@ -56,13 +55,13 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 GameLogSettingsOptions options = asset.ToOptions();
-                Assert.AreEqual(GameLogFeature.All, options.EnabledFeatures);
-                Assert.IsTrue(options.IncludeCoreAiPrefix);
-                Assert.IsTrue(options.IncludeFeaturePrefix);
+                Assert.AreEqual(expected: GameLogFeature.All, actual: options.EnabledFeatures);
+                Assert.IsTrue(condition: options.IncludeCoreAiPrefix);
+                Assert.IsTrue(condition: options.IncludeFeaturePrefix);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(asset);
+                UnityEngine.Object.DestroyImmediate(obj: asset);
             }
         }
 
@@ -74,72 +73,80 @@ namespace CoreAI.Tests.EditMode
         public void Info_BelowMinimumLevel_NeverReachesSink()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, Settings(GameLogFeature.All, GameLogLevel.Warning));
+            FilteringGameLogger logger = new(sink: sink,
+                settings: Settings(features: GameLogFeature.All, minimumLevel: GameLogLevel.Warning));
 
-            logger.LogInfo(GameLogFeature.Core, "info");
-            logger.LogDebug(GameLogFeature.Core, "debug");
+            logger.LogInfo(feature: GameLogFeature.Core, message: "info");
+            logger.LogDebug(feature: GameLogFeature.Core, message: "debug");
 
-            Assert.IsEmpty(sink.Entries);
+            Assert.IsEmpty(collection: sink.Entries);
         }
 
         [Test]
         public void Warning_AtMinimumLevel_ReachesSink()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, Settings(GameLogFeature.All, GameLogLevel.Warning));
+            FilteringGameLogger logger = new(sink: sink,
+                settings: Settings(features: GameLogFeature.All, minimumLevel: GameLogLevel.Warning));
 
-            logger.LogWarning(GameLogFeature.Core, "warning");
+            logger.LogWarning(feature: GameLogFeature.Core, message: "warning");
 
-            Assert.AreEqual(1, sink.Entries.Count);
-            Assert.AreEqual(GameLogLevel.Warning, sink.Entries[0].Level);
-            StringAssert.Contains("warning", sink.Entries[0].Message);
+            Assert.AreEqual(expected: 1, actual: sink.Entries.Count);
+            Assert.AreEqual(expected: GameLogLevel.Warning, actual: sink.Entries[index: 0].Level);
+            StringAssert.Contains(expected: "warning", actual: sink.Entries[index: 0].Message);
         }
 
         [Test]
         public void Error_OnDisabledCategory_NeverReachesSink()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, Settings(GameLogFeature.Core, GameLogLevel.Debug));
+            FilteringGameLogger logger = new(sink: sink,
+                settings: Settings(features: GameLogFeature.Core, minimumLevel: GameLogLevel.Debug));
 
-            logger.LogError(GameLogFeature.Llm, "llm error");
+            logger.LogError(feature: GameLogFeature.Llm, message: "llm error");
 
-            Assert.IsEmpty(sink.Entries, "An error on a disabled category must be dropped before the sink");
+            Assert.IsEmpty(collection: sink.Entries,
+                message: "An error on a disabled category must be dropped before the sink");
         }
 
         [Test]
         public void LevelAndCategory_Combined_OnlyMatchingEntryReachesSink()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, Settings(GameLogFeature.Llm, GameLogLevel.Warning));
+            FilteringGameLogger logger = new(sink: sink,
+                settings: Settings(features: GameLogFeature.Llm, minimumLevel: GameLogLevel.Warning));
 
-            logger.LogInfo(GameLogFeature.Llm, "right category, level too low");
-            logger.LogWarning(GameLogFeature.Core, "right level, wrong category");
-            logger.LogWarning(GameLogFeature.Llm, "kept");
+            logger.LogInfo(feature: GameLogFeature.Llm, message: "right category, level too low");
+            logger.LogWarning(feature: GameLogFeature.Core, message: "right level, wrong category");
+            logger.LogWarning(feature: GameLogFeature.Llm, message: "kept");
 
-            Assert.AreEqual(1, sink.Entries.Count);
-            StringAssert.Contains("kept", sink.Entries[0].Message);
+            Assert.AreEqual(expected: 1, actual: sink.Entries.Count);
+            StringAssert.Contains(expected: "kept", actual: sink.Entries[index: 0].Message);
         }
 
         [Test]
         public void NoneCategory_NeverReachesSink()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, Settings(GameLogFeature.All, GameLogLevel.Debug));
+            FilteringGameLogger logger = new(sink: sink,
+                settings: Settings(features: GameLogFeature.All, minimumLevel: GameLogLevel.Debug));
 
-            logger.LogError(GameLogFeature.None, "unattributed");
+            logger.LogError(feature: GameLogFeature.None, message: "unattributed");
 
-            Assert.IsEmpty(sink.Entries);
+            Assert.IsEmpty(collection: sink.Entries);
         }
 
         [Test]
         public void Metrics_WithAllCategoriesEnabled_ReachesSink()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, Settings(GameLogFeature.All, GameLogLevel.Debug));
+            FilteringGameLogger logger = new(sink: sink,
+                settings: Settings(features: GameLogFeature.All, minimumLevel: GameLogLevel.Debug));
 
-            logger.LogInfo(GameLogFeature.Metrics, "metrics entry");
+            logger.LogInfo(feature: GameLogFeature.Metrics, message: "metrics entry");
 
-            Assert.AreEqual(1, sink.Entries.Count, "GameLogFeature.All must not silently mute Metrics");
+            Assert.AreEqual(expected: 1, actual: sink.Entries.Count,
+                message: "GameLogFeature.All must not silently mute Metrics");
         }
 
         #endregion
@@ -151,39 +158,39 @@ namespace CoreAI.Tests.EditMode
         {
             DefaultGameLogSettings defaults = new();
 
-            Assert.IsTrue(defaults.ShouldLog(GameLogFeature.Core, GameLogLevel.Info));
-            Assert.IsTrue(defaults.ShouldLog(GameLogFeature.Metrics, GameLogLevel.Info));
-            Assert.IsFalse(defaults.ShouldLog(GameLogFeature.Core, GameLogLevel.Debug));
-            Assert.IsFalse(defaults.ShouldLog(GameLogFeature.None, GameLogLevel.Error));
+            Assert.IsTrue(condition: defaults.ShouldLog(feature: GameLogFeature.Core, level: GameLogLevel.Info));
+            Assert.IsTrue(condition: defaults.ShouldLog(feature: GameLogFeature.Metrics, level: GameLogLevel.Info));
+            Assert.IsFalse(condition: defaults.ShouldLog(feature: GameLogFeature.Core, level: GameLogLevel.Debug));
+            Assert.IsFalse(condition: defaults.ShouldLog(feature: GameLogFeature.None, level: GameLogLevel.Error));
         }
 
         [Test]
         public void DefaultSettings_DeliverInfoToSink()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, new DefaultGameLogSettings());
+            FilteringGameLogger logger = new(sink: sink, settings: new DefaultGameLogSettings());
 
-            logger.LogInfo(GameLogFeature.Llm, "default info");
-            logger.LogDebug(GameLogFeature.Llm, "default debug");
+            logger.LogInfo(feature: GameLogFeature.Llm, message: "default info");
+            logger.LogDebug(feature: GameLogFeature.Llm, message: "default debug");
 
-            Assert.AreEqual(1, sink.Entries.Count);
-            Assert.AreEqual(GameLogLevel.Info, sink.Entries[0].Level);
+            Assert.AreEqual(expected: 1, actual: sink.Entries.Count);
+            Assert.AreEqual(expected: GameLogLevel.Info, actual: sink.Entries[index: 0].Level);
         }
 
         #endregion
 
         #region Final Output Formatting
 
-        [TestCase(true, true, "[CoreAI] [Core] ")]
-        [TestCase(true, false, "[CoreAI] ")]
-        [TestCase(false, true, "[Core] ")]
-        [TestCase(false, false, "")]
+        [TestCase(arg1: true, arg2: true, arg3: "[CoreAI] [Core] ")]
+        [TestCase(arg1: true, arg2: false, arg3: "[CoreAI] ")]
+        [TestCase(arg1: false, arg2: true, arg3: "[Core] ")]
+        [TestCase(arg1: false, arg2: false, arg3: "")]
         public void PrefixOptions_WriteExpectedFinalUnityMessage(
             bool includeCoreAiPrefix,
             bool includeFeaturePrefix,
             string expectedPrefix)
         {
-            string token = "coreai-prefix-probe-" + Guid.NewGuid().ToString("N");
+            string token = "coreai-prefix-probe-" + Guid.NewGuid().ToString(format: "N");
             string captured = null;
             GameLogSettingsOptions settings = new()
             {
@@ -195,19 +202,16 @@ namespace CoreAI.Tests.EditMode
 
             void Handler(string condition, string stackTrace, LogType type)
             {
-                if (condition != null && condition.Contains(token))
-                {
-                    captured = condition;
-                }
+                if (condition != null && condition.Contains(value: token)) captured = condition;
             }
 
             Application.logMessageReceived += Handler;
             try
             {
-                FilteringGameLogger logger = new(new UnityGameLogSink(settings), settings);
-                logger.LogInfo(GameLogFeature.Core, token);
+                FilteringGameLogger logger = new(sink: new UnityGameLogSink(settings: settings), settings: settings);
+                logger.LogInfo(feature: GameLogFeature.Core, message: token);
 
-                Assert.AreEqual(expectedPrefix + token, captured);
+                Assert.AreEqual(expected: expectedPrefix + token, actual: captured);
             }
             finally
             {
@@ -223,53 +227,53 @@ namespace CoreAI.Tests.EditMode
         public void GameLogFilter_MinimumLevel_RetunesALiveLogger()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, GameLogFilter.Settings);
-            GameLogFilter.UseAuthoredSettings(new GameLogSettingsOptions
+            FilteringGameLogger logger = new(sink: sink, settings: GameLogFilter.Settings);
+            GameLogFilter.UseAuthoredSettings(authored: new GameLogSettingsOptions
             {
                 EnabledFeatures = GameLogFeature.All,
                 MinimumLevel = GameLogLevel.Debug
             });
 
-            logger.LogDebug(GameLogFeature.Core, "before");
+            logger.LogDebug(feature: GameLogFeature.Core, message: "before");
             GameLogFilter.MinimumLevel = GameLogLevel.Error;
-            logger.LogDebug(GameLogFeature.Core, "after");
+            logger.LogDebug(feature: GameLogFeature.Core, message: "after");
 
-            Assert.AreEqual(1, sink.Entries.Count);
-            StringAssert.Contains("before", sink.Entries[0].Message);
+            Assert.AreEqual(expected: 1, actual: sink.Entries.Count);
+            StringAssert.Contains(expected: "before", actual: sink.Entries[index: 0].Message);
         }
 
         [Test]
         public void GameLogFilter_SetFeatureEnabled_TogglesOneCategoryOnly()
         {
             FakeGameLogSink sink = new();
-            FilteringGameLogger logger = new(sink, GameLogFilter.Settings);
-            GameLogFilter.UseAuthoredSettings(new GameLogSettingsOptions
+            FilteringGameLogger logger = new(sink: sink, settings: GameLogFilter.Settings);
+            GameLogFilter.UseAuthoredSettings(authored: new GameLogSettingsOptions
             {
                 EnabledFeatures = GameLogFeature.All,
                 MinimumLevel = GameLogLevel.Debug
             });
 
-            GameLogFilter.SetFeatureEnabled(GameLogFeature.Llm, false);
+            GameLogFilter.SetFeatureEnabled(feature: GameLogFeature.Llm, enabled: false);
 
-            Assert.IsFalse(GameLogFilter.IsFeatureEnabled(GameLogFeature.Llm));
-            Assert.IsTrue(GameLogFilter.IsFeatureEnabled(GameLogFeature.Core));
+            Assert.IsFalse(condition: GameLogFilter.IsFeatureEnabled(feature: GameLogFeature.Llm));
+            Assert.IsTrue(condition: GameLogFilter.IsFeatureEnabled(feature: GameLogFeature.Core));
 
-            logger.LogError(GameLogFeature.Llm, "muted");
-            logger.LogError(GameLogFeature.Core, "kept");
+            logger.LogError(feature: GameLogFeature.Llm, message: "muted");
+            logger.LogError(feature: GameLogFeature.Core, message: "kept");
 
-            Assert.AreEqual(1, sink.Entries.Count);
-            StringAssert.Contains("kept", sink.Entries[0].Message);
+            Assert.AreEqual(expected: 1, actual: sink.Entries.Count);
+            StringAssert.Contains(expected: "kept", actual: sink.Entries[index: 0].Message);
 
-            GameLogFilter.SetFeatureEnabled(GameLogFeature.Llm, true);
-            logger.LogError(GameLogFeature.Llm, "unmuted");
+            GameLogFilter.SetFeatureEnabled(feature: GameLogFeature.Llm, enabled: true);
+            logger.LogError(feature: GameLogFeature.Llm, message: "unmuted");
 
-            Assert.AreEqual(2, sink.Entries.Count);
+            Assert.AreEqual(expected: 2, actual: sink.Entries.Count);
         }
 
         [Test]
         public void GameLogFilter_EnabledFeatures_ReplacesTheWholeMask()
         {
-            GameLogFilter.UseAuthoredSettings(new GameLogSettingsOptions
+            GameLogFilter.UseAuthoredSettings(authored: new GameLogSettingsOptions
             {
                 EnabledFeatures = GameLogFeature.All,
                 MinimumLevel = GameLogLevel.Debug
@@ -277,15 +281,18 @@ namespace CoreAI.Tests.EditMode
 
             GameLogFilter.EnabledFeatures = GameLogFeature.Llm | GameLogFeature.Metrics;
 
-            Assert.AreEqual(GameLogFeature.Llm | GameLogFeature.Metrics, GameLogFilter.EnabledFeatures);
-            Assert.IsFalse(GameLogFilter.Settings.ShouldLog(GameLogFeature.Core, GameLogLevel.Error));
-            Assert.IsTrue(GameLogFilter.Settings.ShouldLog(GameLogFeature.Metrics, GameLogLevel.Debug));
+            Assert.AreEqual(expected: GameLogFeature.Llm | GameLogFeature.Metrics,
+                actual: GameLogFilter.EnabledFeatures);
+            Assert.IsFalse(
+                condition: GameLogFilter.Settings.ShouldLog(feature: GameLogFeature.Core, level: GameLogLevel.Error));
+            Assert.IsTrue(condition: GameLogFilter.Settings.ShouldLog(feature: GameLogFeature.Metrics,
+                level: GameLogLevel.Debug));
         }
 
         [Test]
         public void GameLogFilter_ResetToAuthored_DiscardsRuntimeEdits()
         {
-            GameLogFilter.UseAuthoredSettings(new GameLogSettingsOptions
+            GameLogFilter.UseAuthoredSettings(authored: new GameLogSettingsOptions
             {
                 EnabledFeatures = GameLogFeature.Core | GameLogFeature.Llm,
                 MinimumLevel = GameLogLevel.Warning
@@ -295,40 +302,38 @@ namespace CoreAI.Tests.EditMode
             GameLogFilter.MinimumLevel = GameLogLevel.Error;
             GameLogFilter.ResetToAuthored();
 
-            Assert.AreEqual(GameLogFeature.Core | GameLogFeature.Llm, GameLogFilter.EnabledFeatures);
-            Assert.AreEqual(GameLogLevel.Warning, GameLogFilter.MinimumLevel);
+            Assert.AreEqual(expected: GameLogFeature.Core | GameLogFeature.Llm, actual: GameLogFilter.EnabledFeatures);
+            Assert.AreEqual(expected: GameLogLevel.Warning, actual: GameLogFilter.MinimumLevel);
         }
 
         [Test]
         public void GameLogFilter_AlsoDrivesTheUnscopedFallbackLogger()
         {
-            string token = "coreai-filter-probe-" + Guid.NewGuid().ToString("N");
+            string token = "coreai-filter-probe-" + Guid.NewGuid().ToString(format: "N");
             List<string> captured = new();
 
             void Handler(string condition, string stackTrace, LogType type)
             {
-                if (condition != null && condition.Contains(token))
-                {
-                    captured.Add(condition);
-                }
+                if (condition != null && condition.Contains(value: token)) captured.Add(item: condition);
             }
 
             Application.logMessageReceived += Handler;
             try
             {
-                GameLogFilter.UseAuthoredSettings(new GameLogSettingsOptions
+                GameLogFilter.UseAuthoredSettings(authored: new GameLogSettingsOptions
                 {
                     EnabledFeatures = GameLogFeature.All,
                     MinimumLevel = GameLogLevel.Error
                 });
-                GameLoggerUnscopedFallback.Instance.LogInfo(GameLogFeature.Core, token + " muted");
+                GameLoggerUnscopedFallback.Instance.LogInfo(feature: GameLogFeature.Core, message: token + " muted");
 
-                Assert.IsEmpty(captured, "The unscoped fallback logger must honour the runtime filter");
+                Assert.IsEmpty(collection: captured,
+                    message: "The unscoped fallback logger must honour the runtime filter");
 
                 GameLogFilter.MinimumLevel = GameLogLevel.Info;
-                GameLoggerUnscopedFallback.Instance.LogInfo(GameLogFeature.Core, token + " audible");
+                GameLoggerUnscopedFallback.Instance.LogInfo(feature: GameLogFeature.Core, message: token + " audible");
 
-                Assert.AreEqual(1, captured.Count);
+                Assert.AreEqual(expected: 1, actual: captured.Count);
             }
             finally
             {
@@ -347,12 +352,14 @@ namespace CoreAI.Tests.EditMode
                                                    GameLogFeature.MessagePipe | GameLogFeature.ExampleRoguelite;
             const GameLogFeature legacyBeforeMetrics = legacyBeforeLlm | GameLogFeature.Llm;
 
-            Assert.IsTrue(GameLogSettingsAsset.TryMigrateFeatures(0, legacyBeforeLlm, out GameLogFeature fromOldest));
-            Assert.AreEqual(GameLogFeature.AllBuiltIn, fromOldest);
+            Assert.IsTrue(condition: GameLogSettingsAsset.TryMigrateFeatures(version: 0, features: legacyBeforeLlm,
+                migrated: out GameLogFeature fromOldest));
+            Assert.AreEqual(expected: GameLogFeature.AllBuiltIn, actual: fromOldest);
 
             Assert.IsTrue(
-                GameLogSettingsAsset.TryMigrateFeatures(0, legacyBeforeMetrics, out GameLogFeature fromRecent));
-            Assert.AreEqual(GameLogFeature.AllBuiltIn, fromRecent);
+                condition: GameLogSettingsAsset.TryMigrateFeatures(version: 0, features: legacyBeforeMetrics,
+                    migrated: out GameLogFeature fromRecent));
+            Assert.AreEqual(expected: GameLogFeature.AllBuiltIn, actual: fromRecent);
         }
 
         [Test]
@@ -361,9 +368,11 @@ namespace CoreAI.Tests.EditMode
             const GameLogFeature deliberate = GameLogFeature.Core | GameLogFeature.Composition |
                                               GameLogFeature.MessagePipe | GameLogFeature.ExampleRoguelite;
 
-            Assert.IsFalse(GameLogSettingsAsset.TryMigrateFeatures(1, deliberate, out GameLogFeature unchanged),
-                "A migrated asset must keep a deliberate selection that looks like an old preset");
-            Assert.AreEqual(deliberate, unchanged);
+            Assert.IsFalse(
+                condition: GameLogSettingsAsset.TryMigrateFeatures(version: 1, features: deliberate,
+                    migrated: out GameLogFeature unchanged),
+                message: "A migrated asset must keep a deliberate selection that looks like an old preset");
+            Assert.AreEqual(expected: deliberate, actual: unchanged);
         }
 
         [Test]
@@ -371,8 +380,9 @@ namespace CoreAI.Tests.EditMode
         {
             const GameLogFeature custom = GameLogFeature.Core | GameLogFeature.Metrics;
 
-            Assert.IsFalse(GameLogSettingsAsset.TryMigrateFeatures(0, custom, out GameLogFeature unchanged));
-            Assert.AreEqual(custom, unchanged);
+            Assert.IsFalse(condition: GameLogSettingsAsset.TryMigrateFeatures(version: 0, features: custom,
+                migrated: out GameLogFeature unchanged));
+            Assert.AreEqual(expected: custom, actual: unchanged);
         }
 
         [Test]
@@ -383,19 +393,19 @@ namespace CoreAI.Tests.EditMode
             GameLogSettingsAsset asset = ScriptableObject.CreateInstance<GameLogSettingsAsset>();
             try
             {
-                asset.ApplyOptions(new GameLogSettingsOptions
+                asset.ApplyOptions(options: new GameLogSettingsOptions
                 {
                     EnabledFeatures = deliberate,
                     MinimumLevel = GameLogLevel.Info
                 });
 
-                Assert.AreEqual(deliberate, asset.ToOptions().EnabledFeatures);
-                Assert.IsFalse(asset.ShouldLog(GameLogFeature.Llm, GameLogLevel.Error));
-                Assert.IsTrue(asset.ShouldLog(GameLogFeature.Core, GameLogLevel.Info));
+                Assert.AreEqual(expected: deliberate, actual: asset.ToOptions().EnabledFeatures);
+                Assert.IsFalse(condition: asset.ShouldLog(feature: GameLogFeature.Llm, level: GameLogLevel.Error));
+                Assert.IsTrue(condition: asset.ShouldLog(feature: GameLogFeature.Core, level: GameLogLevel.Info));
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(asset);
+                UnityEngine.Object.DestroyImmediate(obj: asset);
             }
         }
 
@@ -405,7 +415,7 @@ namespace CoreAI.Tests.EditMode
 
         private static RuntimeGameLogSettings Settings(GameLogFeature features, GameLogLevel minimumLevel)
         {
-            return new RuntimeGameLogSettings(features, minimumLevel);
+            return new RuntimeGameLogSettings(enabledFeatures: features, minimumLevel: minimumLevel);
         }
 
         /// <summary>Sink that records everything the filter let through.</summary>
@@ -415,7 +425,7 @@ namespace CoreAI.Tests.EditMode
 
             public void Write(GameLogLevel level, string message, UnityEngine.Object context = null)
             {
-                Entries.Add((level, message));
+                Entries.Add(item: (level, message));
             }
         }
 

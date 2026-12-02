@@ -20,58 +20,64 @@ namespace CoreAI.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         [Test]
         public void CoreAssemblyMarker_IsDefined()
         {
-            Assert.AreEqual("CoreAI.Core", CoreAssemblyMarker.AssemblyName);
+            Assert.AreEqual(expected: "CoreAI.Core", actual: CoreAssemblyMarker.AssemblyName);
         }
 
         [Test]
         public void StubLlmClient_ReturnsJson()
         {
             StubLlmClient client = new();
-            Task<LlmCompletionResult> task = client.CompleteAsync(new LlmCompletionRequest { UserPayload = "x" });
+            Task<LlmCompletionResult> task = client.CompleteAsync(request: new LlmCompletionRequest
+                { UserPayload = "x", AgentRoleId = ExampleAgentRoleIds.Creator });
             LlmCompletionResult result = task.GetAwaiter().GetResult();
-            Assert.IsTrue(result.Ok);
-            StringAssert.Contains("ApplyWaveModifier", result.Content);
-            StringAssert.Contains("\"agentRole\":\"Creator\"", result.Content);
+            Assert.IsTrue(condition: result.Ok);
+            StringAssert.Contains(expected: "ApplyWaveModifier", actual: result.Content);
+            StringAssert.Contains(expected: "\"agentRole\":\"Creator\"", actual: result.Content);
+
+            LlmCompletionResult noRole = client.CompleteAsync(request: new LlmCompletionRequest { UserPayload = "x" })
+                .GetAwaiter().GetResult();
+            StringAssert.Contains(expected: "(Agent)", actual: noRole.Content,
+                message: "a request without a role is the Agent's");
         }
 
         [Test]
         public void StubLlmClient_SmartChat_IsConversational()
         {
             StubLlmClient client = new();
-            LlmCompletionResult r = client.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult r = client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = BuiltInAgentRoleIds.SmartChat,
                 UserPayload = "hello"
             }).GetAwaiter().GetResult();
-            Assert.IsTrue(r.Ok);
-            StringAssert.Contains("stub", r.Content.ToLowerInvariant());
+            Assert.IsTrue(condition: r.Ok);
+            StringAssert.Contains(expected: "stub", actual: r.Content.ToLowerInvariant());
         }
 
         [Test]
         public void StubLlmClient_Teacher_IsShortOfflineMessage()
         {
             StubLlmClient client = new();
-            LlmCompletionResult r = client.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult r = client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Teacher",
                 UserPayload = "{\"telemetry\":{},\"hint\":\"test\"}"
             }).GetAwaiter().GetResult();
 
-            Assert.IsTrue(r.Ok);
-            StringAssert.StartsWith("[stub]", r.Content);
-            StringAssert.DoesNotContain("telemetry", r.Content);
+            Assert.IsTrue(condition: r.Ok);
+            StringAssert.StartsWith(expected: "[stub]", actual: r.Content);
+            StringAssert.DoesNotContain(expected: "telemetry", actual: r.Content);
         }
 
         [Test]
@@ -79,15 +85,16 @@ namespace CoreAI.Tests.EditMode
         {
             BuiltInDefaultAgentSystemPromptProvider sys = new();
             NoAgentUserPromptTemplateProvider user = new();
-            AiPromptComposer composer = new(sys, user, new NullLuaScriptVersionStore());
-            string s = composer.GetSystemPrompt(BuiltInAgentRoleIds.Programmer);
-            StringAssert.Contains("Programmer", s);
+            AiPromptComposer composer = new(systemPrompts: sys, userTemplates: user,
+                luaScriptVersions: new NullLuaScriptVersionStore());
+            string s = composer.GetSystemPrompt(roleId: BuiltInAgentRoleIds.Agent);
+            StringAssert.Contains(expected: "Agent", actual: s);
             GameSessionSnapshot snap = new();
-            snap.Telemetry["wave"] = "2";
-            string u = composer.BuildUserPayload(snap,
-                new AiTaskRequest { RoleId = BuiltInAgentRoleIds.Creator, Hint = "h" });
-            StringAssert.Contains("\"wave\":\"2\"", u);
-            StringAssert.Contains("\"hint\":\"h\"", u);
+            snap.Telemetry[key: "wave"] = "2";
+            string u = composer.BuildUserPayload(snap: snap,
+                task: new AiTaskRequest { RoleId = ExampleAgentRoleIds.Creator, Hint = "h" });
+            StringAssert.Contains(expected: "\"wave\":\"2\"", actual: u);
+            StringAssert.Contains(expected: "\"hint\":\"h\"", actual: u);
         }
     }
 }

@@ -16,36 +16,37 @@ namespace CoreAI.Core.Tests.EditMode
             SynchronizationContext previous = SynchronizationContext.Current;
             QueuedContext context = new();
             PendingProvider provider = new();
-            InventoryTool tool = new(provider);
+            InventoryTool tool = new(provider: provider);
             try
             {
-                SynchronizationContext.SetSynchronizationContext(context);
+                SynchronizationContext.SetSynchronizationContext(syncContext: context);
                 Task<string> execution = tool.ExecuteAsync();
-                Assert.IsFalse(execution.IsCompleted);
+                Assert.IsFalse(condition: execution.IsCompleted);
 
-                SynchronizationContext.SetSynchronizationContext(null);
-                provider.Completion.SetResult(new List<InventoryTool.InventoryItem>
+                SynchronizationContext.SetSynchronizationContext(syncContext: null);
+                provider.Completion.SetResult(result: new List<InventoryTool.InventoryItem>
                 {
                     new() { Name = "Potion", Quantity = 2 }
                 });
 
-                Assert.AreEqual(1, context.Pending.Count,
-                    "The inventory continuation must post to the captured host context.");
-                Assert.IsFalse(execution.IsCompleted, "Serialization must wait for the host continuation.");
-                SynchronizationContext.SetSynchronizationContext(context);
+                Assert.AreEqual(expected: 1, actual: context.Pending.Count,
+                    message: "The inventory continuation must post to the captured host context.");
+                Assert.IsFalse(condition: execution.IsCompleted,
+                    message: "Serialization must wait for the host continuation.");
+                SynchronizationContext.SetSynchronizationContext(syncContext: context);
                 (SendOrPostCallback callback, object state) = context.Pending.Dequeue();
-                callback(state);
+                callback(state: state);
 
-                Assert.IsTrue(execution.IsCompletedSuccessfully);
+                Assert.IsTrue(condition: execution.IsCompletedSuccessfully);
                 InventoryTool.InventoryResult result = JsonConvert.DeserializeObject<InventoryTool.InventoryResult>(
-                    await execution);
-                Assert.IsTrue(result.Success);
-                Assert.AreEqual("Potion", result.Items[0].Name);
-                Assert.AreEqual(2, result.Items[0].Quantity);
+                    value: await execution);
+                Assert.IsTrue(condition: result.Success);
+                Assert.AreEqual(expected: "Potion", actual: result.Items[index: 0].Name);
+                Assert.AreEqual(expected: 2, actual: result.Items[index: 0].Quantity);
             }
             finally
             {
-                SynchronizationContext.SetSynchronizationContext(previous);
+                SynchronizationContext.SetSynchronizationContext(syncContext: previous);
             }
         }
 
@@ -65,7 +66,7 @@ namespace CoreAI.Core.Tests.EditMode
 
             public override void Post(SendOrPostCallback callback, object state)
             {
-                Pending.Enqueue((callback, state));
+                Pending.Enqueue(item: (callback, state));
             }
         }
     }

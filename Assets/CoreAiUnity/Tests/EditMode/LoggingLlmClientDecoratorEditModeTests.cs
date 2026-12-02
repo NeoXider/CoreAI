@@ -18,22 +18,22 @@ namespace CoreAI.Tests.EditMode
 
             public void Debug(string message, string tag = null)
             {
-                Lines.Add($"D:{tag}:{message}");
+                Lines.Add(item: $"D:{tag}:{message}");
             }
 
             public void Info(string message, string tag = null)
             {
-                Lines.Add($"I:{tag}:{message}");
+                Lines.Add(item: $"I:{tag}:{message}");
             }
 
             public void Warn(string message, string tag = null)
             {
-                Lines.Add($"W:{tag}:{message}");
+                Lines.Add(item: $"W:{tag}:{message}");
             }
 
             public void Error(string message, string tag = null)
             {
-                Lines.Add($"E:{tag}:{message}");
+                Lines.Add(item: $"E:{tag}:{message}");
             }
         }
 
@@ -53,9 +53,8 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 if (_delayMs > 0)
-                {
-                    await Task.Delay(_delayMs, cancellationToken).ConfigureAwait(false);
-                }
+                    await Task.Delay(millisecondsDelay: _delayMs, cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
 
                 cancellationToken.ThrowIfCancellationRequested();
                 return _result;
@@ -72,8 +71,7 @@ namespace CoreAI.Tests.EditMode
             {
                 CompleteCallCount++;
                 if (CompleteCallCount == 1)
-                {
-                    return Task.FromResult(new LlmCompletionResult
+                    return Task.FromResult(result: new LlmCompletionResult
                     {
                         Ok = false,
                         Error = "HTTP 429",
@@ -81,9 +79,8 @@ namespace CoreAI.Tests.EditMode
                         HttpStatus = 429,
                         RetryAfterSeconds = 1
                     });
-                }
 
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "recovered" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "recovered" });
             }
         }
 
@@ -116,8 +113,7 @@ namespace CoreAI.Tests.EditMode
             {
                 CompleteCallCount++;
                 if (CompleteCallCount == 1)
-                {
-                    return Task.FromResult(new LlmCompletionResult
+                    return Task.FromResult(result: new LlmCompletionResult
                     {
                         Ok = false,
                         Error = "HTTP 503",
@@ -125,9 +121,8 @@ namespace CoreAI.Tests.EditMode
                         HttpStatus = 503,
                         RetryAfterSeconds = 1
                     });
-                }
 
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "up" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "up" });
             }
         }
 
@@ -140,14 +135,14 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 CompleteCallCount++;
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = false,
                     Error = "HTTP 503 after mutation",
                     ErrorCode = LlmErrorCode.BackendUnavailable,
                     ExecutedToolCalls = new[]
                     {
-                        new LlmToolCallTrace("world_tool", true, 1d, "native")
+                        new LlmToolCallTrace(name: "world_tool", success: true, durationMs: 1d, source: "native")
                     }
                 });
             }
@@ -173,13 +168,11 @@ namespace CoreAI.Tests.EditMode
             {
                 CompleteCallCount++;
                 if (CompleteCallCount == 1)
-                {
-                    throw new LlmClientException("HTTP 429", LlmErrorCode.RateLimited, 429, 1);
-                }
+                    throw new LlmClientException(message: "HTTP 429", errorCode: LlmErrorCode.RateLimited,
+                        httpStatus: 429, retryAfterSeconds: 1);
 
                 if (CompleteCallCount <= 1 + _returnedFailures)
-                {
-                    return Task.FromResult(new LlmCompletionResult
+                    return Task.FromResult(result: new LlmCompletionResult
                     {
                         Ok = false,
                         Error = "HTTP 429",
@@ -187,9 +180,8 @@ namespace CoreAI.Tests.EditMode
                         HttpStatus = 429,
                         RetryAfterSeconds = 1
                     });
-                }
 
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "recovered" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "recovered" });
             }
         }
 
@@ -208,7 +200,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 int index = CompleteCallCount++;
-                throw _failures[Math.Min(index, _failures.Length - 1)];
+                throw _failures[Math.Min(val1: index, val2: _failures.Length - 1)];
             }
         }
 
@@ -240,30 +232,28 @@ namespace CoreAI.Tests.EditMode
                 }
 
                 _depth++;
-                return new HeaderScope(this, previous);
+                return new HeaderScope(owner: this, previous: previous);
             }
 
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                using (BeginRequestHeaders(request))
+                using (BeginRequestHeaders(request: request))
                 {
-                    SeenLessons.Add(_activeLesson);
+                    SeenLessons.Add(item: _activeLesson);
                     _calls++;
                     if (_calls == 1)
                     {
                         CurrentLesson = "lesson-b";
                         if (_throwFirst)
-                        {
                             throw new LlmClientException(
-                                "retry",
-                                LlmErrorCode.RateLimited,
-                                429,
-                                1);
-                        }
+                                message: "retry",
+                                errorCode: LlmErrorCode.RateLimited,
+                                httpStatus: 429,
+                                retryAfterSeconds: 1);
 
-                        return Task.FromResult(new LlmCompletionResult
+                        return Task.FromResult(result: new LlmCompletionResult
                         {
                             Ok = false,
                             Error = "retry",
@@ -273,7 +263,7 @@ namespace CoreAI.Tests.EditMode
                         });
                     }
 
-                    return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                    return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
                 }
             }
 
@@ -296,50 +286,53 @@ namespace CoreAI.Tests.EditMode
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
-        [Timeout(20_000)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
+        [Timeout(timeout: 20_000)]
         public async Task RetryLoop_KeepsOneHeaderSnapshotForResultAndExceptionFailures(bool throwFirst)
         {
-            SnapshotAwareRetryClient inner = new(throwFirst);
-            LoggingLlmClientDecorator sut = new(inner, new SpyLogger(), 0f, 1);
+            SnapshotAwareRetryClient inner = new(throwFirst: throwFirst);
+            LoggingLlmClientDecorator sut = new(inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 1);
             LlmCompletionRequest request = new() { AgentRoleId = "Teacher", UserPayload = "hello" };
 
-            LlmCompletionResult result = await sut.CompleteAsync(request);
+            LlmCompletionResult result = await sut.CompleteAsync(request: request);
 
-            Assert.IsTrue(result.Ok);
-            CollectionAssert.AreEqual(new[] { "lesson-a", "lesson-a" }, inner.SeenLessons);
-            Assert.AreEqual(1, inner.ScopeCount);
+            Assert.IsTrue(condition: result.Ok);
+            CollectionAssert.AreEqual(expected: new[] { "lesson-a", "lesson-a" }, actual: inner.SeenLessons);
+            Assert.AreEqual(expected: 1, actual: inner.ScopeCount);
 
             inner.CurrentLesson = "lesson-c";
-            LlmCompletionResult later = await sut.CompleteAsync(request);
+            LlmCompletionResult later = await sut.CompleteAsync(request: request);
 
-            Assert.IsTrue(later.Ok);
-            CollectionAssert.AreEqual(new[] { "lesson-a", "lesson-a", "lesson-c" }, inner.SeenLessons);
-            Assert.AreEqual(2, inner.ScopeCount);
+            Assert.IsTrue(condition: later.Ok);
+            CollectionAssert.AreEqual(expected: new[] { "lesson-a", "lesson-a", "lesson-c" },
+                actual: inner.SeenLessons);
+            Assert.AreEqual(expected: 2, actual: inner.ScopeCount);
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task FailedCompletion_RateLimited_RetriesAndSucceeds()
         {
             SpyLogger spy = new();
             RateLimitThenOkMock inner = new();
-            LoggingLlmClientDecorator dec = new(inner, spy, 0f, 1);
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: spy, requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 1);
             LlmCompletionRequest req = new()
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 TraceId = "retry-result",
                 UserPayload = "x"
             };
 
-            LlmCompletionResult r = await dec.CompleteAsync(req);
-            Assert.IsTrue(r.Ok);
-            Assert.AreEqual("recovered", r.Content);
-            Assert.AreEqual(2, inner.CompleteCallCount);
-            string joined = string.Join("\n", spy.Lines);
-            StringAssert.Contains("LLM ~", joined);
-            StringAssert.Contains("failed completion", joined);
+            LlmCompletionResult r = await dec.CompleteAsync(request: req);
+            Assert.IsTrue(condition: r.Ok);
+            Assert.AreEqual(expected: "recovered", actual: r.Content);
+            Assert.AreEqual(expected: 2, actual: inner.CompleteCallCount);
+            string joined = string.Join(separator: "\n", values: spy.Lines);
+            StringAssert.Contains(expected: "LLM ~", actual: joined);
+            StringAssert.Contains(expected: "failed completion", actual: joined);
         }
 
         [Test]
@@ -348,17 +341,18 @@ namespace CoreAI.Tests.EditMode
             RateLimitThenOkMock inner = new();
             RecordingDelayMarshaler marshaler = new();
             LoggingLlmClientDecorator sut = new(
-                inner, new SpyLogger(), 0f, 1, true, true, marshaler);
+                inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f, maxHttpRetryAttempts: 1,
+                logPromptContent: true, logResponseContent: true, asyncMarshaler: marshaler);
 
-            LlmCompletionResult result = await sut.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await sut.CompleteAsync(request: new LlmCompletionRequest
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 UserPayload = "x"
             });
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual(1, marshaler.DelayCallCount);
-            Assert.AreEqual(1000, marshaler.LastDelayMilliseconds);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: 1, actual: marshaler.DelayCallCount);
+            Assert.AreEqual(expected: 1000, actual: marshaler.LastDelayMilliseconds);
         }
 
         [Test]
@@ -367,25 +361,27 @@ namespace CoreAI.Tests.EditMode
             RateLimitThenOkMock inner = new();
             TokenIgnoringDelayMarshaler marshaler = new();
             LoggingLlmClientDecorator sut = new(
-                inner, new SpyLogger(), 0f, 3, true, true, marshaler);
+                inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f, maxHttpRetryAttempts: 3,
+                logPromptContent: true, logResponseContent: true, asyncMarshaler: marshaler);
             using CancellationTokenSource caller = new();
             caller.Cancel();
 
             try
             {
-                await sut.CompleteAsync(new LlmCompletionRequest
+                await sut.CompleteAsync(request: new LlmCompletionRequest
                 {
-                    AgentRoleId = BuiltInAgentRoleIds.Creator,
+                    AgentRoleId = ExampleAgentRoleIds.Creator,
                     UserPayload = "x"
-                }, caller.Token);
-                Assert.Fail("expected OperationCanceledException");
+                }, cancellationToken: caller.Token);
+                Assert.Fail(message: "expected OperationCanceledException");
             }
             catch (OperationCanceledException)
             {
             }
 
-            Assert.AreEqual(1, inner.CompleteCallCount, "A cancelled caller must never get a retry.");
-            Assert.AreEqual(0, marshaler.DelayCallCount);
+            Assert.AreEqual(expected: 1, actual: inner.CompleteCallCount,
+                message: "A cancelled caller must never get a retry.");
+            Assert.AreEqual(expected: 0, actual: marshaler.DelayCallCount);
         }
 
         private sealed class TokenIgnoringDelayMarshaler : ILlmAsyncMarshaler
@@ -405,26 +401,27 @@ namespace CoreAI.Tests.EditMode
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task FailedCompletion_BackendUnavailable_RetriesAndSucceeds()
         {
             SpyLogger spy = new();
             BackendUnavailableThenOkMock inner = new();
-            LoggingLlmClientDecorator dec = new(inner, spy, 0f, 1);
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: spy, requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 1);
             LlmCompletionRequest req = new()
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 TraceId = "retry-503",
                 UserPayload = "x"
             };
 
-            LlmCompletionResult r = await dec.CompleteAsync(req);
-            Assert.IsTrue(r.Ok);
-            Assert.AreEqual("up", r.Content);
-            Assert.AreEqual(2, inner.CompleteCallCount);
-            string joined = string.Join("\n", spy.Lines);
-            StringAssert.Contains("LLM ~", joined);
-            StringAssert.Contains("failed completion", joined);
+            LlmCompletionResult r = await dec.CompleteAsync(request: req);
+            Assert.IsTrue(condition: r.Ok);
+            Assert.AreEqual(expected: "up", actual: r.Content);
+            Assert.AreEqual(expected: 2, actual: inner.CompleteCallCount);
+            string joined = string.Join(separator: "\n", values: spy.Lines);
+            StringAssert.Contains(expected: "LLM ~", actual: joined);
+            StringAssert.Contains(expected: "failed completion", actual: joined);
         }
 
         /// <summary>
@@ -432,25 +429,27 @@ namespace CoreAI.Tests.EditMode
         /// An adapter that threw a 429 and then returned a 429 as a result got 2N+1 calls; all that time the learner
         /// stared at the typing indicator. The budget is one per request: 1 + N calls, then an honest refusal.
         /// </summary>
-        [TestCase(1)]
-        [TestCase(2)]
+        [TestCase(arg: 1)]
+        [TestCase(arg: 2)]
         public async Task RetryBudget_IsSharedBetweenThrownAndReturnedFailures(int maxRetries)
         {
             ThrowThenReturnRateLimitMock inner = new(returnedFailures: maxRetries * 2);
             RecordingDelayMarshaler marshaler = new();
-            LoggingLlmClientDecorator dec = new(inner, new SpyLogger(), 0f, maxRetries, true, true, marshaler);
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: maxRetries, logPromptContent: true, logResponseContent: true,
+                asyncMarshaler: marshaler);
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 UserPayload = "x"
             });
 
-            Assert.AreEqual(1 + maxRetries, inner.CompleteCallCount,
-                "One request has one retry budget regardless of whether the failure was thrown or returned.");
-            Assert.AreEqual(maxRetries, marshaler.DelayCallCount);
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(LlmErrorCode.RateLimited, result.ErrorCode);
+            Assert.AreEqual(expected: 1 + maxRetries, actual: inner.CompleteCallCount,
+                message: "One request has one retry budget regardless of whether the failure was thrown or returned.");
+            Assert.AreEqual(expected: maxRetries, actual: marshaler.DelayCallCount);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.RateLimited, actual: result.ErrorCode);
         }
 
         /// <summary>
@@ -463,119 +462,131 @@ namespace CoreAI.Tests.EditMode
         public async Task ThrownRetryableFailure_ExhaustedRetries_KeepsTypedErrorCode()
         {
             ThrowingSequenceMock inner = new(
-                new LlmClientException("HTTP 429", LlmErrorCode.RateLimited, 429, 3, "{\"error\":\"slow down\"}"));
-            LoggingLlmClientDecorator dec = new(inner, new SpyLogger(), 0f, 1, true, true, new RecordingDelayMarshaler());
+                new LlmClientException(message: "HTTP 429", errorCode: LlmErrorCode.RateLimited, httpStatus: 429,
+                    retryAfterSeconds: 3, providerErrorBody: "{\"error\":\"slow down\"}"));
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 1, logPromptContent: true, logResponseContent: true,
+                asyncMarshaler: new RecordingDelayMarshaler());
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 UserPayload = "x"
             });
 
-            Assert.AreEqual(2, inner.CompleteCallCount);
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(LlmErrorCode.RateLimited, result.ErrorCode);
-            Assert.AreEqual(429, result.HttpStatus);
-            Assert.AreEqual(3, result.RetryAfterSeconds);
-            Assert.AreEqual("{\"error\":\"slow down\"}", result.ProviderErrorBody);
+            Assert.AreEqual(expected: 2, actual: inner.CompleteCallCount);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.RateLimited, actual: result.ErrorCode);
+            Assert.AreEqual(expected: 429, actual: result.HttpStatus);
+            Assert.AreEqual(expected: 3, actual: result.RetryAfterSeconds);
+            Assert.AreEqual(expected: "{\"error\":\"slow down\"}", actual: result.ProviderErrorBody);
         }
 
         [Test]
         public async Task ThrownNonRetryableFailureDuringRetry_KeepsTypedErrorCode()
         {
             ThrowingSequenceMock inner = new(
-                new LlmClientException("HTTP 429", LlmErrorCode.RateLimited, 429, 1),
-                new LlmClientException("HTTP 400: bad request", LlmErrorCode.InvalidRequest, 400));
-            LoggingLlmClientDecorator dec = new(inner, new SpyLogger(), 0f, 3, true, true, new RecordingDelayMarshaler());
+                new LlmClientException(message: "HTTP 429", errorCode: LlmErrorCode.RateLimited, httpStatus: 429,
+                    retryAfterSeconds: 1),
+                new LlmClientException(message: "HTTP 400: bad request", errorCode: LlmErrorCode.InvalidRequest,
+                    httpStatus: 400));
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 3, logPromptContent: true, logResponseContent: true,
+                asyncMarshaler: new RecordingDelayMarshaler());
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 UserPayload = "x"
             });
 
-            Assert.AreEqual(2, inner.CompleteCallCount, "A permanent refusal must stop the retry loop.");
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(LlmErrorCode.InvalidRequest, result.ErrorCode);
-            Assert.AreEqual(400, result.HttpStatus);
+            Assert.AreEqual(expected: 2, actual: inner.CompleteCallCount,
+                message: "A permanent refusal must stop the retry loop.");
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.InvalidRequest, actual: result.ErrorCode);
+            Assert.AreEqual(expected: 400, actual: result.HttpStatus);
         }
 
         [Test]
         public async Task ThrownUntypedFailureDuringRetry_IsNotReportedAsNone()
         {
             ThrowingSequenceMock inner = new(
-                new LlmClientException("HTTP 503", LlmErrorCode.BackendUnavailable, 503),
-                new InvalidOperationException("adapter blew up"));
-            LoggingLlmClientDecorator dec = new(inner, new SpyLogger(), 0f, 3, true, true, new RecordingDelayMarshaler());
+                new LlmClientException(message: "HTTP 503", errorCode: LlmErrorCode.BackendUnavailable,
+                    httpStatus: 503),
+                new InvalidOperationException(message: "adapter blew up"));
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 3, logPromptContent: true, logResponseContent: true,
+                asyncMarshaler: new RecordingDelayMarshaler());
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 UserPayload = "x"
             });
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(LlmErrorCode.ProviderError, result.ErrorCode);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.ProviderError, actual: result.ErrorCode);
         }
 
         [Test]
         public async Task NullResult_IsTypedAsEmptyResponse()
         {
-            MockLlm inner = new(0, null);
-            LoggingLlmClientDecorator dec = new(inner, new SpyLogger(), 0f);
+            MockLlm inner = new(delayMs: 0, result: null);
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f);
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 UserPayload = "x"
             });
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(LlmErrorCode.EmptyResponse, result.ErrorCode);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.EmptyResponse, actual: result.ErrorCode);
         }
 
         [Test]
         public async Task FailedCompletion_RetryableAfterToolExecution_DoesNotRetry()
         {
             RetryableFailureWithToolTraceMock inner = new();
-            LoggingLlmClientDecorator dec = new(inner, new SpyLogger(), 0f, 2);
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 2);
 
-            LlmCompletionResult result = await dec.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await dec.CompleteAsync(request: new LlmCompletionRequest
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 UserPayload = "mutate once"
             });
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(1, inner.CompleteCallCount);
-            Assert.AreEqual(1, result.ExecutedToolCalls.Count);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: 1, actual: inner.CompleteCallCount);
+            Assert.AreEqual(expected: 1, actual: result.ExecutedToolCalls.Count);
         }
 
         [Test]
         public async Task Success_LogsTraceIdAndRole()
         {
             SpyLogger spy = new();
-            MockLlm inner = new(0, new LlmCompletionResult { Ok = true, Content = "ok" });
-            LoggingLlmClientDecorator dec = new(inner, spy, 0f);
+            MockLlm inner = new(delayMs: 0, result: new LlmCompletionResult { Ok = true, Content = "ok" });
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: spy, requestTimeoutSeconds: 0f);
             LlmCompletionRequest req = new()
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 TraceId = "abc123",
                 SystemPrompt = "sys",
                 UserPayload = "user"
             };
-            LlmCompletionResult r = await dec.CompleteAsync(req);
-            Assert.IsTrue(r.Ok);
-            string joined = string.Join("\n", spy.Lines);
-            StringAssert.Contains("abc123", joined);
-            StringAssert.Contains(BuiltInAgentRoleIds.Creator, joined);
-            StringAssert.Contains("LLM >", joined);
-            StringAssert.Contains("LLM <", joined);
-            StringAssert.Contains("promptBudget", joined);
-            StringAssert.Contains("estTok~", joined);
-            StringAssert.Contains("words~", joined);
-            StringAssert.Contains("systemSplit", joined);
-            StringAssert.Contains("outWords~", joined);
+            LlmCompletionResult r = await dec.CompleteAsync(request: req);
+            Assert.IsTrue(condition: r.Ok);
+            string joined = string.Join(separator: "\n", values: spy.Lines);
+            StringAssert.Contains(expected: "abc123", actual: joined);
+            StringAssert.Contains(expected: ExampleAgentRoleIds.Creator, actual: joined);
+            StringAssert.Contains(expected: "LLM >", actual: joined);
+            StringAssert.Contains(expected: "LLM <", actual: joined);
+            StringAssert.Contains(expected: "promptBudget", actual: joined);
+            StringAssert.Contains(expected: "estTok~", actual: joined);
+            StringAssert.Contains(expected: "words~", actual: joined);
+            StringAssert.Contains(expected: "systemSplit", actual: joined);
+            StringAssert.Contains(expected: "outWords~", actual: joined);
         }
 
         [Test]
@@ -589,20 +600,20 @@ namespace CoreAI.Tests.EditMode
             // We pre-cancel the CTS to avoid depending on System.Threading.Timer
             // (unreliable in Unity EditMode without a SynchronizationContext).
             SpyLogger spy = new();
-            MockLlm inner = new(0, new LlmCompletionResult { Ok = true, Content = "late" });
-            LoggingLlmClientDecorator dec = new(inner, spy, 0f);
+            MockLlm inner = new(delayMs: 0, result: new LlmCompletionResult { Ok = true, Content = "late" });
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: spy, requestTimeoutSeconds: 0f);
             using CancellationTokenSource cts = new();
             cts.Cancel(); // pre-cancel — CompleteAsync should throw immediately
             LlmCompletionRequest req = new()
             {
-                AgentRoleId = BuiltInAgentRoleIds.Programmer,
+                AgentRoleId = BuiltInAgentRoleIds.Agent,
                 TraceId = "t-out",
                 UserPayload = "x"
             };
             try
             {
-                await dec.CompleteAsync(req, cts.Token);
-                Assert.Fail("expected OperationCanceledException");
+                await dec.CompleteAsync(request: req, cancellationToken: cts.Token);
+                Assert.Fail(message: "expected OperationCanceledException");
             }
             catch (OperationCanceledException)
             {
@@ -629,10 +640,10 @@ namespace CoreAI.Tests.EditMode
                 // If somebody called CompleteAsync instead of streaming, the test
                 // will notice through Ok=true and Content = concat(parts), but it
                 // will be a single chunk (the fallback path) - the sign of the bug.
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = true,
-                    Content = string.Concat(_parts)
+                    Content = string.Concat(values: _parts)
                 });
             }
 
@@ -660,22 +671,21 @@ namespace CoreAI.Tests.EditMode
             // through CompleteAsync, and streaming "would not be visible" (as in issue 2).
             SpyLogger spy = new();
             StreamingMockLlm inner = new("Hel", "lo,", " wo", "rld!");
-            LoggingLlmClientDecorator dec = new(inner, spy, 0f);
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: spy, requestTimeoutSeconds: 0f);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in dec.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "Tester", TraceId = "s1", UserPayload = "hi" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest
+                                   { AgentRoleId = "Tester", TraceId = "s1", UserPayload = "hi" }))
+                chunks.Add(item: chunk);
 
             // 4 text chunks + 1 final = 5 chunks (not 1, as it was on the fallback path)
-            Assert.AreEqual(5, chunks.Count, "Streaming must forward chunks as they arrive");
-            Assert.AreEqual("Hel", chunks[0].Text);
-            Assert.AreEqual("lo,", chunks[1].Text);
-            Assert.AreEqual(" wo", chunks[2].Text);
-            Assert.AreEqual("rld!", chunks[3].Text);
-            Assert.IsTrue(chunks[4].IsDone, "The last chunk must be the terminal one");
+            Assert.AreEqual(expected: 5, actual: chunks.Count, message: "Streaming must forward chunks as they arrive");
+            Assert.AreEqual(expected: "Hel", actual: chunks[index: 0].Text);
+            Assert.AreEqual(expected: "lo,", actual: chunks[index: 1].Text);
+            Assert.AreEqual(expected: " wo", actual: chunks[index: 2].Text);
+            Assert.AreEqual(expected: "rld!", actual: chunks[index: 3].Text);
+            Assert.IsTrue(condition: chunks[index: 4].IsDone, message: "The last chunk must be the terminal one");
         }
 
         [Test]
@@ -683,57 +693,59 @@ namespace CoreAI.Tests.EditMode
         {
             SpyLogger spy = new();
             StreamingMockLlm inner = new("a", "b");
-            LoggingLlmClientDecorator dec = new(inner, spy, 0f);
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: spy, requestTimeoutSeconds: 0f);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in dec.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "Tester", TraceId = "s2", UserPayload = "hi" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest
+                                   { AgentRoleId = "Tester", TraceId = "s2", UserPayload = "hi" }))
+                chunks.Add(item: chunk);
 
-            string joined = string.Join("\n", spy.Lines);
-            StringAssert.Contains("s2", joined, "The traceId must be there");
-            StringAssert.Contains("(stream)", joined, "The streaming call marker");
-            StringAssert.Contains("LLM >", joined, "The start log line");
-            StringAssert.Contains("LLM <", joined, "The successful completion log line");
-            StringAssert.Contains("chunks=2", joined, "The number of text chunks must be there");
-            StringAssert.Contains("promptBudget", joined);
+            string joined = string.Join(separator: "\n", values: spy.Lines);
+            StringAssert.Contains(expected: "s2", actual: joined, message: "The traceId must be there");
+            StringAssert.Contains(expected: "(stream)", actual: joined, message: "The streaming call marker");
+            StringAssert.Contains(expected: "LLM >", actual: joined, message: "The start log line");
+            StringAssert.Contains(expected: "LLM <", actual: joined, message: "The successful completion log line");
+            StringAssert.Contains(expected: "chunks=2", actual: joined,
+                message: "The number of text chunks must be there");
+            StringAssert.Contains(expected: "promptBudget", actual: joined);
         }
 
         [Test]
         public void PromptBudget_CountWordsAndEstimateTokensRough()
         {
-            Assert.AreEqual(0, LoggingLlmClientDecorator.CountWords(null));
-            Assert.AreEqual(0, LoggingLlmClientDecorator.CountWords("   "));
-            Assert.AreEqual(1, LoggingLlmClientDecorator.CountWords("a"));
-            Assert.AreEqual(2, LoggingLlmClientDecorator.CountWords("hello world"));
-            Assert.AreEqual(1, LoggingLlmClientDecorator.EstimateTokensRough("abcd"));
-            Assert.AreEqual(2, LoggingLlmClientDecorator.EstimateTokensRough("abcde"));
+            Assert.AreEqual(expected: 0, actual: LoggingLlmClientDecorator.CountWords(text: null));
+            Assert.AreEqual(expected: 0, actual: LoggingLlmClientDecorator.CountWords(text: "   "));
+            Assert.AreEqual(expected: 1, actual: LoggingLlmClientDecorator.CountWords(text: "a"));
+            Assert.AreEqual(expected: 2, actual: LoggingLlmClientDecorator.CountWords(text: "hello world"));
+            Assert.AreEqual(expected: 1, actual: LoggingLlmClientDecorator.EstimateTokensRough(text: "abcd"));
+            Assert.AreEqual(expected: 2, actual: LoggingLlmClientDecorator.EstimateTokensRough(text: "abcde"));
         }
 
         [Test]
         public void PromptBudget_FormatLine_SplitsSystemAndChat()
         {
-            string line = LoggingLlmClientDecorator.FormatPromptBudgetLine("sys", "user one two");
-            StringAssert.Contains("promptBudget", line);
-            StringAssert.Contains("systemSplit", line);
-            StringAssert.Contains("total=3", line);
-            StringAssert.Contains("core=3", line);
-            StringAssert.Contains("memory=0", line);
-            StringAssert.Contains("toolsDef~0(0 tools)", line);
-            StringAssert.Contains("chat chars=12", line);
-            StringAssert.Contains("estTok~3", line);
-            StringAssert.Contains("words~3", line);
+            string line =
+                LoggingLlmClientDecorator.FormatPromptBudgetLine(systemPrompt: "sys", userPayload: "user one two");
+            StringAssert.Contains(expected: "promptBudget", actual: line);
+            StringAssert.Contains(expected: "systemSplit", actual: line);
+            StringAssert.Contains(expected: "total=3", actual: line);
+            StringAssert.Contains(expected: "core=3", actual: line);
+            StringAssert.Contains(expected: "memory=0", actual: line);
+            StringAssert.Contains(expected: "toolsDef~0(0 tools)", actual: line);
+            StringAssert.Contains(expected: "chat chars=12", actual: line);
+            StringAssert.Contains(expected: "estTok~3", actual: line);
+            StringAssert.Contains(expected: "words~3", actual: line);
         }
 
         [Test]
         public void SplitSystemCoreAndMemory_UsesOrchestratorDelimiter()
         {
             string sys = "role prompt" + LoggingLlmClientDecorator.OrchestratorMemorySectionDelimiter + "mem line one";
-            LoggingLlmClientDecorator.SplitSystemCoreAndMemory(sys, out string core, out string mem);
-            Assert.AreEqual("role prompt", core);
-            Assert.AreEqual("mem line one", mem);
+            LoggingLlmClientDecorator.SplitSystemCoreAndMemory(systemPrompt: sys, corePrompt: out string core,
+                memoryBody: out string mem);
+            Assert.AreEqual(expected: "role prompt", actual: core);
+            Assert.AreEqual(expected: "mem line one", actual: mem);
         }
 
         private sealed class StubTool : ILlmTool
@@ -748,80 +760,86 @@ namespace CoreAI.Tests.EditMode
         public async Task ContentLoggingDisabled_SuppressesPromptAndResponse_KeepsMetadata()
         {
             SpyLogger spy = new();
-            MockLlm inner = new(0, new LlmCompletionResult { Ok = true, Content = "SECRET_RESPONSE_BODY" });
-            LoggingLlmClientDecorator dec = new(inner, spy, 0f, 0,
-                false, false);
+            MockLlm inner = new(delayMs: 0,
+                result: new LlmCompletionResult { Ok = true, Content = "SECRET_RESPONSE_BODY" });
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: spy, requestTimeoutSeconds: 0f,
+                maxHttpRetryAttempts: 0,
+                logPromptContent: false, logResponseContent: false);
             LlmCompletionRequest req = new()
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 TraceId = "priv1",
                 SystemPrompt = "SECRET_SYSTEM_PROMPT",
                 UserPayload = "SECRET_USER_PII"
             };
 
-            LlmCompletionResult r = await dec.CompleteAsync(req);
-            Assert.IsTrue(r.Ok);
-            string joined = string.Join("\n", spy.Lines);
+            LlmCompletionResult r = await dec.CompleteAsync(request: req);
+            Assert.IsTrue(condition: r.Ok);
+            string joined = string.Join(separator: "\n", values: spy.Lines);
 
-            StringAssert.DoesNotContain("SECRET_SYSTEM_PROMPT", joined);
-            StringAssert.DoesNotContain("SECRET_USER_PII", joined);
-            StringAssert.DoesNotContain("SECRET_RESPONSE_BODY", joined);
-            StringAssert.Contains("(content logging disabled)", joined);
+            StringAssert.DoesNotContain(expected: "SECRET_SYSTEM_PROMPT", actual: joined);
+            StringAssert.DoesNotContain(expected: "SECRET_USER_PII", actual: joined);
+            StringAssert.DoesNotContain(expected: "SECRET_RESPONSE_BODY", actual: joined);
+            StringAssert.Contains(expected: "(content logging disabled)", actual: joined);
             // WHY: non-sensitive metadata (traceId, char counts, budget) must still be logged.
-            StringAssert.Contains("priv1", joined);
-            StringAssert.Contains("promptBudget", joined);
-            StringAssert.Contains($"system ({"SECRET_SYSTEM_PROMPT".Length} chars)", joined);
+            StringAssert.Contains(expected: "priv1", actual: joined);
+            StringAssert.Contains(expected: "promptBudget", actual: joined);
+            StringAssert.Contains(expected: $"system ({"SECRET_SYSTEM_PROMPT".Length} chars)", actual: joined);
         }
 
         [Test]
         public async Task ContentLoggingEnabledByDefault_LogsPromptAndResponse()
         {
             SpyLogger spy = new();
-            MockLlm inner = new(0, new LlmCompletionResult { Ok = true, Content = "VISIBLE_RESPONSE" });
-            LoggingLlmClientDecorator dec = new(inner, spy, 0f);
+            MockLlm inner = new(delayMs: 0,
+                result: new LlmCompletionResult { Ok = true, Content = "VISIBLE_RESPONSE" });
+            LoggingLlmClientDecorator dec = new(inner: inner, logger: spy, requestTimeoutSeconds: 0f);
             LlmCompletionRequest req = new()
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 TraceId = "priv2",
                 SystemPrompt = "VISIBLE_SYSTEM",
                 UserPayload = "VISIBLE_USER"
             };
 
-            LlmCompletionResult r = await dec.CompleteAsync(req);
-            Assert.IsTrue(r.Ok);
-            string joined = string.Join("\n", spy.Lines);
-            StringAssert.Contains("VISIBLE_SYSTEM", joined);
-            StringAssert.Contains("VISIBLE_USER", joined);
-            StringAssert.Contains("VISIBLE_RESPONSE", joined);
+            LlmCompletionResult r = await dec.CompleteAsync(request: req);
+            Assert.IsTrue(condition: r.Ok);
+            string joined = string.Join(separator: "\n", values: spy.Lines);
+            StringAssert.Contains(expected: "VISIBLE_SYSTEM", actual: joined);
+            StringAssert.Contains(expected: "VISIBLE_USER", actual: joined);
+            StringAssert.Contains(expected: "VISIBLE_RESPONSE", actual: joined);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task Streaming_FaultAfterCallerCancel_EndsAsTheCancellation(bool typed)
         {
             // WHY: the decorator mapped a thrown fault to its own code even after the caller had cancelled, so
             // a socket the stop disposed reached the chat as "provider error" (LlmCancellation owns the rule).
             using CancellationTokenSource caller = new();
             Exception fault = typed
-                ? new LlmClientException("socket disposed", LlmErrorCode.BackendUnavailable, 503)
-                : new InvalidOperationException("socket disposed");
+                ? new LlmClientException(message: "socket disposed", errorCode: LlmErrorCode.BackendUnavailable,
+                    httpStatus: 503)
+                : new InvalidOperationException(message: "socket disposed");
             SpyLogger spy = new();
-            LoggingLlmClientDecorator dec = new(new CancelThenThrowStreamingMock(fault, caller.Cancel), spy, 0f);
+            LoggingLlmClientDecorator dec =
+                new(inner: new CancelThenThrowStreamingMock(fault: fault, cancelCaller: caller.Cancel), logger: spy,
+                    requestTimeoutSeconds: 0f);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in dec.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "Tester", TraceId = "c1", UserPayload = "hi" },
-                               caller.Token))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest
+                                   { AgentRoleId = "Tester", TraceId = "c1", UserPayload = "hi" },
+                               cancellationToken: caller.Token))
+                chunks.Add(item: chunk);
 
-            LlmStreamChunk terminal = chunks[chunks.Count - 1];
-            Assert.IsTrue(terminal.IsDone);
-            Assert.AreEqual(LlmErrorCode.Cancelled, terminal.ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, terminal.Error, "The text agrees with the code.");
-            StringAssert.Contains("socket disposed", string.Join("\n", spy.Lines),
-                "The log still says what actually broke while stopping.");
+            LlmStreamChunk terminal = chunks[index: chunks.Count - 1];
+            Assert.IsTrue(condition: terminal.IsDone);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: terminal.ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: terminal.Error,
+                message: "The text agrees with the code.");
+            StringAssert.Contains(expected: "socket disposed", actual: string.Join(separator: "\n", values: spy.Lines),
+                message: "The log still says what actually broke while stopping.");
         }
 
         [Test]
@@ -830,20 +848,21 @@ namespace CoreAI.Tests.EditMode
             using CancellationTokenSource caller = new();
             SpyLogger spy = new();
             LoggingLlmClientDecorator dec = new(
-                new CancelThenThrowStreamingMock(
-                    new LlmClientException("HTTP 503", LlmErrorCode.BackendUnavailable, 503), () => { }),
-                spy, 0f);
+                inner: new CancelThenThrowStreamingMock(
+                    fault: new LlmClientException(message: "HTTP 503", errorCode: LlmErrorCode.BackendUnavailable,
+                        httpStatus: 503), () => { }),
+                logger: spy, requestTimeoutSeconds: 0f);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in dec.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "Tester", TraceId = "c2", UserPayload = "hi" },
-                               caller.Token))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest
+                                   { AgentRoleId = "Tester", TraceId = "c2", UserPayload = "hi" },
+                               cancellationToken: caller.Token))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(LlmErrorCode.BackendUnavailable, chunks[chunks.Count - 1].ErrorCode);
-            Assert.AreEqual("HTTP 503", chunks[chunks.Count - 1].Error);
+            Assert.AreEqual(expected: LlmErrorCode.BackendUnavailable,
+                actual: chunks[index: chunks.Count - 1].ErrorCode);
+            Assert.AreEqual(expected: "HTTP 503", actual: chunks[index: chunks.Count - 1].Error);
         }
 
         [Test]
@@ -852,20 +871,22 @@ namespace CoreAI.Tests.EditMode
             // WHY: the retry attempt's fault-to-result conversion classified by exception type alone; with the
             // caller gone the structured failure said "provider error" about a request nobody was waiting for.
             using CancellationTokenSource caller = new();
-            RateLimitThenCancelAndThrowMock inner = new(caller.Cancel);
+            RateLimitThenCancelAndThrowMock inner = new(cancelCaller: caller.Cancel);
             LoggingLlmClientDecorator sut = new(
-                inner, new SpyLogger(), 0f, 3, true, true, new TokenIgnoringDelayMarshaler());
+                inner: inner, logger: new SpyLogger(), requestTimeoutSeconds: 0f, maxHttpRetryAttempts: 3,
+                logPromptContent: true, logResponseContent: true, asyncMarshaler: new TokenIgnoringDelayMarshaler());
 
-            LlmCompletionResult result = await sut.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await sut.CompleteAsync(request: new LlmCompletionRequest
             {
-                AgentRoleId = BuiltInAgentRoleIds.Creator,
+                AgentRoleId = ExampleAgentRoleIds.Creator,
                 UserPayload = "x"
-            }, caller.Token);
+            }, cancellationToken: caller.Token);
 
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual(LlmErrorCode.Cancelled, result.ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, result.Error);
-            Assert.AreEqual(2, inner.CompleteCallCount, "The 429 was retried once; the fault ended it.");
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: result.ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: result.Error);
+            Assert.AreEqual(expected: 2, actual: inner.CompleteCallCount,
+                message: "The 429 was retried once; the fault ended it.");
         }
 
         /// <summary>Streams one text chunk, then cancels the caller and throws the configured fault.</summary>
@@ -884,7 +905,7 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                throw new NotSupportedException("streaming only");
+                throw new NotSupportedException(message: "streaming only");
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -916,8 +937,7 @@ namespace CoreAI.Tests.EditMode
             {
                 CompleteCallCount++;
                 if (CompleteCallCount == 1)
-                {
-                    return Task.FromResult(new LlmCompletionResult
+                    return Task.FromResult(result: new LlmCompletionResult
                     {
                         Ok = false,
                         Error = "HTTP 429",
@@ -925,10 +945,9 @@ namespace CoreAI.Tests.EditMode
                         HttpStatus = 429,
                         RetryAfterSeconds = 1
                     });
-                }
 
                 _cancelCaller();
-                throw new InvalidOperationException("socket disposed");
+                throw new InvalidOperationException(message: "socket disposed");
             }
         }
 
@@ -939,11 +958,12 @@ namespace CoreAI.Tests.EditMode
             {
                 new StubTool { Name = "ping", Description = "pong", ParametersSchema = "{}" }
             };
-            int d = LoggingLlmClientDecorator.EstimateToolsCatalogChars(tools);
-            Assert.Greater(d, 50);
-            string line = LoggingLlmClientDecorator.FormatPromptBudgetLine("x", "y", tools);
-            StringAssert.Contains("toolsDef~", line);
-            StringAssert.Contains("(1 tools)", line);
+            int d = LoggingLlmClientDecorator.EstimateToolsCatalogChars(tools: tools);
+            Assert.Greater(arg1: d, arg2: 50);
+            string line =
+                LoggingLlmClientDecorator.FormatPromptBudgetLine(systemPrompt: "x", userPayload: "y", tools: tools);
+            StringAssert.Contains(expected: "toolsDef~", actual: line);
+            StringAssert.Contains(expected: "(1 tools)", actual: line);
         }
     }
 }

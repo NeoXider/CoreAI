@@ -15,7 +15,7 @@ namespace CoreAI.Infrastructure.Llm
     /// tokens (if the backend fills <see cref="LlmCompletionResult"/>),
     /// prompt/response previews, and HTTP retry with exponential backoff.
     /// </summary>
-    public sealed class LoggingLlmClientDecorator : ILlmClient
+    public sealed class LoggingLlmClientDecorator : ILlmClient, ILlmRequestRouteSource
     {
         private const int SystemPreviewChars = 1200;
         private const int UserPreviewChars = 1600;
@@ -63,12 +63,12 @@ namespace CoreAI.Infrastructure.Llm
 
         private string PromptPreview(string text, int maxChars)
         {
-            return _logPromptContent ? Preview(text, maxChars) : ContentDisabledPlaceholder;
+            return _logPromptContent ? Preview(text: text, maxChars: maxChars) : ContentDisabledPlaceholder;
         }
 
         private string ResponseContentPreview(string text, int maxChars)
         {
-            return _logResponseContent ? Preview(text, maxChars) : ContentDisabledPlaceholder;
+            return _logResponseContent ? Preview(text: text, maxChars: maxChars) : ContentDisabledPlaceholder;
         }
 
         /// <summary>Inner.</summary>
@@ -78,43 +78,48 @@ namespace CoreAI.Infrastructure.Llm
         public bool SupportsNativeToolCalling => _inner?.SupportsNativeToolCalling == true;
 
         /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => _inner?.SupportsSubAgentTokenBudget == true;
+
+        /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
-            _inner?.ResolveRequestSettings(request);
+            _inner?.ResolveRequestSettings(request: request);
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId)
         {
-            return _inner?.SupportsNativeToolCallingForRole(agentRoleId) == true;
+            return _inner?.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId) == true;
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner?.SupportsNativeToolCallingForRole(agentRoleId, routingProfileId) == true;
+            return _inner?.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId) == true;
         }
+
+        LlmRoleRouteSnapshot ILlmRequestRouteSource.CaptureRequestRoute(string roleId, string routingProfileId) =>
+            (_inner as ILlmRequestRouteSource)?.CaptureRequestRoute(roleId: roleId, routingProfileId: routingProfileId);
 
         /// <inheritdoc />
         public int? ResolveContextWindowTokensForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner?.ResolveContextWindowTokensForRole(agentRoleId, routingProfileId);
+            return _inner?.ResolveContextWindowTokensForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
 
         /// <inheritdoc />
         public void SetTools(IReadOnlyList<ILlmTool> tools)
         {
-            _inner?.SetTools(tools);
+            _inner?.SetTools(tools: tools);
         }
 
         /// <summary>Peels all <see cref="LoggingLlmClientDecorator"/> from the top of the chain.</summary>
         public static ILlmClient Unwrap(ILlmClient client)
         {
             ILlmClient c = client;
-            while (c is LoggingLlmClientDecorator d)
-            {
-                c = d.Inner;
-            }
+            while (c is LoggingLlmClientDecorator d) c = d.Inner;
 
             return c;
         }
@@ -126,36 +131,35 @@ namespace CoreAI.Infrastructure.Llm
         {
             if (request == null)
             {
-                _logger.Warn($"LLM | backend={_backendLabel} | request=null", LogTag.Llm);
+                _logger.Warn(message: $"LLM | backend={_backendLabel} | request=null", tag: LogTag.Llm);
                 return new LlmCompletionResult { Ok = false, Error = "LlmCompletionRequest is null" };
             }
 
-            if (_inner is ILlmPreflightAnnotator routing)
-            {
-                routing.PreflightAnnotate(request);
-            }
+            if (_inner is ILlmPreflightAnnotator routing) routing.PreflightAnnotate(request: request);
 
-            _inner.ResolveRequestSettings(request);
-            using IDisposable requestHeaders = LlmRequestHeaderScopes.Begin(_inner, request);
+            _inner.ResolveRequestSettings(request: request);
+            using IDisposable requestHeaders = LlmRequestHeaderScopes.Begin(client: _inner, request: request);
 
-            string trace = string.IsNullOrWhiteSpace(request.TraceId) ? "-" : request.TraceId.Trim();
-            string role = string.IsNullOrWhiteSpace(request.AgentRoleId)
+            string trace = string.IsNullOrWhiteSpace(value: request.TraceId) ? "-" : request.TraceId.Trim();
+            string role = string.IsNullOrWhiteSpace(value: request.AgentRoleId)
                 ? "(role not set)"
                 : request.AgentRoleId.Trim();
             string system = request.SystemPrompt ?? "";
             string user = request.UserPayload ?? "";
-            string backendLine = string.IsNullOrWhiteSpace(request.RoutingProfileId)
+            string backendLine = string.IsNullOrWhiteSpace(value: request.RoutingProfileId)
                 ? _backendLabel
                 : $"{_backendLabel}->{request.RoutingProfileId.Trim()}";
 
             // WHY once per request: the budget line scans the whole system prompt and every tool schema;
             // it depends only on the request, so the completion log line reuses this instance.
-            string promptBudgetLine = FormatPromptBudgetLine(system, user, request.Tools);
+            string promptBudgetLine =
+                FormatPromptBudgetLine(systemPrompt: system, userPayload: user, tools: request.Tools);
             _logger.Info(
-                $"LLM > traceId={trace} role={role} backend={backendLine} reasoning={request.EffectiveReasoningEffort} dialect={request.EffectiveReasoningDialect} temperature={request.EffectiveTemperature?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "default"} maxTokens={request.EffectiveMaxOutputTokens?.ToString() ?? "default"}\n" +
-                $"  system ({system.Length} chars): {PromptPreview(system, SystemPreviewChars)}\n" +
-                $"  user ({user.Length} chars): {PromptPreview(user, UserPreviewChars)}\n" +
-                $"  {promptBudgetLine}", LogTag.Llm);
+                message:
+                $"LLM > traceId={trace} role={role} backend={backendLine} reasoning={request.EffectiveReasoningEffort} dialect={request.EffectiveReasoningDialect} temperature={request.EffectiveTemperature?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "default"} maxTokens={request.EffectiveMaxOutputTokens?.ToString() ?? "default"}\n" +
+                $"  system ({system.Length} chars): {PromptPreview(text: system, maxChars: SystemPreviewChars)}\n" +
+                $"  user ({user.Length} chars): {PromptPreview(text: user, maxChars: UserPreviewChars)}\n" +
+                $"  {promptBudgetLine}", tag: LogTag.Llm);
 
             Stopwatch sw = Stopwatch.StartNew();
             LlmCompletionResult result = null;
@@ -170,60 +174,69 @@ namespace CoreAI.Infrastructure.Llm
             // up to a minute of waiting at N=3, all of it spent with the learner staring at a typing
             // indicator.
             LlmClientException retryableException = null;
+            int maxHttpRetryAttempts = _inner is ILlmTransientRetryOwner ? 0 : _maxHttpRetryAttempts;
+#if COREAI_LLM
+            if (LlmTransientRetryScope.Current != null) maxHttpRetryAttempts = 0;
+#endif
             int retryAfterSeconds = 0;
             try
             {
-                result = await CompleteInner(request, cancellationToken);
+                result = await CompleteInner(request: request, cancellationToken: cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
                 throw; // honour caller cancellation (timeout or user stop)
             }
             catch (LlmClientException httpEx) when (
-                _maxHttpRetryAttempts > 0 &&
-                IsRetryableHttpError(httpEx, out retryAfterSeconds))
+                maxHttpRetryAttempts > 0 &&
+                IsRetryableHttpError(ex: httpEx, retryAfterSeconds: out retryAfterSeconds))
             {
                 retryableException = httpEx;
             }
 
             int retriesUsed = 0;
-            while (_maxHttpRetryAttempts > 0 &&
+            while (maxHttpRetryAttempts > 0 &&
                    (retryableException != null ||
-                    (!HasExecutedToolCalls(result) && IsRetryableFailureResult(result, out retryAfterSeconds))))
+                    (!HasExecutedToolCalls(result: result) &&
+                     IsRetryableFailureResult(r: result, retryAfterSeconds: out retryAfterSeconds))))
             {
                 // WHY: a retry is never the answer to a caller that has stopped listening, and the delay
                 // helper is host-provided - its honouring of the token is not something to rely on here.
                 cancellationToken.ThrowIfCancellationRequested();
-                if (retriesUsed >= _maxHttpRetryAttempts)
+                if (retriesUsed >= maxHttpRetryAttempts)
                 {
                     sw.Stop();
-                    LlmCompletionResult exhausted = BuildRetriesExhaustedFailure(retryableException, result);
+                    LlmCompletionResult exhausted =
+                        BuildRetriesExhaustedFailure(thrown: retryableException, returned: result);
                     _logger.Warn(
-                        $"LLM x traceId={trace} role={role} backend={backendLine} | {exhausted.Error}", LogTag.Llm);
+                        message: $"LLM x traceId={trace} role={role} backend={backendLine} | {exhausted.Error}",
+                        tag: LogTag.Llm);
                     return exhausted;
                 }
 
                 LlmErrorCode failureCode = retryableException?.ErrorCode ?? result.ErrorCode;
                 string failureKind = retryableException != null ? "" : " (failed completion)";
                 int waitSec = retryAfterSeconds > 0
-                    ? Math.Min(retryAfterSeconds, MaxRetryCapSeconds)
-                    : ComputeBackoff(retriesUsed);
+                    ? Math.Min(val1: retryAfterSeconds, val2: MaxRetryCapSeconds)
+                    : ComputeBackoff(attempt: retriesUsed);
                 _logger.Warn(
+                    message:
                     $"LLM ~ traceId={trace} role={role} | {failureCode} - retry {retriesUsed + 1}/{_maxHttpRetryAttempts} after {waitSec}s{failureKind}",
-                    LogTag.Llm);
-                await _asyncMarshaler.DelayAsync(waitSec * 1000, cancellationToken);
+                    tag: LogTag.Llm);
+                await _asyncMarshaler.DelayAsync(milliseconds: waitSec * 1000, cancellationToken: cancellationToken);
                 retriesUsed++;
 
                 try
                 {
-                    result = await CompleteInner(request, cancellationToken);
+                    result = await CompleteInner(request: request, cancellationToken: cancellationToken);
                     retryableException = null;
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
                     throw; // honour caller cancellation during a retry attempt
                 }
-                catch (LlmClientException retryEx) when (IsRetryableHttpError(retryEx, out retryAfterSeconds))
+                catch (LlmClientException retryEx) when (IsRetryableHttpError(ex: retryEx,
+                                                             retryAfterSeconds: out retryAfterSeconds))
                 {
                     retryableException = retryEx;
                     result = null;
@@ -238,10 +251,12 @@ namespace CoreAI.Infrastructure.Llm
                     // its banner by ErrorCode, and a lost code turned the "teacher unavailable" banner
                     // into raw English text inside the chat bubble.
                     sw.Stop();
-                    LlmCompletionResult failure = BuildThrownFailure(nonRetryEx, cancellationToken);
+                    LlmCompletionResult failure =
+                        BuildThrownFailure(exception: nonRetryEx, cancellationToken: cancellationToken);
                     _logger.Warn(
-                        $"LLM x traceId={trace} role={role} backend={backendLine} | {failure.Error}" +
-                        DescribeFaultBehindCancellation(failure.ErrorCode, nonRetryEx), LogTag.Llm);
+                        message: $"LLM x traceId={trace} role={role} backend={backendLine} | {failure.Error}" +
+                                 DescribeFaultBehindCancellation(code: failure.ErrorCode, fault: nonRetryEx),
+                        tag: LogTag.Llm);
                     return failure;
                 }
             }
@@ -252,8 +267,9 @@ namespace CoreAI.Infrastructure.Llm
             if (result == null)
             {
                 _logger.Warn(
+                    message:
                     $"LLM x traceId={trace} role={role} backend={backendLine} wallMs={wallMs:F0} | result is null",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
                 // WHY: A missing result means "the provider handed back nothing", and the code has to say
                 // so: None is on no consumer's list of unavailability categories.
                 return new LlmCompletionResult
@@ -267,18 +283,21 @@ namespace CoreAI.Infrastructure.Llm
             if (!result.Ok)
             {
                 _logger.Warn(
+                    message:
                     $"LLM x traceId={trace} role={role} backend={backendLine} wallMs={wallMs:F0} | {result.Error ?? "(no text)"}",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
                 return result;
             }
 
             string content = result.Content ?? "";
-            string tokLine = FormatTokenLine(result, wallMs, content.Length, promptBudgetLine);
-            string toolsLine = FormatExecutedTools(result.ExecutedToolCalls);
+            string tokLine = FormatTokenLine(result: result, wallMs: wallMs, outChars: content.Length,
+                promptBudgetLine: promptBudgetLine);
+            string toolsLine = FormatExecutedTools(traces: result.ExecutedToolCalls);
             _logger.Info(
+                message:
                 $"LLM < traceId={trace} role={role} backend={backendLine} wallMs={wallMs:F0} | {tokLine}{toolsLine}\n" +
-                $"  content ({content.Length} chars): {ResponseContentPreview(content, ResponsePreviewChars)}",
-                LogTag.Llm);
+                $"  content ({content.Length} chars): {ResponseContentPreview(text: content, maxChars: ResponsePreviewChars)}",
+                tag: LogTag.Llm);
 
             return result;
         }
@@ -294,7 +313,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static int ComputeBackoffBase(int attempt)
         {
-            return (int)Math.Min(2 * Math.Pow(2, attempt), MaxRetryCapSeconds);
+            return (int)Math.Min(val1: 2 * Math.Pow(x: 2, y: attempt), val2: MaxRetryCapSeconds);
         }
 
         /// <summary>
@@ -305,13 +324,10 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static int ComputeBackoffDelay(int attempt, Random random)
         {
-            int baseDelay = ComputeBackoffBase(attempt);
-            if (random == null)
-            {
-                return baseDelay;
-            }
+            int baseDelay = ComputeBackoffBase(attempt: attempt);
+            if (random == null) return baseDelay;
 
-            return random.Next(0, baseDelay + 1);
+            return random.Next(minValue: 0, maxValue: baseDelay + 1);
         }
 
         /// <summary>Computes the jittered retry backoff delay for a zero-based retry attempt.</summary>
@@ -319,7 +335,7 @@ namespace CoreAI.Infrastructure.Llm
         {
             lock (BackoffRandomLock)
             {
-                return ComputeBackoffDelay(attempt, BackoffRandom);
+                return ComputeBackoffDelay(attempt: attempt, random: BackoffRandom);
             }
         }
 
@@ -348,15 +364,9 @@ namespace CoreAI.Infrastructure.Llm
         private static bool IsRetryableFailureResult(LlmCompletionResult r, out int retryAfterSeconds)
         {
             retryAfterSeconds = 0;
-            if (r == null || r.Ok)
-            {
-                return false;
-            }
+            if (r == null || r.Ok) return false;
 
-            if (r.ErrorCode != LlmErrorCode.RateLimited && r.ErrorCode != LlmErrorCode.BackendUnavailable)
-            {
-                return false;
-            }
+            if (r.ErrorCode != LlmErrorCode.RateLimited && r.ErrorCode != LlmErrorCode.BackendUnavailable) return false;
 
             retryAfterSeconds = r.RetryAfterSeconds ?? 0;
             return true;
@@ -423,25 +433,18 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static bool HasInvokedToolCalls(IReadOnlyList<LlmToolCallTrace> traces)
         {
-            if (traces == null || traces.Count == 0)
-            {
-                return false;
-            }
+            if (traces == null || traces.Count == 0) return false;
 
             for (int i = 0; i < traces.Count; i++)
-            {
-                if (TraceIndicatesInvocation(traces[i]))
-                {
+                if (TraceIndicatesInvocation(trace: traces[index: i]))
                     return true;
-                }
-            }
 
             return false;
         }
 
         private static bool HasExecutedToolCalls(LlmCompletionResult result)
         {
-            return HasInvokedToolCalls(result?.ExecutedToolCalls);
+            return HasInvokedToolCalls(traces: result?.ExecutedToolCalls);
         }
 
         /// <summary>
@@ -456,7 +459,8 @@ namespace CoreAI.Infrastructure.Llm
 #if UNITY_WEBGL && !UNITY_EDITOR
             return _inner.CompleteAsync(request, cancellationToken).ConfigureAwait(true);
 #else
-            return _inner.CompleteAsync(request, cancellationToken).ConfigureAwait(false);
+            return _inner.CompleteAsync(request: request, cancellationToken: cancellationToken)
+                .ConfigureAwait(continueOnCapturedContext: false);
 #endif
         }
 
@@ -470,7 +474,6 @@ namespace CoreAI.Infrastructure.Llm
             LlmCompletionResult returned)
         {
             if (thrown != null)
-            {
                 return new LlmCompletionResult
                 {
                     Ok = false,
@@ -480,7 +483,6 @@ namespace CoreAI.Infrastructure.Llm
                     RetryAfterSeconds = thrown.RetryAfterSeconds,
                     ProviderErrorBody = thrown.ProviderErrorBody
                 };
-            }
 
             return new LlmCompletionResult
             {
@@ -501,13 +503,15 @@ namespace CoreAI.Infrastructure.Llm
         private static LlmCompletionResult BuildThrownFailure(Exception exception, CancellationToken cancellationToken)
         {
             LlmClientException typed = exception as LlmClientException;
-            LlmErrorCode code = ResolveErrorCode(exception, cancellationToken);
+            LlmErrorCode code = ResolveErrorCode(ex: exception, callerToken: cancellationToken);
             return new LlmCompletionResult
             {
                 Ok = false,
                 Error = code == LlmErrorCode.Cancelled
                     ? LlmCancellation.CancelledErrorText
-                    : typed != null ? $"{typed.ErrorCode}: {typed.Message}" : exception.Message,
+                    : typed != null
+                        ? $"{typed.ErrorCode}: {typed.Message}"
+                        : exception.Message,
                 ErrorCode = code,
                 HttpStatus = typed?.HttpStatus,
                 RetryAfterSeconds = typed?.RetryAfterSeconds,
@@ -543,24 +547,21 @@ namespace CoreAI.Infrastructure.Llm
         {
             if (request == null)
             {
-                _logger.Warn($"LLM stream | backend={_backendLabel} | request=null", LogTag.Llm);
+                _logger.Warn(message: $"LLM stream | backend={_backendLabel} | request=null", tag: LogTag.Llm);
                 yield return new LlmStreamChunk { IsDone = true, Error = "LlmCompletionRequest is null" };
                 yield break;
             }
 
-            if (_inner is ILlmPreflightAnnotator routing)
-            {
-                routing.PreflightAnnotate(request);
-            }
+            if (_inner is ILlmPreflightAnnotator routing) routing.PreflightAnnotate(request: request);
 
-            _inner.ResolveRequestSettings(request);
-            using IDisposable requestHeaders = LlmRequestHeaderScopes.Begin(_inner, request);
+            _inner.ResolveRequestSettings(request: request);
+            using IDisposable requestHeaders = LlmRequestHeaderScopes.Begin(client: _inner, request: request);
 
-            string trace = string.IsNullOrWhiteSpace(request.TraceId) ? "-" : request.TraceId.Trim();
-            string role = string.IsNullOrWhiteSpace(request.AgentRoleId)
+            string trace = string.IsNullOrWhiteSpace(value: request.TraceId) ? "-" : request.TraceId.Trim();
+            string role = string.IsNullOrWhiteSpace(value: request.AgentRoleId)
                 ? "(role not set)"
                 : request.AgentRoleId.Trim();
-            string backendLine = string.IsNullOrWhiteSpace(request.RoutingProfileId)
+            string backendLine = string.IsNullOrWhiteSpace(value: request.RoutingProfileId)
                 ? _backendLabel
                 : $"{_backendLabel}->{request.RoutingProfileId.Trim()}";
             string streamSystem = request.SystemPrompt ?? "";
@@ -568,12 +569,14 @@ namespace CoreAI.Infrastructure.Llm
             IReadOnlyList<ILlmTool> streamTools = request.Tools;
 
             // WHY once per request: see CompleteAsync - the completion line reuses the same text.
-            string promptBudgetLine = FormatPromptBudgetLine(streamSystem, streamUser, streamTools);
+            string promptBudgetLine =
+                FormatPromptBudgetLine(systemPrompt: streamSystem, userPayload: streamUser, tools: streamTools);
             _logger.Info(
-                $"LLM > (stream) traceId={trace} role={role} backend={backendLine} reasoning={request.EffectiveReasoningEffort} dialect={request.EffectiveReasoningDialect} temperature={request.EffectiveTemperature?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "default"} maxTokens={request.EffectiveMaxOutputTokens?.ToString() ?? "default"}\n" +
-                $"  system ({streamSystem.Length} chars): {PromptPreview(request.SystemPrompt, SystemPreviewChars)}\n" +
-                $"  user ({streamUser.Length} chars): {PromptPreview(request.UserPayload, UserPreviewChars)}\n" +
-                $"  {promptBudgetLine}", LogTag.Llm);
+                message:
+                $"LLM > (stream) traceId={trace} role={role} backend={backendLine} reasoning={request.EffectiveReasoningEffort} dialect={request.EffectiveReasoningDialect} temperature={request.EffectiveTemperature?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "default"} maxTokens={request.EffectiveMaxOutputTokens?.ToString() ?? "default"}\n" +
+                $"  system ({streamSystem.Length} chars): {PromptPreview(text: request.SystemPrompt, maxChars: SystemPreviewChars)}\n" +
+                $"  user ({streamUser.Length} chars): {PromptPreview(text: request.UserPayload, maxChars: UserPreviewChars)}\n" +
+                $"  {promptBudgetLine}", tag: LogTag.Llm);
 
             Stopwatch sw = Stopwatch.StartNew();
             StringBuilder accumulated = new();
@@ -595,17 +598,18 @@ namespace CoreAI.Infrastructure.Llm
             LlmErrorCode initErrorCode = LlmErrorCode.None;
             try
             {
-                enumerator = _inner.CompleteStreamingAsync(request, cancellationToken)
-                    .GetAsyncEnumerator(cancellationToken);
+                enumerator = _inner.CompleteStreamingAsync(request: request, cancellationToken: cancellationToken)
+                    .GetAsyncEnumerator(cancellationToken: cancellationToken);
             }
             catch (Exception ex)
             {
                 sw.Stop();
-                initErrorCode = ResolveErrorCode(ex, cancellationToken);
+                initErrorCode = ResolveErrorCode(ex: ex, callerToken: cancellationToken);
                 initError = initErrorCode == LlmErrorCode.Cancelled ? LlmCancellation.CancelledErrorText : ex.Message;
                 _logger.Warn(
+                    message:
                     $"LLM x (stream) traceId={trace} role={role} backend={backendLine} wallMs={sw.Elapsed.TotalMilliseconds:F0} | init failed: {ex.Message}",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
             }
 
             if (initError != null)
@@ -638,20 +642,19 @@ namespace CoreAI.Infrastructure.Llm
                     }
                     catch (Exception ex)
                     {
-                        exceptionCode = ResolveErrorCode(ex, cancellationToken);
+                        exceptionCode = ResolveErrorCode(ex: ex, callerToken: cancellationToken);
                         if (exceptionCode == LlmErrorCode.Cancelled)
                         {
                             // WHY: after a caller cancel every fault is the cancellation (LlmCancellation);
                             // the log keeps what actually broke, the chunk says what the caller did.
                             terminalError = LlmCancellation.CancelledErrorText;
                             wasCancelled = true;
-                            string absorbed = DescribeFaultBehindCancellation(exceptionCode, ex);
+                            string absorbed = DescribeFaultBehindCancellation(code: exceptionCode, fault: ex);
                             if (absorbed.Length > 0)
-                            {
                                 _logger.Info(
+                                    message:
                                     $"LLM ~ (stream) traceId={trace} role={role} backend={backendLine} | cancelled{absorbed}",
-                                    LogTag.Llm);
-                            }
+                                    tag: LogTag.Llm);
                         }
                         else
                         {
@@ -689,59 +692,39 @@ namespace CoreAI.Infrastructure.Llm
                         yield break;
                     }
 
-                    if (!hasNext)
-                    {
-                        break;
-                    }
+                    if (!hasNext) break;
 
-                    if (current != null && !string.IsNullOrEmpty(current.Text))
+                    if (current != null && !string.IsNullOrEmpty(value: current.Text))
                     {
-                        accumulated.Append(current.Text);
+                        accumulated.Append(value: current.Text);
                         chunkCount++;
                     }
 
                     if (current != null)
                     {
                         reasoningTokens = current.ReasoningTokens ?? reasoningTokens;
-                        if (current.PromptTokens.HasValue)
-                        {
-                            promptTokens = current.PromptTokens;
-                        }
+                        if (current.PromptTokens.HasValue) promptTokens = current.PromptTokens;
 
-                        if (current.CompletionTokens.HasValue)
-                        {
-                            completionTokens = current.CompletionTokens;
-                        }
+                        if (current.CompletionTokens.HasValue) completionTokens = current.CompletionTokens;
 
-                        if (current.TotalTokens.HasValue)
-                        {
-                            totalTokens = current.TotalTokens;
-                        }
+                        if (current.TotalTokens.HasValue) totalTokens = current.TotalTokens;
 
-                        if (current.CacheReadTokens > 0)
-                        {
-                            cacheReadTokens = current.CacheReadTokens;
-                        }
+                        if (current.CacheReadTokens > 0) cacheReadTokens = current.CacheReadTokens;
 
-                        if (current.CacheWriteTokens > 0)
-                        {
-                            cacheWriteTokens = current.CacheWriteTokens;
-                        }
+                        if (current.CacheWriteTokens > 0) cacheWriteTokens = current.CacheWriteTokens;
 
-                        if (current.ErrorCode != LlmErrorCode.None || !string.IsNullOrEmpty(current.Error))
+                        if (current.ErrorCode != LlmErrorCode.None || !string.IsNullOrEmpty(value: current.Error))
                         {
                             terminalErrorCode = current.ErrorCode == LlmErrorCode.None
                                 ? LlmErrorCode.ProviderError
                                 : current.ErrorCode;
-                            terminalError = string.IsNullOrEmpty(current.Error)
+                            terminalError = string.IsNullOrEmpty(value: current.Error)
                                 ? terminalErrorCode.ToString()
                                 : current.Error;
                         }
 
                         if (current.ExecutedToolCalls != null && current.ExecutedToolCalls.Count > 0)
-                        {
                             executedTools = current.ExecutedToolCalls;
-                        }
                     }
 
                     yield return current;
@@ -751,7 +734,6 @@ namespace CoreAI.Infrastructure.Llm
             {
                 sw.Stop();
                 if (enumerator != null)
-                {
                     try
                     {
                         await enumerator.DisposeAsync();
@@ -760,13 +742,12 @@ namespace CoreAI.Infrastructure.Llm
                     {
                         /* swallow */
                     }
-                }
 
                 double wallMs = sw.Elapsed.TotalMilliseconds;
                 string content = accumulated.ToString();
                 LlmCompletionResult synthetic = new()
                 {
-                    Ok = terminalErrorCode == LlmErrorCode.None && string.IsNullOrEmpty(terminalError),
+                    Ok = terminalErrorCode == LlmErrorCode.None && string.IsNullOrEmpty(value: terminalError),
                     Content = content,
                     PromptTokens = promptTokens,
                     CompletionTokens = completionTokens,
@@ -778,22 +759,21 @@ namespace CoreAI.Infrastructure.Llm
                     ErrorCode = terminalErrorCode,
                     ExecutedToolCalls = executedTools
                 };
-                string tokLine = FormatTokenLine(synthetic, wallMs, content.Length, promptBudgetLine);
-                string toolsLine = FormatExecutedTools(executedTools);
+                string tokLine = FormatTokenLine(result: synthetic, wallMs: wallMs, outChars: content.Length,
+                    promptBudgetLine: promptBudgetLine);
+                string toolsLine = FormatExecutedTools(traces: executedTools);
 
-                if (!string.IsNullOrEmpty(terminalError))
-                {
+                if (!string.IsNullOrEmpty(value: terminalError))
                     _logger.Warn(
+                        message:
                         $"LLM x (stream) traceId={trace} role={role} backend={backendLine} wallMs={wallMs:F0} chunks={chunkCount} | {terminalError}{toolsLine}",
-                        LogTag.Llm);
-                }
+                        tag: LogTag.Llm);
                 else
-                {
                     _logger.Info(
+                        message:
                         $"LLM < (stream) traceId={trace} role={role} backend={backendLine} wallMs={wallMs:F0} chunks={chunkCount} | {tokLine}{toolsLine}\n" +
-                        $"  content ({content.Length} chars): {ResponseContentPreview(content, ResponsePreviewChars)}",
-                        LogTag.Llm);
-                }
+                        $"  content ({content.Length} chars): {ResponseContentPreview(text: content, maxChars: ResponsePreviewChars)}",
+                        tag: LogTag.Llm);
             }
         }
 
@@ -804,38 +784,32 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static string FormatExecutedTools(IReadOnlyList<LlmToolCallTrace> traces)
         {
-            if (traces == null || traces.Count == 0)
-            {
-                return "";
-            }
+            if (traces == null || traces.Count == 0) return "";
 
             StringBuilder sb = new();
-            sb.Append(" | tools=[");
+            sb.Append(value: " | tools=[");
             for (int i = 0; i < traces.Count; i++)
             {
-                if (i > 0)
-                {
-                    sb.Append(',');
-                }
+                if (i > 0) sb.Append(value: ',');
 
-                LlmToolCallTrace t = traces[i];
+                LlmToolCallTrace t = traces[index: i];
                 string status = t.Success ? "ok" : "fail";
-                sb.Append(t.Name);
-                sb.Append('(');
-                sb.Append(status);
-                sb.Append(',');
-                sb.Append(t.DurationMs.ToString("F0"));
-                sb.Append("ms");
-                if (!string.IsNullOrEmpty(t.Source) && t.Source != "native")
+                sb.Append(value: t.Name);
+                sb.Append(value: '(');
+                sb.Append(value: status);
+                sb.Append(value: ',');
+                sb.Append(value: t.DurationMs.ToString(format: "F0"));
+                sb.Append(value: "ms");
+                if (!string.IsNullOrEmpty(value: t.Source) && t.Source != "native")
                 {
-                    sb.Append(',');
-                    sb.Append(t.Source);
+                    sb.Append(value: ',');
+                    sb.Append(value: t.Source);
                 }
 
-                sb.Append(')');
+                sb.Append(value: ')');
             }
 
-            sb.Append(']');
+            sb.Append(value: ']');
             return sb.ToString();
         }
 
@@ -847,21 +821,19 @@ namespace CoreAI.Infrastructure.Llm
         {
             string budgetSuffix = " | " + promptBudgetLine;
             string outWordsPart = outChars > 0
-                ? $" | outWords~{CountWords(result.Content ?? "")}"
+                ? $" | outWords~{CountWords(text: result.Content ?? "")}"
                 : "";
 
             if (result.CompletionTokens.HasValue && wallMs > 1)
             {
                 double tps = result.CompletionTokens.Value / (wallMs / 1000.0);
                 return
-                    $"tokens in/out/total={Fmt(result.PromptTokens)}/{Fmt(result.CompletionTokens)}/{Fmt(result.TotalTokens)}{FormatCachePart(result)} | out~{tps:F1} tok/s (completion){outWordsPart}{budgetSuffix}";
+                    $"tokens in/out/total={Fmt(n: result.PromptTokens)}/{Fmt(n: result.CompletionTokens)}/{Fmt(n: result.TotalTokens)}{FormatCachePart(result: result)} | out~{tps:F1} tok/s (completion){outWordsPart}{budgetSuffix}";
             }
 
             if (result.TotalTokens.HasValue)
-            {
                 return
-                    $"tokens in/out/total={Fmt(result.PromptTokens)}/{Fmt(result.CompletionTokens)}/{Fmt(result.TotalTokens)}{FormatCachePart(result)} | tok/s n/a{outWordsPart}{budgetSuffix}";
-            }
+                    $"tokens in/out/total={Fmt(n: result.PromptTokens)}/{Fmt(n: result.CompletionTokens)}/{Fmt(n: result.TotalTokens)}{FormatCachePart(result: result)} | tok/s n/a{outWordsPart}{budgetSuffix}";
 
             return
                 $"tokens n/a (backend did not return usage for this response - common for streaming/local clients and some Chat API responses) | outChars={outChars} | speed estimate n/a{outWordsPart}{budgetSuffix}";
@@ -869,10 +841,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private static string FormatCachePart(LlmCompletionResult result)
         {
-            if (result == null || (result.CacheReadTokens <= 0 && result.CacheWriteTokens <= 0))
-            {
-                return "";
-            }
+            if (result == null || (result.CacheReadTokens <= 0 && result.CacheWriteTokens <= 0)) return "";
 
             return $" cache(read/write)={result.CacheReadTokens}/{result.CacheWriteTokens}";
         }
@@ -889,19 +858,14 @@ namespace CoreAI.Infrastructure.Llm
         {
             corePrompt = systemPrompt ?? "";
             memoryBody = "";
-            if (string.IsNullOrEmpty(systemPrompt))
-            {
-                return;
-            }
+            if (string.IsNullOrEmpty(value: systemPrompt)) return;
 
-            int idx = systemPrompt.IndexOf(OrchestratorMemorySectionDelimiter, StringComparison.Ordinal);
-            if (idx < 0)
-            {
-                return;
-            }
+            int idx = systemPrompt.IndexOf(value: OrchestratorMemorySectionDelimiter,
+                comparisonType: StringComparison.Ordinal);
+            if (idx < 0) return;
 
-            corePrompt = systemPrompt.Substring(0, idx).TrimEnd();
-            memoryBody = systemPrompt.Substring(idx + OrchestratorMemorySectionDelimiter.Length).Trim();
+            corePrompt = systemPrompt.Substring(startIndex: 0, length: idx).TrimEnd();
+            memoryBody = systemPrompt.Substring(startIndex: idx + OrchestratorMemorySectionDelimiter.Length).Trim();
         }
 
         /// <summary>
@@ -912,25 +876,26 @@ namespace CoreAI.Infrastructure.Llm
             string userPayload,
             IReadOnlyList<ILlmTool> tools = null)
         {
-            SplitSystemCoreAndMemory(systemPrompt ?? "", out string core, out string mem);
+            SplitSystemCoreAndMemory(systemPrompt: systemPrompt ?? "", corePrompt: out string core,
+                memoryBody: out string mem);
             int sysChars = systemPrompt?.Length ?? 0;
             int coreChars = core.Length;
             int memChars = mem.Length;
-            int toolsChars = EstimateToolsCatalogChars(tools);
+            int toolsChars = EstimateToolsCatalogChars(tools: tools);
             int toolCount = tools?.Count ?? 0;
 
             int chatChars = userPayload?.Length ?? 0;
-            int coreTok = EstimateTokensRough(core);
-            int memTok = EstimateTokensRough(mem);
-            int toolsTok = EstimateTokensRoughFromCharCount(toolsChars);
-            int chatTok = EstimateTokensRough(userPayload);
-            int coreWords = CountWords(core);
-            int memWords = CountWords(mem);
-            int toolsWords = CountToolsCatalogWords(tools);
-            int chatWords = CountWords(userPayload);
+            int coreTok = EstimateTokensRough(text: core);
+            int memTok = EstimateTokensRough(text: mem);
+            int toolsTok = EstimateTokensRoughFromCharCount(charCount: toolsChars);
+            int chatTok = EstimateTokensRough(text: userPayload);
+            int coreWords = CountWords(text: core);
+            int memWords = CountWords(text: mem);
+            int toolsWords = CountToolsCatalogWords(tools: tools);
+            int chatWords = CountWords(text: userPayload);
 
             int sysTokFromParts = coreTok + memTok;
-            int sysTokWhole = EstimateTokensRough(systemPrompt);
+            int sysTokWhole = EstimateTokensRough(text: systemPrompt);
             return
                 $"promptBudget systemSplit chars total={sysChars} core={coreChars} memory={memChars} toolsDef~{toolsChars}({toolCount} tools) " +
                 $"| system estTok~{sysTokWhole} (core~{coreTok} mem~{memTok} toolsDef~{toolsTok}; partsSum~{sysTokFromParts + toolsTok}) " +
@@ -944,18 +909,12 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static int EstimateToolsCatalogChars(IReadOnlyList<ILlmTool> tools)
         {
-            if (tools == null || tools.Count == 0)
-            {
-                return 0;
-            }
+            if (tools == null || tools.Count == 0) return 0;
 
             int n = LlmUnityToolsRulesPreambleCharCount;
             foreach (ILlmTool t in tools)
             {
-                if (t == null)
-                {
-                    continue;
-                }
+                if (t == null) continue;
 
                 string name = t.Name ?? "";
                 string desc = t.Description ?? "";
@@ -983,22 +942,16 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static int CountToolsCatalogWords(IReadOnlyList<ILlmTool> tools)
         {
-            if (tools == null || tools.Count == 0)
-            {
-                return 0;
-            }
+            if (tools == null || tools.Count == 0) return 0;
 
             int words = 0;
             foreach (ILlmTool t in tools)
             {
-                if (t == null)
-                {
-                    continue;
-                }
+                if (t == null) continue;
 
-                words += CountWords(t.Name);
-                words += CountWords(t.Description);
-                words += CountWords(t.ParametersSchema);
+                words += CountWords(text: t.Name);
+                words += CountWords(text: t.Description);
+                words += CountWords(text: t.ParametersSchema);
             }
 
             return words;
@@ -1006,32 +959,26 @@ namespace CoreAI.Infrastructure.Llm
 
         private static int EstimateTokensRoughFromCharCount(int charCount)
         {
-            if (charCount <= 0)
-            {
-                return 0;
-            }
+            if (charCount <= 0) return 0;
 
             return (charCount + 3) / 4;
         }
 
         internal static int EstimateTokensRough(string text)
         {
-            return EstimateTokensRoughFromCharCount(string.IsNullOrEmpty(text) ? 0 : text.Length);
+            return EstimateTokensRoughFromCharCount(charCount: string.IsNullOrEmpty(value: text) ? 0 : text.Length);
         }
 
         internal static int CountWords(string text)
         {
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return 0;
-            }
+            if (string.IsNullOrWhiteSpace(value: text)) return 0;
 
             int count = 0;
             bool inWord = false;
             for (int i = 0; i < text.Length; i++)
             {
-                char c = text[i];
-                bool ws = char.IsWhiteSpace(c);
+                char c = text[index: i];
+                bool ws = char.IsWhiteSpace(c: c);
                 if (!ws && !inWord)
                 {
                     inWord = true;
@@ -1061,43 +1008,29 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static LlmErrorCode ResolveErrorCode(Exception ex, CancellationToken callerToken)
         {
-            LlmErrorCode classified = LlmCancellation.Classify(ex, callerToken);
-            if (classified != LlmErrorCode.None)
-            {
-                return classified;
-            }
+            LlmErrorCode classified = LlmCancellation.Classify(exception: ex, callerToken: callerToken);
+            if (classified != LlmErrorCode.None) return classified;
 
             return ex is LlmClientException typed ? typed.ErrorCode : LlmErrorCode.ProviderError;
         }
 
         private static string Preview(string text, int maxChars)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return "(empty)";
-            }
+            if (string.IsNullOrEmpty(value: text)) return "(empty)";
 
             // WHY trim by bounds: Trim() copies the whole prompt when it merely ends in a newline, and the
             // preview then copied it a second time. One copy of at most the preview length is enough.
             int start = 0;
             int end = text.Length - 1;
-            while (start <= end && char.IsWhiteSpace(text[start]))
-            {
-                start++;
-            }
+            while (start <= end && char.IsWhiteSpace(c: text[index: start])) start++;
 
-            while (end >= start && char.IsWhiteSpace(text[end]))
-            {
-                end--;
-            }
+            while (end >= start && char.IsWhiteSpace(c: text[index: end])) end--;
 
             int length = end - start + 1;
             if (length <= maxChars)
-            {
-                return length == text.Length ? text : text.Substring(start, length);
-            }
+                return length == text.Length ? text : text.Substring(startIndex: start, length: length);
 
-            return text.Substring(start, maxChars) + $"... [+{length - maxChars} chars]";
+            return text.Substring(startIndex: start, length: maxChars) + $"... [+{length - maxChars} chars]";
         }
     }
 }

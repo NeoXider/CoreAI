@@ -12,7 +12,7 @@ namespace CoreAI.Tests.EditMode
     /// - a native-backed object - per object per save; now the caller hands in one scratch block and the
     /// read allocates nothing. The result must be indistinguishable from the fresh-block version.
     /// </summary>
-    [Category("World")]
+    [Category(name: "World")]
     public sealed class WorldStateManagerReadColorEditModeTests
     {
         private GameObject _cube;
@@ -21,24 +21,25 @@ namespace CoreAI.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            _cube = GameObject.CreatePrimitive(type: PrimitiveType.Cube);
             _cube.name = "WorldStateManagerReadColorEditModeTests.Cube";
-            _empty = new GameObject("WorldStateManagerReadColorEditModeTests.Empty");
+            _empty = new GameObject(name: "WorldStateManagerReadColorEditModeTests.Empty");
         }
 
         [TearDown]
         public void TearDown()
         {
-            Object.DestroyImmediate(_cube);
-            Object.DestroyImmediate(_empty);
+            Object.DestroyImmediate(obj: _cube);
+            Object.DestroyImmediate(obj: _empty);
         }
 
         [Test]
         public void NoRenderer_ReportsNoColor()
         {
-            Color color = WorldStateManager.ReadColor(_empty, new MaterialPropertyBlock());
+            Color color = WorldStateManager.ReadColor(go: _empty, scratch: new MaterialPropertyBlock());
 
-            Assert.Less(color.r, 0f, "An object without a renderer has no colour override to persist.");
+            Assert.Less(arg1: color.r, arg2: 0f,
+                message: "An object without a renderer has no colour override to persist.");
         }
 
         [Test]
@@ -46,20 +47,20 @@ namespace CoreAI.Tests.EditMode
         {
             Renderer renderer = _cube.GetComponent<Renderer>();
             MaterialPropertyBlock authored = new();
-            authored.SetColor("_Color", new Color(0.25f, 0.5f, 0.75f, 1f));
-            renderer.SetPropertyBlock(authored);
+            authored.SetColor(name: "_Color", value: new Color(r: 0.25f, g: 0.5f, b: 0.75f, a: 1f));
+            renderer.SetPropertyBlock(properties: authored);
 
-            Color color = WorldStateManager.ReadColor(_cube, new MaterialPropertyBlock());
+            Color color = WorldStateManager.ReadColor(go: _cube, scratch: new MaterialPropertyBlock());
 
             // WHY per-channel with a tolerance and not Assert.AreEqual(Color, Color): the colour makes
             // a round trip through the shader property block as float32, so the value that comes back
             // is bit-inexact. Equality on the struct then fails with a message that prints the two
             // sides IDENTICALLY - "RGBA(0.250, 0.500, 0.750, 1.000)" against itself - which is a
             // uniquely unhelpful way to spend twenty minutes.
-            Assert.AreEqual(0.25f, color.r, 1e-4f, "red channel");
-            Assert.AreEqual(0.5f, color.g, 1e-4f, "green channel");
-            Assert.AreEqual(0.75f, color.b, 1e-4f, "blue channel");
-            Assert.AreEqual(1f, color.a, 1e-4f, "alpha channel");
+            Assert.AreEqual(expected: 0.25f, actual: color.r, delta: 1e-4f, message: "red channel");
+            Assert.AreEqual(expected: 0.5f, actual: color.g, delta: 1e-4f, message: "green channel");
+            Assert.AreEqual(expected: 0.75f, actual: color.b, delta: 1e-4f, message: "blue channel");
+            Assert.AreEqual(expected: 1f, actual: color.a, delta: 1e-4f, message: "alpha channel");
         }
 
         [Test]
@@ -69,22 +70,23 @@ namespace CoreAI.Tests.EditMode
             // for an object that has none - the fresh-block shape never could.
             Renderer renderer = _cube.GetComponent<Renderer>();
             MaterialPropertyBlock authored = new();
-            authored.SetColor("_Color", Color.red);
-            renderer.SetPropertyBlock(authored);
+            authored.SetColor(name: "_Color", value: Color.red);
+            renderer.SetPropertyBlock(properties: authored);
 
-            GameObject plainCube = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            GameObject plainCube = GameObject.CreatePrimitive(type: PrimitiveType.Cube);
             try
             {
                 MaterialPropertyBlock scratch = new();
-                Color first = WorldStateManager.ReadColor(_cube, scratch);
-                Color second = WorldStateManager.ReadColor(plainCube, scratch);
+                Color first = WorldStateManager.ReadColor(go: _cube, scratch: scratch);
+                Color second = WorldStateManager.ReadColor(go: plainCube, scratch: scratch);
 
-                Assert.AreEqual(Color.red, first);
-                Assert.Less(second.r, 0f, "The scratch block must be cleared before reading the next renderer.");
+                Assert.AreEqual(expected: Color.red, actual: first);
+                Assert.Less(arg1: second.r, arg2: 0f,
+                    message: "The scratch block must be cleared before reading the next renderer.");
             }
             finally
             {
-                Object.DestroyImmediate(plainCube);
+                Object.DestroyImmediate(obj: plainCube);
             }
         }
 
@@ -93,19 +95,17 @@ namespace CoreAI.Tests.EditMode
         {
             Renderer renderer = _cube.GetComponent<Renderer>();
             MaterialPropertyBlock authored = new();
-            authored.SetColor("_BaseColor", Color.green);
-            renderer.SetPropertyBlock(authored);
+            authored.SetColor(name: "_BaseColor", value: Color.green);
+            renderer.SetPropertyBlock(properties: authored);
 
             MaterialPropertyBlock scratch = new();
-            WorldStateManager.ReadColor(_cube, scratch); // warm-up
+            WorldStateManager.ReadColor(go: _cube, scratch: scratch); // warm-up
 
             Assert.That(() =>
-            {
-                for (int i = 0; i < 200; i++)
                 {
-                    WorldStateManager.ReadColor(_cube, scratch);
-                }
-            }, Is.Not.AllocatingGCMemory(), "One save pass reads every world object; the read must not allocate per object.");
+                    for (int i = 0; i < 200; i++) WorldStateManager.ReadColor(go: _cube, scratch: scratch);
+                }, constraint: Is.Not.AllocatingGCMemory(),
+                message: "One save pass reads every world object; the read must not allocate per object.");
         }
     }
 }

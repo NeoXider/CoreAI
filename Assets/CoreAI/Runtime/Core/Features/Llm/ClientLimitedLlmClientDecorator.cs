@@ -59,34 +59,39 @@ namespace CoreAI.Infrastructure.Llm
         /// <inheritdoc />
         public void ResolveRequestSettings(LlmCompletionRequest request)
         {
-            _inner.ResolveRequestSettings(request);
+            _inner.ResolveRequestSettings(request: request);
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCalling => _inner?.SupportsNativeToolCalling == true;
 
         /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => _inner?.SupportsSubAgentTokenBudget == true;
+
+        /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId)
         {
-            return _inner?.SupportsNativeToolCallingForRole(agentRoleId) == true;
+            return _inner?.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId) == true;
         }
 
         /// <inheritdoc />
         public bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner?.SupportsNativeToolCallingForRole(agentRoleId, routingProfileId) == true;
+            return _inner?.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId) == true;
         }
 
         /// <inheritdoc />
         public int? ResolveContextWindowTokensForRole(string agentRoleId, string routingProfileId)
         {
-            return _inner?.ResolveContextWindowTokensForRole(agentRoleId, routingProfileId);
+            return _inner?.ResolveContextWindowTokensForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
         }
 
         /// <inheritdoc />
         public void SetTools(IReadOnlyList<ILlmTool> tools)
         {
-            _inner?.SetTools(tools);
+            _inner?.SetTools(tools: tools);
         }
 
         /// <summary>
@@ -96,11 +101,8 @@ namespace CoreAI.Infrastructure.Llm
             LlmCompletionRequest request,
             CancellationToken cancellationToken = default)
         {
-            string rejection = TryReserve(request);
-            if (rejection != null)
-            {
-                return Rejected(rejection);
-            }
+            string rejection = TryReserve(request: request);
+            if (rejection != null) return Rejected(error: rejection);
 
             bool succeeded = false;
             try
@@ -108,16 +110,14 @@ namespace CoreAI.Infrastructure.Llm
                 // WHY no ConfigureAwait(false): WebGL has no thread pool, so a continuation marked
                 // non-inlinable under Unity's SynchronizationContext is posted nowhere and never resumes —
                 // a silent permanent hang, not an exception. Staying on the captured context is safe here.
-                LlmCompletionResult result = await _inner.CompleteAsync(request, cancellationToken);
+                LlmCompletionResult result =
+                    await _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
                 succeeded = result != null && result.Ok;
                 return result;
             }
             finally
             {
-                if (!succeeded)
-                {
-                    ReleaseReservation();
-                }
+                if (!succeeded) ReleaseReservation();
             }
         }
 
@@ -129,7 +129,7 @@ namespace CoreAI.Infrastructure.Llm
             [EnumeratorCancellation]
             CancellationToken cancellationToken = default)
         {
-            string rejection = TryReserve(request);
+            string rejection = TryReserve(request: request);
             if (rejection != null)
             {
                 yield return new LlmStreamChunk
@@ -150,9 +150,16 @@ namespace CoreAI.Infrastructure.Llm
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    enumerator = _inner.CompleteStreamingAsync(request, cancellationToken).GetAsyncEnumerator(cancellationToken);
+                    enumerator = _inner.CompleteStreamingAsync(request: request, cancellationToken: cancellationToken)
+                        .GetAsyncEnumerator(cancellationToken: cancellationToken);
                 }
-                catch (Exception exception) { failed = true; primaryFailure = exception; throw; }
+                catch (Exception exception)
+                {
+                    failed = true;
+                    primaryFailure = exception;
+                    throw;
+                }
+
                 while (true)
                 {
                     bool hasNext;
@@ -164,13 +171,21 @@ namespace CoreAI.Infrastructure.Llm
                         cancellationToken.ThrowIfCancellationRequested();
                         chunk = hasNext ? enumerator.Current : null;
                     }
-                    catch (Exception exception) { failed = true; primaryFailure = exception; throw; }
+                    catch (Exception exception)
+                    {
+                        failed = true;
+                        primaryFailure = exception;
+                        throw;
+                    }
+
                     if (!hasNext) break;
                     if (chunk != null)
                     {
                         sawAnyChunk = true;
-                        if (!string.IsNullOrEmpty(chunk.Error) || chunk.ErrorCode != LlmErrorCode.None) failed = true;
+                        if (!string.IsNullOrEmpty(value: chunk.Error) || chunk.ErrorCode != LlmErrorCode.None)
+                            failed = true;
                     }
+
                     yield return chunk;
                 }
             }
@@ -185,7 +200,7 @@ namespace CoreAI.Infrastructure.Llm
                     failed = true;
                     // WHY: cleanup diagnostics must not replace the provider failure used by auth/retry classification.
                     if (primaryFailure == null) throw;
-                    primaryFailure.Data[StreamDisposeExceptionDataKey] = exception;
+                    primaryFailure.Data[key: StreamDisposeExceptionDataKey] = exception;
                 }
                 finally
                 {
@@ -198,20 +213,14 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>The refusal reason, or null once a slot is reserved (or the caps are disabled).</summary>
         private string TryReserve(LlmCompletionRequest request)
         {
-            if (_maxPromptChars > 0 && EstimatePromptChars(request) > _maxPromptChars)
-            {
-                return PromptLimitError;
-            }
+            if (_maxPromptChars > 0 && EstimatePromptChars(request: request) > _maxPromptChars) return PromptLimitError;
 
-            if (_maxRequestsPerSession <= 0)
-            {
-                return null;
-            }
+            if (_maxRequestsPerSession <= 0) return null;
 
-            int reserved = Interlocked.Increment(ref _reservedRequests);
+            int reserved = Interlocked.Increment(location: ref _reservedRequests);
             if (reserved > _maxRequestsPerSession)
             {
-                Interlocked.Decrement(ref _reservedRequests);
+                Interlocked.Decrement(location: ref _reservedRequests);
                 return RequestLimitError;
             }
 
@@ -220,10 +229,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private void ReleaseReservation()
         {
-            if (_maxRequestsPerSession > 0)
-            {
-                Interlocked.Decrement(ref _reservedRequests);
-            }
+            if (_maxRequestsPerSession > 0) Interlocked.Decrement(location: ref _reservedRequests);
         }
 
         private static LlmCompletionResult Rejected(string error)
@@ -238,21 +244,13 @@ namespace CoreAI.Infrastructure.Llm
 
         private static int EstimatePromptChars(LlmCompletionRequest request)
         {
-            if (request == null)
-            {
-                return 0;
-            }
+            if (request == null) return 0;
 
             int total = (request.SystemPrompt?.Length ?? 0) + (request.UserPayload?.Length ?? 0);
-            if (request.ChatHistory == null)
-            {
-                return total;
-            }
+            if (request.ChatHistory == null) return total;
 
             foreach (Microsoft.Extensions.AI.ChatMessage message in request.ChatHistory)
-            {
                 total += message.Text?.Length ?? 0;
-            }
 
             return total;
         }

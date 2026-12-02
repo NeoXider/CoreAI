@@ -33,8 +33,8 @@ Lua is an **optional module** and is off by default. The runtime ships in the Co
 it composes `CoreAiModsLifetimeScope` (or a host calls `CoreAiModsInstaller.RegisterCoreAiMods`); the
 core `CoreAILifetimeScope` registers no Lua services.
 
-The scripting symbol `COREAI_LUA` (Project Settings → Player → Scripting Define Symbols, or
-**CoreAI → Setup → Modules → Lua (Lua-CSharp) → Enable Lua**) is the positive opt-in, absent by
+The scripting symbol `COREAI_LUA` (Project Settings → Player → Scripting Define Symbols, or **CoreAI → Setup → Modules →
+Lua (Lua-CSharp) → Enable Lua**) is the positive opt-in, absent by
 default and independent of `COREAI_LLM`: Lua-only and LLM-only builds are supported, both symbols
 enable the full runtime, and no symbols produce the minimal portable core. The package's runtime
 assemblies carry no define constraint (`tools/check_positive_module_opt_in.py` refuses an assembly
@@ -51,8 +51,8 @@ scripting.
 ### Unity scene module
 
 The Lua capability grant is owned by `CoreAiModsLifetimeScope`, the child scope that installs the mod
-runtime: **Enable Full Lua Access** (Full tier for `execute_lua`, `manage_mods` and rehydrated mods),
-**Enable Full Lua Private Access** (non-public members), **Allowed Lua Scenes** (the Lua
+runtime: **Enable Full Lua Access** (Full tier for `execute_lua`, `manage_mods` and rehydrated mods), **Enable Full Lua
+Private Access** (non-public members), **Allowed Lua Scenes** (the Lua
 `coreai_world_load_scene` whitelist), **Blacklist Policy** and the coroutine resume budget.
 
 World-command permissions are owned by an optional `CoreAiLuaWorldModule` child of
@@ -69,8 +69,8 @@ values.
 requests and the merge queue: `core` (no optional symbols), `llm` (`COREAI_LLM`), `lua`
 (`COREAI_LUA`), and `full` (both). The `lua` and `full` jobs additionally assert that the
 `LuaCsSecureSandboxEditModeTests` escape-test fixture actually executed, so isolation coverage cannot
-silently drop out of the suite. A separate `dotnet` job runs the portable Lua-tier tests
-(`tools/portable/LuaTests`) without Unity and fails when too few cases pass or too many are not executed. The Unity jobs need the
+silently drop out of the suite. A separate `dotnet` job runs the portable Lua-tier tests (`tools/portable/LuaTests`)
+without Unity and fails when too few cases pass or too many are not executed. The Unity jobs need the
 standard GameCI secrets (`UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD`) configured in the
 repository.
 
@@ -78,15 +78,19 @@ repository.
 
 Lua generation is constrained at multiple stages:
 
-- `LuaTool`/`execute_lua` enforces a sliding-window limiter (`LuaGenerationRateLimiter`, default 20 per 60 s) in the tool path; the Unity composition registers one limiter per `CoreAiModsLifetimeScope`.
+- `LuaTool`/`execute_lua` enforces a sliding-window limiter (`LuaGenerationRateLimiter`, default 20 per 60 s for each
+  calling agent, with an optional ceiling over all agents together, off by default) in the
+  tool path; the Unity composition registers one limiter per `CoreAiModsLifetimeScope`.
 - `LuaCsAiEnvelopeProcessor` (a component a host composes itself; the default Unity composition does
-  not construct it) enforces the same limiter for envelope runs and scheduled Programmer repair
+  not construct it) enforces the same limiter for envelope runs and scheduled Agent repair
   generations. The envelope and `execute_lua` share a limiter when the same limiter is injected, so a
   busy model or repair loop is blocked consistently across both layers.
 
 `LuaGenerationRateLimiter` is default-on. `maxPerWindow <= 0` still disables it.
 
-When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (... per ...s); call rejected.` without running the chunk, and a composed envelope processor fails the envelope and skips repair, so a failing script cannot spin a runaway generate→fail→repair loop against the LLM.
+When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (... per ...s); call rejected.` without
+running the chunk, and a composed envelope processor fails the envelope and skips repair, so a failing script cannot
+spin a runaway generate→fail→repair loop against the LLM.
 
 ## Additional hardening
 
@@ -96,33 +100,53 @@ When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (.
 - `table.concat` is capped the same way (`MaxTableConcatLength`, same `1_000_000` value): the
   replacement mirrors the real `table.concat` algorithm but aborts as soon as the
   in-progress result exceeds the cap, instead of finishing a potentially huge build first.
+- The Luau library functions that build (`table.create` with a value, `table.move`, `string.split`) stop at
+  `MaxTableBuildLength` (1,048,576) elements per call, `unpack` at Luau's 8,000 values, `utf8.codepoint` at
+  8,000 code points. Those that loop (`table.find`, `clear`, `clone`, `create`, `move`, `maxn`, `unpack`,
+  `string.split`) are charged the instructions of the Lua loop they replace to the run executing them
+  (`LuaCsGuardedRun.ChargeLibrarySteps`): a charge that exhausts the run's step budget ends it the moment the
+  call returns, with the same uncatchable trip, so a library call is never a way around the step budget.
+  `coroutine.wrap` resumes through the guarded `coroutine.resume`, so its body has the same per-resume budget.
 - **Per-execution allocation budget (default 256 MB).** `string.rep`, `string.format`, and
   `table.concat` are capped at their library call site, but plain string concatenation (`s = s .. s`)
   is ordinary VM opcodes with no call site to intercept — a ~1 MB allowed string can be doubled
-  repeatedly into hundreds of MB well within the instruction budget. The instruction hook
-  (`LuaCsExecutionGuard`, and the per-resume coroutine hook in `LuaCsSecureEnvironment`) therefore also
+  repeatedly into hundreds of MB well within the instruction budget. The instruction hook (`LuaCsExecutionGuard`, and
+  the per-resume coroutine hook in `LuaCsSecureEnvironment`) therefore also
   watches the heap through `LuaCsAllocationBudget` and aborts with `EXCEEDED_MEMORY_BUDGET`. The hook
   fires once per small instruction batch, tight enough that a doubling bomb cannot overshoot the budget
   by more than about one doubling between samples. Configure the budget via the `maxAllocatedBytes`
   constructor parameter on `LuaCsExecutionGuard`, or `LuaCsSecureEnvironment.MaxAllocatedBytesBudget`
   for the default.
-  - **A sample is a suspicion, not a trip.** Unity's Mono does not implement
-    `GC.GetAllocatedBytesForCurrentThread` (it returns 0 unconditionally), so the cheap reading is
-    `GC.GetTotalMemory(false)`: process-wide and garbage-inclusive. In a WebGL player that reading
-    crosses a 256 MB budget after a few seconds of a loop that retains nothing, which would cut
-    pure-arithmetic runaways with `EXCEEDED_MEMORY_BUDGET` instead of their own wall-clock limit. The
-    trip is therefore decided by one confirming `GC.GetTotalMemory(true)`: a real bomb's result string
-    is live and survives the collection, while transient runtime garbage does not. The trip reference
-    taken at the start of the execution never moves up (a lower post-collection reading may lower it);
-    a cleared suspicion instead re-arms the next one a quarter of the budget above the post-collection
-    reading, so forced collections stay bounded while live growth can overshoot the budget by at most
-    that quarter. The budget is per execution — one guarded call or one coroutine resume — never
-    cumulative across a thread's resumes, because the reading is process-wide.
-  - **What this does not cover:** the budget bounds live growth, not GC churn — a script that allocates
-    and discards memory in a tight loop is bounded by the wall-clock timeout instead. A single host
-    callback that allocates a large amount of memory in one call (not driven by VM instructions) is not
-    observed by this hook either; host bindings must still bound their own worst-case allocations, the
-    same caveat that already applies to the wall-clock guarantee documented on `LuaCsExecutionGuard`.
+    - **A sample is a suspicion, not a trip.** Unity's Mono does not implement
+      `GC.GetAllocatedBytesForCurrentThread` (it returns 0 unconditionally), so the cheap reading is
+      `GC.GetTotalMemory(false)`: process-wide and garbage-inclusive. In a WebGL player that reading
+      crosses a 256 MB budget after a few seconds of a loop that retains nothing, which would cut
+      pure-arithmetic runaways with `EXCEEDED_MEMORY_BUDGET` instead of their own wall-clock limit. The
+      trip is therefore decided by one confirming `GC.GetTotalMemory(true)`: a real bomb's result string
+      is live and survives the collection, while transient runtime garbage does not. The trip reference
+      taken at the start of the execution never moves up (a lower post-collection reading may lower it);
+      a cleared suspicion instead re-arms the next one a quarter of the budget above the post-collection
+      reading, so forced collections stay bounded while live growth can overshoot the budget by at most
+      that quarter. The budget is per execution — one guarded call or one coroutine resume — never
+      cumulative across a thread's resumes, because the reading is process-wide.
+    - **What this does not cover:** the budget bounds live growth, not GC churn — a script that allocates
+      and discards memory in a tight loop is bounded by the wall-clock timeout instead. A single host
+      callback that allocates a large amount of memory in one call (not driven by VM instructions) is not
+      observed by this hook either; host bindings must still bound their own worst-case allocations, the
+      same caveat that already applies to the wall-clock guarantee documented on `LuaCsExecutionGuard`.
+- **Persistent Lua memory ceiling (default 32 MiB per mod).** The runtime estimates the Lua graph
+  after startup, after frames that run the mod, and after a limit change. It counts table storage,
+  retained strings, closures and their
+  upvalues, suspended coroutine frames, queued task arguments, and Lua values held by registered
+  callbacks and module caches. Shared references within a mod count once. The scan stops once its
+  estimate exceeds the ceiling and does not sample the process heap. Host extensions remain
+  responsible for memory that they keep in opaque host objects.
+  Set `LuaCsModStackOptions.MaxRetainedLuaBytes` at composition time or
+  `LuaCsModRuntime.MaxRetainedLuaBytes` during play. Values at or below zero disable the check.
+  The runtime reads the setting on the next frame. An oversized startup is refused. Repeated
+  overages log `EXCEEDED_RETAINED_LUA_MEMORY_BUDGET` and use the configured budget-trip quarantine
+  threshold. Quarantine releases the Lua state and suspends the stored package until the mod is
+  repaired or explicitly started again.
 - **Two budget families.** A one-shot chunk (`execute_lua`, the AI envelope), each `hooks_on` /
   `hooks_every` handler call and each resume of a mod's main chunk run under a handler-sized budget:
   10 s and 50,000,000 instructions (a mod's budget is set by `LuaCsModStackOptions.HandlerTimeoutMs` /
@@ -175,14 +199,21 @@ When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (.
   still works, as in Luau. The refusal holds even after the callback resumed a coroutine of its own. A
   callback that merely runs long is not a yield: under a frame-yielding run the call is awaited and
   completes, and a counted call suspended that way allocates nothing per suspension. A coroutine whose
-  body IS `coroutine.yield`, or ends in `return coroutine.yield(...)`, cannot be suspended by Lua-CSharp
-  (no Lua function below the yield); its resume fails with that same line and the fix
+  body IS `coroutine.yield`, or ends in `return coroutine.yield(...)`, cannot be suspended by Lua-CSharp (no Lua
+  function below the yield); its resume fails with that same line and the fix
   (`local r = coroutine.yield(...) return r`), which differs from Luau.
-- `coroutine.wrap` is removed from the secured environment (its resumer would bypass the guard hook);
-  `coroutine.resume` is replaced by a budget-guarded wrapper that arms the per-resume step, time and
+- `coroutine.resume` is replaced by a budget-guarded wrapper that arms the per-resume step, time and
   allocation limits on the coroutine's own state. The allocation limit is the budget of the run that
   resumes the coroutine — a mod's `HandlerMaxAllocatedBytes` for its handlers, task threads and main
-  chunk — and a coroutine it resumes in turn inherits it.
+  chunk — and a coroutine it resumes in turn inherits it. Since Lua-CSharp 0.5.8 a thread created while a
+  hook is installed starts with a copy of that hook (the creating run's, with a fresh counter); every
+  resume path arms the thread's own hook first, so an inherited hook never runs one of its instructions and
+  its cost goes to the run that resumes it (`LuaCsVmContractEditModeTests`). The VM's native
+  `coroutine.wrap` is removed: its function resumes the thread inside the library, where no hook can be
+  armed, so on 0.5.6 the body ran unguarded and on 0.5.8 it runs the inherited hook of the run that created
+  it — charged to whichever run holds that pooled hook, never to the caller, with a trip that cancels a
+  token the body does not run with. The sandbox's own `coroutine.wrap` resumes through the guarded
+  `coroutine.resume` instead (see the budget list above).
 - **A nested run borrows from the run it is nested in.** A raw coroutine under `coroutine.resume`, a
   scheduler thread `task.spawn` runs at once, and a guarded call that starts inside a run — re-entering
   the same state, or a `mods_call` export on another mod's state — each get their own budget or what
@@ -216,8 +247,8 @@ When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (.
 - **Calls from library functions back into Lua share one cap of 128 weighted levels per chain of nested runs**
   (`LuaCsSecureEnvironment.MaxCCallDepth`, Luau's `LUAI_MAXCCALLS` scaled to native frame size). A call whose
   native frames take up to about 4 KB opens one level (`LightCallLevels`): a function run by `pcall` or `xpcall`
-  (whose message handler runs inside the same call). One that takes up to about 8 KB opens two
-  (`HeavyCallLevels`): a `gsub` replacement function, a `__tostring` run by `tostring`, `print`, `warn` or
+  (whose message handler runs inside the same call). One that takes up to about 8 KB opens two (`HeavyCallLevels`): a
+  `gsub` replacement function, a `__tostring` run by `tostring`, `print`, `warn` or
   `string.format` (a mod's own `tostring` included, so `tostring = warn; warn(1)` stops at the cap instead of
   overflowing the .NET stack and ending the process), a `table.sort` comparator, a `gsub` `__index`, a
   `__pairs`/`__ipairs` metamethod, a coroutine run by `coroutine.resume`, a scheduler thread `task.spawn` runs
@@ -227,9 +258,14 @@ When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (.
   whole across states. The call that would pass the cap raises `C stack overflow (<boundary>: more than 128
   levels of nested calls from library functions back into Lua)` (`CStackOverflowMessage`), an ordinary error:
   a `pcall` past the cap returns `false` and the line, and an `xpcall` hands it to its handler, which gets an
-  eighth more room before "error in error handling". Plain Lua recursion that fills the engine's own value
-  stack is caught the same way: `pcall` returns `false` and the engine's `stack overflow` line, and an
-  `xpcall` runs its handler with that line. `pcall` and `xpcall` are counted, native calls: the caller's
+  eighth more room before "error in error handling". Plain Lua recursion that reaches the engine's own limit
+  (`LuaState.MaxCallDepth`, 100,000 frames a thread on Lua-CSharp 0.5.8, or its value stack) is caught the
+  same way: `pcall` returns `false` and the engine's `stack overflow` line, and an `xpcall` runs its handler
+  with that line. WHY the line needs help: native xpcall hands its handler the error's error object, which
+  the engine's overflow does not carry, so the sandbox runs an `xpcall`'s protected function through a small
+  C# frame that gives it the line (`XPCallBody`); that frame costs native stack, so only an `xpcall` with
+  fewer than 8 counted calls open below it gets it, and a deeper one hands its handler `nil`.
+  `pcall` and `xpcall` are counted, native calls: the caller's
   context, the same error values, no allocation on the success path, and a budget trip still uncatchable.
   WHY 128 weighted levels: each of these calls is a nested VM run on the .NET stack, and the only other bound,
   `RuntimeHelpers.TryEnsureSufficientExecutionStack` inside Lua-CSharp, may be a constant `true` on IL2CPP,
@@ -245,12 +281,13 @@ When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (.
   about 39 deep, not 128; the tests that pin the cap itself run on a 16 MB thread. IL2CPP and WebGL are not
   measured yet. WHY a cap at all: an error raised N levels deep is rethrown once per level with a growing
   stack trace, so unwinding costs about N² with no instruction running and no hook able to fire. Plain Lua
-  recursion and the metamethods the VM runs in its own loop are not counted. Not counted yet: `__concat`,
-  which the VM calls as a nested run where no sandbox code sits (the guard hook can only end such a run, not
-  raise a catchable error), and host callbacks other than `warn` that re-enter Lua outside
-  `CallCountedAsync`; a composition cannot configure the cap.
+  recursion and the metamethods the VM runs in its own loop use its separate VM stack. Each `__concat`
+  callback counts as a heavy call before it enters Lua, through the dispatch seam in the bundled VM.
+  Host callbacks that re-enter Lua can use `CallCountedAsync` to share the same cap.
 - `execute_lua` (`LuaCsGameToolExecutor`) and `LuaCsAiEnvelopeProcessor` normalize and truncate results:
-  the result summary is capped at **4,000 characters** and error messages are normalized and capped at **500 characters** (`LuaCsAiEnvelopeProcessor.MaxResultSummaryLength` / `MaxErrorMessageLength`) before they reach the model or the repair path.
+  the result summary is capped at **4,000 characters** and error messages are normalized and capped at **500
+  characters** (`LuaCsAiEnvelopeProcessor.MaxResultSummaryLength` / `MaxErrorMessageLength`) before they reach the model
+  or the repair path.
 - **An error value is one line, never a CLR dump.** `LuaCsApiRegistry` (and the Rbx bindings) turn a
   failing host callback into a `LuaCsHostFunctionException` whose error value is exactly `name:
   message` — on the Rbx surface the `[mod:<id> script:<path> line:<n>] CODE: message | fix: ...` line.
@@ -279,17 +316,19 @@ When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (.
   it tripped in: `pcall` and `xpcall` inside that run let it through, `xpcall`'s handler does not run,
   and the state stays guarded for every later run. Only the host sees the trip line — or, for a raw
   coroutine, the code that called `coroutine.resume`, which gets `false` plus the line while the
-  coroutine is dead. Mechanism: Lua-CSharp's per-instruction hook sets `LuaState.IsInHook` and clears it
-  only when the hook returns normally, so a hook that threw would leave every later hook on that state
-  silent and the next runaway unguarded. The hook therefore records the trip, cancels the token the run
-  executes with and returns; the VM raises the cancellation itself at its next jump, loop or call,
-  `pcall`/`xpcall` do not catch a cancellation, and the guard's entry points turn it back into the trip's
-  one-line `LuaCsHostFunctionException` (the typed cause in `HostException`). Each raw coroutine has its
+  coroutine is dead. Mechanism: the hook records the trip, cancels the token the run executes with and
+  returns; the VM raises the cancellation itself at its next jump, loop or call, `pcall`/`xpcall` do not
+  catch a cancellation, and the guard's entry points turn it back into the trip's one-line
+  `LuaCsHostFunctionException` (the typed cause in `HostException`). A thrown trip would not be final:
+  `xpcall` runs its handler for anything but a cancellation of its own token. Each raw coroutine has its
   own trip source for its whole life. A hook that fires inside host code running Lua with its own token
-  still has to throw; `EndGuard` then clears the stuck flag through the public `DebugLibrary.SetHook` (no
-  reflection). Sandbox cap refusals and the per-call string-pattern step refusal stay ordinary errors
-  that `pcall` catches. This relies on Lua-CSharp internals verified on .NET 8; the Mono/IL2CPP check
-  is still open.
+  still has to throw (a cancellation, which `pcall` rethrows); the state stays guarded afterwards because
+  the VM restores its in-hook flag after a hook that throws, is cancelled or cannot set up its frame. Up to
+  Lua-CSharp 0.5.6 it did not — a hook that threw left `LuaState.IsInHook` set and every later hook on that
+  state silent — and the guard cleared the flag itself through `DebugLibrary.SetHook`; that workaround went
+  with 0.5.8, and `LuaCsVmContractEditModeTests` fails if a VM build loses the restore. Sandbox cap
+  refusals and the per-call string-pattern step refusal stay ordinary errors that `pcall` catches. This
+  relies on Lua-CSharp internals verified on .NET 8; the Mono/IL2CPP check is still open.
 - `coreai_world_load_scene` supports an optional scene whitelist check. (This is one of the classic
   build bindings: in the default production composition it is **disabled** — a stub raises an error
   pointing at the Rbx API — and the whitelist only matters on hosts that opt into the build bindings.)
@@ -302,8 +341,9 @@ When the limiter is saturated, `execute_lua` returns `Lua rate limit exceeded (.
 ## Platform Support
 
 When `COREAI_LUA` is compiled in, runtime Lua execution is supported on all platforms,
-including WebGL player builds. On WebGL, execution is **on by default** — toggle with
-`CoreAISettingsAsset.EnableLuaOnWebGl`. CoreAI has no WebGL-specific switch for the Full `unity_*`
+including WebGL player builds, with no WebGL-specific switch (`EnableLuaOnWebGl` is obsolete; leave the
+mods scope out for a build without Lua, see "Optional Module"). CoreAI has no WebGL-specific switch for the Full
+`unity_*`
 reflection tier: it follows the host's **Enable Full Lua Access** grant on every platform, and in an
 IL2CPP player it reaches only the members stripping kept. IL2CPP stripping protection (a `link.xml`
 preserving `Lua.dll` / `Lua.Annotations.dll` and the CoreAI Lua assemblies) ships in the
@@ -323,9 +363,16 @@ The sandbox must not expose APIs that allow file, process, reflection, or runtim
 escape by default:
 
 - `io`, `os`, `debug`, `package`, `require`, `load`, `loadstring`, `loadfile`, `dofile`,
-  `collectgarbage`, and `string.dump`.
+  `collectgarbage`, and `string.dump` of the stock libraries. In their place a script gets Luau's own
+  forms (MVP13, `RBX_API.md` "The Luau standard library"): a `debug` table holding exactly `traceback`,
+  `info`, `profilebegin`, `profileend`, the three memory-category functions and a `dumpcodesize` stub, and
+  showing only the script's own frames (a C# function or host-authored Lua below it reads as `[C]` and
+  `debug.info(level, "f")` gives nil for it), pinned by `LUAU007_DebugIsLuausRestrictedLibrary_*`; no
+  `sethook`, `getlocal`, `setupvalue`, `getregistry` or `getinfo`, so nothing reaches the count hook or a
+  captured local; `collectgarbage("count")` only; a `loadstring` that returns `nil, "loadstring() is not
+  available"`; a `getfenv` that returns the script's own environment; `setfenv` refused.
 - The stock `os` library stays removed. With the Rbx API attached (the default Unity composition), `os`
-  is a CoreAI table that holds only `os.time` and `os.clock`.
+  is a CoreAI table that holds only Luau's `os.time`, `os.clock`, `os.date` and `os.difftime`.
 - Arbitrary CLR/Unity reflection entry points.
 - Direct filesystem, networking, shell, or environment access.
 - Host object references that expose broad mutable state without a narrow wrapper.
@@ -401,8 +448,8 @@ Maintain EditMode tests for attempts to:
   strings.
 - Reuse stale object handles after scene reload or despawn.
 - `string.rep` repeat-capping behavior (`MaxStringRepLength`) and malformed `package` access checks.
-- `table.concat` output capping (`MaxTableConcatLength`) and plain-concatenation allocation bombs
-  (`s = s .. s` doubling) hitting the total per-execution allocation budget (`EXCEEDED_MEMORY_BUDGET`).
+- `table.concat` output capping (`MaxTableConcatLength`) and plain-concatenation allocation bombs (`s = s .. s`
+  doubling) hitting the total per-execution allocation budget (`EXCEEDED_MEMORY_BUDGET`).
 - `pcall` loop recursion and unbounded call-stack behavior.
 - A directly constructed coroutine handle that exceeds its total lifetime budget, and a scheduler
   thread that loops forever while yielding (it must keep running).
@@ -428,8 +475,7 @@ Maintain EditMode tests for attempts to:
   after a trip, and the call count continuing across hops (`LuaCsGuardFrameAndAllocationEditModeTests`,
   `LuaCsSecureSandboxEditModeTests`); a yield through every counted call refused while the thread runs on.
 - A signal handler that replaces `coroutine.yield`: the signal runners park with the native yield
-  captured before any mod code ran, so a mod's override cannot break every `Heartbeat` handler
-  (`LuaCsRbxSignalRunner`).
+  captured before any mod code ran, so a mod's override cannot break every `Heartbeat` handler (`LuaCsRbxSignalRunner`).
 - World binding validations for NaN/Infinity and coordinate bounds (`|value| <= 100000`).
 - Rate-limit behavior for `execute_lua` and repair-generation lockout.
 

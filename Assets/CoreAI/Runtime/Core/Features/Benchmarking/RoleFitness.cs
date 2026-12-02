@@ -57,7 +57,8 @@ namespace CoreAI.Benchmarking
             new()
             {
                 Name = "NPC / Dialogue", Agentic = false,
-                Weights = new Dictionary<string, double> { [Tool] = .35, [Task] = .30, [Speed] = .25, [Instr] = .10 },
+                Weights = new Dictionary<string, double>
+                    { [key: Tool] = .35, [key: Task] = .30, [key: Speed] = .25, [key: Instr] = .10 },
                 Gates = new[] { (Tool, 40.0), (Task, 40.0) },
                 Note = "simple in-character turns with occasional tool use"
             },
@@ -65,7 +66,9 @@ namespace CoreAI.Benchmarking
             {
                 Name = "Mechanic / GameMaster", Agentic = true,
                 Weights = new Dictionary<string, double>
-                    { [Instr] = .25, [Tool] = .25, [Task] = .20, [Speed] = .20, [Intent] = .10 },
+                {
+                    [key: Instr] = .25, [key: Tool] = .25, [key: Task] = .20, [key: Speed] = .20, [key: Intent] = .10
+                },
                 Gates = new[] { (Tool, 65.0), (Instr, 60.0) },
                 Note = "drives runtime gameplay — needs strict instructions, valid tools, and speed"
             },
@@ -73,7 +76,9 @@ namespace CoreAI.Benchmarking
             {
                 Name = "Scene / Tool Operator", Agentic = true,
                 Weights = new Dictionary<string, double>
-                    { [Tool] = .35, [Intent] = .20, [Instr] = .20, [Task] = .15, [Determ] = .10 },
+                {
+                    [key: Tool] = .35, [key: Intent] = .20, [key: Instr] = .20, [key: Task] = .15, [key: Determ] = .10
+                },
                 Gates = new[] { (Tool, 75.0), (Instr, 65.0), (Intent, 55.0) },
                 Note = "builds/edits scenes — fails fast when tool calls or ordering are unreliable"
             },
@@ -81,7 +86,9 @@ namespace CoreAI.Benchmarking
             {
                 Name = "Programmer / Logic Author", Agentic = true,
                 Weights = new Dictionary<string, double>
-                    { [Reason] = .35, [Tool] = .25, [Task] = .20, [Instr] = .10, [Determ] = .10 },
+                {
+                    [key: Reason] = .35, [key: Tool] = .25, [key: Task] = .20, [key: Instr] = .10, [key: Determ] = .10
+                },
                 Gates = new[] { (Reason, 70.0), (Tool, 65.0), (Task, 60.0) },
                 Note = "authors game logic — needs reasoning plus reliable tool use, not speed"
             },
@@ -89,7 +96,9 @@ namespace CoreAI.Benchmarking
             {
                 Name = "Orchestrator / Director", Agentic = true,
                 Weights = new Dictionary<string, double>
-                    { [Reason] = .30, [Intent] = .25, [Instr] = .20, [Task] = .15, [Determ] = .10 },
+                {
+                    [key: Reason] = .30, [key: Intent] = .25, [key: Instr] = .20, [key: Task] = .15, [key: Determ] = .10
+                },
                 Gates = new[] { (Reason, 80.0), (Intent, 75.0), (Instr, 75.0) },
                 Note =
                     "multi-step control — current suite mostly measures task-level sequencing, not sustained multi-turn orchestration; needs high reasoning, sequencing, and instruction-following"
@@ -98,7 +107,9 @@ namespace CoreAI.Benchmarking
             {
                 Name = "QA / Regression Judge", Agentic = true,
                 Weights = new Dictionary<string, double>
-                    { [Determ] = .30, [Instr] = .25, [Reason] = .20, [Task] = .15, [Tool] = .10 },
+                {
+                    [key: Determ] = .30, [key: Instr] = .25, [key: Reason] = .20, [key: Task] = .15, [key: Tool] = .10
+                },
                 Gates = new[] { (Determ, 70.0), (Instr, 65.0), (Reason, 55.0) },
                 Note = "validation — needs stable, rule-following judgments"
             }
@@ -106,45 +117,39 @@ namespace CoreAI.Benchmarking
 
         private static readonly Dictionary<string, double> AgenticBlend = new()
         {
-            ["Mechanic / GameMaster"] = .30,
-            ["Scene / Tool Operator"] = .20,
-            ["Programmer / Logic Author"] = .20,
-            ["Orchestrator / Director"] = .20,
-            ["QA / Regression Judge"] = .10
+            [key: "Mechanic / GameMaster"] = .30,
+            [key: "Scene / Tool Operator"] = .20,
+            [key: "Programmer / Logic Author"] = .20,
+            [key: "Orchestrator / Director"] = .20,
+            [key: "QA / Regression Judge"] = .10
         };
 
         public static Result Evaluate(BenchmarkReport report)
         {
             Dictionary<string, double> sig = new();
-            foreach (DimensionScore d in report.DimensionBreakdown())
-            {
-                sig[Key(d.Dimension)] = d.Score;
-            }
+            foreach (DimensionScore d in report.DimensionBreakdown()) sig[key: Key(d: d.Dimension)] = d.Score;
 
             double tps = report.GradedClientTurnTokensPerSecond;
-            if (tps > 0)
-            {
-                sig[Speed] = Clamp(tps / SpeedTargetTokensPerSecond * 100.0, 0, 100);
-            }
+            if (tps > 0) sig[key: Speed] = Clamp(v: tps / SpeedTargetTokensPerSecond * 100.0, lo: 0, hi: 100);
 
             // WHY: A model that cannot reliably call tools cannot do agentic work at all (the tiny-model case).
             // Weak instruction-following alone is NOT this — it is handled by each role's own gate, so a
             // model that reasons well but ignores strict rules can still rate as a Programmer.
-            bool tiny = sig.TryGetValue(Tool, out double tc) && tc < 40;
+            bool tiny = sig.TryGetValue(key: Tool, value: out double tc) && tc < 40;
 
             Result result = new() { TinyModelWarning = tiny };
 
             foreach (Profile p in Profiles)
             {
-                RoleScore rs = Score(p, sig);
+                RoleScore rs = Score(p: p, sig: sig);
                 if (tiny && p.Agentic && rs.Assessed)
                 {
-                    rs.Rating = Math.Min(rs.Rating, 2.9);
-                    rs.Verdict = Verdict(rs.Rating);
+                    rs.Rating = Math.Min(val1: rs.Rating, val2: 2.9);
+                    rs.Verdict = Verdict(rating: rs.Rating);
                     rs.Reason = "Not suitable — tool correctness below the minimum for agentic work.";
                 }
 
-                result.Roles.Add(rs);
+                result.Roles.Add(item: rs);
             }
 
             // WHY: Headline reflects AGENTIC game work only: a chatty model that merely answers in-character
@@ -157,13 +162,13 @@ namespace CoreAI.Benchmarking
                 double blend = 0, bw = 0;
                 foreach (RoleScore r in agentic)
                 {
-                    double w = AgenticBlend.TryGetValue(r.Role, out double ww) ? ww : 0.1;
+                    double w = AgenticBlend.TryGetValue(key: r.Role, value: out double ww) ? ww : 0.1;
                     blend += r.Rating * w;
                     bw += w;
                 }
 
                 double agenticAvg = bw > 0 ? blend / bw : 0;
-                result.Overall = Math.Round(0.65 * maxRole + 0.35 * agenticAvg, 1);
+                result.Overall = Math.Round(value: 0.65 * maxRole + 0.35 * agenticAvg, digits: 1);
             }
             else
             {
@@ -185,8 +190,7 @@ namespace CoreAI.Benchmarking
             double weakestVal = double.MaxValue;
             List<string> missing = new();
             foreach (KeyValuePair<string, double> kv in p.Weights)
-            {
-                if (sig.TryGetValue(kv.Key, out double v))
+                if (sig.TryGetValue(key: kv.Key, value: out double v))
                 {
                     sum += v * kv.Value;
                     wsum += kv.Value;
@@ -198,23 +202,20 @@ namespace CoreAI.Benchmarking
                 }
                 else if (kv.Key != Speed)
                 {
-                    missing.Add(Label(kv.Key));
+                    missing.Add(item: Label(key: kv.Key));
                 }
-            }
 
             // WHY: The role cannot be honestly rated unless every dimension it depends on was measured.
             if (missing.Count > 0)
-            {
                 return new RoleScore
                 {
                     Role = p.Name,
                     Rating = 0,
                     Verdict = "Not assessed",
-                    Reason = $"partial run — {string.Join(", ", missing)} not measured. {p.Note}.",
+                    Reason = $"partial run — {string.Join(separator: ", ", values: missing)} not measured. {p.Note}.",
                     Agentic = p.Agentic,
                     Assessed = false
                 };
-            }
 
             double avg = wsum > 0 ? sum / wsum : 0;
             double rating = avg / 10.0;
@@ -223,29 +224,24 @@ namespace CoreAI.Benchmarking
             string failGate = null;
             double failVal = 0;
             foreach ((string key, double min) in p.Gates)
-            {
-                if (sig.TryGetValue(key, out double v) && v < min)
+                if (sig.TryGetValue(key: key, value: out double v) && v < min)
                 {
                     failGate = key;
                     failVal = v;
                     break;
                 }
-            }
 
-            if (failGate != null)
-            {
-                rating = Math.Min(rating, 3.9);
-            }
+            if (failGate != null) rating = Math.Min(val1: rating, val2: 3.9);
 
-            string verdict = Verdict(rating);
+            string verdict = Verdict(rating: rating);
             string reason = failGate != null
-                ? $"{Label(failGate)} too low ({failVal:0}) — {p.Note}."
-                : $"{p.Note}. Weakest: {Label(weakest)} {weakestVal:0}.";
+                ? $"{Label(key: failGate)} too low ({failVal:0}) — {p.Note}."
+                : $"{p.Note}. Weakest: {Label(key: weakest)} {weakestVal:0}.";
 
             return new RoleScore
             {
                 Role = p.Name,
-                Rating = Math.Round(rating, 1),
+                Rating = Math.Round(value: rating, digits: 1),
                 Verdict = verdict,
                 Reason = reason,
                 Agentic = p.Agentic
@@ -255,50 +251,26 @@ namespace CoreAI.Benchmarking
         /// <summary>Compact role label for charts and cards ("Scene / Tool Operator" becomes "Tool operator").</summary>
         public static string ShortName(string role)
         {
-            if (string.IsNullOrEmpty(role))
-            {
-                return string.Empty;
-            }
+            if (string.IsNullOrEmpty(value: role)) return string.Empty;
 
-            if (role.StartsWith("NPC", StringComparison.Ordinal))
-            {
-                return "NPC / dialogue";
-            }
+            if (role.StartsWith(value: "NPC", comparisonType: StringComparison.Ordinal)) return "NPC / dialogue";
 
-            if (role.StartsWith("Mechanic", StringComparison.Ordinal))
-            {
-                return "Game master";
-            }
+            if (role.StartsWith(value: "Mechanic", comparisonType: StringComparison.Ordinal)) return "Game master";
 
-            if (role.StartsWith("Scene", StringComparison.Ordinal))
-            {
-                return "Tool operator";
-            }
+            if (role.StartsWith(value: "Scene", comparisonType: StringComparison.Ordinal)) return "Tool operator";
 
-            if (role.StartsWith("Programmer", StringComparison.Ordinal))
-            {
-                return "Programmer";
-            }
+            if (role.StartsWith(value: "Programmer", comparisonType: StringComparison.Ordinal)) return "Programmer";
 
-            if (role.StartsWith("Orchestrator", StringComparison.Ordinal))
-            {
-                return "Director";
-            }
+            if (role.StartsWith(value: "Orchestrator", comparisonType: StringComparison.Ordinal)) return "Director";
 
-            return role.StartsWith("QA", StringComparison.Ordinal) ? "QA judge" : role;
+            return role.StartsWith(value: "QA", comparisonType: StringComparison.Ordinal) ? "QA judge" : role;
         }
 
         private static string Verdict(double rating)
         {
-            if (rating >= 8.0)
-            {
-                return "Strong fit";
-            }
+            if (rating >= 8.0) return "Strong fit";
 
-            if (rating >= 6.5)
-            {
-                return "Usable";
-            }
+            if (rating >= 6.5) return "Usable";
 
             return rating >= 4.0 ? "Limited" : "Not suitable";
         }

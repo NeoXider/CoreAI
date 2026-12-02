@@ -52,11 +52,13 @@ namespace CoreAI.Ai
         {
             LlmRequestContextFrame previous = _current.Value;
             _current.Value = new LlmRequestContextFrame(
-                agentRoleId ?? "",
-                string.IsNullOrEmpty(traceId) ? Guid.NewGuid().ToString("N") : traceId,
-                string.IsNullOrEmpty(idempotencyKey) ? Guid.NewGuid().ToString("N") : idempotencyKey,
-                actorId ?? "");
-            return new Scope(previous);
+                agentRoleId: agentRoleId ?? "",
+                traceId: string.IsNullOrEmpty(value: traceId) ? Guid.NewGuid().ToString(format: "N") : traceId,
+                idempotencyKey: string.IsNullOrEmpty(value: idempotencyKey)
+                    ? Guid.NewGuid().ToString(format: "N")
+                    : idempotencyKey,
+                actorId: actorId ?? "");
+            return new Scope(previous: previous);
         }
 
         /// <summary>RAII guard used by <see cref="Begin"/>.</summary>

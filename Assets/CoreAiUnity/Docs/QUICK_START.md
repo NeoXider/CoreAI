@@ -8,12 +8,12 @@ For a longer walkthrough with LM Studio and a first command, use
 
 ## 1. Requirements
 
-| Item | Value |
-|---|---|
-| Unity | 6000.0 or newer (the CoreAI repository itself is pinned in `ProjectSettings/ProjectVersion.txt`). |
-| Packages | Install the portable CoreAI package first, then the Unity package. |
-| Backend | LLMUnity, LM Studio, OpenAI, vLLM, Ollama, or a server-managed proxy. |
-| Local models | Leave time and disk space for the first GGUF download. |
+| Item         | Value                                                                                             |
+|--------------|---------------------------------------------------------------------------------------------------|
+| Unity        | 6000.0 or newer (the CoreAI repository itself is pinned in `ProjectSettings/ProjectVersion.txt`). |
+| Packages     | Install the portable CoreAI package first, then the Unity package.                                |
+| Backend      | LLMUnity, LM Studio, OpenAI, vLLM, Ollama, or a server-managed proxy.                             |
+| Local models | Leave time and disk space for the first GGUF download.                                            |
 
 ## 2. Install The Packages
 
@@ -44,10 +44,10 @@ exactly; 10.x releases cannot load under Unity.
 
 Then turn on the optional modules you need:
 
-| Module | How | Without it |
-|---|---|---|
-| LLM providers (`COREAI_LLM`) | `CoreAI -> Setup -> Modules -> LLM Providers -> Enable Providers` | HTTP and LLMUnity clients compile out; only offline/stub replies. |
-| Lua (`COREAI_LUA`) | Add the Mods package (`https://github.com/NeoXider/CoreAI.git?path=Assets/CoreAIMods`), then `CoreAI -> Setup -> Modules -> Lua (Lua-CSharp) -> Enable Lua` | No `execute_lua` / `manage_mods` tools and no mod runtime. |
+| Module                       | How                                                                                                                                                         | Without it                                                        |
+|------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------------------------------------|
+| LLM providers (`COREAI_LLM`) | `CoreAI -> Setup -> Modules -> LLM Providers -> Enable Providers`                                                                                           | HTTP and LLMUnity clients compile out; only offline/stub replies. |
+| Lua (`COREAI_LUA`)           | Add the Mods package (`https://github.com/NeoXider/CoreAI.git?path=Assets/CoreAIMods`), then `CoreAI -> Setup -> Modules -> Lua (Lua-CSharp) -> Enable Lua` | No `execute_lua` / `manage_mods` tools and no mod runtime.        |
 
 Details: [INSTALL.md §2.3](../../../INSTALL.md#23-enabling-the-llm-pipeline) and
 [INSTALL.md §3](../../../INSTALL.md#3-mods-module-lua).
@@ -71,8 +71,8 @@ This creates `Assets/CoreAiUnity/Scenes/CoreAiChatDemo.unity` with:
 - `CoreAiChatConfig_Demo.asset` and `CoreAiChatPanelSettings_Demo.asset`
 - a camera, a directional light and an `EventSystem`
 - required default CoreAI assets
-- `LLM` + `LLMAgent` too, if `CoreAISettings` selects a local LLMUnity backend
-  (`LlmExecutionMode.LocalModel`, or `Auto` with `LlmUnityFirst` priority)
+- `LLM` + `LLMAgent` too, if `CoreAISettings` selects a local LLMUnity backend (`LlmExecutionMode.LocalModel`, or `Auto`
+  with `LlmUnityFirst` priority)
 
 Press **Play** and type in the chat panel. (The package's `Scenes/_mainCoreAI.unity` is an internal
 development harness, not a starting point.)
@@ -126,8 +126,8 @@ Use this for local GGUF models inside Unity.
 1. Set `LLM Mode` to `LocalModel` or `Auto`.
 2. Pick a model in **GGUF Model** on the settings asset, or on the scene's `LLM` object. If you have none,
    download one in the LLMUnity Model Manager.
-3. Press Play. `CoreAILifetimeScope` discovers `LLMAgent` automatically. When the scene has none,
-   **Auto-create LLM host** (LLMUnity tab, on by default) creates a hidden `LLM` + `LLMAgent` at runtime.
+3. Press Play. `CoreAILifetimeScope` discovers `LLMAgent` automatically. When the scene has none, **Auto-create LLM
+   host** (LLMUnity tab, on by default) creates a hidden `LLM` + `LLMAgent` at runtime.
 
 The local model runs as LLMUnity's **built-in OpenAI-compatible server** (on `LlmUnityServerPort`,
 default 13333) and CoreAI drives it through the native HTTP pipeline, so you get structured tool calls
@@ -155,8 +155,8 @@ This is the quickest path for local development with LM Studio.
 > the player and the string is recoverable. Even a harmless placeholder such as `lm-studio` fails the
 > build: leave the field empty. Supply real keys at runtime (environment variable, secure storage,
 > `CoreAiBackend.SetApiKey`) or keep the settings asset outside `Resources/` and assign it on
-> `CoreAILifetimeScope`. `CoreAiBackend.SetApiKey` writes into the loaded settings asset itself, so a
-> key set during Play Mode in the Editor stays in that asset afterwards: clear it before you build.
+> `CoreAILifetimeScope`. `CoreAiBackend.SetApiKey` is a session override: the key is never written into
+> the asset and is gone when Play Mode ends, so it cannot leak into a build.
 
 ### ClientLimited
 
@@ -181,14 +181,14 @@ Creator -> LocalModel
 
 `CoreAISettings.asset` holds project-wide defaults:
 
-| Setting | Purpose |
-|---|---|
-| `LLM Mode` | Chooses local, client-owned HTTP, server-managed, auto, offline, or limited execution. (`LLM Backend` applies only while it is `Auto`.) |
-| `Model`, `Base URL`, `API Key` | Backend model and connection fields (Essentials). |
-| `Temperature`, `Max Output Tokens` (General tab) | Generation controls; each is sent only when its override toggle is on. |
-| `Timeout (sec)` (HTTP tab), `LLM Timeout (sec)` (General tab) | Per-HTTP-call and per-turn idle timeout guardrails (default 120 s each). |
-| `Global streaming` | Global streaming default. |
-| `Universal Prompt Prefix` (General tab) | Text prepended to every agent system prompt. |
+| Setting                                                       | Purpose                                                                                                                                                                                                                                                                                                                                                                |
+|---------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `LLM Mode`                                                    | Chooses local, client-owned HTTP, server-managed, auto, offline, or limited execution. (`LLM Backend` applies only while it is `Auto`.)                                                                                                                                                                                                                                |
+| `Model`, `Base URL`, `API Key`                                | Backend model and connection fields (Essentials).                                                                                                                                                                                                                                                                                                                      |
+| `Temperature`, `Max Output Tokens` (General tab)              | Generation controls; each is sent only when its override toggle is on.                                                                                                                                                                                                                                                                                                 |
+| `Timeout (sec)` (HTTP tab), `LLM Timeout (sec)` (General tab) | Ceilings on one HTTP call and on one turn. Zero (the default, and what the bundled settings assets carry) means no ceiling, so an answer that is still arriving is never cut off however long the model thinks. A request that has gone silent is ended by `Response Wait (sec)` instead: 180 s without a model delta by default, and reasoning and tool deltas count. |
+| `Global streaming`                                            | Global streaming default.                                                                                                                                                                                                                                                                                                                                              |
+| `Universal Prompt Prefix` (General tab)                       | Text prepended to every agent system prompt.                                                                                                                                                                                                                                                                                                                           |
 
 Streaming priority is:
 
@@ -210,8 +210,12 @@ await foreach (string chunk in CoreAi.StreamAsync("Tell me a joke", "SmartChat")
     label.text += chunk;
 }
 
+// Creator is the example role: register it first with ExampleAgentRoles.Apply(CoreAIAgent.Policy).
 string json = await CoreAi.OrchestrateAsync(
     new AiTaskRequest { RoleId = "Creator", Hint = "spawn JSON" });
+
+// The player's agent (the Agent role, the chats' history and session):
+string answer = await CoreAi.Agent.AskAsync("Build a red tower next to me");
 ```
 
 Full reference: [COREAI_SINGLETON_API.md](COREAI_SINGLETON_API.md).
@@ -295,21 +299,21 @@ under `Assets/` are not touched.
 
 ## 10. Tests
 
-| Suite | How To Run | What It Covers |
-|---|---|---|
-| CoreAI EditMode tests | Window -> General -> Test Runner -> EditMode | Prompts, Lua sandbox, streaming filter, rate limiter, tool-call duplicate handling. |
-| CoreAI PlayMode tests | Test Runner -> PlayMode, filter by assembly or folder | Fast no-LLM tests, real LLM verification, and workflow scenarios. |
+| Suite                 | How To Run                                            | What It Covers                                                                      |
+|-----------------------|-------------------------------------------------------|-------------------------------------------------------------------------------------|
+| CoreAI EditMode tests | Window -> General -> Test Runner -> EditMode          | Prompts, Lua sandbox, streaming filter, rate limiter, tool-call duplicate handling. |
+| CoreAI PlayMode tests | Test Runner -> PlayMode, filter by assembly or folder | Fast no-LLM tests, real LLM verification, and workflow scenarios.                   |
 
 Some PlayMode tests require a configured HTTP backend or local GGUF model. See
 [LLMUNITY_SETUP_AND_MODELS.md](LLMUNITY_SETUP_AND_MODELS.md).
 
 ## Next Steps
 
-| Document | Read When |
-|---|---|
-| [DOCS_INDEX.md](DOCS_INDEX.md) | You need the full documentation map. |
-| [README_CHAT](../Runtime/Source/Features/Chat/README_CHAT.md) | You are customizing the chat panel. |
-| [TOOL_CALL_SPEC.md](TOOL_CALL_SPEC.md) | You are adding or debugging tools. |
-| [TOOL_CALLING_BEST_PRACTICES](../../CoreAI/Docs/TOOL_CALLING_BEST_PRACTICES.md) | You want reliable, compact, testable tool contracts. |
-| [STREAMING_ARCHITECTURE.md](STREAMING_ARCHITECTURE.md) | You are debugging streaming, cancellation, or WebGL behavior. |
-| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | Something is silent, stuck, failing, or returning fallback responses. |
+| Document                                                                        | Read When                                                             |
+|---------------------------------------------------------------------------------|-----------------------------------------------------------------------|
+| [DOCS_INDEX.md](DOCS_INDEX.md)                                                  | You need the full documentation map.                                  |
+| [README_CHAT](../Runtime/Source/Features/Chat/README_CHAT.md)                   | You are customizing the chat panel.                                   |
+| [TOOL_CALL_SPEC.md](TOOL_CALL_SPEC.md)                                          | You are adding or debugging tools.                                    |
+| [TOOL_CALLING_BEST_PRACTICES](../../CoreAI/Docs/TOOL_CALLING_BEST_PRACTICES.md) | You want reliable, compact, testable tool contracts.                  |
+| [STREAMING_ARCHITECTURE.md](STREAMING_ARCHITECTURE.md)                          | You are debugging streaming, cancellation, or WebGL behavior.         |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md)                                        | Something is silent, stuck, failing, or returning fallback responses. |

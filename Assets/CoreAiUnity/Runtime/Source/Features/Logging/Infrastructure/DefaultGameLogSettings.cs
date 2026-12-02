@@ -9,10 +9,7 @@
         /// <inheritdoc />
         public bool ShouldLog(GameLogFeature feature, GameLogLevel level)
         {
-            if (feature == GameLogFeature.None)
-            {
-                return false;
-            }
+            if (feature == GameLogFeature.None) return false;
 
             return (GameLogDefaults.EnabledFeatures & feature) != 0 && level >= GameLogDefaults.MinimumLevel;
         }

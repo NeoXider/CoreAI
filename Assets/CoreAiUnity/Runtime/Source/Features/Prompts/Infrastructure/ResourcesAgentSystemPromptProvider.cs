@@ -16,28 +16,21 @@ namespace CoreAI.Infrastructure.Prompts
         public ResourcesAgentSystemPromptProvider(string resourcePathPrefix)
         {
             string resourcePathPrefixValue =
-                resourcePathPrefix?.Trim().TrimEnd('/') ?? "AgentPrompts/System";
-            _prompts = new Dictionary<string, string>(StringComparer.Ordinal);
-            TextAsset[] assets = Resources.LoadAll<TextAsset>(resourcePathPrefixValue);
+                resourcePathPrefix?.Trim().TrimEnd(trimChar: '/') ?? "AgentPrompts/System";
+            _prompts = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+            TextAsset[] assets = Resources.LoadAll<TextAsset>(path: resourcePathPrefixValue);
             foreach (TextAsset asset in assets)
-            {
-                if (asset != null && !string.IsNullOrWhiteSpace(asset.text))
-                {
-                    _prompts[asset.name] = asset.text;
-                }
-            }
+                if (asset != null && !string.IsNullOrWhiteSpace(value: asset.text))
+                    _prompts[key: asset.name] = asset.text;
         }
 
         /// <inheritdoc />
         public bool TryGetSystemPrompt(string roleId, out string systemPrompt)
         {
             systemPrompt = null;
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return false;
 
-            return _prompts.TryGetValue(roleId.Trim(), out systemPrompt);
+            return _prompts.TryGetValue(key: roleId.Trim(), value: out systemPrompt);
         }
     }
 }

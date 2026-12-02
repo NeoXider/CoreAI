@@ -10,20 +10,21 @@ and runs only in a scene that composes `CoreAiModsLifetimeScope`; the `COREAI_LU
 default) compiles in the Lua demos and test fixtures. See
 [LUA_SANDBOX_SECURITY.md § Optional Module](LUA_SANDBOX_SECURITY.md#optional-module-coreai_lua).
 
-**New to mods?** Start with [FIRST_MOD.md](FIRST_MOD.md) — "Your first Lua mod in 5 minutes".
-**Best practices and anti-patterns:** [LUA_BEST_PRACTICES.md](LUA_BEST_PRACTICES.md).
-**Lua-CSharp: native vs custom:** [LUA_NATIVE_APIS.md](LUA_NATIVE_APIS.md).
-**Access modes (Read -> Full):** [LUA_ACCESS_MODES.md](LUA_ACCESS_MODES.md).
+**New to mods?** Start with [FIRST_MOD.md](FIRST_MOD.md) — "Your first Lua mod in 5 minutes". **Best practices and
+anti-patterns:** [LUA_BEST_PRACTICES.md](LUA_BEST_PRACTICES.md). **Lua-CSharp: native vs
+custom:** [LUA_NATIVE_APIS.md](LUA_NATIVE_APIS.md). **Access modes (Read ->
+Full):** [LUA_ACCESS_MODES.md](LUA_ACCESS_MODES.md).
 
 All bindings run on the Unity main thread.
 
 ## Capability Levels
 
-`LuaCapabilities` (flags): `Read`, `Gameplay`, `WorldEdit`, `LogicOverride`, `Full`, `All`.
+`LuaCapabilities` (flags): `Read`, `Gameplay`, `WorldEdit`, `LogicOverride`, `Full`, `Ui`, `Ai`, `All`
+(`All` = every tier except `Full` and `Ai`).
 
 `LuaCsGameplayBindings` registers a function group only if its level is granted: a script
-with `Read` physically has no world-editing functions in globals. By default (DI), `All` is granted
-(without `Full`). The host grant is set on `CoreAiModsLifetimeScope`: **Enable Full Lua Access**
+with `Read` physically has no world-editing functions in globals. By default (DI), `All` is granted (without `Full`).
+The host grant is set on `CoreAiModsLifetimeScope`: **Enable Full Lua Access**
 (`enableFullLuaAccess`) adds `Full` for `execute_lua`, `manage_mods` and rehydrated mods (see
 [Host Configuration](#host-configuration-unity)).
 
@@ -35,15 +36,20 @@ Persistent mod `report()` output is muted by default. Hosts can expose
 `ILuaModRuntime.SetModReportLoggingEnabled(caller, id, true)` for per-mod diagnostics when console
 output is needed.
 
-| Level | Opens |
-|---|---|
-| `Read` | `print`/`report`, the [Rbx API](RBX_API.md) globals (`game`, `workspace`, `Instance`, datatypes, `task`), version stores (`coreai_lua_*`/`coreai_data_*`), `coreai_world_exists/pos/find/list_prefabs/raycast` |
-| `Gameplay` | `time_*` (including `time_set_scale`), `input_*` (keyboard/mouse, read-only) |
-| `WorldEdit` | `Instance.new` and every other [Rbx API](RBX_API.md) mutation; the classic `coreai_world_spawn`/`coreai_world_change`/`coreai_world_set_color`/`coreai_world_destroy` build functions, scenes, batches and transactions **only where the host opts in** (see the note below) |
-| `LogicOverride` | `logic_define/reset/list` |
-| `Full` | `unity_find`, `unity_get/set_member`, `unity_call`, ... (reflection, opt-in) |
+| Level           | Opens                                                                                                                                                                                                                                                                        |
+|-----------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `Read`          | `print`/`report`, the [Rbx API](RBX_API.md) globals (`game`, `workspace`, `Instance`, datatypes, `task`), version stores (`coreai_lua_*`/`coreai_data_*`), `coreai_world_exists/pos/find/list_prefabs/raycast`                                                               |
+| `Gameplay`      | `time_*` (including `time_set_scale`), `input_*` (keyboard/mouse, read-only)                                                                                                                                                                                                 |
+| `WorldEdit`     | `Instance.new` and every other [Rbx API](RBX_API.md) mutation; the classic `coreai_world_spawn`/`coreai_world_change`/`coreai_world_set_color`/`coreai_world_destroy` build functions, scenes, batches and transactions **only where the host opts in** (see the note below) |
+| `LogicOverride` | `logic_define/reset/list`                                                                                                                                                                                                                                                    |
+| `Full`          | `unity_find`, `unity_get/set_member`, `unity_call`, ... (reflection, opt-in)                                                                                                                                                                                                 |
+| `Ui`            | `game:GetService("UxmlService")` screens from UXML and USS text and `Instance.new` of the Roblox GUI classes ([RUNTIME_UI.md](../../CoreAiUnity/Docs/RUNTIME_UI.md)); part of `All`, masked by a host with `All & ~Ui`                                                       |
+| `Ai`            | `AIService` agents and `TextGenerator` ([NPC_AGENTS.md](NPC_AGENTS.md)), only when the host game sets `CoreAiLuaAiOptions.AllowAgentsFromLua` (off by default); not part of `All`                                                                                            |
 
-Mod APIs (`hooks_on`/`hooks_every`, `store_set`/`store_get`, `events_emit`, `mods_export`/`mods_get`/`mods_call`/`mods_list_exports`, `print`/`report`, `mod_id`) are **not gated by a capability tier** — every loaded mod gets them regardless of its `LuaCapabilities`, since they are the mod-runtime surface itself rather than a game binding. See [LUA_ACCESS_MODES.md](LUA_ACCESS_MODES.md).
+Mod APIs (`hooks_on`/`hooks_every`, `store_set`/`store_get`, `events_emit`, `mods_export`/`mods_get`/`mods_call`/
+`mods_list_exports`, `print`/`report`, `mod_id`) are **not gated by a capability tier** — every loaded mod gets them
+regardless of its `LuaCapabilities`, since they are the mod-runtime surface itself rather than a game binding.
+See [LUA_ACCESS_MODES.md](LUA_ACCESS_MODES.md).
 
 > ### The classic `coreai_world_*` build API is opt-in
 >
@@ -134,8 +140,8 @@ print(mod_id())
 
 `hooks_on("tick"/"update"/"frame", fn)` is not a real per-frame event — it is routed to a
 `hooks_every(0.05, fn)` timer (20 Hz), since nothing emits those names as events. Prefer
-`hooks_every` directly when you want an explicit interval; `hooks_every(0, fn)` runs once every frame
-(a negative, NaN or infinite interval is treated as 0).
+`hooks_every` directly when you want an explicit interval; `hooks_every(0, fn)` runs once every frame (a negative, NaN
+or infinite interval is treated as 0).
 
 A `report("spawn...")` call is only a log line — it creates nothing. Where the classic build API is
 enabled, `coreai_world_spawn` creates a visible object only for a prefab key/name in the host prefab
@@ -218,12 +224,12 @@ unrestricted host actor (a MessagePipe adapter can be written in one line if nee
 Besides events (fire-and-forget, broadcast), a mod can publish variables and functions for other
 mods to read or call directly by id:
 
-| Function | Effect |
-|---|---|
-| `mods_export(name, valueOrFn)` | Publishes a value or function under `name` for other mods (<= 64 exports per mod) |
-| `mods_get(modId, name)` | Reads another mod's exported value (throws if `name` is a function - use `mods_call`) |
-| `mods_call(modId, fnName, ...)` | Calls another mod's exported function and returns its result |
-| `mods_list_exports(modId)` | Lists the export names a mod currently publishes |
+| Function                        | Effect                                                                                |
+|---------------------------------|---------------------------------------------------------------------------------------|
+| `mods_export(name, valueOrFn)`  | Publishes a value or function under `name` for other mods (<= 64 exports per mod)     |
+| `mods_get(modId, name)`         | Reads another mod's exported value (throws if `name` is a function - use `mods_call`) |
+| `mods_call(modId, fnName, ...)` | Calls another mod's exported function and returns its result                          |
+| `mods_list_exports(modId)`      | Lists the export names a mod currently publishes                                      |
 
 Values cross by copy, not by reference: `nil`/boolean/number/string/plain tables only, tables nest
 at most 4 levels, and `mods_call` chains are capped at depth 8 — a mod can never mutate another
@@ -266,17 +272,16 @@ Use `events_emit`/`hooks_on` when a mod just needs to announce something happene
 
 ## Input (Gameplay tier)
 
-Mods and scripts with the `Gameplay` capability can read the keyboard and mouse, so game logic
-(piece steering, click handling, movement) can live entirely in Lua
-(`LuaCsInputRuntimeBindings`, read-only over `UnityEngine.Input`):
+Mods and scripts with the `Gameplay` capability can read the keyboard and mouse, so game logic (piece steering, click
+handling, movement) can live entirely in Lua (`LuaCsInputRuntimeBindings`, read-only over `UnityEngine.Input`):
 
-| Function | Returns |
-|---|---|
-| `input_key(name)` | `true` while the key is held |
-| `input_key_down(name)` / `input_key_up(name)` | `true` only on the press/release frame |
+| Function                                        | Returns                                                 |
+|-------------------------------------------------|---------------------------------------------------------|
+| `input_key(name)`                               | `true` while the key is held                            |
+| `input_key_down(name)` / `input_key_up(name)`   | `true` only on the press/release frame                  |
 | `input_mouse_button(i)` / `input_mouse_down(i)` | mouse button held / pressed (0 left, 1 right, 2 middle) |
-| `input_mouse_x()` / `input_mouse_y()` | cursor position in screen pixels (origin bottom-left) |
-| `input_axis(name)` | `Input.GetAxis` value; `0` when the axis is undefined |
+| `input_mouse_x()` / `input_mouse_y()`           | cursor position in screen pixels (origin bottom-left)   |
+| `input_axis(name)`                              | `Input.GetAxis` value; `0` when the axis is undefined   |
 
 Key names are `KeyCode` spellings, case-insensitive (`'a'`, `'space'`, `'return'`, `'leftarrow'`),
 plus aliases `'left'/'right'/'up'/'down'` (arrows) and `'0'..'9'` (top-row digits). Frame-edge
@@ -299,7 +304,8 @@ The Unity composition (`CoreAiModsInstaller`) already wires a file-backed source
 bundled mods and rehydrates the active ones on startup. A bare `LuaCsModRuntime` constructed without
 `sourceStore` keeps loaded mods only in memory; a custom host makes them durable and shareable by
 wiring an `ILuaModSourceStore` into `LuaCsModRuntime` (constructor parameter `sourceStore`;
-`autoPersistMods` defaults to `true`). The source store keeps a mod's **source plus its `LuaModManifest`** (`id`, `name`,
+`autoPersistMods` defaults to `true`). The source store keeps a mod's **source plus its `LuaModManifest`** (`id`,
+`name`,
 `description`, `version`, `author`, `capabilities`, `active`, `entry`). This is separate from
 `ILuaModStore` / `FileLuaModStore`, which persists per-mod `store_set`/`store_get` values, not the mod
 itself.
@@ -335,8 +341,8 @@ Pass an `ILuaScriptVersionStore` into `LuaCsModRuntime` (constructor parameter `
 installer wires the host's existing store automatically) to record a **revision per edit**, keyed by
 `mod:<id>` so a mod's history shares the version store with one-shot `execute_lua` scripts without
 colliding with a game-defined script slot. Each successful `LoadMod` / `ReloadMod` calls
-`SeedOriginal` (establishing revision `0`) then `RecordSuccessfulExecution`, which appends a new revision
-**only when the source actually changed** — a no-op reload does not grow the history. The persisted and
+`SeedOriginal` (establishing revision `0`) then `RecordSuccessfulExecution`, which appends a new revision **only when
+the source actually changed** — a no-op reload does not grow the history. The persisted and
 exported `LuaModManifest.Version` is the header's `version:` value (`0.0.0` when the header has no
 `version:` line); only a header with an empty `version:` line gets the revision count instead (`"1"` for a
 freshly seeded mod, `"3"` after three distinct edits). When no version store is wired the runtime uses
@@ -356,8 +362,8 @@ untouched, exactly like `ReloadMod`.
 
 ### Runtime handler-error feedback
 
-Load/reload errors propagate synchronously to whoever triggered them, but a hook or timer that throws
-**later**, during `Tick`, only notifies the `AddModHandlerErroredListener` listeners (and counts toward
+Load/reload errors propagate synchronously to whoever triggered them, but a hook or timer that throws **later**, during
+`Tick`, only notifies the `AddModHandlerErroredListener` listeners (and counts toward
 the quarantine threshold — the mod stays loaded with dispatch suspended until a reload). The
 runtime also buffers these Tick-time failures in a bounded ring (`MaxRetainedHandlerErrors`), readable
 via `GetRecentHandlerErrors(caller, modId = null)` and clearable via
@@ -365,22 +371,25 @@ via `GetRecentHandlerErrors(caller, modId = null)` and clearable via
 the agent can learn of them on a later turn through `manage_mods diagnostics` and repair the mod.
 
 The `manage_mods` tool exposes the same flow to the agent: `export`, `import`, `forget`, `versions`,
-`revert`, and `diagnostics` in addition to `load`, `reload`, `unload`, `list`, `get_source`. See
+`revert`, and `diagnostics` in addition to `load`, `reload`, `unload`, `list`, `get_source` (paged by
+`from_line`) and `edit` (replace an exact piece of the source, then reload). See
 [FIRST_MOD.md](FIRST_MOD.md) for a worked walkthrough.
 
-## LLM Tools (Programmer Role)
+## LLM Tools (Agent Role)
 
-| Tool | Purpose |
-|---|---|
-| `execute_lua` | One-shot Lua in the sandbox (same bindings and limits as the envelope pipeline) |
-| `manage_mods` | `list`, `get_source`, `load`, `reload`, `unload`, `export`, `import`, `forget`, `versions`, `revert`, `diagnostics` for `LuaCsModRuntime` |
-| `get_mod_logs` | Read-only: a mod's captured `print`/`warn`/error log, filterable by `mod_id`, `level`, `since_sequence` |
+| Tool           | Purpose                                                                                                                                                                                                                                                      |
+|----------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `execute_lua`  | One-shot Lua in the sandbox (same bindings and limits as the envelope pipeline)                                                                                                                                                                              |
+| `manage_mods`  | `list`, `get_source` (pages of whole lines: `from_line`, `line_count`), `edit` (`old_text` -> `new_text`, `replace_all`, then a reload), `load`, `reload`, `unload`, `export`, `import`, `forget`, `versions`, `revert`, `diagnostics` for `LuaCsModRuntime` |
+| `get_mod_logs` | Read-only: a mod's captured `print`/`warn`/error log, filterable by `mod_id`, `level`, `since_sequence`                                                                                                                                                      |
 
 `manage_mods` does not let the model expand the capability tier; the host sets the tier when registering the tool.
-When Full access is enabled on the host (**Enable Full Lua Access** on `CoreAiModsLifetimeScope`), mods loaded through the
-built-in Programmer `manage_mods` tool and `execute_lua` chunks receive the same Full grant; otherwise they get
+When Full access is enabled on the host (**Enable Full Lua Access** on `CoreAiModsLifetimeScope`), mods loaded through
+the
+built-in Agent `manage_mods` tool and `execute_lua` chunks receive the same Full grant; otherwise they get
 `LuaCapabilities.All` without Full.
-`execute_lua` refuses empty or whitespace-only `code` with `Lua code is required`; nothing runs and no autosave is taken.
+`execute_lua` refuses empty or whitespace-only `code` with `Lua code is required`; nothing runs and no autosave is
+taken.
 Read-only introspection: `LuaModsLlmTool(..., allowModManagement: false)`.
 
 ## Full Mode (`unity_*`)
@@ -389,8 +398,8 @@ Opt-in through **Enable Full Lua Access** (`enableFullLuaAccess`) on `CoreAiMods
 grant, `execute_lua`, `manage_mods` and rehydrated mods run at `Full`, and a C# `LoadMod(..., caps | Full)`
 receives it; without the grant, requesting `Full` yields only error stubs. Non-public members additionally
 need **Enable Full Lua Private Access**.
-Policy is **allow-all by default**; hosts can assign an `IFullLuaAccessBlacklistPolicy` (the scope's
-**Blacklist Policy** field) to deny component types or specific members.
+Policy is **allow-all by default**; hosts can assign an `IFullLuaAccessBlacklistPolicy` (the scope's **Blacklist
+Policy** field) to deny component types or specific members.
 
 ```lua
 -- One-shot diagnostic: inspect first, then decide what mod/edit to make.
@@ -442,26 +451,26 @@ LUA_NATIVE_APIS.md).
 
 The Lua grant lives on `CoreAiModsLifetimeScope` (the child scope that installs the mod runtime):
 
-| Field | Effect |
-|---|---|
-| `enableFullLuaAccess` | Adds `Full` to the host grant used by `execute_lua`, `manage_mods` and rehydrated mods (read it back through `FullLuaAccessEnabled`) |
-| `enableFullLuaPrivateAccess` | Lets Full-tier reflection access non-public members (`FullLuaPrivateAccessEnabled`) |
-| `allowedLuaScenes` | Whitelist scene names for `coreai_world_load_scene` (empty = any scene from Build Settings; only relevant on hosts that opt into the classic build bindings) |
-| `blacklistPolicy` | Optional `IFullLuaAccessBlacklistPolicy` asset that denies Full-tier types/members |
-| `robloxWorldHost` | Optional scene `RbxWorldHost`: Rbx API parts materialize as GameObjects under it (empty = headless in-memory world) |
-| `characterMotorProvider` | Optional `RbxCharacterMotorProviderBehaviour` (an `IRbxCharacterMotorProvider`) that drives `Humanoid` characters with the game's own controller |
-| `networkBridgeProvider` | Optional `RbxNetworkBridgeProviderBehaviour` (for example the CoreAI Mirror package's `CoreAiMirrorNetworkBridgeProvider`); empty = offline in-process bridge |
-| `coroutineResumeBudget` | Per-resume instruction and wall-clock budget (see [LUA_SANDBOX_SECURITY.md](LUA_SANDBOX_SECURITY.md)) |
-| `storeId` | Isolates this scope's persisted mods in a `Stores/<storeId>/` subfolder |
+| Field                        | Effect                                                                                                                                                        |
+|------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `enableFullLuaAccess`        | Adds `Full` to the host grant used by `execute_lua`, `manage_mods` and rehydrated mods (read it back through `FullLuaAccessEnabled`)                          |
+| `enableFullLuaPrivateAccess` | Lets Full-tier reflection access non-public members (`FullLuaPrivateAccessEnabled`)                                                                           |
+| `allowedLuaScenes`           | Whitelist scene names for `coreai_world_load_scene` (empty = any scene from Build Settings; only relevant on hosts that opt into the classic build bindings)  |
+| `blacklistPolicy`            | Optional `IFullLuaAccessBlacklistPolicy` asset that denies Full-tier types/members                                                                            |
+| `robloxWorldHost`            | Optional scene `RbxWorldHost`: Rbx API parts materialize as GameObjects under it (empty = headless in-memory world)                                           |
+| `characterMotorProvider`     | Optional `RbxCharacterMotorProviderBehaviour` (an `IRbxCharacterMotorProvider`) that drives `Humanoid` characters with the game's own controller              |
+| `networkBridgeProvider`      | Optional `RbxNetworkBridgeProviderBehaviour` (for example the CoreAI Mirror package's `CoreAiMirrorNetworkBridgeProvider`); empty = offline in-process bridge |
+| `coroutineResumeBudget`      | Per-resume instruction and wall-clock budget (see [LUA_SANDBOX_SECURITY.md](LUA_SANDBOX_SECURITY.md))                                                         |
+| `storeId`                    | Isolates this scope's persisted mods in a `Stores/<storeId>/` subfolder                                                                                       |
 
 The optional `CoreAiLuaWorldModule` child of `CoreAILifetimeScope` (legacy flat fields serialized on
 `CoreAILifetimeScope` migrate into it) configures the native `world_command` executor, not the Lua
 grant:
 
-| Field | Effect |
-|---|---|
-| `worldPrefabRegistry` | Prefab whitelist for `world_command` spawns; the Lua `coreai_world_list_prefabs` query reads the same registry |
-| `allowedScenes` | Scene whitelist the world-command executor enforces for every `load_scene` command, the native `world_command` tool included (empty = any scene from Build Settings) |
+| Field                                          | Effect                                                                                                                                                                                                                                                                                                                                                                |
+|------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `worldPrefabRegistry`                          | Prefab whitelist for `world_command` spawns; the Lua `coreai_world_list_prefabs` query reads the same registry                                                                                                                                                                                                                                                        |
+| `allowedScenes`                                | Scene whitelist the world-command executor enforces for every `load_scene` command, the native `world_command` tool included (empty = any scene from Build Settings)                                                                                                                                                                                                  |
 | `enableFullAccess` / `enableFullPrivateAccess` | Legacy values, hidden in the Inspector and without effect: they never granted `Full`. They stay serialized so old scenes load unchanged; the `FullAccessEnabled` / `FullPrivateAccessEnabled` accessors and `CoreAILifetimeScope.FullLuaAccessEnabled` are `[Obsolete]` — read `CoreAiModsLifetimeScope.FullLuaAccessEnabled` / `FullLuaPrivateAccessEnabled` instead |
 
 ## Extending the Game API

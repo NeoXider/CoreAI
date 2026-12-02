@@ -19,14 +19,14 @@ namespace CoreAI.Ai
         /// </param>
         public TokenCounterEstimatorAdapter(ITokenCounter counter, string modelName)
         {
-            _counter = counter ?? throw new System.ArgumentNullException(nameof(counter));
+            _counter = counter ?? throw new System.ArgumentNullException(paramName: nameof(counter));
             _modelName = modelName;
         }
 
         /// <inheritdoc />
         public int EstimateText(string text)
         {
-            return _counter.CountTokens(text, _modelName);
+            return _counter.CountTokens(text: text, modelName: _modelName);
         }
     }
 }

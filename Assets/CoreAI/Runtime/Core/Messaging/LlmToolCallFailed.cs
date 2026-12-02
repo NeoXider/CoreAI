@@ -13,7 +13,9 @@ namespace CoreAI.Messaging
             string argumentsJson,
             string error,
             double durationMs)
-            : this(new LlmToolCallInfo(traceId, roleId, "", toolName, argumentsJson), error, durationMs)
+            : this(
+                info: new LlmToolCallInfo(traceId: traceId, roleId: roleId, callId: "", toolName: toolName,
+                    argumentsJson: argumentsJson), error: error, durationMs: durationMs)
         {
         }
 

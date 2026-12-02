@@ -74,7 +74,12 @@
   -unity-font-style: bold;
   letter-spacing: 2px;
   flex-grow: 1;
-  flex-shrink: 1;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.coreai-chat-header--with-api .coreai-chat-header-title {
+  flex-grow: 0;
 }
 
 /* Header action button (collapse) */
@@ -100,21 +105,28 @@
 }
 
 /* Agent/role dropdown in the header — themed to match the accent buttons instead of the plain default. */
-.coreai-chat-agent-dropdown {
+.coreai-chat-container .coreai-chat-header .coreai-chat-agent-dropdown {
   flex-shrink: 0;
+  flex-wrap: nowrap;
   margin-left: 8px;
   margin-right: 4px;
   min-width: 120px;
+  max-width: 36%;
 }
 
-.coreai-chat-agent-dropdown .unity-base-popup-field__input {
-  height: 32px;
+.coreai-chat-container .coreai-chat-agent-dropdown > .unity-base-popup-field__input {
+  height: 34px;
+  min-width: 0;
+  flex-grow: 1;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
   border-radius: 16px;
   background-color: rgba(17, 160, 181, 0.2);
   border-width: 1px;
   border-color: rgba(77, 208, 225, 0.35);
-  padding-left: 12px;
-  padding-right: 8px;
+  padding-left: 8px;
+  padding-right: 6px;
   -unity-text-align: middle-left;
 }
 
@@ -123,19 +135,46 @@
   border-color: rgba(77, 208, 225, 0.7);
 }
 
-.coreai-chat-agent-dropdown .unity-base-popup-field__text {
+.coreai-chat-container .unity-base-popup-field__text {
+  min-height: 26px;
+  padding-top: 0;
+  padding-bottom: 0;
+  -unity-text-align: middle-left;
+}
+
+.coreai-chat-container .coreai-chat-agent-dropdown .unity-base-popup-field__text {
   color: rgb(197, 220, 232);
   font-size: 13px;
   -unity-font-style: bold;
+  flex-basis: 0px;
+  flex-grow: 1;
+  flex-shrink: 0;
+  min-width: 0;
+  margin-left: 0;
+  margin-right: 0;
+  padding-left: 0;
+  padding-right: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  -unity-text-align: middle-center;
 }
 
-.coreai-chat-agent-dropdown .unity-base-popup-field__arrow {
+.coreai-chat-container .coreai-chat-agent-dropdown .unity-base-popup-field__arrow {
+  width: 14px;
+  min-width: 14px;
+  flex-grow: 0;
+  flex-shrink: 0;
+  margin-left: 4px;
+  margin-right: 0;
   -unity-background-image-tint-color: rgb(77, 208, 225);
 }
 
 .coreai-chat-api-toggle {
-  min-width: 42px;
-  height: 30px;
+  min-width: 28px;
+  height: 34px;
+  font-size: 13px;
+  -unity-font-style: bold;
   margin-left: 4px;
   padding-left: 8px;
   padding-right: 8px;
@@ -143,7 +182,13 @@
   background-color: rgba(24, 42, 54, 0.86);
   border-color: rgba(77, 208, 225, 0.35);
   border-radius: 6px;
-  flex-shrink: 0;
+  flex-basis: 0;
+  flex-grow: 1;
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  -unity-text-align: middle-center;
 }
 
 .coreai-chat-api-toggle:hover,
@@ -153,57 +198,39 @@
   border-color: rgba(77, 208, 225, 0.82);
 }
 
-.coreai-chat-api-dropdown {
+.coreai-chat-api-tooltip {
+  display: none;
   position: absolute;
-  top: 48px;
-  right: 72px;
-  width: 190px;
-  min-width: 120px;
-  max-width: 45%;
-  padding: 4px;
-  background-color: rgba(10, 22, 45, 0.98);
-  border-color: rgba(77, 208, 225, 0.45);
-  border-radius: 8px;
-}
-
-.coreai-chat-api-status {
-  position: absolute;
-  top: 86px;
-  right: 72px;
-  width: 190px;
-  max-width: 45%;
-  padding: 5px 8px;
-  color: rgba(184, 214, 224, 0.92);
-  background-color: rgba(10, 22, 45, 0.98);
-  border-color: rgba(77, 208, 225, 0.28);
+  top: 50px;
+  right: 12px;
+  left: 12px;
+  padding: 6px 8px;
   border-radius: 6px;
-  font-size: 11px;
+  color: rgb(197, 220, 232);
+  background-color: rgb(24, 42, 54);
   white-space: normal;
 }
 
-.coreai-chat-container.coreai-mobile .coreai-chat-agent-dropdown {
-  min-width: 88px;
+.coreai-chat-api-tooltip--visible {
+  display: flex;
 }
 
-.coreai-chat-container.coreai-mobile .coreai-chat-header-title,
+.coreai-chat-container.coreai-mobile .coreai-chat-header .coreai-chat-agent-dropdown {
+  min-width: 108px;
+}
+
+.coreai-chat-container.coreai-mobile .coreai-chat-header {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+.coreai-chat-container.coreai-mobile .coreai-chat-header-title {
+  font-size: 16px;
+  letter-spacing: 0;
+}
+
 .coreai-chat-container.coreai-mobile .coreai-chat-header-icon {
   display: none;
-}
-
-.coreai-chat-container.coreai-mobile .coreai-chat-api-dropdown,
-.coreai-chat-container.coreai-mobile .coreai-chat-api-status {
-  left: 8px;
-  right: 8px;
-  width: auto;
-  max-width: none;
-}
-
-.coreai-chat-api-dropdown .unity-base-popup-field__input {
-  height: 30px;
-  color: rgb(221, 241, 245);
-  background-color: rgba(21, 35, 45, 0.95);
-  border-color: rgba(77, 208, 225, 0.45);
-  border-radius: 6px;
 }
 
 /* Collapsed state — container hidden, FAB shown instead */
@@ -305,7 +332,7 @@
   padding-right: 14px;
 }
 
-/* Long in-flight hint (same stack as typing; aligned with bubble text — RedoSchool-style UX). */
+/* Long in-flight hint (same stack as typing; aligned with bubble text — host-style UX). */
 .coreai-long-request-hint {
   flex-shrink: 0;
   padding-left: 58px;
@@ -398,6 +425,32 @@
   font-size: 12px;
   color: rgb(180, 188, 200);
   max-width: 420px;
+}
+
+.coreai-chat-compact-status,
+.coreai-chat-task-status .unity-toggle__text {
+  min-width: 0;
+  flex-shrink: 1;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.coreai-chat-task-status {
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 4px;
+}
+
+.coreai-chat-task-status .unity-toggle__text,
+.coreai-chat-task-status__details {
+  color: rgb(180, 188, 200);
+  font-size: 12px;
+}
+
+.coreai-chat-task-status__details {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* Streaming active indicator */
@@ -562,6 +615,12 @@
   background-color: rgba(180, 32, 50, 1);
 }
 
+/* Stop button: shown beside the send button while a turn runs; the send button stays a send control. */
+.coreai-chat-stop-button {
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
 /* Examples menu button: compact affordance on the input row, left of the text field. */
 .coreai-chat-examples-button {
   width: 40px;
@@ -672,4 +731,64 @@
   border-width: 0;
   background-color: rgba(14, 30, 55, 0.5);
   padding: 8px 14px;
+}
+.coreai-chat-endpoint-recovery,
+.coreai-chat-history-older {
+    align-self: flex-start;
+    white-space: normal;
+    margin: 4px 8px;
+}
+
+.coreai-ask-user {
+    flex-shrink: 0;
+    margin: 4px 8px;
+    padding: 8px 12px;
+    background-color: rgba(14, 30, 55, 0.5);
+    border-radius: 8px;
+}
+
+.coreai-ask-user__question {
+    margin-bottom: 6px;
+}
+
+.coreai-ask-user__header {
+    -unity-font-style: bold;
+}
+
+.coreai-ask-user__prompt,
+.coreai-ask-user__option,
+.coreai-ask-user__hint,
+.coreai-ask-user__reply {
+    white-space: normal;
+}
+
+.coreai-ask-user__empty {
+    display: none;
+}
+
+.coreai-ask-user__option,
+.coreai-ask-user__action {
+    align-self: flex-start;
+    max-width: 100%;
+    padding: 3px 8px;
+}
+
+.coreai-ask-user__option--selected,
+.coreai-ask-user__option--selected:disabled {
+    background-color: rgb(46, 87, 117);
+    color: white;
+    opacity: 1;
+}
+
+.coreai-ask-user__tooltip {
+    display: none;
+    align-self: flex-start;
+    white-space: normal;
+    background-color: rgb(26, 42, 60);
+    color: white;
+    padding: 3px 8px;
+}
+
+.coreai-ask-user__tooltip--visible {
+    display: flex;
 }

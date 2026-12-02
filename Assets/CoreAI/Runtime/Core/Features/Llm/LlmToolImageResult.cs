@@ -14,7 +14,7 @@ namespace CoreAI.Ai
     /// as image parts of a follow-up user message before the next request (tool messages cannot carry images
     /// on OpenAI-compatible APIs). The follow-up names the tool (<c>Image returned by tool 'render_preview'.</c>);
     /// earlier images of other calls stay in the turn so the model can compare them (the latest 8 such messages
-    /// are kept). Camera tools (<c>camera_capture</c>, <c>screenshot</c>, <c>capture_camera</c>) are the exception:
+    /// are kept). The camera tools (<c>camera_capture</c>, <c>screenshot</c>) are the exception:
     /// their frame replaces the previous frame.
     /// <para>
     /// The same object is what <c>CoreAi.OnToolExecuted</c> (and any <c>IToolExecutionNotifier</c>) receives
@@ -50,7 +50,7 @@ namespace CoreAI.Ai
 
         /// <summary>Creates a result with one image.</summary>
         public LlmToolImageResult(string text, AiAttachment image)
-            : this(text, image == null ? Array.Empty<AiAttachment>() : new[] { image })
+            : this(text: text, images: image == null ? Array.Empty<AiAttachment>() : new[] { image })
         {
         }
 
@@ -62,7 +62,7 @@ namespace CoreAI.Ai
         }
 
         private LlmToolImageResult(string text, IReadOnlyList<AiAttachment> images, string compatibilityText)
-            : this(text, images)
+            : this(text: text, images: images)
         {
             _compatibilityText = compatibilityText;
         }
@@ -93,31 +93,31 @@ namespace CoreAI.Ai
         /// like MEAI's default marshaller, so a function that never returns images behaves as before.
         /// <see cref="DelegateLlmTool"/> already uses it.
         /// </summary>
-        public static ValueTask<object> PreserveResult(object result, Type resultType, CancellationToken cancellationToken)
+        public static ValueTask<object> PreserveResult(object result, Type resultType,
+            CancellationToken cancellationToken)
         {
-            if (result == null || result is LlmToolImageResult)
-            {
-                return new ValueTask<object>(result);
-            }
+            if (result == null || result is LlmToolImageResult) return new ValueTask<object>(result: result);
 
             JsonSerializerOptions options = MEAI.AIJsonUtilities.DefaultOptions;
             return new ValueTask<object>(
-                JsonSerializer.SerializeToElement(result, options.GetTypeInfo(resultType ?? result.GetType())));
+                result: JsonSerializer.SerializeToElement(value: result,
+                    jsonTypeInfo: options.GetTypeInfo(type: resultType ?? result.GetType())));
         }
 
         /// <summary>
         /// A legacy <c>dataUrl</c> camera result converted to the typed form: <paramref name="liftedText"/> is the
         /// summary the model reads, <paramref name="originalText"/> is what <see cref="ToString"/> keeps returning.
         /// </summary>
-        internal static LlmToolImageResult FromLegacyCameraResult(string originalText, string liftedText, AiAttachment image)
+        internal static LlmToolImageResult FromLegacyCameraResult(string originalText, string liftedText,
+            AiAttachment image)
         {
-            return new LlmToolImageResult(liftedText, new[] { image }, originalText);
+            return new LlmToolImageResult(text: liftedText, images: new[] { image }, compatibilityText: originalText);
         }
 
         /// <summary>The same images (and compatibility text) with a different model-facing text, e.g. after a size cut.</summary>
         internal LlmToolImageResult WithText(string text)
         {
-            return new LlmToolImageResult(text, Images, _compatibilityText);
+            return new LlmToolImageResult(text: text, images: Images, compatibilityText: _compatibilityText);
         }
 
         /// <summary>
@@ -128,50 +128,37 @@ namespace CoreAI.Ai
         {
             int keep = 0;
             for (int i = 0; i < Images.Count; i++)
-            {
-                if (IsDeliverable(Images[i]))
-                {
+                if (IsDeliverable(image: Images[index: i]))
                     keep++;
-                }
-            }
 
-            if (keep == Images.Count)
-            {
-                return this;
-            }
+            if (keep == Images.Count) return this;
 
-            List<AiAttachment> kept = new(keep);
-            StringBuilder note = new(Text);
-            note.Append("\n[image not attached: ");
+            List<AiAttachment> kept = new(capacity: keep);
+            StringBuilder note = new(value: Text);
+            note.Append(value: "\n[image not attached: ");
             bool first = true;
             for (int i = 0; i < Images.Count; i++)
             {
-                AiAttachment image = Images[i];
-                if (IsDeliverable(image))
+                AiAttachment image = Images[index: i];
+                if (IsDeliverable(image: image))
                 {
-                    kept.Add(image);
+                    kept.Add(item: image);
                     continue;
                 }
 
-                if (!first)
-                {
-                    note.Append("; ");
-                }
+                if (!first) note.Append(value: "; ");
 
                 first = false;
-                note.Append(DescribeRejection(image));
+                note.Append(value: DescribeRejection(image: image));
             }
 
-            note.Append(']');
-            return new LlmToolImageResult(note.ToString(), kept, _compatibilityText);
+            note.Append(value: ']');
+            return new LlmToolImageResult(text: note.ToString(), images: kept, compatibilityText: _compatibilityText);
         }
 
         private static bool IsDeliverable(AiAttachment image)
         {
-            if (image == null || image.Category != AiAttachmentCategory.Image)
-            {
-                return false;
-            }
+            if (image == null || image.Category != AiAttachmentCategory.Image) return false;
 
             if (image.HasInlineData)
             {
@@ -184,15 +171,10 @@ namespace CoreAI.Ai
 
         private static string DescribeRejection(AiAttachment image)
         {
-            if (image == null)
-            {
-                return "null image";
-            }
+            if (image == null) return "null image";
 
             if (image.Category != AiAttachmentCategory.Image)
-            {
                 return $"'{image.ResolvedMediaType}' is not a supported image type";
-            }
 
             return image.HasInlineData
                 ? $"{image.Memory.Length} bytes is outside 1..{MaxImageBytes}"

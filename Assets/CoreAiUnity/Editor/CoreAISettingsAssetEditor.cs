@@ -23,7 +23,7 @@ namespace CoreAI.Infrastructure.Llm.Editor
     /// tree, binds it, and wires the dynamic behavior: conditional rows, the advanced tabs,
     /// the GGUF picker, and the connection test.
     /// </summary>
-    [CustomEditor(typeof(CoreAISettingsAsset))]
+    [CustomEditor(inspectedType: typeof(CoreAISettingsAsset))]
     public sealed class CoreAISettingsAssetEditor : UnityEditor.Editor
     {
         internal const string LayoutGuid = "afb3284056076b84cadfdaaa9d09a27d";
@@ -52,6 +52,8 @@ namespace CoreAI.Infrastructure.Llm.Editor
         private MessageType _testResultType;
 
         // Dynamic elements resolved from the UXML tree.
+        private PropertyField _backendTypeField;
+        private HelpBox _legacyBackendHint;
         private VisualElement _autoPriorityRow;
         private VisualElement _httpEssentials;
         private VisualElement _llmUnityEssentials;
@@ -87,30 +89,32 @@ namespace CoreAI.Infrastructure.Llm.Editor
         {
             serializedObject.Update();
 
-            string uxmlPath = AssetDatabase.GUIDToAssetPath(LayoutGuid);
-            VisualTreeAsset tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(uxmlPath);
+            string uxmlPath = AssetDatabase.GUIDToAssetPath(guid: LayoutGuid);
+            VisualTreeAsset tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(assetPath: uxmlPath);
             if (tree == null)
             {
                 VisualElement fallback = new();
-                fallback.Add(new HelpBox(
+                fallback.Add(child: new HelpBox(
+                    text:
                     $"CoreAI settings inspector layout is missing for GUID: {LayoutGuid}. Showing the default inspector.",
-                    HelpBoxMessageType.Error));
-                InspectorElement.FillDefaultInspector(fallback, serializedObject, this);
+                    messageType: HelpBoxMessageType.Error));
+                InspectorElement.FillDefaultInspector(container: fallback, serializedObject: serializedObject,
+                    editor: this);
                 return fallback;
             }
 
             VisualElement root = tree.Instantiate();
-            QueryDynamicElements(root);
-            WireAdvancedTabs(root);
+            QueryDynamicElements(root: root);
+            WireAdvancedTabs(root: root);
             WireModelPreset();
-            WireGgufPicker(root);
+            WireGgufPicker(root: root);
             WireConnectionTest();
-            WireFooter(root);
-            BuildLlmUnityStatus(root.Q<VisualElement>("llmunity-status-container"));
+            WireFooter(root: root);
+            BuildLlmUnityStatus(container: root.Q<VisualElement>(name: "llmunity-status-container"));
 
             // One tracker refreshes every conditional row/warning; cheaper and simpler than
             // wiring a callback per field.
-            root.TrackSerializedObjectValue(serializedObject, _ => RefreshDynamicState());
+            root.TrackSerializedObjectValue(obj: serializedObject, _ => RefreshDynamicState());
             root.RegisterCallback<AttachToPanelEvent>(_ => RefreshDynamicState());
             return root;
         }
@@ -119,79 +123,75 @@ namespace CoreAI.Infrastructure.Llm.Editor
 
         private void QueryDynamicElements(VisualElement root)
         {
-            _autoPriorityRow = root.Q<VisualElement>("auto-priority-row");
-            _httpEssentials = root.Q<VisualElement>("http-essentials");
-            _llmUnityEssentials = root.Q<VisualElement>("llmunity-essentials");
-            _productionWarning = root.Q<HelpBox>("production-warning");
-            _webGlStreamingHint = root.Q<HelpBox>("webgl-streaming-hint");
-            _modelPreset = root.Q<DropdownField>("model-preset");
-            _modelRow = root.Q<VisualElement>("model-row");
-            _modelMissingWarning = root.Q<HelpBox>("model-missing-warning");
-            _serverManagedModelInfo = root.Q<HelpBox>("servermanaged-model-info");
-            _httpAdvancedGroup = root.Q<VisualElement>("http-advanced-group");
-            _serverManagedWarning = root.Q<HelpBox>("servermanaged-warning");
-            _httpAutoHint = root.Q<HelpBox>("http-auto-hint");
-            _fallbackIncompleteWarning = root.Q<HelpBox>("fallback-incomplete-warning");
-            _fallbackActiveInfo = root.Q<HelpBox>("fallback-active-info");
-            _webGlNoNativeWarning = root.Q<HelpBox>("webgl-no-native-warning");
-            _webGlCredentialsInfo = root.Q<HelpBox>("webgl-credentials-info");
-            _llmUnityAdvancedGroup = root.Q<VisualElement>("llmunity-advanced-group");
-            _llmUnityAutoHint = root.Q<HelpBox>("llmunity-auto-hint");
-            _temperatureField = root.Q<PropertyField>("temperature-field");
-            _maxTokensField = root.Q<PropertyField>("max-tokens-field");
-            _contextWindowField = root.Q<PropertyField>("context-window-field");
-            _emptyPrefixHint = root.Q<HelpBox>("empty-prefix-hint");
-            _offlineCustomGroup = root.Q<VisualElement>("offline-custom-group");
-            _offlineDefaultInfo = root.Q<HelpBox>("offline-default-info");
-            _testButton = root.Q<Button>("test-button");
-            _routeHint = root.Q<Label>("route-hint");
-            _testResultBox = root.Q<HelpBox>("test-result");
-            _ggufDropdown = root.Q<DropdownField>("gguf-dropdown");
-            _ggufEmptyHint = root.Q<HelpBox>("gguf-empty-hint");
+            _backendTypeField = root.Q<PropertyField>(name: "backend-type-field");
+            _legacyBackendHint = root.Q<HelpBox>(name: "legacy-backend-hint");
+            _autoPriorityRow = root.Q<VisualElement>(name: "auto-priority-row");
+            _httpEssentials = root.Q<VisualElement>(name: "http-essentials");
+            _llmUnityEssentials = root.Q<VisualElement>(name: "llmunity-essentials");
+            _productionWarning = root.Q<HelpBox>(name: "production-warning");
+            _webGlStreamingHint = root.Q<HelpBox>(name: "webgl-streaming-hint");
+            _modelPreset = root.Q<DropdownField>(name: "model-preset");
+            _modelRow = root.Q<VisualElement>(name: "model-row");
+            _modelMissingWarning = root.Q<HelpBox>(name: "model-missing-warning");
+            _serverManagedModelInfo = root.Q<HelpBox>(name: "servermanaged-model-info");
+            _httpAdvancedGroup = root.Q<VisualElement>(name: "http-advanced-group");
+            _serverManagedWarning = root.Q<HelpBox>(name: "servermanaged-warning");
+            _httpAutoHint = root.Q<HelpBox>(name: "http-auto-hint");
+            _fallbackIncompleteWarning = root.Q<HelpBox>(name: "fallback-incomplete-warning");
+            _fallbackActiveInfo = root.Q<HelpBox>(name: "fallback-active-info");
+            _webGlNoNativeWarning = root.Q<HelpBox>(name: "webgl-no-native-warning");
+            _webGlCredentialsInfo = root.Q<HelpBox>(name: "webgl-credentials-info");
+            _llmUnityAdvancedGroup = root.Q<VisualElement>(name: "llmunity-advanced-group");
+            _llmUnityAutoHint = root.Q<HelpBox>(name: "llmunity-auto-hint");
+            _temperatureField = root.Q<PropertyField>(name: "temperature-field");
+            _maxTokensField = root.Q<PropertyField>(name: "max-tokens-field");
+            _contextWindowField = root.Q<PropertyField>(name: "context-window-field");
+            _emptyPrefixHint = root.Q<HelpBox>(name: "empty-prefix-hint");
+            _offlineCustomGroup = root.Q<VisualElement>(name: "offline-custom-group");
+            _offlineDefaultInfo = root.Q<HelpBox>(name: "offline-default-info");
+            _testButton = root.Q<Button>(name: "test-button");
+            _routeHint = root.Q<Label>(name: "route-hint");
+            _testResultBox = root.Q<HelpBox>(name: "test-result");
+            _ggufDropdown = root.Q<DropdownField>(name: "gguf-dropdown");
+            _ggufEmptyHint = root.Q<HelpBox>(name: "gguf-empty-hint");
         }
 
         private void WireAdvancedTabs(VisualElement root)
         {
-            Foldout advanced = root.Q<Foldout>("advanced-foldout");
-            advanced.value = EditorPrefs.GetBool(PrefAdvancedOpen, false);
+            Foldout advanced = root.Q<Foldout>(name: "advanced-foldout");
+            advanced.value = EditorPrefs.GetBool(key: PrefAdvancedOpen, defaultValue: false);
             advanced.RegisterValueChangedCallback(evt =>
             {
-                if (ReferenceEquals(evt.target, advanced))
-                {
-                    EditorPrefs.SetBool(PrefAdvancedOpen, evt.newValue);
-                }
+                if (ReferenceEquals(objA: evt.target, objB: advanced))
+                    EditorPrefs.SetBool(key: PrefAdvancedOpen, value: evt.newValue);
             });
 
-            TabView tabs = root.Q<TabView>("advanced-tabs");
-            VisualElement chipBar = root.Q<VisualElement>("tab-chip-bar");
+            TabView tabs = root.Q<TabView>(name: "advanced-tabs");
+            VisualElement chipBar = root.Q<VisualElement>(name: "tab-chip-bar");
             List<Tab> tabList = tabs.Query<Tab>().ToList();
-            List<Button> chips = new(tabList.Count);
+            List<Button> chips = new(capacity: tabList.Count);
             for (int i = 0; i < tabList.Count; i++)
             {
                 int index = i;
-                Button chip = new(() => tabs.selectedTabIndex = index) { text = tabList[i].label };
-                chip.AddToClassList("coreai-tab-chip");
-                chipBar.Add(chip);
-                chips.Add(chip);
+                Button chip = new(() => tabs.selectedTabIndex = index) { text = tabList[index: i].label };
+                chip.AddToClassList(className: "coreai-tab-chip");
+                chipBar.Add(child: chip);
+                chips.Add(item: chip);
             }
 
             void SyncChips()
             {
                 for (int i = 0; i < chips.Count; i++)
-                {
-                    chips[i].EnableInClassList("coreai-tab-chip--selected", i == tabs.selectedTabIndex);
-                }
+                    chips[index: i].EnableInClassList(className: "coreai-tab-chip--selected",
+                        enable: i == tabs.selectedTabIndex);
             }
 
-            int savedTab = EditorPrefs.GetInt(PrefActiveTab, 0);
-            if (savedTab >= 0 && savedTab < tabList.Count)
-            {
-                tabs.selectedTabIndex = savedTab;
-            }
+            int savedTab = EditorPrefs.GetInt(key: PrefActiveTab, defaultValue: 0);
+            if (savedTab >= 0 && savedTab < tabList.Count) tabs.selectedTabIndex = savedTab;
 
             tabs.activeTabChanged += (_, _) =>
             {
-                EditorPrefs.SetInt(PrefActiveTab, tabs.selectedTabIndex);
+                EditorPrefs.SetInt(key: PrefActiveTab, value: tabs.selectedTabIndex);
                 SyncChips();
             };
             SyncChips();
@@ -200,26 +200,23 @@ namespace CoreAI.Infrastructure.Llm.Editor
         private void WireModelPreset()
         {
             List<string> choices = new() { CustomPresetLabel };
-            choices.AddRange(HttpModelPresets);
+            choices.AddRange(collection: HttpModelPresets);
             _modelPreset.choices = choices;
-            _modelPreset.SetValueWithoutNotify(CustomPresetLabel);
+            _modelPreset.SetValueWithoutNotify(newValue: CustomPresetLabel);
             _modelPreset.RegisterValueChangedCallback(evt =>
             {
-                if (evt.newValue == CustomPresetLabel)
-                {
-                    return;
-                }
+                if (evt.newValue == CustomPresetLabel) return;
 
-                serializedObject.FindProperty("modelName").stringValue = evt.newValue;
+                serializedObject.FindProperty(propertyPath: "modelName").stringValue = evt.newValue;
                 serializedObject.ApplyModifiedProperties();
             });
         }
 
         private void WireGgufPicker(VisualElement root)
         {
-            VisualElement ggufRow = root.Q<VisualElement>("gguf-row");
-            TextField manual = root.Q<TextField>("gguf-manual");
-            VisualElement fallbackGroup = root.Q<VisualElement>("gguf-fallback-group");
+            VisualElement ggufRow = root.Q<VisualElement>(name: "gguf-row");
+            TextField manual = root.Q<TextField>(name: "gguf-manual");
+            VisualElement fallbackGroup = root.Q<VisualElement>(name: "gguf-fallback-group");
 
 #if COREAI_HAS_LLMUNITY && !UNITY_WEBGL
             Show(fallbackGroup, false);
@@ -266,34 +263,34 @@ namespace CoreAI.Infrastructure.Llm.Editor
 #else
             // Without the LLMUnity package the dropdown/browse/rescan row is meaningless:
             // show the plain path field instead.
-            Show(ggufRow, false);
-            Show(manual, false);
-            Show(_ggufEmptyHint, false);
-            Show(fallbackGroup, true);
+            Show(element: ggufRow, visible: false);
+            Show(element: manual, visible: false);
+            Show(element: _ggufEmptyHint, visible: false);
+            Show(element: fallbackGroup, visible: true);
 #endif
         }
 
         private void WireConnectionTest()
         {
-            _testButton.clicked += () => TestConnection(Settings);
+            _testButton.clicked += () => TestConnection(settings: Settings);
         }
 
         private void WireFooter(VisualElement root)
         {
-            root.Q<Button>("copy-key-button").clicked += () =>
+            root.Q<Button>(name: "copy-key-button").clicked += () =>
             {
                 EditorGUIUtility.systemCopyBuffer = Settings.ApiKey;
-                Debug.Log("[CoreAI] API Key copied to clipboard");
+                Debug.Log(message: "[CoreAI] API Key copied to clipboard");
             };
 
-            root.Q<Button>("reset-button").clicked += () =>
+            root.Q<Button>(name: "reset-button").clicked += () =>
             {
-                if (EditorUtility.DisplayDialog("Reset Settings",
-                        "Reset all settings to default values?",
-                        "Reset", "Cancel"))
+                if (EditorUtility.DisplayDialog(title: "Reset Settings",
+                        message: "Reset all settings to default values?",
+                        ok: "Reset", cancel: "Cancel"))
                 {
-                    ResetToDefaults(Settings);
-                    EditorUtility.SetDirty(target);
+                    ResetToDefaults(settings: Settings);
+                    EditorUtility.SetDirty(target: target);
                     serializedObject.Update();
                     RefreshDynamicState();
                 }
@@ -303,64 +300,63 @@ namespace CoreAI.Infrastructure.Llm.Editor
         /// <summary>Restores the asset's serialized defaults, including its backend and model policy.</summary>
         internal static void ResetToDefaults(CoreAISettingsAsset settings)
         {
-            CoreAISettingsAsset defaults = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
+            CoreAISettingsAsset defaults = CreateInstance<CoreAISettingsAsset>();
             string assetName = settings.name;
             try
             {
-                EditorUtility.CopySerialized(defaults, settings);
+                EditorUtility.CopySerialized(source: defaults, dest: settings);
                 settings.name = assetName;
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(defaults);
+                DestroyImmediate(obj: defaults);
             }
         }
 
         private static void BuildLlmUnityStatus(VisualElement container)
         {
-            if (container == null)
-            {
-                return;
-            }
+            if (container == null) return;
 
-            container.AddToClassList("coreai-card");
-            container.AddToClassList("coreai-card--status");
+            container.AddToClassList(className: "coreai-card");
+            container.AddToClassList(className: "coreai-card--status");
 
-            Label title = new("LLMUnity status");
-            title.AddToClassList("coreai-section-label");
-            title.AddToClassList("coreai-section-label--status");
-            container.Add(title);
+            Label title = new(text: "LLMUnity status");
+            title.AddToClassList(className: "coreai-section-label");
+            title.AddToClassList(className: "coreai-section-label--status");
+            container.Add(child: title);
 
             bool packageInstalled = IsLlmUnityPackageInstalled();
             bool defineActive = IsLlmUnityDefineActive();
 
             if (!packageInstalled)
             {
-                container.Add(new HelpBox(
+                container.Add(child: new HelpBox(
+                    text:
                     "LLMUnity package is not installed. Add package `ai.undream.llm` from Package Manager to enable local GGUF models.",
-                    HelpBoxMessageType.Warning));
-                Button open = new(() => EditorApplication.ExecuteMenuItem("Window/Package Manager"))
+                    messageType: HelpBoxMessageType.Warning));
+                Button open = new(() => EditorApplication.ExecuteMenuItem(menuItemPath: "Window/Package Manager"))
                 {
                     text = "Open Package Manager"
                 };
-                open.AddToClassList("coreai-button");
-                container.Add(open);
+                open.AddToClassList(className: "coreai-button");
+                container.Add(child: open);
             }
             else if (!defineActive)
             {
-                container.Add(new HelpBox(
+                container.Add(child: new HelpBox(
+                    text:
                     "LLMUnity package is installed, but COREAI_HAS_LLMUNITY is not active for CoreAI assemblies. " +
                     "This usually means asmdef versionDefines point to the old package name.",
-                    HelpBoxMessageType.Warning));
-                Button fix = new(FixLlmUnityAsmdefWiring) { text = "Auto-fix asmdef wiring" };
-                fix.AddToClassList("coreai-button");
-                container.Add(fix);
+                    messageType: HelpBoxMessageType.Warning));
+                Button fix = new(clickEvent: FixLlmUnityAsmdefWiring) { text = "Auto-fix asmdef wiring" };
+                fix.AddToClassList(className: "coreai-button");
+                container.Add(child: fix);
             }
             else
             {
-                container.Add(new HelpBox(
-                    "LLMUnity package is installed and CoreAI assemblies see COREAI_HAS_LLMUNITY.",
-                    HelpBoxMessageType.Info));
+                container.Add(child: new HelpBox(
+                    text: "LLMUnity package is installed and CoreAI assemblies see COREAI_HAS_LLMUNITY.",
+                    messageType: HelpBoxMessageType.Info));
             }
         }
 
@@ -423,75 +419,77 @@ namespace CoreAI.Infrastructure.Llm.Editor
         private void RefreshDynamicState()
         {
             CoreAISettingsAsset settings = Settings;
-            if (settings == null)
-            {
-                return;
-            }
+            if (settings == null) return;
 
-            bool isAuto = settings.BackendType == LlmBackendType.Auto ||
-                          settings.ExecutionMode == LlmExecutionMode.Auto;
+            // WHY: ExecutionMode is the effective selector; BackendType is only a legacy default it resolves
+            // from. Treating either as Auto independently used to show conflicting sections and hints.
+            bool isAuto = settings.ExecutionMode == LlmExecutionMode.Auto;
             bool showHttp = isAuto || settings.UseHttpApi;
             bool showLlmUnity = isAuto || settings.ExecutionMode == LlmExecutionMode.LocalModel;
             bool isWebGlTarget = EditorUserBuildSettings.activeBuildTarget == BuildTarget.WebGL;
 
-            Show(_autoPriorityRow, isAuto);
-            Show(_httpEssentials, showHttp);
-            Show(_llmUnityEssentials, showLlmUnity);
+            bool showLegacyBackend = ShouldShowLegacyBackendField(settings: settings);
+            Show(element: _backendTypeField, visible: showLegacyBackend);
+            Show(element: _legacyBackendHint, visible: showLegacyBackend);
+            Show(element: _autoPriorityRow, visible: isAuto);
+            Show(element: _httpEssentials, visible: showHttp);
+            Show(element: _llmUnityEssentials, visible: showLlmUnity);
 
             string productionWarning = CoreAI.Editor.CoreAIProductionSettingsValidator.GetWebGlClientKeyWarning(
-                settings, isWebGlTarget);
+                settings: settings, webGlBuild: isWebGlTarget);
             _productionWarning.text = productionWarning ?? "";
-            Show(_productionWarning, !string.IsNullOrEmpty(productionWarning));
+            Show(element: _productionWarning, visible: !string.IsNullOrEmpty(value: productionWarning));
 
-            bool streaming = serializedObject.FindProperty("enableStreaming").boolValue;
-            bool nativeSse = serializedObject.FindProperty("webGlNativeStreaming").boolValue;
+            bool streaming = serializedObject.FindProperty(propertyPath: "enableStreaming").boolValue;
+            bool nativeSse = serializedObject.FindProperty(propertyPath: "webGlNativeStreaming").boolValue;
             bool missingNativeSse = isWebGlTarget && streaming && !nativeSse;
-            Show(_webGlStreamingHint, missingNativeSse);
-            Show(_webGlNoNativeWarning, missingNativeSse);
-            Show(_webGlCredentialsInfo,
-                isWebGlTarget && serializedObject.FindProperty("sameOriginCredentials").boolValue);
+            Show(element: _webGlStreamingHint, visible: missingNativeSse);
+            Show(element: _webGlNoNativeWarning, visible: missingNativeSse);
+            Show(element: _webGlCredentialsInfo,
+                visible: isWebGlTarget &&
+                         serializedObject.FindProperty(propertyPath: "sameOriginCredentials").boolValue);
 
             // Model preset mirrors the model field without writing back.
-            string model = serializedObject.FindProperty("modelName").stringValue?.Trim() ?? "";
+            string model = serializedObject.FindProperty(propertyPath: "modelName").stringValue?.Trim() ?? "";
             _modelPreset.SetValueWithoutNotify(
-                Array.IndexOf(HttpModelPresets, model) >= 0 ? model : CustomPresetLabel);
+                newValue: Array.IndexOf(array: HttpModelPresets, value: model) >= 0 ? model : CustomPresetLabel);
 
             // The backend owns the model choice under ServerManagedApi, so the client-side field is dead
             // configuration there: hide it instead of letting a stale value look meaningful. Every other
             // HTTP mode now REQUIRES a model (no built-in fallback), so an empty field is worth a warning.
             bool serverManagedModel = settings.ExecutionMode == LlmExecutionMode.ServerManagedApi;
-            Show(_modelRow, showHttp && !serverManagedModel);
-            Show(_serverManagedModelInfo, serverManagedModel);
-            Show(_modelMissingWarning, showHttp && !serverManagedModel && model.Length == 0);
+            Show(element: _modelRow, visible: showHttp && !serverManagedModel);
+            Show(element: _serverManagedModelInfo, visible: serverManagedModel);
+            Show(element: _modelMissingWarning, visible: showHttp && !serverManagedModel && model.Length == 0);
 
-            _httpAdvancedGroup.SetEnabled(isAuto || settings.UseHttpApi);
-            Show(_serverManagedWarning, settings.ExecutionMode == LlmExecutionMode.ServerManagedApi);
+            _httpAdvancedGroup.SetEnabled(value: isAuto || settings.UseHttpApi);
+            Show(element: _serverManagedWarning, visible: settings.ExecutionMode == LlmExecutionMode.ServerManagedApi);
             string priorityHint = settings.AutoPriority == LlmAutoPriority.HttpFirst
                 ? "HTTP API -> LLMUnity -> Offline"
                 : "LLMUnity -> HTTP API -> Offline";
             _httpAutoHint.text = $"Auto priority: {priorityHint}.";
-            Show(_httpAutoHint, isAuto);
+            Show(element: _httpAutoHint, visible: isAuto);
             _llmUnityAutoHint.text = $"Auto priority: {priorityHint}.";
-            Show(_llmUnityAutoHint, isAuto);
-            _llmUnityAdvancedGroup.SetEnabled(isAuto || settings.ExecutionMode == LlmExecutionMode.LocalModel);
+            Show(element: _llmUnityAutoHint, visible: isAuto);
+            _llmUnityAdvancedGroup.SetEnabled(value: isAuto || settings.ExecutionMode == LlmExecutionMode.LocalModel);
 
-            bool fallbackEnabled = serializedObject.FindProperty("enableFallbackBackend").boolValue;
+            bool fallbackEnabled = serializedObject.FindProperty(propertyPath: "enableFallbackBackend").boolValue;
             bool missingUrl = string.IsNullOrWhiteSpace(
-                serializedObject.FindProperty("secondaryApiBaseUrl").stringValue);
+                value: serializedObject.FindProperty(propertyPath: "secondaryApiBaseUrl").stringValue);
             bool missingModel = string.IsNullOrWhiteSpace(
-                serializedObject.FindProperty("secondaryModelName").stringValue);
-            Show(_fallbackIncompleteWarning, fallbackEnabled && (missingUrl || missingModel));
-            Show(_fallbackActiveInfo, settings.HasValidFallbackBackend);
+                value: serializedObject.FindProperty(propertyPath: "secondaryModelName").stringValue);
+            Show(element: _fallbackIncompleteWarning, visible: fallbackEnabled && (missingUrl || missingModel));
+            Show(element: _fallbackActiveInfo, visible: settings.HasValidFallbackBackend);
 
-            _temperatureField.SetEnabled(settings.OverrideTemperature);
-            _maxTokensField.SetEnabled(settings.OverrideMaxTokens);
-            _contextWindowField.SetEnabled(settings.OverrideContextWindow);
-            Show(_emptyPrefixHint, string.IsNullOrEmpty(settings.UniversalSystemPromptPrefix));
+            _temperatureField.SetEnabled(value: settings.OverrideTemperature);
+            _maxTokensField.SetEnabled(value: settings.OverrideMaxTokens);
+            _contextWindowField.SetEnabled(value: settings.OverrideContextWindow);
+            Show(element: _emptyPrefixHint, visible: string.IsNullOrEmpty(value: settings.UniversalSystemPromptPrefix));
 
-            Show(_offlineCustomGroup, settings.OfflineUseCustomResponse);
-            Show(_offlineDefaultInfo, !settings.OfflineUseCustomResponse);
+            Show(element: _offlineCustomGroup, visible: settings.OfflineUseCustomResponse);
+            Show(element: _offlineDefaultInfo, visible: !settings.OfflineUseCustomResponse);
 
-            _routeHint.text = BuildRouteHint(settings, priorityHint);
+            _routeHint.text = BuildRouteHint(settings: settings, priorityHint: priorityHint);
 #if COREAI_HAS_LLMUNITY && !UNITY_WEBGL
             if (_ggufDropdown != null)
             {
@@ -500,17 +498,27 @@ namespace CoreAI.Infrastructure.Llm.Editor
 #endif
         }
 
-        private static string BuildRouteHint(CoreAISettingsAsset settings, string priorityHint)
+        /// <summary>
+        /// The legacy backend field has meaning only while the effective execution mode is Auto.
+        /// </summary>
+        internal static bool ShouldShowLegacyBackendField(CoreAISettingsAsset settings)
         {
-            switch (settings.BackendType)
+            return settings.ExecutionMode == LlmExecutionMode.Auto;
+        }
+
+        internal static string BuildRouteHint(CoreAISettingsAsset settings, string priorityHint)
+        {
+            switch (settings.ExecutionMode)
             {
-                case LlmBackendType.OpenAiHttp:
+                case LlmExecutionMode.ClientOwnedApi:
+                case LlmExecutionMode.ClientLimited:
+                case LlmExecutionMode.ServerManagedApi:
                     return $"HTTP API: {settings.ApiBaseUrl} (model: {settings.ModelName})";
-                case LlmBackendType.LlmUnity:
+                case LlmExecutionMode.LocalModel:
                     return "LLMUnity: LLMAgent scene/runtime host with GGUF model";
-                case LlmBackendType.Auto:
+                case LlmExecutionMode.Auto:
                     return $"Auto: {priorityHint}";
-                case LlmBackendType.Offline:
+                case LlmExecutionMode.Offline:
                     return "Offline mode: no networked LLM will be used";
                 default:
                     return "";
@@ -521,21 +529,18 @@ namespace CoreAI.Infrastructure.Llm.Editor
         {
             if (_testButton != null)
             {
-                _testButton.SetEnabled(!_isTestingConnection);
+                _testButton.SetEnabled(value: !_isTestingConnection);
                 _testButton.text = _isTestingConnection ? "Testing..." : "Test Connection";
             }
 
-            if (_testResultBox == null)
-            {
-                return;
-            }
+            if (_testResultBox == null) return;
 
-            bool hasMessage = !string.IsNullOrEmpty(_testResultMessage);
-            Show(_testResultBox, hasMessage);
+            bool hasMessage = !string.IsNullOrEmpty(value: _testResultMessage);
+            Show(element: _testResultBox, visible: hasMessage);
             if (hasMessage)
             {
                 _testResultBox.text = _testResultMessage;
-                _testResultBox.messageType = ToHelpBoxType(_testResultType);
+                _testResultBox.messageType = ToHelpBoxType(type: _testResultType);
             }
         }
 
@@ -552,17 +557,14 @@ namespace CoreAI.Infrastructure.Llm.Editor
 
         private static void Show(VisualElement element, bool visible)
         {
-            if (element != null)
-            {
-                element.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
-            }
+            if (element != null) element.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
         }
 
         // ---------- LLMUnity wiring helpers ----------
 
         private static bool IsLlmUnityPackageInstalled()
         {
-            return UnityEditor.PackageManager.PackageInfo.FindForPackageName("ai.undream.llm") != null;
+            return UnityEditor.PackageManager.PackageInfo.FindForPackageName(name: "ai.undream.llm") != null;
         }
 
         private static bool IsLlmUnityDefineActive()
@@ -589,26 +591,23 @@ namespace CoreAI.Infrastructure.Llm.Editor
             int changed = 0;
             foreach (string assetPath in asmdefPaths)
             {
-                string fullPath = Path.GetFullPath(assetPath);
-                if (!File.Exists(fullPath))
+                string fullPath = Path.GetFullPath(path: assetPath);
+                if (!File.Exists(path: fullPath))
                 {
-                    Debug.LogWarning($"[CoreAI] LLMUnity wiring: asmdef not found: {assetPath}");
+                    Debug.LogWarning(message: $"[CoreAI] LLMUnity wiring: asmdef not found: {assetPath}");
                     continue;
                 }
 
-                string text = File.ReadAllText(fullPath);
+                string text = File.ReadAllText(path: fullPath);
                 string updated = Regex.Replace(
-                    text,
-                    "\"name\"\\s*:\\s*\"undream\\.llmunity\"\\s*,\\s*\"expression\"\\s*:\\s*\"\"",
-                    "\"name\": \"ai.undream.llm\",\n      \"expression\": \"1.0.0\"");
+                    input: text,
+                    pattern: "\"name\"\\s*:\\s*\"undream\\.llmunity\"\\s*,\\s*\"expression\"\\s*:\\s*\"\"",
+                    replacement: "\"name\": \"ai.undream.llm\",\n      \"expression\": \"1.0.0\"");
 
-                if (updated == text)
-                {
-                    continue;
-                }
+                if (updated == text) continue;
 
-                File.WriteAllText(fullPath, updated);
-                AssetDatabase.ImportAsset(assetPath);
+                File.WriteAllText(path: fullPath, contents: updated);
+                AssetDatabase.ImportAsset(path: assetPath);
                 changed++;
             }
 
@@ -616,8 +615,8 @@ namespace CoreAI.Infrastructure.Llm.Editor
             string message = changed > 0
                 ? $"[CoreAI] LLMUnity asmdef wiring updated in {changed} file(s). Unity will recompile; reopen this inspector after compilation."
                 : "[CoreAI] LLMUnity asmdef wiring already looks correct.";
-            Debug.Log(message);
-            EditorUtility.DisplayDialog("CoreAI LLMUnity Wiring", message, "OK");
+            Debug.Log(message: message);
+            EditorUtility.DisplayDialog(title: "CoreAI LLMUnity Wiring", message: message, ok: "OK");
         }
 
         // ---------- Connection test ----------
@@ -631,24 +630,24 @@ namespace CoreAI.Infrastructure.Llm.Editor
             _testResultMessage = "";
             UpdateTestResultUi();
 
-            Debug.Log("[CoreAI Test] Starting connection test");
-            Debug.Log($"[CoreAI Test] Backend: {settings.BackendType}");
+            Debug.Log(message: "[CoreAI Test] Starting connection test");
+            Debug.Log(message: $"[CoreAI Test] Backend: {settings.BackendType}");
 
             try
             {
                 switch (settings.BackendType)
                 {
                     case LlmBackendType.OpenAiHttp:
-                        await TestHttpConnection(settings);
+                        await TestHttpConnection(settings: settings);
                         break;
 
                     case LlmBackendType.LlmUnity:
-                        TestLlmUnityConnection(settings);
+                        TestLlmUnityConnection(settings: settings);
                         break;
 
                     case LlmBackendType.Auto:
                         // Auto tests the configured priority chain.
-                        await TestAutoConnection(settings);
+                        await TestAutoConnection(settings: settings);
                         break;
 
                     case LlmBackendType.Offline:
@@ -669,21 +668,19 @@ namespace CoreAI.Infrastructure.Llm.Editor
                 UpdateTestResultUi();
 
                 // Mirror the inspector result in the Console for automation logs.
-                if (!string.IsNullOrEmpty(_testResultMessage))
-                {
+                if (!string.IsNullOrEmpty(value: _testResultMessage))
                     switch (_testResultType)
                     {
                         case MessageType.Error:
-                            Debug.LogError($"[CoreAI Test] {_testResultMessage}");
+                            Debug.LogError(message: $"[CoreAI Test] {_testResultMessage}");
                             break;
                         case MessageType.Warning:
-                            Debug.LogWarning($"[CoreAI Test] {_testResultMessage}");
+                            Debug.LogWarning(message: $"[CoreAI Test] {_testResultMessage}");
                             break;
                         case MessageType.Info:
-                            Debug.Log($"[CoreAI Test] {_testResultMessage}");
+                            Debug.Log(message: $"[CoreAI Test] {_testResultMessage}");
                             break;
                     }
-                }
             }
         }
 
@@ -692,52 +689,50 @@ namespace CoreAI.Infrastructure.Llm.Editor
         /// </summary>
         private async System.Threading.Tasks.Task TestHttpConnection(CoreAISettingsAsset settings)
         {
-            string baseUrl = settings.ApiBaseUrl.TrimEnd('/');
+            string baseUrl = settings.ApiBaseUrl.TrimEnd(trimChar: '/');
 
             // Large hosted APIs can return very large /models payloads, so go straight to chat completions.
-            bool isLargeApi = baseUrl.Contains("openrouter") || baseUrl.Contains("api.openai.com");
+            bool isLargeApi = baseUrl.Contains(value: "openrouter") || baseUrl.Contains(value: "api.openai.com");
 
             if (isLargeApi)
             {
                 Debug.Log(
+                    message:
                     "[CoreAI Test] Large API detected, skipping /models check, going straight to chat completions");
-                await TestViaChatCompletions(settings);
+                await TestViaChatCompletions(settings: settings);
                 return;
             }
 
             // Local APIs such as LM Studio usually have a small /models payload.
             string modelsUrl = baseUrl + "/models";
-            Debug.Log($"[CoreAI Test] Probing API: {modelsUrl}");
+            Debug.Log(message: $"[CoreAI Test] Probing API: {modelsUrl}");
 
-            using (UnityWebRequest req = UnityWebRequest.Get(modelsUrl))
+            using (UnityWebRequest req = UnityWebRequest.Get(uri: modelsUrl))
             {
                 req.timeout = 10;
                 UnityWebRequestAsyncOperation op = req.SendWebRequest();
-                while (!op.isDone)
-                {
-                    await System.Threading.Tasks.Task.Yield();
-                }
+                while (!op.isDone) await System.Threading.Tasks.Task.Yield();
 
                 if (req.result != UnityWebRequest.Result.Success)
                 {
-                    Debug.Log("[CoreAI Test] /models probe failed, falling back to chat completions...");
-                    await TestViaChatCompletions(settings);
+                    Debug.Log(message: "[CoreAI Test] /models probe failed, falling back to chat completions...");
+                    await TestViaChatCompletions(settings: settings);
                     return;
                 }
 
                 string responseText = req.downloadHandler.text;
-                Debug.Log($"[CoreAI Test] /models returned {responseText.Length} characters");
+                Debug.Log(message: $"[CoreAI Test] /models returned {responseText.Length} characters");
 
                 // Guard against unexpectedly large provider payloads.
                 if (responseText.Length > 100000)
                 {
-                    Debug.Log("[CoreAI Test] Response too large, skipping model check");
-                    await TestViaChatCompletions(settings);
+                    Debug.Log(message: "[CoreAI Test] Response too large, skipping model check");
+                    await TestViaChatCompletions(settings: settings);
                     return;
                 }
 
                 // Always verify the actual chat completion route.
-                await TestViaChatCompletions(settings);
+                await TestViaChatCompletions(settings: settings);
             }
         }
 
@@ -749,7 +744,7 @@ namespace CoreAI.Infrastructure.Llm.Editor
         private static string BuildModelJsonFragment(CoreAISettingsAsset settings)
         {
             string model = settings.ModelName;
-            return string.IsNullOrWhiteSpace(model) ? "" : $"\"model\":\"{model}\",";
+            return string.IsNullOrWhiteSpace(value: model) ? "" : $"\"model\":\"{model}\",";
         }
 
         /// <summary>
@@ -757,36 +752,31 @@ namespace CoreAI.Infrastructure.Llm.Editor
         /// </summary>
         private async System.Threading.Tasks.Task TestViaChatCompletions(CoreAISettingsAsset settings)
         {
-            string url = settings.ApiBaseUrl.TrimEnd('/') + "/chat/completions";
+            string url = settings.ApiBaseUrl.TrimEnd(trimChar: '/') + "/chat/completions";
 
             string jsonBody =
-                $"{{{BuildModelJsonFragment(settings)}\"messages\":[{{\"role\":\"user\",\"content\":\"Say exactly: OK\"}}],\"max_tokens\":64}}";
+                $"{{{BuildModelJsonFragment(settings: settings)}\"messages\":[{{\"role\":\"user\",\"content\":\"Say exactly: OK\"}}],\"max_tokens\":64}}";
 
-            Debug.Log($"[CoreAI Test] Chat URL: {url}");
-            Debug.Log($"[CoreAI Test] Chat request: {jsonBody}");
+            Debug.Log(message: $"[CoreAI Test] Chat URL: {url}");
+            Debug.Log(message: $"[CoreAI Test] Chat request: {jsonBody}");
 
-            using (UnityWebRequest req = new(url, "POST"))
+            using (UnityWebRequest req = new(url: url, method: "POST"))
             {
-                byte[] bodyRaw = Encoding.UTF8.GetBytes(jsonBody);
-                req.uploadHandler = new UploadHandlerRaw(bodyRaw);
+                byte[] bodyRaw = Encoding.UTF8.GetBytes(s: jsonBody);
+                req.uploadHandler = new UploadHandlerRaw(data: bodyRaw);
                 req.downloadHandler = new DownloadHandlerBuffer();
-                req.SetRequestHeader("Content-Type", "application/json");
-                req.SetRequestHeader(OpenAiHttpConstants.HttpRefererHeaderName,
-                    OpenAiHttpConstants.HttpRefererUnityUrl);
-                req.SetRequestHeader("X-Title", "CoreAI");
+                req.SetRequestHeader(name: "Content-Type", value: "application/json");
+                req.SetRequestHeader(name: OpenAiHttpConstants.HttpRefererHeaderName,
+                    value: OpenAiHttpConstants.HttpRefererUnityUrl);
+                req.SetRequestHeader(name: "X-Title", value: "CoreAI");
 
-                if (!string.IsNullOrEmpty(settings.ApiKey))
-                {
-                    req.SetRequestHeader("Authorization", "Bearer " + settings.ApiKey);
-                }
+                if (!string.IsNullOrEmpty(value: settings.ApiKey))
+                    req.SetRequestHeader(name: "Authorization", value: "Bearer " + settings.ApiKey);
 
                 req.timeout = settings.RequestTimeoutSeconds;
 
                 UnityWebRequestAsyncOperation op = req.SendWebRequest();
-                while (!op.isDone)
-                {
-                    await System.Threading.Tasks.Task.Yield();
-                }
+                while (!op.isDone) await System.Threading.Tasks.Task.Yield();
 
                 if (req.result != UnityWebRequest.Result.Success)
                 {
@@ -794,88 +784,66 @@ namespace CoreAI.Infrastructure.Llm.Editor
                     string responseText = req.downloadHandler?.text ?? "";
 
                     // Log the raw provider response only on failure.
-                    if (!string.IsNullOrEmpty(responseText))
-                    {
-                        Debug.LogError($"[CoreAI Test] Error response: {responseText}");
-                    }
+                    if (!string.IsNullOrEmpty(value: responseText))
+                        Debug.LogError(message: $"[CoreAI Test] Error response: {responseText}");
 
                     // Parse OpenAI-compatible error envelopes when present.
-                    if (!string.IsNullOrEmpty(responseText) && responseText.Contains("\"error\""))
-                    {
+                    if (!string.IsNullOrEmpty(value: responseText) && responseText.Contains(value: "\"error\""))
                         try
                         {
-                            dynamic json = Newtonsoft.Json.JsonConvert.DeserializeObject<dynamic>(responseText);
+                            dynamic json = Newtonsoft.Json.JsonConvert.DeserializeObject<dynamic>(value: responseText);
                             string serverError = json?.error?.message?.ToString();
                             string errorCode = json?.error?.code?.ToString();
                             string errorType = json?.error?.type?.ToString();
 
                             // OpenRouter may include the useful provider error in metadata.raw.
                             string rawMessage = json?.error?.metadata?.raw?.ToString();
-                            if (!string.IsNullOrEmpty(rawMessage))
-                            {
-                                serverError = rawMessage;
-                            }
+                            if (!string.IsNullOrEmpty(value: rawMessage)) serverError = rawMessage;
 
-                            if (!string.IsNullOrEmpty(serverError))
+                            if (!string.IsNullOrEmpty(value: serverError))
                             {
                                 error = serverError;
-                                if (!string.IsNullOrEmpty(errorCode))
-                                {
-                                    error = $"[{errorCode}] {error}";
-                                }
+                                if (!string.IsNullOrEmpty(value: errorCode)) error = $"[{errorCode}] {error}";
 
-                                if (!string.IsNullOrEmpty(errorType))
-                                {
-                                    error += $" (type: {errorType})";
-                                }
+                                if (!string.IsNullOrEmpty(value: errorType)) error += $" (type: {errorType})";
                             }
                         }
                         catch
                         {
                             /* ignore */
                         }
-                    }
 
                     // Add a short operator hint for common provider failures.
                     string hint = "";
-                    if (error.Contains("authentication") || error.Contains("Unauthorized") ||
-                        error.Contains("invalid_api") || error.Contains("api_key"))
-                    {
+                    if (error.Contains(value: "authentication") || error.Contains(value: "Unauthorized") ||
+                        error.Contains(value: "invalid_api") || error.Contains(value: "api_key"))
                         hint = "\n\nCheck the API key.";
-                    }
-                    else if (error.Contains("model") || error.Contains("not_found") || error.Contains("does not exist"))
-                    {
+                    else if (error.Contains(value: "model") || error.Contains(value: "not_found") ||
+                             error.Contains(value: "does not exist"))
                         hint = "\n\nCheck that the selected model exists on this provider.";
-                    }
-                    else if (error.Contains("credit") || error.Contains("billing") || error.Contains("payment"))
-                    {
+                    else if (error.Contains(value: "credit") || error.Contains(value: "billing") ||
+                             error.Contains(value: "payment"))
                         hint = "\n\nCheck provider credits or billing.";
-                    }
-                    else if (error.Contains("rate") || error.Contains("too_many") || error.Contains("429"))
-                    {
+                    else if (error.Contains(value: "rate") || error.Contains(value: "too_many") ||
+                             error.Contains(value: "429"))
                         hint = "\n\nRate limited. Wait 30-60 seconds or check provider limits.";
-                    }
-                    else if (error.Contains("temporarily") || error.Contains("upstream"))
-                    {
+                    else if (error.Contains(value: "temporarily") || error.Contains(value: "upstream"))
                         hint = "\n\nProvider is temporarily unavailable. Try again later.";
-                    }
-                    else if (error.Contains("timeout") || error.Contains("connect"))
-                    {
+                    else if (error.Contains(value: "timeout") || error.Contains(value: "connect"))
                         hint = "\n\nCheck the Base URL and local server status.";
-                    }
 
                     _testResultMessage =
                         $"Chat completions failed:\n{error}{hint}\n\nURL: {url}\nModel: {settings.ModelName}";
                     _testResultType = MessageType.Error;
-                    Debug.LogError($"[CoreAI Test] Chat completions failed: {error}");
+                    Debug.LogError(message: $"[CoreAI Test] Chat completions failed: {error}");
                 }
                 else
                 {
                     string responseText = req.downloadHandler.text;
 
                     // Basic OpenAI-compatible success shape.
-                    bool hasContent = responseText.Contains("\"content\"") ||
-                                      responseText.Contains("\"choices\"");
+                    bool hasContent = responseText.Contains(value: "\"content\"") ||
+                                      responseText.Contains(value: "\"choices\"");
 
                     if (hasContent)
                     {
@@ -883,7 +851,7 @@ namespace CoreAI.Infrastructure.Llm.Editor
                         string content = "";
                         try
                         {
-                            dynamic json = Newtonsoft.Json.JsonConvert.DeserializeObject<dynamic>(responseText);
+                            dynamic json = Newtonsoft.Json.JsonConvert.DeserializeObject<dynamic>(value: responseText);
                             content = json?.choices?[0]?.message?.content?.ToString() ?? "";
 
                             // Usage is optional but useful when providers include it.
@@ -893,6 +861,7 @@ namespace CoreAI.Infrastructure.Llm.Editor
                                 int promptTokens = (int)usage?.prompt_tokens;
                                 int completionTokens = (int)usage?.completion_tokens;
                                 Debug.Log(
+                                    message:
                                     $"[CoreAI Test] Token usage: prompt={promptTokens}, completion={completionTokens}");
                             }
                         }
@@ -901,16 +870,16 @@ namespace CoreAI.Infrastructure.Llm.Editor
                             /* ignore */
                         }
 
-                        if (!string.IsNullOrEmpty(content))
+                        if (!string.IsNullOrEmpty(value: content))
                         {
                             _testResultMessage =
                                 $"Connection succeeded.\n\nBase URL: {settings.ApiBaseUrl}\nModel: {settings.ModelName}\nResponse: \"{content}\"";
                             _testResultType = MessageType.Info;
-                            Debug.Log($"[CoreAI Test] Connection successful! Response: {content}");
+                            Debug.Log(message: $"[CoreAI Test] Connection successful! Response: {content}");
                         }
                         else
                         {
-                            Debug.LogWarning($"[CoreAI Test] Empty-content response: {responseText}");
+                            Debug.LogWarning(message: $"[CoreAI Test] Empty-content response: {responseText}");
                             _testResultMessage =
                                 "Provider returned choices but no message content. Check the model response shape, reasoning settings, or max output tokens.";
                             _testResultType = MessageType.Warning;
@@ -1014,7 +983,7 @@ namespace CoreAI.Infrastructure.Llm.Editor
             string priorityText = settings.AutoPriority == LlmAutoPriority.HttpFirst
                 ? "HTTP API -> LLMUnity -> Offline"
                 : "LLMUnity -> HTTP API -> Offline";
-            messages.AppendLine($"Auto priority: {priorityText}");
+            messages.AppendLine(value: $"Auto priority: {priorityText}");
             messages.AppendLine();
 
 #if COREAI_HAS_LLMUNITY && !UNITY_WEBGL
@@ -1076,85 +1045,79 @@ namespace CoreAI.Infrastructure.Llm.Editor
 #endif
 
             // 2. HTTP API
-            if (!string.IsNullOrEmpty(settings.ApiBaseUrl))
+            if (!string.IsNullOrEmpty(value: settings.ApiBaseUrl))
             {
-                messages.AppendLine($"2. HTTP API: {settings.ApiBaseUrl}");
-                messages.AppendLine(string.IsNullOrWhiteSpace(settings.ModelName)
+                messages.AppendLine(value: $"2. HTTP API: {settings.ApiBaseUrl}");
+                messages.AppendLine(value: string.IsNullOrWhiteSpace(value: settings.ModelName)
                     ? "   Model: (not set - the backend picks it)"
                     : $"   Model: {settings.ModelName}");
 
                 try
                 {
-                    string url = settings.ApiBaseUrl.TrimEnd('/') + "/chat/completions";
+                    string url = settings.ApiBaseUrl.TrimEnd(trimChar: '/') + "/chat/completions";
                     string jsonBody =
-                        $"{{{BuildModelJsonFragment(settings)}\"messages\":[{{\"role\":\"user\",\"content\":\"Say OK\"}}],\"max_tokens\":10}}";
+                        $"{{{BuildModelJsonFragment(settings: settings)}\"messages\":[{{\"role\":\"user\",\"content\":\"Say OK\"}}],\"max_tokens\":10}}";
 
-                    using (UnityWebRequest req = new(url, "POST"))
+                    using (UnityWebRequest req = new(url: url, method: "POST"))
                     {
-                        byte[] bodyRaw = Encoding.UTF8.GetBytes(jsonBody);
-                        req.uploadHandler = new UploadHandlerRaw(bodyRaw);
+                        byte[] bodyRaw = Encoding.UTF8.GetBytes(s: jsonBody);
+                        req.uploadHandler = new UploadHandlerRaw(data: bodyRaw);
                         req.downloadHandler = new DownloadHandlerBuffer();
-                        req.SetRequestHeader("Content-Type", "application/json");
-                        req.SetRequestHeader(OpenAiHttpConstants.HttpRefererHeaderName,
-                            OpenAiHttpConstants.HttpRefererUnityUrl);
-                        req.SetRequestHeader("X-Title", "CoreAI");
+                        req.SetRequestHeader(name: "Content-Type", value: "application/json");
+                        req.SetRequestHeader(name: OpenAiHttpConstants.HttpRefererHeaderName,
+                            value: OpenAiHttpConstants.HttpRefererUnityUrl);
+                        req.SetRequestHeader(name: "X-Title", value: "CoreAI");
 
-                        if (!string.IsNullOrEmpty(settings.ApiKey))
-                        {
-                            req.SetRequestHeader("Authorization", "Bearer " + settings.ApiKey);
-                        }
+                        if (!string.IsNullOrEmpty(value: settings.ApiKey))
+                            req.SetRequestHeader(name: "Authorization", value: "Bearer " + settings.ApiKey);
 
                         req.timeout = 15;
 
                         UnityWebRequestAsyncOperation op = req.SendWebRequest();
-                        while (!op.isDone)
-                        {
-                            await System.Threading.Tasks.Task.Yield();
-                        }
+                        while (!op.isDone) await System.Threading.Tasks.Task.Yield();
 
                         if (req.result == UnityWebRequest.Result.Success)
                         {
                             string responseText = req.downloadHandler.text;
-                            if (responseText.Contains("\"content\"") || responseText.Contains("\"choices\""))
+                            if (responseText.Contains(value: "\"content\"") ||
+                                responseText.Contains(value: "\"choices\""))
                             {
-                                messages.AppendLine("2. HTTP API: chat completions succeeded");
+                                messages.AppendLine(value: "2. HTTP API: chat completions succeeded");
                                 anyWorking = true;
                             }
                             else
                             {
-                                messages.AppendLine("2. HTTP API: response did not include choices/content");
+                                messages.AppendLine(value: "2. HTTP API: response did not include choices/content");
                             }
                         }
                         else
                         {
                             string error = req.error;
-                            if (!string.IsNullOrEmpty(req.downloadHandler?.text))
-                            {
+                            if (!string.IsNullOrEmpty(value: req.downloadHandler?.text))
                                 try
                                 {
                                     dynamic json =
                                         Newtonsoft.Json.JsonConvert
-                                            .DeserializeObject<dynamic>(req.downloadHandler.text);
+                                            .DeserializeObject<dynamic>(value: req.downloadHandler.text);
                                     error = json?.error?.message?.ToString() ?? error;
                                 }
                                 catch
                                 {
                                     /* ignore */
                                 }
-                            }
 
-                            messages.AppendLine($"2. HTTP API: {error}");
+                            messages.AppendLine(value: $"2. HTTP API: {error}");
                         }
                     }
                 }
                 catch (Exception ex)
                 {
-                    messages.AppendLine($"2. HTTP API: {ex.Message}");
+                    messages.AppendLine(value: $"2. HTTP API: {ex.Message}");
                 }
             }
             else
             {
-                messages.AppendLine("2. HTTP API: Base URL is empty");
+                messages.AppendLine(value: "2. HTTP API: Base URL is empty");
             }
 
             messages.AppendLine();
@@ -1162,13 +1125,14 @@ namespace CoreAI.Infrastructure.Llm.Editor
             // 3. Summarize route health.
             if (anyWorking)
             {
-                messages.AppendLine("Auto route has at least one usable backend.");
+                messages.AppendLine(value: "Auto route has at least one usable backend.");
                 _testResultMessage = messages.ToString();
                 _testResultType = MessageType.Info;
             }
             else
             {
-                messages.AppendLine("No live backend was confirmed. Check LLMUnity model setup or HTTP API settings.");
+                messages.AppendLine(
+                    value: "No live backend was confirmed. Check LLMUnity model setup or HTTP API settings.");
                 _testResultMessage = messages.ToString();
                 _testResultType = MessageType.Warning;
             }

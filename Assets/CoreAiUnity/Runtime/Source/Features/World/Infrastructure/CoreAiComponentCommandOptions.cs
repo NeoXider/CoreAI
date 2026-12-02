@@ -12,9 +12,7 @@ namespace CoreAI.Infrastructure.World
         public CoreAiComponentCommandOptions(int maxLineRendererPositions = DefaultMaxLineRendererPositions)
         {
             if (maxLineRendererPositions < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maxLineRendererPositions));
-            }
+                throw new ArgumentOutOfRangeException(paramName: nameof(maxLineRendererPositions));
 
             MaxLineRendererPositions = maxLineRendererPositions;
         }

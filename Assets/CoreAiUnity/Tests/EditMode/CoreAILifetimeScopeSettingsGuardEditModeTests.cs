@@ -15,12 +15,13 @@ namespace CoreAI.Tests.EditMode
         public void EnsureSettingsPresent_Null_ThrowsActionableMessage()
         {
             InvalidOperationException ex =
-                Assert.Throws<InvalidOperationException>(() => CoreAILifetimeScope.EnsureSettingsPresent(null));
+                Assert.Throws<InvalidOperationException>(() =>
+                    CoreAILifetimeScope.EnsureSettingsPresent(settings: null));
 
-            StringAssert.Contains("CoreAISettings", ex.Message,
-                "The failure must name the missing asset so the fix is obvious.");
-            StringAssert.Contains("Resources/CoreAISettings", ex.Message,
-                "The failure must point at where to add or assign the asset.");
+            StringAssert.Contains(expected: "CoreAISettings", actual: ex.Message,
+                message: "The failure must name the missing asset so the fix is obvious.");
+            StringAssert.Contains(expected: "Resources/CoreAISettings", actual: ex.Message,
+                message: "The failure must point at where to add or assign the asset.");
         }
 
         [Test]
@@ -29,11 +30,11 @@ namespace CoreAI.Tests.EditMode
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             try
             {
-                Assert.DoesNotThrow(() => CoreAILifetimeScope.EnsureSettingsPresent(settings));
+                Assert.DoesNotThrow(() => CoreAILifetimeScope.EnsureSettingsPresent(settings: settings));
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(settings);
+                UnityEngine.Object.DestroyImmediate(obj: settings);
             }
         }
     }

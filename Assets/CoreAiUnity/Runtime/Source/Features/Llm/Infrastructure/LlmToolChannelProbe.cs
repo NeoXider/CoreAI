@@ -1,5 +1,6 @@
 #if COREAI_LLM
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
 using System.Threading;
@@ -29,6 +30,7 @@ namespace CoreAI.Infrastructure.Llm
         public string BaseUrl { get; set; } = "";
         public string ApiKey { get; set; } = "";
         public string Model { get; set; } = "";
+        public LlmApiSurface ApiSurface { get; set; } = LlmApiSurface.ChatCompletions;
 
         /// <summary>
         /// The probe asks for a single token, but before that the server runs the prompt carrying the tool
@@ -67,35 +69,54 @@ namespace CoreAI.Infrastructure.Llm
         /// and not a generation. The model is under no obligation to call the tool itself - the question is
         /// addressed to the server, not to the model.
         /// </summary>
-        public static string BuildRequestBody(string model)
+        public static string BuildRequestBody(string model, LlmApiSurface apiSurface = LlmApiSurface.ChatCompletions)
         {
+            JObject function = new()
+            {
+                [propertyName: "name"] = ProbeToolName,
+                [propertyName: "description"] = "CoreAI tool channel probe. Never call it.",
+                [propertyName: "parameters"] = new JObject
+                {
+                    [propertyName: "type"] = "object",
+                    [propertyName: "properties"] = new JObject()
+                }
+            };
+            JObject tool = new() { [propertyName: "type"] = "function" };
             JObject body = new()
             {
-                ["model"] = string.IsNullOrWhiteSpace(model) ? "default" : model.Trim(),
-                ["messages"] = new JArray(new JObject
-                {
-                    ["role"] = "user",
-                    ["content"] = "ping"
-                }),
-                ["max_tokens"] = 1,
-                ["temperature"] = 0,
-                ["stream"] = false,
-                ["tools"] = new JArray(new JObject
-                {
-                    ["type"] = "function",
-                    ["function"] = new JObject
-                    {
-                        ["name"] = ProbeToolName,
-                        ["description"] = "CoreAI tool channel probe. Never call it.",
-                        ["parameters"] = new JObject
-                        {
-                            ["type"] = "object",
-                            ["properties"] = new JObject()
-                        }
-                    }
-                })
+                [propertyName: "model"] = string.IsNullOrWhiteSpace(value: model) ? "default" : model.Trim(),
+                [propertyName: "stream"] = false,
+                [propertyName: "tools"] = new JArray(content: tool)
             };
-            return body.ToString(Newtonsoft.Json.Formatting.None);
+            if (apiSurface == LlmApiSurface.AnthropicMessages)
+            {
+                tool.Remove(propertyName: "type");
+                tool[propertyName: "name"] = function["name"];
+                tool[propertyName: "description"] = function["description"];
+                tool[propertyName: "input_schema"] = function["parameters"];
+                body[propertyName: "messages"] = new JArray(content: new JObject
+                    { [propertyName: "role"] = "user", [propertyName: "content"] = "ping" });
+                body[propertyName: "max_tokens"] = 16;
+            }
+            else if (apiSurface == LlmApiSurface.Responses)
+            {
+                tool.Merge(content: function);
+                body[propertyName: "input"] = "ping";
+                body[propertyName: "max_output_tokens"] = 16;
+                body[propertyName: "store"] = false;
+            }
+            else
+            {
+                tool[propertyName: "function"] = function;
+                body[propertyName: "messages"] = new JArray(content: new JObject
+                {
+                    [propertyName: "role"] = "user",
+                    [propertyName: "content"] = "ping"
+                });
+                body[propertyName: "max_tokens"] = 1;
+                body[propertyName: "temperature"] = 0;
+            }
+            return body.ToString(formatting: Newtonsoft.Json.Formatting.None);
         }
 
         /// <summary>
@@ -106,30 +127,29 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public static LlmToolChannelProbeResult Classify(int statusCode, string body, string transportError)
         {
-            if (!string.IsNullOrWhiteSpace(transportError) || statusCode <= 0)
-            {
+            if (!string.IsNullOrWhiteSpace(value: transportError) || statusCode <= 0)
                 return new LlmToolChannelProbeResult
                 {
                     Outcome = LlmToolChannelProbeOutcome.Inconclusive,
-                    StatusCode = Math.Max(0, statusCode),
-                    Detail = "transport: " + (string.IsNullOrWhiteSpace(transportError) ? "no response" : transportError.Trim())
+                    StatusCode = Math.Max(val1: 0, val2: statusCode),
+                    Detail = "transport: " + (string.IsNullOrWhiteSpace(value: transportError)
+                        ? "no response"
+                        : transportError.Trim())
                 };
-            }
 
             if (statusCode is >= 200 and < 300)
-            {
                 return new LlmToolChannelProbeResult
                 {
                     Outcome = LlmToolChannelProbeOutcome.Accepted,
                     StatusCode = statusCode,
-                    Detail = "HTTP " + statusCode.ToString(CultureInfo.InvariantCulture)
+                    Detail = "HTTP " + statusCode.ToString(provider: CultureInfo.InvariantCulture)
                 };
-            }
 
-            string message = ExtractErrorMessage(body);
-            string detail = "HTTP " + statusCode.ToString(CultureInfo.InvariantCulture) +
-                            (string.IsNullOrEmpty(message) ? "" : ": " + message);
-            bool jinjaRejection = message.IndexOf("jinja", StringComparison.OrdinalIgnoreCase) >= 0;
+            string message = ExtractErrorMessage(body: body);
+            string detail = "HTTP " + statusCode.ToString(provider: CultureInfo.InvariantCulture) +
+                            (string.IsNullOrEmpty(value: message) ? "" : ": " + message);
+            bool jinjaRejection = message.IndexOf(value: "jinja", comparisonType: StringComparison.OrdinalIgnoreCase) >=
+                                  0;
             return new LlmToolChannelProbeResult
             {
                 Outcome = jinjaRejection
@@ -143,36 +163,31 @@ namespace CoreAI.Infrastructure.Llm
         private static string ExtractErrorMessage(string body)
         {
             string text = (body ?? "").Trim();
-            if (text.Length == 0)
-            {
-                return "";
-            }
+            if (text.Length == 0) return "";
 
             try
             {
-                JToken parsed = JToken.Parse(text);
+                JToken parsed = JToken.Parse(json: text);
                 string message = parsed?["error"]?["message"]?.Type == JTokenType.String
-                    ? parsed["error"]["message"].Value<string>()
+                    ? parsed[key: "error"][key: "message"].Value<string>()
                     : parsed?["message"]?.Type == JTokenType.String
-                        ? parsed["message"].Value<string>()
+                        ? parsed[key: "message"].Value<string>()
                         : null;
-                if (!string.IsNullOrWhiteSpace(message))
-                {
-                    return SingleLine(message, 200);
-                }
+                if (!string.IsNullOrWhiteSpace(value: message)) return SingleLine(value: message, maxLength: 200);
             }
             catch (Exception)
             {
                 // WHY: the body is not JSON (a proxy's HTML page, plain text) - read it as is, truncated.
             }
 
-            return SingleLine(text, 200);
+            return SingleLine(value: text, maxLength: 200);
         }
 
         private static string SingleLine(string value, int maxLength)
         {
-            string flat = value.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ').Trim();
-            return flat.Length <= maxLength ? flat : flat.Substring(0, maxLength) + "…";
+            string flat = value.Replace(oldChar: '\r', newChar: ' ').Replace(oldChar: '\n', newChar: ' ')
+                .Replace(oldChar: '\t', newChar: ' ').Trim();
+            return flat.Length <= maxLength ? flat : flat.Substring(startIndex: 0, length: maxLength) + "…";
         }
     }
 
@@ -242,56 +257,55 @@ namespace CoreAI.Infrastructure.Llm
         public static LlmToolChannelDecision ResolveWithoutProbe(LlmToolChannel setting, string autoReason)
         {
             return setting == LlmToolChannel.Auto
-                ? new LlmToolChannelDecision(true, LlmToolChannelDecisionSource.Known, autoReason)
-                : Declared(setting);
+                ? new LlmToolChannelDecision(native: true, source: LlmToolChannelDecisionSource.Known,
+                    reason: autoReason)
+                : Declared(setting: setting);
         }
 
         /// <summary>The decision from a probe; an explicit setting still wins, and then no probe is needed.</summary>
         public static LlmToolChannelDecision Resolve(LlmToolChannel setting, LlmToolChannelProbeResult probe)
         {
-            if (setting != LlmToolChannel.Auto)
-            {
-                return Declared(setting);
-            }
+            if (setting != LlmToolChannel.Auto) return Declared(setting: setting);
 
             if (probe == null)
-            {
                 return new LlmToolChannelDecision(
-                    false,
-                    LlmToolChannelDecisionSource.ProbeInconclusive,
+                    native: false,
+                    source: LlmToolChannelDecisionSource.ProbeInconclusive,
+                    reason:
                     "tool-channel probe did not run; keeping the text channel without unsupported native tool fields — " +
                     "set ToolChannel explicitly to skip the probe");
-            }
 
             switch (probe.Outcome)
             {
                 case LlmToolChannelProbeOutcome.Accepted:
                     return new LlmToolChannelDecision(
-                        true,
-                        LlmToolChannelDecisionSource.Probe,
-                        "server accepted the tools parameter on a probe request (" + probe.Detail + ")");
+                        native: true,
+                        source: LlmToolChannelDecisionSource.Probe,
+                        reason: "server accepted the tools parameter on a probe request (" + probe.Detail + ")");
                 case LlmToolChannelProbeOutcome.Rejected:
                     return new LlmToolChannelDecision(
-                        false,
-                        LlmToolChannelDecisionSource.Probe,
-                        "server rejected the tools parameter (" + probe.Detail + "); the model's prose will be " +
-                        "read for tool calls — start llama.cpp with --jinja and a tool-use chat template to get " +
-                        "the native channel");
+                        native: false,
+                        source: LlmToolChannelDecisionSource.Probe,
+                        reason: "server rejected the tools parameter (" + probe.Detail +
+                                "); the model's prose will be " +
+                                "read for tool calls — start llama.cpp with --jinja and a tool-use chat template to get " +
+                                "the native channel");
                 default:
                     return new LlmToolChannelDecision(
-                        false,
-                        LlmToolChannelDecisionSource.ProbeInconclusive,
-                        "tool-channel probe inconclusive (" + probe.Detail + "); keeping the text channel without " +
-                        "unsupported native tool fields — set ToolChannel explicitly to skip the probe");
+                        native: false,
+                        source: LlmToolChannelDecisionSource.ProbeInconclusive,
+                        reason: "tool-channel probe inconclusive (" + probe.Detail +
+                                "); keeping the text channel without " +
+                                "unsupported native tool fields — set ToolChannel explicitly to skip the probe");
             }
         }
 
         private static LlmToolChannelDecision Declared(LlmToolChannel setting)
         {
             return new LlmToolChannelDecision(
-                setting == LlmToolChannel.Native,
-                LlmToolChannelDecisionSource.Declared,
-                "declared by endpoint configuration (ToolChannel=" + setting + ")");
+                native: setting == LlmToolChannel.Native,
+                source: LlmToolChannelDecisionSource.Declared,
+                reason: "declared by endpoint configuration (ToolChannel=" + setting + ")");
         }
     }
 
@@ -300,20 +314,21 @@ namespace CoreAI.Infrastructure.Llm
     {
         public static string Format(string endpointId, string displayName, LlmToolChannelDecision decision)
         {
-            return "[CoreAI.LLM] tool channel for endpoint \"" + Safe(displayName, endpointId) + "\"" +
-                   " (endpointId=\"" + Safe(endpointId, "") + "\")" +
+            return "[CoreAI.LLM] tool channel for endpoint \"" + Safe(value: displayName, fallback: endpointId) + "\"" +
+                   " (endpointId=\"" + Safe(value: endpointId, fallback: "") + "\")" +
                    " = " + decision.ChannelName +
-                   " — " + Safe(decision.Reason, "");
+                   " — " + Safe(value: decision.Reason, fallback: "");
         }
 
         private static string Safe(string value, string fallback)
         {
-            string text = string.IsNullOrWhiteSpace(value) ? fallback ?? "" : value;
-            return text.Trim().Replace('\r', ' ').Replace('\n', ' ').Replace('"', '\'');
+            string text = string.IsNullOrWhiteSpace(value: value) ? fallback ?? "" : value;
+            return text.Trim().Replace(oldChar: '\r', newChar: ' ').Replace(oldChar: '\n', newChar: ' ')
+                .Replace(oldChar: '"', newChar: '\'');
         }
     }
 
-    /// <summary>Unity adapter of the channel probe: one POST to <c>/chat/completions</c> with a declared tool.</summary>
+    /// <summary>Unity adapter of the channel probe: one POST to the endpoint's API surface with a declared tool.</summary>
     public sealed class UnityWebRequestToolChannelProbe : ILlmToolChannelProbe
     {
         public async Task<LlmToolChannelProbeResult> ProbeAsync(
@@ -321,45 +336,57 @@ namespace CoreAI.Infrastructure.Llm
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
-            if (!Uri.TryCreate((request.BaseUrl ?? "").TrimEnd('/'), UriKind.Absolute, out Uri baseUri) ||
+            OpenAiHttpSurface protocol = OpenAiHttpSurface.For(surface: request.ApiSurface);
+            string root = protocol.NormalizeBaseUrl(baseUrl: (request.BaseUrl ?? "").TrimEnd(trimChar: '/'));
+            if (!Uri.TryCreate(uriString: root, uriKind: UriKind.Absolute,
+                    result: out Uri baseUri) ||
                 (baseUri.Scheme != Uri.UriSchemeHttp && baseUri.Scheme != Uri.UriSchemeHttps))
-            {
-                return LlmToolChannelProbePolicy.Classify(0, "", "endpoint base URL is invalid");
-            }
+                return LlmToolChannelProbePolicy.Classify(statusCode: 0, body: "",
+                    transportError: "endpoint base URL is invalid");
 
-            UriBuilder builder = new(baseUri)
+            UriBuilder builder = new(uri: baseUri)
             {
-                Path = baseUri.AbsolutePath.TrimEnd('/') + "/chat/completions",
+                Path = baseUri.AbsolutePath.TrimEnd(trimChar: '/') +
+                       "/" + protocol.CompletionRoute,
                 Query = "",
                 Fragment = ""
             };
 
-            using UnityWebRequest webRequest = new(builder.Uri.AbsoluteUri, UnityWebRequest.kHttpVerbPOST);
+            using UnityWebRequest webRequest = new(url: builder.Uri.AbsoluteUri, method: UnityWebRequest.kHttpVerbPOST);
             webRequest.redirectLimit = 0;
             webRequest.downloadHandler = new DownloadHandlerBuffer();
             webRequest.uploadHandler = new UploadHandlerRaw(
-                Encoding.UTF8.GetBytes(LlmToolChannelProbePolicy.BuildRequestBody(request.Model)));
-            webRequest.SetRequestHeader("Content-Type", "application/json");
-            webRequest.timeout = Math.Max(1, request.TimeoutSeconds);
-            if (!string.IsNullOrWhiteSpace(request.ApiKey))
-            {
-                webRequest.SetRequestHeader("Authorization", "Bearer " + request.ApiKey.Trim());
-            }
+                data: Encoding.UTF8.GetBytes(s: LlmToolChannelProbePolicy.BuildRequestBody(model: request.Model,
+                    apiSurface: request.ApiSurface)));
+            webRequest.SetRequestHeader(name: "Content-Type", value: "application/json");
+            webRequest.timeout = Math.Max(val1: 1, val2: request.TimeoutSeconds);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            const bool inBrowser = true;
+#else
+            const bool inBrowser = false;
+#endif
+            LlmConnectionHttpRequest wire = new();
+            protocol.ConfigureAuthentication(request: wire, key: request.ApiKey, browser: inBrowser);
+            foreach (KeyValuePair<string, string> header in wire.Headers)
+                webRequest.SetRequestHeader(name: header.Key, value: header.Value);
+            if (!string.IsNullOrWhiteSpace(value: wire.ApiKey))
+                webRequest.SetRequestHeader(name: "Authorization", value: "Bearer " + wire.ApiKey.Trim());
 
             cancellationToken.ThrowIfCancellationRequested();
             UnityWebRequestAsyncOperation operation = webRequest.SendWebRequest();
-            await UnityWebRequestOpenAiTransport.AwaitCompletionAsync(operation, webRequest, cancellationToken);
+            await UnityWebRequestOpenAiTransport.AwaitCompletionAsync(op: operation, uwr: webRequest,
+                cancellationToken: cancellationToken);
 
             cancellationToken.ThrowIfCancellationRequested();
-            int status = webRequest.responseCode > 0 ? (int)webRequest.responseCode : 0;
-            string body = webRequest.downloadHandler?.text ?? "";
-            string transportError = status > 0 ? "" : webRequest.error ?? "network error";
-            return LlmToolChannelProbePolicy.Classify(status, body, transportError);
+            string body = LlmErrorPresentation.ScrubProviderError(text: webRequest.downloadHandler?.text,
+                authorization: request.ApiKey);
+            int status = UnityWebRequestLlmConnectionHttp.ReadableStatus(responseCode: webRequest.responseCode,
+                connectionError: webRequest.result == UnityWebRequest.Result.ConnectionError,
+                hasHeaders: webRequest.GetResponseHeaders()?.Count > 0, hasBody: body.Length > 0);
+            string transportError = status > 0 ? "" : LlmErrorPresentation.ScrubProviderError(text: webRequest.error ?? "network error", authorization: request.ApiKey);
+            return LlmToolChannelProbePolicy.Classify(statusCode: status, body: body, transportError: transportError);
         }
     }
 }

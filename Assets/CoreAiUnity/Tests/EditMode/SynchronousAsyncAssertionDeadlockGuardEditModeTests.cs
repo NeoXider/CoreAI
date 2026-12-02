@@ -39,7 +39,7 @@ namespace CoreAI.Tests.EditMode
             "Assets/CoreAIMirror/Tests/EditMode",
             "Assets/CoreAIMods/Tests/EditMode",
             "Assets/CoreAiUnity/Tests/EditMode",
-            "Assets/_exampleGame/Tests/EditMode",
+            "Assets/_exampleGame/Tests/EditMode"
         };
 
         [Test]
@@ -50,26 +50,26 @@ namespace CoreAI.Tests.EditMode
 
             foreach (string scannedRoot in ScannedRoots)
             {
-                string absoluteRoot = ToAbsolute(scannedRoot);
-                Assert.IsTrue(Directory.Exists(absoluteRoot), $"Scan root not found: {absoluteRoot}");
+                string absoluteRoot = ToAbsolute(projectRelative: scannedRoot);
+                Assert.IsTrue(condition: Directory.Exists(path: absoluteRoot),
+                    message: $"Scan root not found: {absoluteRoot}");
 
-                foreach (string file in Directory.EnumerateFiles(absoluteRoot, "*.cs", SearchOption.AllDirectories))
+                foreach (string file in Directory.EnumerateFiles(path: absoluteRoot, searchPattern: "*.cs",
+                             searchOption: SearchOption.AllDirectories))
                 {
                     scannedFiles++;
-                    string relative = ToRelative(file);
-                    foreach (string methodName in FindUncoveredViolations(File.ReadAllText(file)))
-                    {
-                        violations.Add($"{relative}: {methodName}");
-                    }
+                    string relative = ToRelative(absolute: file);
+                    foreach (string methodName in FindUncoveredViolations(source: File.ReadAllText(path: file)))
+                        violations.Add(item: $"{relative}: {methodName}");
                 }
             }
 
-            Assert.Greater(scannedFiles, 0, "Scan found no files — the project path is broken.");
+            Assert.Greater(arg1: scannedFiles, arg2: 0, message: "Scan found no files — the project path is broken.");
             Assert.IsEmpty(
-                violations,
-                "The [Test] methods below call Assert.ThrowsAsync/CatchAsync without a fixture-local " +
-                "SynchronizationContext detach ([SetUp] + SetSynchronizationContext(null)) in the same file " +
-                "— this is the F12 deadlock shape:\n" + string.Join("\n", violations));
+                collection: violations,
+                message: "The [Test] methods below call Assert.ThrowsAsync/CatchAsync without a fixture-local " +
+                         "SynchronizationContext detach ([SetUp] + SetSynchronizationContext(null)) in the same file " +
+                         "— this is the F12 deadlock shape:\n" + string.Join(separator: "\n", values: violations));
         }
 
         /// <summary>
@@ -95,7 +95,8 @@ namespace SomeOther.Namespace
 }
 ";
             CollectionAssert.AreEqual(
-                new[] { "SyncTest_BlocksOnTaskResult" }, FindUncoveredViolations(blockingResult));
+                expected: new[] { "SyncTest_BlocksOnTaskResult" },
+                actual: FindUncoveredViolations(source: blockingResult));
 
             const string unrelatedResultProperty = @"
 namespace SomeOther.Namespace
@@ -111,8 +112,8 @@ namespace SomeOther.Namespace
     }
 }
 ";
-            CollectionAssert.IsEmpty(FindUncoveredViolations(unrelatedResultProperty),
-                "Only locals declared as Task count; result objects with a Result property are not waits.");
+            CollectionAssert.IsEmpty(collection: FindUncoveredViolations(source: unrelatedResultProperty),
+                message: "Only locals declared as Task count; result objects with a Result property are not waits.");
 
             const string boundedWait = @"
 namespace SomeOther.Namespace
@@ -128,8 +129,8 @@ namespace SomeOther.Namespace
     }
 }
 ";
-            CollectionAssert.IsEmpty(FindUncoveredViolations(boundedWait),
-                "A bounded wait gives up on its own and cannot hang the run.");
+            CollectionAssert.IsEmpty(collection: FindUncoveredViolations(source: boundedWait),
+                message: "A bounded wait gives up on its own and cannot hang the run.");
         }
 
         /// <summary>Seeded case: without it, a scanner broken into always-empty would read as green.</summary>
@@ -150,7 +151,7 @@ namespace SomeOther.Namespace
 }
 ";
             CollectionAssert.AreEqual(
-                new[] { "SyncTest_UsesThrowsAsync" }, FindUncoveredViolations(uncovered));
+                expected: new[] { "SyncTest_UsesThrowsAsync" }, actual: FindUncoveredViolations(source: uncovered));
 
             const string sameNamespaceAsAnUnrelatedAssemblyIsNotCoverage = @"
 namespace CoreAI.Tests.EditMode
@@ -166,11 +167,11 @@ namespace CoreAI.Tests.EditMode
 }
 ";
             CollectionAssert.AreEqual(
-                new[] { "SyncTest_UsesCatchAsync" },
-                FindUncoveredViolations(sameNamespaceAsAnUnrelatedAssemblyIsNotCoverage),
-                "Namespace match must never count as coverage: [SetUpFixture] scoping is per-assembly, so " +
-                "this fixture could share a namespace with a wholly different assembly's detach and still " +
-                "run with none.");
+                expected: new[] { "SyncTest_UsesCatchAsync" },
+                actual: FindUncoveredViolations(source: sameNamespaceAsAnUnrelatedAssemblyIsNotCoverage),
+                message: "Namespace match must never count as coverage: [SetUpFixture] scoping is per-assembly, so " +
+                         "this fixture could share a namespace with a wholly different assembly's detach and still " +
+                         "run with none.");
 
             const string coveredByLocalDetach = @"
 namespace SomeOther.Namespace
@@ -191,7 +192,7 @@ namespace SomeOther.Namespace
     }
 }
 ";
-            CollectionAssert.IsEmpty(FindUncoveredViolations(coveredByLocalDetach));
+            CollectionAssert.IsEmpty(collection: FindUncoveredViolations(source: coveredByLocalDetach));
 
             const string asyncTestBlocksJustTheSame = @"
 namespace SomeOther.Namespace
@@ -208,10 +209,10 @@ namespace SomeOther.Namespace
 }
 ";
             CollectionAssert.AreEqual(
-                new[] { "AsyncTest_UsesThrowsAsync" },
-                FindUncoveredViolations(asyncTestBlocksJustTheSame),
-                "Assert.ThrowsAsync waits on the task itself, so an async test blocks the calling " +
-                "thread exactly like a synchronous one.");
+                expected: new[] { "AsyncTest_UsesThrowsAsync" },
+                actual: FindUncoveredViolations(source: asyncTestBlocksJustTheSame),
+                message: "Assert.ThrowsAsync waits on the task itself, so an async test blocks the calling " +
+                         "thread exactly like a synchronous one.");
 
             const string commentOnlyMention = @"
 namespace SomeOther.Namespace
@@ -227,7 +228,7 @@ namespace SomeOther.Namespace
     }
 }
 ";
-            CollectionAssert.IsEmpty(FindUncoveredViolations(commentOnlyMention));
+            CollectionAssert.IsEmpty(collection: FindUncoveredViolations(source: commentOnlyMention));
         }
 
         /// <summary>
@@ -237,7 +238,7 @@ namespace SomeOther.Namespace
         /// </summary>
         private static List<string> FindUncoveredViolations(string source)
         {
-            string code = StripCommentsAndStringLiterals(source);
+            string code = StripCommentsAndStringLiterals(text: source);
             List<string> violations = new();
 
             // WHY per class and not per file: the detach is a [SetUp], and NUnit runs a [SetUp] for the
@@ -246,14 +247,11 @@ namespace SomeOther.Namespace
             // holds four fixtures, one had the SetUp, and this guard read the file as clean while
             // AsyncSkillAuthoringEditModeTests ran with Unity's context still attached and hung the
             // EditMode batch for 420 s with no results file at all. The guard was green the whole time.
-            foreach ((string body, bool detached) in EnumerateFixtures(code))
+            foreach ((string body, bool detached) in EnumerateFixtures(code: code))
             {
-                if (detached)
-                {
-                    continue;
-                }
+                if (detached) continue;
 
-                violations.AddRange(FindViolationsInFixture(body));
+                violations.AddRange(collection: FindViolationsInFixture(code: body));
             }
 
             return violations;
@@ -276,63 +274,43 @@ namespace SomeOther.Namespace
             bool foundAny = false;
             while (true)
             {
-                Match declaration = Regex.Match(code.Substring(cursor), @"\bclass\s+\w+");
-                if (!declaration.Success)
-                {
-                    break;
-                }
+                Match declaration = Regex.Match(input: code.Substring(startIndex: cursor), pattern: @"\bclass\s+\w+");
+                if (!declaration.Success) break;
 
                 int start = cursor + declaration.Index;
-                int open = code.IndexOf('{', start);
-                if (open < 0)
-                {
-                    break;
-                }
+                int open = code.IndexOf(value: '{', startIndex: start);
+                if (open < 0) break;
 
-                int close = FindMatchingBrace(code, open);
-                if (close < 0)
-                {
-                    break;
-                }
+                int close = FindMatchingBrace(code: code, openBraceIndex: open);
+                if (close < 0) break;
 
                 foundAny = true;
-                string body = code.Substring(start, close - start + 1);
-                yield return (body, HasLocalSynchronizationContextDetach(body));
+                string body = code.Substring(startIndex: start, length: close - start + 1);
+                yield return (body, HasLocalSynchronizationContextDetach(code: body));
                 cursor = close + 1;
             }
 
-            if (!foundAny)
-            {
-                yield return (code, HasLocalSynchronizationContextDetach(code));
-            }
+            if (!foundAny) yield return (code, HasLocalSynchronizationContextDetach(code: code));
         }
 
         private static List<string> FindViolationsInFixture(string code)
         {
             List<string> violations = new();
-            foreach (Match testAttribute in Regex.Matches(code, @"\[Test\]"))
+            foreach (Match testAttribute in Regex.Matches(input: code, pattern: @"\[Test\]"))
             {
-                int braceIndex = code.IndexOf('{', testAttribute.Index);
-                if (braceIndex < 0)
-                {
-                    continue;
-                }
+                int braceIndex = code.IndexOf(value: '{', startIndex: testAttribute.Index);
+                if (braceIndex < 0) continue;
 
-                string signature = code.Substring(testAttribute.Index, braceIndex - testAttribute.Index);
-                int bodyEnd = FindMatchingBrace(code, braceIndex);
-                if (bodyEnd < 0)
-                {
-                    continue;
-                }
+                string signature = code.Substring(startIndex: testAttribute.Index,
+                    length: braceIndex - testAttribute.Index);
+                int bodyEnd = FindMatchingBrace(code: code, openBraceIndex: braceIndex);
+                if (bodyEnd < 0) continue;
 
-                string body = code.Substring(braceIndex, bodyEnd - braceIndex + 1);
-                if (!BlocksOnAnIncompleteTask(body))
-                {
-                    continue;
-                }
+                string body = code.Substring(startIndex: braceIndex, length: bodyEnd - braceIndex + 1);
+                if (!BlocksOnAnIncompleteTask(body: body)) continue;
 
-                Match methodName = Regex.Match(signature, @"(\w+)\s*\([^)]*\)\s*$");
-                violations.Add(methodName.Success ? methodName.Groups[1].Value : signature.Trim());
+                Match methodName = Regex.Match(input: signature, pattern: @"(\w+)\s*\([^)]*\)\s*$");
+                violations.Add(item: methodName.Success ? methodName.Groups[groupnum: 1].Value : signature.Trim());
             }
 
             return violations;
@@ -352,34 +330,23 @@ namespace SomeOther.Namespace
         /// </remarks>
         private static bool BlocksOnAnIncompleteTask(string body)
         {
-            if (Regex.IsMatch(body, @"\b(ThrowsAsync|CatchAsync)\b"))
-            {
-                return true;
-            }
+            if (Regex.IsMatch(input: body, pattern: @"\b(ThrowsAsync|CatchAsync)\b")) return true;
 
-            if (Regex.IsMatch(body, @"\.GetAwaiter\(\)\s*\.\s*GetResult\(\)"))
-            {
-                return true;
-            }
+            if (Regex.IsMatch(input: body, pattern: @"\.GetAwaiter\(\)\s*\.\s*GetResult\(\)")) return true;
 
-            foreach (Match declaration in Regex.Matches(body, @"\bTask\s*(<[^;=]*>)?\s+(\w+)\s*="))
+            foreach (Match declaration in Regex.Matches(input: body, pattern: @"\bTask\s*(<[^;=]*>)?\s+(\w+)\s*="))
             {
-                string name = declaration.Groups[2].Value;
-                string escaped = Regex.Escape(name);
+                string name = declaration.Groups[groupnum: 2].Value;
+                string escaped = Regex.Escape(str: name);
 
                 // WHY a bounded wait clears the whole variable: a test that first proves the task
                 // finished within a timeout and only then reads Result cannot hang the run — the
                 // timeout is the escape hatch this guard exists to require.
-                if (Regex.IsMatch(body, @"\b" + escaped + @"\s*\.\s*Wait\s*\(\s*[^)\s]"))
-                {
-                    continue;
-                }
+                if (Regex.IsMatch(input: body, pattern: @"\b" + escaped + @"\s*\.\s*Wait\s*\(\s*[^)\s]")) continue;
 
-                if (Regex.IsMatch(body, @"\b" + escaped + @"\s*\.\s*Result\b") ||
-                    Regex.IsMatch(body, @"\b" + escaped + @"\s*\.\s*Wait\s*\(\s*\)"))
-                {
+                if (Regex.IsMatch(input: body, pattern: @"\b" + escaped + @"\s*\.\s*Result\b") ||
+                    Regex.IsMatch(input: body, pattern: @"\b" + escaped + @"\s*\.\s*Wait\s*\(\s*\)"))
                     return true;
-                }
             }
 
             return false;
@@ -387,8 +354,8 @@ namespace SomeOther.Namespace
 
         private static bool HasLocalSynchronizationContextDetach(string code)
         {
-            return Regex.IsMatch(code, @"\[SetUp\]") &&
-                   Regex.IsMatch(code, @"SetSynchronizationContext\s*\(\s*null\s*\)");
+            return Regex.IsMatch(input: code, pattern: @"\[SetUp\]") &&
+                   Regex.IsMatch(input: code, pattern: @"SetSynchronizationContext\s*\(\s*(?:\w+\s*:\s*)?null\s*\)");
         }
 
         /// <summary>Index of the brace closing the one at <paramref name="openBraceIndex"/>, or -1.</summary>
@@ -396,20 +363,15 @@ namespace SomeOther.Namespace
         {
             int depth = 0;
             for (int i = openBraceIndex; i < code.Length; i++)
-            {
-                if (code[i] == '{')
+                if (code[index: i] == '{')
                 {
                     depth++;
                 }
-                else if (code[i] == '}')
+                else if (code[index: i] == '}')
                 {
                     depth--;
-                    if (depth == 0)
-                    {
-                        return i;
-                    }
+                    if (depth == 0) return i;
                 }
-            }
 
             return -1;
         }
@@ -424,46 +386,41 @@ namespace SomeOther.Namespace
         /// </remarks>
         private static string StripCommentsAndStringLiterals(string text)
         {
-            StringBuilder code = new(text.Length);
+            StringBuilder code = new(capacity: text.Length);
             int i = 0;
             while (i < text.Length)
             {
-                char c = text[i];
-                if (c == '/' && i + 1 < text.Length && text[i + 1] == '/')
+                char c = text[index: i];
+                if (c == '/' && i + 1 < text.Length && text[index: i + 1] == '/')
                 {
-                    while (i < text.Length && text[i] != '\n')
-                    {
-                        i++;
-                    }
+                    while (i < text.Length && text[index: i] != '\n') i++;
 
                     continue;
                 }
 
-                if (c == '/' && i + 1 < text.Length && text[i + 1] == '*')
+                if (c == '/' && i + 1 < text.Length && text[index: i + 1] == '*')
                 {
                     i += 2;
-                    while (i < text.Length && !(text[i] == '*' && i + 1 < text.Length && text[i + 1] == '/'))
+                    while (i < text.Length &&
+                           !(text[index: i] == '*' && i + 1 < text.Length && text[index: i + 1] == '/'))
                     {
-                        if (text[i] == '\n')
-                        {
-                            code.Append('\n');
-                        }
+                        if (text[index: i] == '\n') code.Append(value: '\n');
 
                         i++;
                     }
 
-                    i = Math.Min(i + 2, text.Length);
+                    i = Math.Min(val1: i + 2, val2: text.Length);
                     continue;
                 }
 
-                if (c == '@' && i + 1 < text.Length && text[i + 1] == '"')
+                if (c == '@' && i + 1 < text.Length && text[index: i + 1] == '"')
                 {
                     i += 2;
                     while (i < text.Length)
                     {
-                        if (text[i] == '"')
+                        if (text[index: i] == '"')
                         {
-                            if (i + 1 < text.Length && text[i + 1] == '"')
+                            if (i + 1 < text.Length && text[index: i + 1] == '"')
                             {
                                 i += 2;
                                 continue;
@@ -473,10 +430,7 @@ namespace SomeOther.Namespace
                             break;
                         }
 
-                        if (text[i] == '\n')
-                        {
-                            code.Append('\n');
-                        }
+                        if (text[index: i] == '\n') code.Append(value: '\n');
 
                         i++;
                     }
@@ -488,17 +442,11 @@ namespace SomeOther.Namespace
                 {
                     char quote = c;
                     i++;
-                    while (i < text.Length && text[i] != quote)
+                    while (i < text.Length && text[index: i] != quote)
                     {
-                        if (text[i] == '\\')
-                        {
-                            i++;
-                        }
+                        if (text[index: i] == '\\') i++;
 
-                        if (i < text.Length && text[i] == '\n')
-                        {
-                            break;
-                        }
+                        if (i < text.Length && text[index: i] == '\n') break;
 
                         i++;
                     }
@@ -507,7 +455,7 @@ namespace SomeOther.Namespace
                     continue;
                 }
 
-                code.Append(c);
+                code.Append(value: c);
                 i++;
             }
 
@@ -516,18 +464,18 @@ namespace SomeOther.Namespace
 
         private static string ToAbsolute(string projectRelative)
         {
-            string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
-            return Path.GetFullPath(Path.Combine(projectRoot, projectRelative));
+            string projectRoot = Directory.GetParent(path: Application.dataPath)!.FullName;
+            return Path.GetFullPath(path: Path.Combine(path1: projectRoot, path2: projectRelative));
         }
 
         private static string ToRelative(string absolute)
         {
-            string projectRoot = Directory.GetParent(Application.dataPath)!.FullName;
-            string full = Path.GetFullPath(absolute);
-            return full.StartsWith(projectRoot, StringComparison.OrdinalIgnoreCase)
-                ? full.Substring(projectRoot.Length).TrimStart(Path.DirectorySeparatorChar,
-                    Path.AltDirectorySeparatorChar).Replace('\\', '/')
-                : full.Replace('\\', '/');
+            string projectRoot = Directory.GetParent(path: Application.dataPath)!.FullName;
+            string full = Path.GetFullPath(path: absolute);
+            return full.StartsWith(value: projectRoot, comparisonType: StringComparison.OrdinalIgnoreCase)
+                ? full.Substring(startIndex: projectRoot.Length).TrimStart(Path.DirectorySeparatorChar,
+                    Path.AltDirectorySeparatorChar).Replace(oldChar: '\\', newChar: '/')
+                : full.Replace(oldChar: '\\', newChar: '/');
         }
     }
 }

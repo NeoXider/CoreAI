@@ -23,38 +23,42 @@ namespace CoreAI.Infrastructure.Llm
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            byte[] raw = Encoding.UTF8.GetBytes(request.JsonBody ?? "");
-            UnityWebRequest uwr = new(request.Url, UnityWebRequest.kHttpVerbPOST);
+            byte[] raw = Encoding.UTF8.GetBytes(s: request.JsonBody ?? "");
+            UnityWebRequest uwr = new(url: request.Url, method: UnityWebRequest.kHttpVerbPOST);
             try
             {
-                uwr.uploadHandler = new UploadHandlerRaw(raw);
+                uwr.redirectLimit = 0;
+                uwr.uploadHandler = new UploadHandlerRaw(data: raw);
                 uwr.downloadHandler = new DownloadHandlerBuffer();
-                uwr.SetRequestHeader("Content-Type", "application/json");
-                ApplyHeaders(uwr, request);
+                uwr.SetRequestHeader(name: "Content-Type", value: "application/json");
+                ApplyHeaders(uwr: uwr, request: request);
 
-                int total = System.Math.Max(0, request.TransportTimeoutSeconds);
-                int wait = System.Math.Max(0, request.ResponseWaitTimeoutSeconds);
-                int t = total == 0 ? wait : wait == 0 ? total : System.Math.Min(total, wait);
+                int total = Math.Max(val1: 0, val2: request.TransportTimeoutSeconds);
+                int wait = Math.Max(val1: 0, val2: request.ResponseWaitTimeoutSeconds);
+                int t = total == 0 ? wait : wait == 0 ? total : Math.Min(val1: total, val2: wait);
                 uwr.timeout = t;
 
                 UnityWebRequestAsyncOperation op = uwr.SendWebRequest();
-                await AwaitCompletionAsync(op, uwr, cancellationToken);
+                await AwaitCompletionAsync(op: op, uwr: uwr, cancellationToken: cancellationToken);
 
                 if (cancellationToken.IsCancellationRequested)
                 {
-                    AbortQuietly(uwr);
+                    AbortQuietly(uwr: uwr);
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                long codeLong = uwr.responseCode;
-                int code = codeLong > 0 ? (int)codeLong : 0;
                 string body = uwr.downloadHandler?.text ?? "";
+                Dictionary<string, IEnumerable<string>> headers = ReadResponseHeaders(uwr: uwr);
+                int code = UnityWebRequestLlmConnectionHttp.ReadableStatus(responseCode: uwr.responseCode,
+                    connectionError: uwr.result == UnityWebRequest.Result.ConnectionError, hasHeaders: headers.Count > 0,
+                    hasBody: body.Length > 0);
 
                 return new OpenAiHttpPostResult
                 {
-                    StatusCode = code > 0 ? code : MapFailureToStatus(uwr),
+                    StatusCode = code > 0 ? code : MapFailureToStatus(uwr: uwr),
                     BodyText = body,
-                    ResponseHeaders = ReadResponseHeaders(uwr)
+                    TransportError = code > 0 ? "" : uwr.error ?? "",
+                    ResponseHeaders = headers
                 };
             }
             finally
@@ -72,19 +76,18 @@ namespace CoreAI.Infrastructure.Llm
             UnityWebRequest uwr,
             CancellationToken cancellationToken)
         {
-            TaskCompletionSource<bool> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Action<AsyncOperation> onCompleted = _ => completion.TrySetResult(true);
+            TaskCompletionSource<bool> completion =
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+            Action<AsyncOperation> onCompleted = _ => completion.TrySetResult(result: true);
             op.completed += onCompleted;
             try
             {
-                if (op.isDone)
-                {
-                    completion.TrySetResult(true);
-                }
+                if (op.isDone) completion.TrySetResult(result: true);
 
                 // WHY: cancellation may run off-thread. Only signal there; abort on the captured Unity
                 // context after await, so registration disposal never waits for a Unity callback.
-                using (cancellationToken.Register(() => completion.TrySetCanceled(cancellationToken)))
+                using (cancellationToken.Register(() =>
+                           completion.TrySetCanceled(cancellationToken: cancellationToken)))
                 {
                     await completion.Task;
                     cancellationToken.ThrowIfCancellationRequested();
@@ -92,7 +95,7 @@ namespace CoreAI.Infrastructure.Llm
             }
             catch (OperationCanceledException)
             {
-                AbortQuietly(uwr);
+                AbortQuietly(uwr: uwr);
                 throw;
             }
             finally
@@ -108,30 +111,20 @@ namespace CoreAI.Infrastructure.Llm
         private static Dictionary<string, IEnumerable<string>> ReadResponseHeaders(UnityWebRequest uwr)
         {
             Dictionary<string, IEnumerable<string>> headers =
-                new(StringComparer.OrdinalIgnoreCase);
+                new(comparer: StringComparer.OrdinalIgnoreCase);
             Dictionary<string, string> raw = uwr.GetResponseHeaders();
-            if (raw == null)
-            {
-                return headers;
-            }
+            if (raw == null) return headers;
 
             foreach (KeyValuePair<string, string> kv in raw)
-            {
-                if (!string.IsNullOrEmpty(kv.Key))
-                {
-                    headers[kv.Key] = new[] { kv.Value ?? "" };
-                }
-            }
+                if (!string.IsNullOrEmpty(value: kv.Key))
+                    headers[key: kv.Key] = new[] { kv.Value ?? "" };
 
             return headers;
         }
 
         private static void AbortQuietly(UnityWebRequest uwr)
         {
-            if (uwr == null)
-            {
-                return;
-            }
+            if (uwr == null) return;
 
             try
             {
@@ -148,38 +141,27 @@ namespace CoreAI.Infrastructure.Llm
             CancellationToken cancellationToken = default)
         {
             throw new NotSupportedException(
+                message:
                 $"{nameof(UnityWebRequestOpenAiTransport)} does not support SSE; use non-stream completion on WebGL.");
         }
 
         private static void ApplyHeaders(UnityWebRequest uwr, OpenAiHttpPostRequest request)
         {
-            if (request.AcceptEventStream)
-            {
-                uwr.SetRequestHeader("Accept", "text/event-stream");
-            }
+            if (request.AcceptEventStream) uwr.SetRequestHeader(name: "Accept", value: "text/event-stream");
 
-            if (request.Headers == null)
-            {
-                return;
-            }
+            if (request.Headers == null) return;
 
             foreach (KeyValuePair<string, string> kv in request.Headers)
             {
-                if (string.IsNullOrEmpty(kv.Key))
-                {
-                    continue;
-                }
+                if (string.IsNullOrEmpty(value: kv.Key)) continue;
 
-                uwr.SetRequestHeader(kv.Key, kv.Value ?? "");
+                uwr.SetRequestHeader(name: kv.Key, value: kv.Value ?? "");
             }
         }
 
         private static int MapFailureToStatus(UnityWebRequest uwr)
         {
-            if (uwr.result == UnityWebRequest.Result.Success)
-            {
-                return 200;
-            }
+            if (uwr.result == UnityWebRequest.Result.Success) return 200;
 
             return 0;
         }

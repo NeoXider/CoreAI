@@ -4,18 +4,20 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-#if UNITY_EDITOR
 using System.Net.Http;
-#endif
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.Ai;
+using CoreAI.Ai.SubAgents;
+using CoreAI.Diagnostics;
 using CoreAI.Logging;
 using CoreAI.Infrastructure.Llm.Gateway;
 using MEAI = Microsoft.Extensions.AI;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using AgentRequestJournalScope = CoreAI.Diagnostics.AgentRequestJournalScope;
+using AgentRequestRecorder = CoreAI.Diagnostics.AgentRequestRecorder;
 
 namespace CoreAI.Infrastructure.Llm
 {
@@ -48,6 +50,11 @@ namespace CoreAI.Infrastructure.Llm
     /// Uses <see cref="IOpenAiHttpTransport"/> (default <see cref="HttpClientOpenAiTransport"/> outside WebGL player;
     /// WebGL uses <c>UnityWebRequest</c> from CoreAI.Source). Continuations preserve sync context when present.
     /// <para>
+    /// <see cref="OpenAiApiSurfaceResolver"/> selects Chat Completions, Responses or Anthropic Messages.
+    /// All surfaces map onto the same MEAI
+    /// updates, tool calls, usage and finish reasons, so the tool loops above this client do not know which ran.
+    /// </para>
+    /// <para>
     /// WHY this exists next to the official <c>Microsoft.Extensions.AI.OpenAI</c> adapter: WebGL has no
     /// <c>System.Net.Http</c>, so the transport must be pluggable (<see cref="IOpenAiHttpTransport"/>)
     /// and the <c>HttpClient</c> constructor here is compiled out on WebGL players. The official adapter
@@ -57,13 +64,65 @@ namespace CoreAI.Infrastructure.Llm
     /// contents, tool declarations, usage and finish reasons crossing it are all native MEAI types.
     /// </para>
     /// </summary>
-    public sealed class MeaiOpenAiChatClient : MEAI.IChatClient, IDisposable
+    public sealed partial class MeaiOpenAiChatClient : MEAI.IChatClient, IDisposable
     {
         private readonly IOpenAiHttpSettings _settings;
         internal IOpenAiHttpSettings RequestSettings => _settings;
         private int _typedBodyConflictWarned;
+        private static readonly object CapabilityGate = new();
+
+        private static readonly Dictionary<string, Dictionary<string, string>> SessionCapabilities =
+            new(comparer: StringComparer.Ordinal);
+
+        internal static void ResetSessionCapabilities()
+        {
+            lock (CapabilityGate)
+            {
+                SessionCapabilities.Clear();
+            }
+
+            OpenAiApiSurfaceResolver.ResetLearned();
+        }
+
+        private string CapabilityId =>
+            LlmReasoningDialectResolver.NormalizeBaseUrl(apiBaseUrl: _settings.ApiBaseUrl) + "\n" + _settings.Model;
+
+        private OpenAiRequestCompatibility Compatibility => (_settings as OpenAiHttpOptions)?.RequestCompatibility;
+
+        private bool TryReadCapability(string name, out string value)
+        {
+            OpenAiRequestCompatibility compatibility = Compatibility;
+            if (compatibility != null) return compatibility.TryGet(name: name, value: out value);
+            lock (CapabilityGate)
+            {
+                value = null;
+                return SessionCapabilities.TryGetValue(key: CapabilityId, value: out Dictionary<string, string> settings) &&
+                       settings.TryGetValue(key: name, value: out value);
+            }
+        }
+
+        private bool RememberCapability(string name, string value)
+        {
+            OpenAiRequestCompatibility compatibility = Compatibility;
+            if (compatibility != null) return compatibility.Remember(name: name, value: value ?? "");
+            lock (CapabilityGate)
+            {
+                if (!SessionCapabilities.TryGetValue(key: CapabilityId, value: out Dictionary<string, string> settings))
+                    SessionCapabilities[key: CapabilityId] = settings = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+                if (settings.TryGetValue(key: name, value: out string previous) && previous == value) return false;
+                settings[key: name] = value;
+                return true;
+            }
+        }
+
         private readonly IOpenAiHttpTransport _transport;
         private readonly bool _supportsNativeToolCalling;
+        private bool SupportsNativeToolsOn(LlmApiSurface surface) =>
+            (_settings as OpenAiHttpOptions)?.SupportsNativeTools(fallback: _supportsNativeToolCalling, surface: surface)
+            ?? _supportsNativeToolCalling;
+
+        private static bool IsModelOutput(MEAI.AIContent content) =>
+            content is MEAI.TextContent { Text: { Length: > 0 } } or MEAI.FunctionCallContent;
         private readonly ILog _log;
         private readonly ILlmAsyncMarshaler? _asyncMarshaler;
 
@@ -77,7 +136,8 @@ namespace CoreAI.Infrastructure.Llm
         public static ILlmAsyncMarshaler? DefaultAsyncMarshaler { get; set; }
 
         /// <summary>Per-client monotonic clock seam for deterministic timeout regression fixtures.</summary>
-        internal Func<double> MonotonicSeconds { get; set; } = () => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+        internal Func<double> MonotonicSeconds { get; set; } =
+            () => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
 
         /// <summary>
         /// Extra attempts after a transient HTTP failure (429/408/5xx) before the request gives up:
@@ -105,24 +165,20 @@ namespace CoreAI.Infrastructure.Llm
             IReadOnlyDictionary<string, IEnumerable<string>> headers, int retryIndex, string errorBody = null)
         {
             const int capMs = 20000;
-            string retryAfter = TryGetHeaderFirstValue(headers, "Retry-After");
-            if (!string.IsNullOrWhiteSpace(retryAfter) &&
-                double.TryParse(retryAfter, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double seconds) &&
+            string retryAfter = TryGetHeaderFirstValue(headers: headers, name: "Retry-After");
+            if (!string.IsNullOrWhiteSpace(value: retryAfter) &&
+                double.TryParse(s: retryAfter, style: System.Globalization.NumberStyles.Float,
+                    provider: System.Globalization.CultureInfo.InvariantCulture, result: out double seconds) &&
                 seconds > 0)
-            {
-                return (int)Math.Min(capMs, seconds * 1000);
-            }
+                return (int)Math.Min(val1: capMs, val2: seconds * 1000);
 
-            double? bodySeconds = TryParseRetryWindowSecondsFromBody(errorBody);
+            double? bodySeconds = TryParseRetryWindowSecondsFromBody(errorBody: errorBody);
             if (bodySeconds.HasValue)
-            {
                 // WHY: +250ms margin: providers report the window with sub-second precision and a retry
                 // landing exactly on the boundary still gets rejected.
-                return (int)Math.Min(capMs, bodySeconds.Value * 1000 + 250);
-            }
+                return (int)Math.Min(val1: capMs, val2: bodySeconds.Value * 1000 + 250);
 
-            return Math.Min(capMs, 2000 * Math.Max(1, retryIndex));
+            return Math.Min(val1: capMs, val2: 2000 * Math.Max(val1: 1, val2: retryIndex));
         }
 
         /// <summary>
@@ -131,38 +187,28 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static double? TryParseRetryWindowSecondsFromBody(string errorBody)
         {
-            if (string.IsNullOrEmpty(errorBody))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: errorBody)) return null;
 
             System.Text.RegularExpressions.Match m = System.Text.RegularExpressions.Regex.Match(
-                errorBody,
-                @"try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (!m.Success)
-            {
-                return null;
-            }
+                input: errorBody,
+                pattern: @"try again in\s+(?:(\d+)m)?(\d+(?:\.\d+)?)s",
+                options: System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (!m.Success) return null;
 
             double total = 0;
-            if (m.Groups[1].Success &&
-                int.TryParse(m.Groups[1].Value, out int minutes))
-            {
+            if (m.Groups[groupnum: 1].Success &&
+                int.TryParse(s: m.Groups[groupnum: 1].Value, result: out int minutes))
                 total += minutes * 60;
-            }
 
-            if (double.TryParse(m.Groups[2].Value, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out double secs))
-            {
+            if (double.TryParse(s: m.Groups[groupnum: 2].Value, style: System.Globalization.NumberStyles.Float,
+                    provider: System.Globalization.CultureInfo.InvariantCulture, result: out double secs))
                 total += secs;
-            }
 
             return total > 0 ? total : (double?)null;
         }
 
         public MeaiOpenAiChatClient(IOpenAiHttpSettings settings, IOpenAiHttpTransport transport, ILog? log = null)
-            : this(settings, transport, log, null)
+            : this(settings: settings, transport: transport, log: log, asyncMarshaler: null)
         {
         }
 
@@ -173,7 +219,8 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         public MeaiOpenAiChatClient(IOpenAiHttpSettings settings, IOpenAiHttpTransport transport, ILog? log,
             ILlmAsyncMarshaler? asyncMarshaler)
-            : this(settings, transport, true, log, asyncMarshaler)
+            : this(settings: settings, transport: transport, supportsNativeToolCalling: true, log: log,
+                asyncMarshaler: asyncMarshaler)
         {
         }
 
@@ -185,16 +232,16 @@ namespace CoreAI.Infrastructure.Llm
         public MeaiOpenAiChatClient(IOpenAiHttpSettings settings, IOpenAiHttpTransport transport,
             bool supportsNativeToolCalling, ILog? log = null, ILlmAsyncMarshaler? asyncMarshaler = null)
         {
+            _settings = settings ?? throw new ArgumentNullException(paramName: nameof(settings));
             _supportsNativeToolCalling = supportsNativeToolCalling;
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-            _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+            _transport = transport ?? throw new ArgumentNullException(paramName: nameof(transport));
             _log = log ?? Log.Instance;
             _asyncMarshaler = asyncMarshaler;
         }
 
 #if !UNITY_WEBGL || UNITY_EDITOR
         public MeaiOpenAiChatClient(IOpenAiHttpSettings settings, ILog? log = null)
-            : this(settings, new HttpClientOpenAiTransport(), log)
+            : this(settings: settings, transport: new HttpClientOpenAiTransport(), log: log)
         {
         }
 #endif
@@ -210,27 +257,32 @@ namespace CoreAI.Infrastructure.Llm
         /// </para>
         /// </summary>
         /// <exception cref="LlmClientException">No model is configured for a client-owned backend.</exception>
-        private void AddRequestModel(Dictionary<string, object> reqBody)
+        private static string RequestModel(Dictionary<string, object> body) =>
+            body.TryGetValue(key: "model", value: out object model) ? model?.ToString() : null;
+
+        private void AddRequestModel(Dictionary<string, object> reqBody, string model)
         {
-            string model = _settings.Model?.Trim() ?? "";
+            model = model?.Trim() ?? "";
             if (model.Length > 0)
             {
-                reqBody["model"] = model;
+                reqBody[key: "model"] = model;
                 return;
             }
 
             if (_settings.ExecutionMode == LlmExecutionMode.ServerManagedApi)
             {
                 _log.Info(
+                    message:
                     "MeaiOpenAiChatClient: no client-side model configured under ServerManagedApi - omitting 'model' from the request body so the backend picks it.",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
                 return;
             }
 
             throw new LlmClientException(
+                message:
                 "No LLM model is configured. Set the model id on the CoreAI settings asset (or the HTTP profile), " +
                 "or switch the execution mode to ServerManagedApi so the backend chooses the model.",
-                LlmErrorCode.InvalidRequest);
+                errorCode: LlmErrorCode.InvalidRequest);
         }
 
         public Task<MEAI.ChatResponse> GetResponseAsync(
@@ -238,7 +290,116 @@ namespace CoreAI.Infrastructure.Llm
             MEAI.ChatOptions? options = null,
             CancellationToken cancellationToken = default)
         {
-            return GetResponseCoreAsync(chatMessages, options, RateLimitMaxRetries, cancellationToken);
+            LlmTransientRetryScope scope = LlmTransientRetryScope.Current;
+            if (scope != null && !scope.IsProviderAttempt)
+            {
+                // WHY: Claim retry ownership before the tool loop can translate an exhausted exception into a result.
+                scope.Session.ProviderRequestHandled = true;
+                return GetOwnedResponseAsync(messages: chatMessages, options: options, session: scope.Session,
+                    cancellationToken: cancellationToken);
+            }
+
+            return GetResponseCoreAsync(chatMessages: chatMessages, options: options,
+                transientHttpRetries: RateLimitMaxRetries, cancellationToken: cancellationToken);
+        }
+
+        private async Task<MEAI.ChatResponse> GetOwnedResponseAsync(IEnumerable<MEAI.ChatMessage> messages,
+            MEAI.ChatOptions options, LlmProviderRetrySession session, CancellationToken cancellationToken)
+        {
+            ProviderRequestAdapter adapter = new(client: this, messages: messages, options: options);
+            RetryingStreamingLlmClientDecorator owner = session.CreateOwner(arg: adapter);
+            await owner.CompleteAsync(request: ProviderRetryRequest(session: session, options: options),
+                cancellationToken: cancellationToken);
+            return adapter.Response;
+        }
+
+        private static LlmCompletionRequest ProviderRetryRequest(LlmProviderRetrySession session,
+            MEAI.ChatOptions options)
+        {
+            return new LlmCompletionRequest
+            {
+                Progress = session.Request?.Progress,
+                ProviderResponseState =
+                    GetProviderResponseState(options: options) ?? session.Request?.ProviderResponseState
+            };
+        }
+
+        /// <summary>Lossless MEAI boundary adapter; retry execution remains in the existing completion decorator.</summary>
+        private sealed class ProviderRequestAdapter : ILlmClient
+        {
+            private readonly MeaiOpenAiChatClient _client;
+            private readonly List<MEAI.ChatMessage> _messages;
+            private readonly MEAI.ChatOptions _options;
+            private readonly ResponseWaitBudget _timeoutBudget;
+            internal MEAI.ChatResponse Response;
+            internal MEAI.ChatResponseUpdate Update;
+            internal LlmStreamChunk MappedChunk;
+            internal Exception LastFailure;
+
+            internal ProviderRequestAdapter(MeaiOpenAiChatClient client, IEnumerable<MEAI.ChatMessage> messages,
+                MEAI.ChatOptions options)
+            {
+                _client = client;
+                _messages = messages.ToList();
+                _options = options;
+                _timeoutBudget = client.CreateTimeoutBudget(options: options);
+            }
+
+            public async Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
+                CancellationToken cancellationToken = default)
+            {
+                _timeoutBudget.ResetResponseWait();
+                Response = await _client.GetResponseCoreAsync(chatMessages: _messages, options: _options,
+                    transientHttpRetries: 0, cancellationToken: cancellationToken,
+                    timeoutBudget: _timeoutBudget);
+                return new LlmCompletionResult { Ok = true };
+            }
+
+            public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(LlmCompletionRequest request,
+                [System.Runtime.CompilerServices.EnumeratorCancellation]
+                CancellationToken cancellationToken = default)
+            {
+                LastFailure = null;
+                _timeoutBudget.ResetResponseWait();
+                await using IAsyncEnumerator<MEAI.ChatResponseUpdate> enumerator = _client
+                    .GetStreamingResponseCoreAsync(chatMessages: _messages, options: _options,
+                        cancellationToken: cancellationToken, timeoutBudget: _timeoutBudget)
+                    .GetAsyncEnumerator(cancellationToken: cancellationToken);
+                while (true)
+                {
+                    bool hasNext;
+                    try
+                    {
+                        hasNext = await enumerator.MoveNextAsync();
+                    }
+                    catch (Exception exception)
+                    {
+                        LastFailure = exception;
+                        throw;
+                    }
+
+                    if (!hasNext) break;
+                    Update = enumerator.Current;
+                    MappedChunk = new LlmStreamChunk
+                    {
+                        Text = Update?.Text,
+                        ReasoningText = Update == null
+                            ? ""
+                            : string.Concat(values: Update.Contents.OfType<MEAI.TextReasoningContent>()
+                                .Select(part => part.Text)),
+                        ExecutedToolCalls = Update?.Contents.Any(part => part is MEAI.FunctionCallContent) == true
+                            ? new[]
+                            {
+                                new LlmToolCallTrace(name: "provider_tool_call", success: true, durationMs: 0,
+                                    source: "native")
+                            }
+                            : Array.Empty<LlmToolCallTrace>()
+                    };
+                    yield return MappedChunk;
+                }
+
+                yield return new LlmStreamChunk { IsDone = true };
+            }
         }
 
         /// <summary>
@@ -252,18 +413,60 @@ namespace CoreAI.Infrastructure.Llm
             MEAI.ChatOptions? options,
             int transientHttpRetries,
             CancellationToken cancellationToken = default,
-            ResponseWaitBudget timeoutBudget = null)
+            ResponseWaitBudget timeoutBudget = null,
+            AgentRequestRecorder recorder = null)
         {
-            timeoutBudget ??= CreateTimeoutBudget(options);
-            LlmProviderResponseState providerResponseState = GetProviderResponseState(options);
-            List<MEAI.ChatMessage> msgs = chatMessages.ToList();
-            string url = _settings.ApiBaseUrl.TrimEnd('/') + "/chat/completions";
+            if (recorder != null)
+                return await SendResponseAsync(chatMessages: chatMessages, options: options,
+                    transientHttpRetries: transientHttpRetries, cancellationToken: cancellationToken,
+                    timeoutBudget: timeoutBudget, recorder: recorder);
 
-            _log.Info($"MeaiOpenAiChatClient: POST {url}", LogTag.Llm);
+            AgentRequestRecorder owned = BeginJournalRecord(options: options, streaming: false);
+            if (owned == null)
+                return await SendResponseAsync(chatMessages: chatMessages, options: options,
+                    transientHttpRetries: transientHttpRetries, cancellationToken: cancellationToken,
+                    timeoutBudget: timeoutBudget, recorder: null);
+
+            try
+            {
+                MEAI.ChatResponse response = await SendResponseAsync(chatMessages: chatMessages, options: options,
+                    transientHttpRetries: transientHttpRetries, cancellationToken: cancellationToken,
+                    timeoutBudget: timeoutBudget, recorder: owned);
+                owned.Complete();
+                return response;
+            }
+            catch (Exception exception)
+            {
+                owned.Fail(error: exception);
+                throw;
+            }
+        }
+
+        private async Task<MEAI.ChatResponse> SendResponseAsync(
+            IEnumerable<MEAI.ChatMessage> chatMessages,
+            MEAI.ChatOptions? options,
+            int transientHttpRetries,
+            CancellationToken cancellationToken,
+            ResponseWaitBudget timeoutBudget,
+            AgentRequestRecorder recorder)
+        {
+            using SubAgentProviderBudget providerBudget = SubAgentProviderBudget.For(options: options);
+            timeoutBudget ??= CreateTimeoutBudget(options: options);
+            LlmProviderResponseState providerResponseState = GetProviderResponseState(options: options);
+            List<MEAI.ChatMessage> msgs = chatMessages.ToList();
+            OpenAiRequestCompatibility surfaceState = _settings.ApiSurface == LlmApiSurface.Auto
+                ? OpenAiApiSurfaceResolver.SurfaceState(settings: _settings) : null;
+            LlmApiSurface surface = OpenAiApiSurfaceResolver.ResolveEndpoint(setting: _settings.ApiSurface,
+                declaredSurface: _settings.DeclaredApiSurface, compatibility: surfaceState);
+            string model = SelectedRequestModel(surface: surface, surfaceState: surfaceState);
+            surface = SelectRequestSurface(surface: surface, model: model, options: options, messages: msgs);
+            string url = BuildRequestUrl(surface: surface);
+
+            _log.Info(message: $"MeaiOpenAiChatClient: POST {ScrubDiagnosticContent(text: url)}", tag: LogTag.Llm);
 
             if (_settings.LogLlmInput)
             {
-                _log.Info("MeaiOpenAiChatClient: === LLM Input ===", LogTag.Llm);
+                _log.Info(message: "MeaiOpenAiChatClient: === LLM Input ===", tag: LogTag.Llm);
                 foreach (MEAI.ChatMessage msg in msgs)
                 {
                     // ChatMessage.Text IS the join of the message's TextContent parts and never returns
@@ -273,154 +476,248 @@ namespace CoreAI.Infrastructure.Llm
                     string content = msg.Text;
                     if (content.Length == 0 && msg.Contents.Count > 0 &&
                         !msg.Contents.Any(part => part is MEAI.TextContent))
-                    {
-                        content = string.Join(", ", msg.Contents.Select(c => c.ToString()));
-                    }
+                        content = string.Join(separator: ", ", values: msg.Contents.Select(c => c.ToString()));
 
-                    _log.Info($"MeaiOpenAiChatClient: [{msg.Role}] {content}", LogTag.Llm);
+                    _log.Info(message: $"MeaiOpenAiChatClient: [{msg.Role}] {ScrubDiagnosticContent(text: content)}", tag: LogTag.Llm);
                 }
 
                 if (options?.Tools != null && options.Tools.Count > 0)
                 {
-                    _log.Info($"MeaiOpenAiChatClient: Tools ({options.Tools.Count}):", LogTag.Llm);
+                    _log.Info(message: $"MeaiOpenAiChatClient: Tools ({options.Tools.Count}):", tag: LogTag.Llm);
                     foreach (MEAI.AITool tool in options.Tools)
-                    {
                         if (tool is MEAI.AIFunction af)
-                        {
-                            _log.Info($"MeaiOpenAiChatClient:   - {af.Name}: {af.Description}", LogTag.Llm);
-                        }
-                    }
+                            _log.Info(message: $"MeaiOpenAiChatClient:   - {af.Name}: {af.Description}",
+                                tag: LogTag.Llm);
                 }
             }
 
-            List<Dictionary<string, object>> messages = BuildMessagesPayload(msgs);
-            List<Dictionary<string, object>> toolsList = BuildToolsPayload(options);
+            Dictionary<string, object> reqBody =
+                BuildRequestBody(msgs: msgs, options: options, streaming: false, surface: surface, model: model);
 
-            Dictionary<string, object> reqBody = new();
-            AddRequestModel(reqBody);
-            reqBody["messages"] = messages;
-            ApplyBaseRequestOptions(reqBody, options);
-
-            if (toolsList.Count > 0)
-            {
-                reqBody["tools"] = toolsList;
-            }
-
-            ApplyProviderSpecificRequestBody(reqBody, options);
-            ApplyToolCallingOptions(reqBody, options);
-
-            string json = JsonConvert.SerializeObject(reqBody);
+            string json = JsonConvert.SerializeObject(value: reqBody);
 
             if (_settings.EnableHttpDebugLogging)
-            {
-                _log.Info($"MeaiOpenAiChatClient: Request JSON={json}", LogTag.Llm);
-            }
+                _log.Info(message: $"MeaiOpenAiChatClient: Request JSON={ScrubDiagnosticContent(text: json)}", tag: LogTag.Llm);
 
             const int transientLocalLlmReloadMaxAttempts = 10;
             int transientHttpRetriesLeft = transientHttpRetries;
+            bool reasoningRetryUsed = false;
+            int thinkingRepairSteps = 0;
+            bool surfaceSwitchUsed = false;
+            bool responsesRepairUsed = false;
 
             string responseJson = null;
+            string credential = "";
+            IReadOnlyList<string> privatePrompt = null;
 
             for (int attempt = 1; attempt <= transientLocalLlmReloadMaxAttempts; attempt++)
             {
+                if (providerBudget != null)
+                    await providerBudget.ReserveAsync(promptEstimate: EstimateBudgetPrompt(
+                            body: reqBody, json: json, messages: msgs, options: options),
+                        outputCap: ReadWireOutputCap(body: reqBody), cancellationToken: cancellationToken);
                 providerResponseState?.ResetAttempt();
-                int transportTimeoutSec = Math.Max(0, _settings.RequestTimeoutSeconds);
-                _log.Info($"MeaiOpenAiChatClient: Timeout={transportTimeoutSec}s ({_transport.DebugLabel})",
-                    LogTag.Llm);
+                int transportTimeoutSec = Math.Max(val1: 0, val2: _settings.RequestTimeoutSeconds);
+                _log.Info(message: $"MeaiOpenAiChatClient: Timeout={transportTimeoutSec}s ({_transport.DebugLabel})",
+                    tag: LogTag.Llm);
 
                 try
                 {
+                    recorder?.Sending(apiSurface: SurfaceName(surface: surface), bodyJson: json,
+                        effortSent: DescribeSentEffort(body: reqBody), streaming: false);
+                    List<KeyValuePair<string, string>> headers = BuildTransportHeaders(url: url, surface: surface, acceptEventStream: false);
+                    credential = RequestAuthorization(headers: headers);
                     OpenAiHttpPostResult postResult = await AwaitWithTimeoutBudgetAsync(
-                        token => _transport.PostNonStreamingAsync(new OpenAiHttpPostRequest
+                        token => _transport.PostNonStreamingAsync(request: new OpenAiHttpPostRequest
                         {
                             Url = url,
                             JsonBody = json,
                             AcceptEventStream = false,
                             TransportTimeoutSeconds = transportTimeoutSec,
                             ResponseWaitTimeoutSeconds = timeoutBudget.ResponseWaitSeconds,
-                            Headers = BuildTransportHeaders(url, false)
-                        }, token), timeoutBudget, cancellationToken);
+                            Headers = headers
+                        }, cancellationToken: token), budget: timeoutBudget, cancellationToken: cancellationToken);
 
                     if (postResult.IsSuccessStatusCode)
                     {
                         providerResponseState?.RecordResponse();
+                        recorder?.MarkFirstEvent();
                         responseJson = postResult.BodyText;
                         break;
                     }
 
-                    string errorDetail = !string.IsNullOrEmpty(postResult.BodyText)
-                        ? $"HTTP {postResult.StatusCode} | Body: {postResult.BodyText}"
+                    string responseBody = AgentSessionRedaction.Scrub(text: postResult.BodyText, credential: credential,
+                        echoedPrompt: privatePrompt ??= PromptTextForRedaction(messages: msgs));
+                    string errorDetail = !string.IsNullOrEmpty(value: responseBody)
+                        ? $"HTTP {postResult.StatusCode} | Body: {responseBody}"
                         : $"HTTP {postResult.StatusCode}";
-                    _log.Warn(
-                        $"MeaiOpenAiChatClient: {FormatHttpErrorForLog(postResult.StatusCode, postResult.BodyText)}",
-                        LogTag.Llm);
+                    LlmApiSurface rejectedSurface = surface;
+                    if (TrySelectAlternateSurface(status: postResult.StatusCode, body: responseBody, surfaceState: surfaceState,
+                            surface: ref surface, used: ref surfaceSwitchUsed))
+                    {
+                        string fallbackModel = await ResolveSurfaceFallbackModelAsync(surface: surface, model: model,
+                            body: responseBody, cancellationToken: cancellationToken);
+                        if (fallbackModel != null)
+                        {
+                            LogSurfaceRetry(surface: surface);
+                            model = fallbackModel;
+                            url = BuildRequestUrl(surface: surface);
+                            reqBody = BuildRequestBody(msgs: msgs, options: options, streaming: false, surface: surface, model: model);
+                            json = JsonConvert.SerializeObject(value: reqBody);
+                            continue;
+                        }
+                        surface = rejectedSurface;
+                    }
 
-                    bool canRetryTransient = attempt < transientLocalLlmReloadMaxAttempts
-                                             && IsTransientLocalLlmReloadError(postResult.StatusCode,
-                                                 postResult.BodyText, errorDetail);
+                    // WHY before the warning: a refused thinking shape is repaired and announced by one warning of its
+                    // own, so the refusal itself is only an Info line.
+                    if (surface != LlmApiSurface.AnthropicMessages &&
+                        TryRepairRejectedThinking(status: postResult.StatusCode, body: responseBody, request: reqBody, steps: ref thinkingRepairSteps))
+                    {
+                        _log.Info(
+                            message:
+                            $"MeaiOpenAiChatClient: {FormatHttpErrorForLog(status: postResult.StatusCode, body: responseBody)}",
+                            tag: LogTag.Llm);
+                        json = JsonConvert.SerializeObject(value: reqBody);
+                        continue;
+                    }
+
+                    _log.Warn(
+                        message:
+                        $"MeaiOpenAiChatClient: {FormatHttpErrorForLog(status: postResult.StatusCode, body: responseBody)}",
+                        tag: LogTag.Llm);
+
+                    if (surface == LlmApiSurface.Responses &&
+                        TryRepairResponsesRejection(status: postResult.StatusCode, body: responseBody,
+                            request: reqBody, used: ref responsesRepairUsed))
+                    {
+                        json = JsonConvert.SerializeObject(value: reqBody);
+                        continue;
+                    }
+
+                    if (surface != LlmApiSurface.AnthropicMessages &&
+                        TryRepairRejectedParameters(status: postResult.StatusCode, body: responseBody, request: reqBody,
+                            used: ref reasoningRetryUsed))
+                    {
+                        json = JsonConvert.SerializeObject(value: reqBody);
+                        continue;
+                    }
+
+                    bool canRetryTransient = LlmTransientRetryScope.Current == null &&
+                                             attempt < transientLocalLlmReloadMaxAttempts
+                                             && IsTransientLocalLlmReloadError(httpStatus: postResult.StatusCode,
+                                                 responseBody: responseBody, transportError: errorDetail);
 
                     if (canRetryTransient)
                     {
                         _log.Info(
+                            message:
                             $"MeaiOpenAiChatClient: transient local LLM / reload response (attempt {attempt}/{transientLocalLlmReloadMaxAttempts}); retrying after backoff...",
-                            LogTag.Llm);
-                        await BackoffWithTimeoutBudgetAsync(Math.Min(6000, 900 * attempt), timeoutBudget, cancellationToken);
+                            tag: LogTag.Llm);
+                        await BackoffWithTimeoutBudgetAsync(milliseconds: Math.Min(val1: 6000, val2: 900 * attempt),
+                            budget: timeoutBudget,
+                            cancellationToken: cancellationToken);
                         continue;
                     }
 
-                    if (IsRetryableHttpStatus(postResult.StatusCode) && transientHttpRetriesLeft > 0)
+                    if (LlmTransientRetryScope.Current == null &&
+                        IsRetryableHttpStatus(status: postResult.StatusCode) &&
+                        transientHttpRetriesLeft > 0)
                     {
                         transientHttpRetriesLeft--;
                         int transientBackoffMs = ResolveRateLimitBackoffMs(
-                            postResult.ResponseHeaders, transientHttpRetries - transientHttpRetriesLeft,
-                            postResult.BodyText);
+                            headers: postResult.ResponseHeaders,
+                            retryIndex: transientHttpRetries - transientHttpRetriesLeft,
+                            errorBody: responseBody);
                         _log.Warn(
+                            message:
                             $"MeaiOpenAiChatClient: HTTP {postResult.StatusCode} (transient) - retrying after {transientBackoffMs}ms ({transientHttpRetriesLeft} retries left)...",
-                            LogTag.Llm);
-                        await BackoffWithTimeoutBudgetAsync(transientBackoffMs, timeoutBudget, cancellationToken);
+                            tag: LogTag.Llm);
+                        await BackoffWithTimeoutBudgetAsync(milliseconds: transientBackoffMs, budget: timeoutBudget,
+                            cancellationToken: cancellationToken);
                         continue;
                     }
 
-                    throw BuildHttpException(postResult.StatusCode, postResult.BodyText,
-                        FormatHttpErrorForLog(postResult.StatusCode, postResult.BodyText),
-                        postResult.ResponseHeaders);
+                    RecordTerminalSurfaceFailure(surfaceState: surfaceState, surface: surface, status: postResult.StatusCode);
+                    if (postResult.StatusCode == 0 && !string.IsNullOrWhiteSpace(value: postResult.TransportError))
+                        throw DescribeTransportFailure(error: AgentSessionRedaction.Scrub(text: postResult.TransportError,
+                                credential: credential, echoedPrompt: privatePrompt),
+                            timeoutSeconds: transportTimeoutSec);
+                    throw BuildHttpException(statusCode: postResult.StatusCode, responseBody: responseBody,
+                        errorDetail: FormatHttpErrorForLog(status: postResult.StatusCode, body: responseBody),
+                        responseHeaders: postResult.ResponseHeaders,
+                        localEndpoint: LlmProviderTemplateCatalog.IsLocalAddress(baseUrl: url));
                 }
                 catch (OperationCanceledException ex)
                 {
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
+                    if (cancellationToken.IsCancellationRequested) throw;
 
                     // WHY: Owned transport deadlines retain Timeout classification and suppress budget-restarting replay.
                     _log.Warn(
-                        $"MeaiOpenAiChatClient: Request transport deadline expired (total={transportTimeoutSec}s, response wait={timeoutBudget.ResponseWaitSeconds}s) ({ex.GetType().Name}): {ex.Message}",
-                        LogTag.Llm);
+                        message:
+                        $"MeaiOpenAiChatClient: Request transport deadline expired (total={transportTimeoutSec}s, response wait={timeoutBudget.ResponseWaitSeconds}s) ({ex.GetType().Name}).",
+                        tag: LogTag.Llm);
                     throw timeoutBudget.BuildTimeoutException();
                 }
-                catch (LlmClientException)
+                catch (LlmClientException ex)
                 {
-                    throw;
+                    throw ScrubFailure(failure: ex, credential: credential,
+                        privatePrompt: privatePrompt ??= PromptTextForRedaction(messages: msgs));
+                }
+                catch (TimeoutException)
+                {
+                    throw new LlmClientException(message: "HTTP request timed out.", errorCode: LlmErrorCode.Timeout);
                 }
                 catch (Exception ex)
                 {
-                    _log.Warn($"MeaiOpenAiChatClient: Send failed: {ex.Message}", LogTag.Llm);
-                    throw new LlmClientException($"HTTP send failed: {ex.Message}", LlmErrorCode.BackendUnavailable);
+                    string detail = AgentSessionRedaction.Scrub(text: TransportExceptionDetail(exception: ex),
+                        credential: credential, echoedPrompt: privatePrompt ??= PromptTextForRedaction(messages: msgs));
+                    _log.Warn(message: $"MeaiOpenAiChatClient: Send failed ({ex.GetType().Name}).", tag: LogTag.Llm);
+                    if (ex is HttpRequestException)
+                    {
+                        RecordTerminalSurfaceFailure(surfaceState: surfaceState, surface: surface, status: 0);
+                        throw DescribeTransportFailure(error: detail, timeoutSeconds: transportTimeoutSec);
+                    }
+                    throw new LlmClientException(message: $"HTTP send failed ({ex.GetType().Name}).",
+                        errorCode: LlmErrorCode.BackendUnavailable);
                 }
             }
 
             if (responseJson == null)
-            {
                 throw new InvalidOperationException(
-                    "MeaiOpenAiChatClient: request completed without success or typed error.");
-            }
+                    message: "MeaiOpenAiChatClient: request completed without success or typed error.");
 
             if (_settings.EnableHttpDebugLogging)
-            {
-                _log.Info($"MeaiOpenAiChatClient: Response JSON={responseJson}", LogTag.Llm);
-            }
+                _log.Info(message: $"MeaiOpenAiChatClient: Response JSON={LlmErrorPresentation.ScrubProviderError(text: responseJson, authorization: credential)}", tag: LogTag.Llm);
 
-            return ParseResponse(responseJson, _log);
+            MEAI.ChatResponse parsed;
+            try
+            {
+                parsed = surface switch
+                {
+                    LlmApiSurface.AnthropicMessages => ParseAnthropicResponse(json: responseJson, log: _log),
+                    LlmApiSurface.Responses => ParseResponsesResponse(json: responseJson, log: _log),
+                    _ => ParseResponse(json: responseJson, log: _log, allowOrphanClose: AllowsOrphanThinkClose)
+                };
+            }
+            catch (LlmClientException ex)
+            {
+                RecordTerminalSurfaceFailure(surfaceState: surfaceState, surface: surface, status: ex.HttpStatus ?? 0);
+                throw ScrubFailure(failure: ex, credential: credential,
+                    privatePrompt: privatePrompt ??= PromptTextForRedaction(messages: msgs));
+            }
+            catch (JsonException)
+            {
+                RecordTerminalSurfaceFailure(surfaceState: surfaceState, surface: surface, status: 0);
+                throw;
+            }
+            bool usableReply = parsed.Messages.Any(message => message.Contents.Any(IsModelOutput));
+            surfaceState?.RecordSurfaceResult(surface: surface, usableReply: usableReply, attemptedAlternate: surfaceSwitchUsed,
+                wireModel: _settings.UseAdvisedModelOnSurfaceFallback ? model : null);
+            if (usableReply) Compatibility?.VerifyModel(surface: surface, source: "chat", atUtc: DateTimeOffset.UtcNow);
+            recorder?.Observe(response: parsed);
+            providerBudget?.Observe(usage: parsed.Usage);
+            return parsed;
         }
 
         public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -429,55 +726,147 @@ namespace CoreAI.Infrastructure.Llm
             [System.Runtime.CompilerServices.EnumeratorCancellation]
             CancellationToken cancellationToken = default)
         {
-            ResponseWaitBudget timeoutBudget = CreateTimeoutBudget(options);
-            LlmProviderResponseState providerResponseState = GetProviderResponseState(options);
+            LlmTransientRetryScope scope = LlmTransientRetryScope.Current;
+            if (scope == null || scope.IsProviderAttempt)
+            {
+                await foreach (MEAI.ChatResponseUpdate update in GetStreamingResponseCoreAsync(
+                                   chatMessages: chatMessages, options: options,
+                                   cancellationToken: cancellationToken))
+                    yield return update;
+                yield break;
+            }
+
+            scope.Session.ProviderRequestHandled = true;
+            ProviderRequestAdapter adapter = new(client: this, messages: chatMessages, options: options);
+            RetryingStreamingLlmClientDecorator owner = scope.Session.CreateOwner(arg: adapter);
+            await foreach (LlmStreamChunk chunk in owner.CompleteStreamingAsync(
+                               request: ProviderRetryRequest(session: scope.Session, options: options),
+                               cancellationToken: cancellationToken))
+            {
+                if (!string.IsNullOrEmpty(value: chunk?.Error) || chunk?.ErrorCode != LlmErrorCode.None)
+                {
+                    if (adapter.LastFailure != null)
+                        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: adapter.LastFailure)
+                            .Throw();
+                    throw new LlmClientException(message: chunk.Error, errorCode: chunk.ErrorCode,
+                        httpStatus: chunk.HttpStatus,
+                        retryAfterSeconds: chunk.RetryAfterSeconds);
+                }
+
+                if (ReferenceEquals(objA: chunk, objB: adapter.MappedChunk)) yield return adapter.Update;
+            }
+        }
+
+        private async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseCoreAsync(
+            IEnumerable<MEAI.ChatMessage> chatMessages,
+            MEAI.ChatOptions? options = null,
+            [System.Runtime.CompilerServices.EnumeratorCancellation]
+            CancellationToken cancellationToken = default,
+            ResponseWaitBudget timeoutBudget = null)
+        {
+            AgentRequestRecorder recorder = BeginJournalRecord(options: options, streaming: true);
+            if (recorder == null)
+            {
+                await foreach (MEAI.ChatResponseUpdate update in SendStreamingAsync(chatMessages: chatMessages,
+                                   options: options, cancellationToken: cancellationToken,
+                                   timeoutBudget: timeoutBudget, recorder: null))
+                    yield return update;
+                yield break;
+            }
+
+            IAsyncEnumerator<MEAI.ChatResponseUpdate> updates = SendStreamingAsync(chatMessages: chatMessages,
+                    options: options, cancellationToken: cancellationToken, timeoutBudget: timeoutBudget,
+                    recorder: recorder)
+                .GetAsyncEnumerator(cancellationToken: cancellationToken);
+            try
+            {
+                while (true)
+                {
+                    bool hasNext;
+                    try
+                    {
+                        hasNext = await updates.MoveNextAsync();
+                    }
+                    catch (Exception exception)
+                    {
+                        recorder.Fail(error: exception);
+                        throw;
+                    }
+
+                    if (!hasNext) break;
+
+                    recorder.Observe(update: updates.Current);
+                    yield return updates.Current;
+                }
+
+                recorder.Complete();
+            }
+            finally
+            {
+                // WHY: a reader that stops early (a tool loop that has what it needs) still ends the record.
+                recorder.Abandon();
+                await updates.DisposeAsync();
+            }
+        }
+
+        private async IAsyncEnumerable<MEAI.ChatResponseUpdate> SendStreamingAsync(
+            IEnumerable<MEAI.ChatMessage> chatMessages,
+            MEAI.ChatOptions? options,
+            [System.Runtime.CompilerServices.EnumeratorCancellation]
+            CancellationToken cancellationToken,
+            ResponseWaitBudget timeoutBudget,
+            AgentRequestRecorder recorder)
+        {
+            timeoutBudget ??= CreateTimeoutBudget(options: options);
+            LlmProviderResponseState providerResponseState = GetProviderResponseState(options: options);
             if (!_transport.SupportsSseStreaming)
             {
                 _log.Info(
+                    message:
                     "MeaiOpenAiChatClient: transport has no SSE support - using non-stream completion and simulated streaming updates (WebGL / UnityWebRequest).",
-                    LogTag.Llm);
-                MEAI.ChatResponse simulated = await GetResponseCoreAsync(chatMessages, options, RateLimitMaxRetries,
-                    cancellationToken, timeoutBudget);
-                foreach (MEAI.ChatResponseUpdate u in FullResponseToSimulatedStreamingUpdates(simulated))
-                {
+                    tag: LogTag.Llm);
+                MEAI.ChatResponse simulated = await GetResponseCoreAsync(chatMessages: chatMessages, options: options,
+                    transientHttpRetries: RateLimitMaxRetries,
+                    cancellationToken: cancellationToken, timeoutBudget: timeoutBudget, recorder: recorder);
+                foreach (MEAI.ChatResponseUpdate u in FullResponseToSimulatedStreamingUpdates(response: simulated))
                     yield return u;
-                }
 
                 yield break;
             }
 
+            using SubAgentProviderBudget providerBudget = SubAgentProviderBudget.For(options: options);
             List<MEAI.ChatMessage> msgs = chatMessages.ToList();
-            string url = _settings.ApiBaseUrl.TrimEnd('/') + "/chat/completions";
+            OpenAiRequestCompatibility surfaceState = _settings.ApiSurface == LlmApiSurface.Auto
+                ? OpenAiApiSurfaceResolver.SurfaceState(settings: _settings) : null;
+            LlmApiSurface surface = OpenAiApiSurfaceResolver.ResolveEndpoint(setting: _settings.ApiSurface,
+                declaredSurface: _settings.DeclaredApiSurface, compatibility: surfaceState);
+            string model = SelectedRequestModel(surface: surface, surfaceState: surfaceState);
+            surface = SelectRequestSurface(surface: surface, model: model, options: options, messages: msgs);
+            string url = BuildRequestUrl(surface: surface);
 
-            List<Dictionary<string, object>> messages = BuildMessagesPayload(msgs);
-            List<Dictionary<string, object>> toolsList = BuildToolsPayload(options);
+            Dictionary<string, object> reqBody =
+                BuildRequestBody(msgs: msgs, options: options, streaming: true, surface: surface, model: model);
 
-            Dictionary<string, object> reqBody = new();
-            AddRequestModel(reqBody);
-            reqBody["messages"] = messages;
-            reqBody["stream"] = true;
-            reqBody["stream_options"] = new Dictionary<string, object> { { "include_usage", true } };
-            ApplyBaseRequestOptions(reqBody, options);
-
-            if (toolsList.Count > 0)
-            {
-                reqBody["tools"] = toolsList;
-            }
-
-            ApplyProviderSpecificRequestBody(reqBody, options);
-            ApplyToolCallingOptions(reqBody, options);
-
-            string json = JsonConvert.SerializeObject(reqBody);
+            string json = JsonConvert.SerializeObject(value: reqBody);
 
             const int transientLocalLlmReloadMaxAttempts = 10;
             const int emptyStreamMaxAttempts = 3;
             bool fallBackToNonStreaming = false;
+            bool reasoningRetryUsed = false;
+            int thinkingRepairSteps = 0;
+            bool surfaceSwitchUsed = false;
+            bool responsesRepairUsed = false;
             int rateLimitRetriesLeft = RateLimitMaxRetries;
+            IReadOnlyList<string> privatePrompt = null;
 
             for (int attempt = 1; attempt <= transientLocalLlmReloadMaxAttempts; attempt++)
             {
+                if (providerBudget != null)
+                    await providerBudget.ReserveAsync(promptEstimate: EstimateBudgetPrompt(
+                            body: reqBody, json: json, messages: msgs, options: options),
+                        outputCap: ReadWireOutputCap(body: reqBody), cancellationToken: cancellationToken);
                 providerResponseState?.ResetAttempt();
-                int streamTransportTimeoutSec = Math.Max(0, _settings.RequestTimeoutSeconds);
+                int streamTransportTimeoutSec = Math.Max(val1: 0, val2: _settings.RequestTimeoutSeconds);
 
                 OpenAiHttpPostRequest transportReq = new()
                 {
@@ -486,45 +875,54 @@ namespace CoreAI.Infrastructure.Llm
                     AcceptEventStream = true,
                     TransportTimeoutSeconds = streamTransportTimeoutSec,
                     ResponseWaitTimeoutSeconds = timeoutBudget.ResponseWaitSeconds,
-                    Headers = BuildTransportHeaders(url, true)
+                    Headers = BuildTransportHeaders(url: url, surface: surface, acceptEventStream: true)
                 };
+                recorder?.Sending(apiSurface: SurfaceName(surface: surface), bodyJson: json,
+                    effortSent: DescribeSentEffort(body: reqBody), streaming: true);
 
                 _log.Info(
+                    message:
                     $"MeaiOpenAiChatClient: POST (stream) {url} (attempt {attempt}/{transientLocalLlmReloadMaxAttempts})",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
 
+                string credential = RequestAuthorization(headers: transportReq.Headers);
                 OpenAiHttpSseOpenResult openResult;
                 try
                 {
                     openResult = await AwaitWithTimeoutBudgetAsync(
-                        token => _transport.OpenSseResponseStreamAsync(transportReq, token), timeoutBudget, cancellationToken);
+                        token => _transport.OpenSseResponseStreamAsync(request: transportReq, cancellationToken: token),
+                        budget: timeoutBudget,
+                        cancellationToken: cancellationToken);
                 }
                 catch (OperationCanceledException ex)
                 {
-                    if (cancellationToken.IsCancellationRequested)
-                    {
-                        throw;
-                    }
+                    if (cancellationToken.IsCancellationRequested) throw;
 
                     // WHY: Header silence consumes the configured response budget, even with an unlimited total.
                     _log.Warn(
-                        $"MeaiOpenAiChatClient: Stream-open transport deadline expired (total={streamTransportTimeoutSec}s, response wait={timeoutBudget.ResponseWaitSeconds}s) ({ex.GetType().Name}): {ex.Message}",
-                        LogTag.Llm);
+                        message:
+                        $"MeaiOpenAiChatClient: Stream-open transport deadline expired (total={streamTransportTimeoutSec}s, response wait={timeoutBudget.ResponseWaitSeconds}s) ({ex.GetType().Name}).",
+                        tag: LogTag.Llm);
                     throw timeoutBudget.BuildTimeoutException();
                 }
-                catch (LlmClientException)
+                catch (LlmClientException ex)
                 {
-                    throw;
+                    throw ScrubFailure(failure: ex, credential: credential,
+                        privatePrompt: privatePrompt ??= PromptTextForRedaction(messages: msgs));
+                }
+                catch (TimeoutException)
+                {
+                    throw new LlmClientException(message: "HTTP stream timed out.", errorCode: LlmErrorCode.Timeout);
                 }
                 catch (Exception ex)
                 {
                     // WHY: Include the inner exception: the outer "An error occurred while sending the request"
                     // is a generic wrapper; the real cause (e.g. WebException ConnectFailure = the local
                     // server refused the TCP connection, vs a read/reset mid-stream) only appears inside.
-                    string innerDetail = ex.InnerException != null
-                        ? $" ({ex.InnerException.GetType().Name}: {ex.InnerException.Message})"
-                        : "";
-                    _log.Warn($"MeaiOpenAiChatClient: stream open failed: {ex.Message}{innerDetail}", LogTag.Llm);
+                    string detail = AgentSessionRedaction.Scrub(text: TransportExceptionDetail(exception: ex),
+                        credential: credential, echoedPrompt: privatePrompt ??= PromptTextForRedaction(messages: msgs));
+                    _log.Warn(message: $"MeaiOpenAiChatClient: stream open failed ({ex.GetType().Name}).",
+                        tag: LogTag.Llm);
 
                     // WHY: A transport-level SEND failure (typically a pooled keep-alive connection the local
                     // server has already closed — System.Net.Http surfaces it as "An error occurred while
@@ -532,61 +930,130 @@ namespace CoreAI.Infrastructure.Llm
                     // to a few quick retries so a genuinely-down backend still surfaces promptly as
                     // BackendUnavailable rather than spinning the full local-reload budget.
                     const int transportSendRetryMaxAttempts = 3;
-                    if (attempt < transportSendRetryMaxAttempts && !cancellationToken.IsCancellationRequested)
+                    if (LlmTransientRetryScope.Current == null && attempt < transportSendRetryMaxAttempts &&
+                        !cancellationToken.IsCancellationRequested)
                     {
                         _log.Info(
+                            message:
                             "MeaiOpenAiChatClient: transient transport send failure on stream-open; retrying after backoff...",
-                            LogTag.Llm);
-                        await BackoffWithTimeoutBudgetAsync(Math.Min(2000, 300 * attempt), timeoutBudget, cancellationToken);
+                            tag: LogTag.Llm);
+                        await BackoffWithTimeoutBudgetAsync(milliseconds: Math.Min(val1: 2000, val2: 300 * attempt),
+                            budget: timeoutBudget,
+                            cancellationToken: cancellationToken);
                         continue;
                     }
 
-                    throw new LlmClientException($"HTTP stream send failed: {ex.Message}",
-                        LlmErrorCode.BackendUnavailable);
+                    if (ex is HttpRequestException)
+                    {
+                        RecordTerminalSurfaceFailure(surfaceState: surfaceState, surface: surface, status: 0);
+                        throw DescribeTransportFailure(error: detail, timeoutSeconds: streamTransportTimeoutSec);
+                    }
+                    throw new LlmClientException(message: $"HTTP stream send failed ({ex.GetType().Name}).",
+                        errorCode: LlmErrorCode.BackendUnavailable);
                 }
 
                 using (openResult)
                 {
-                    string ctype = TryGetHeaderFirstValue(openResult.ResponseHeaders, "Content-Type") ?? "n/a";
-                    LogStreamingHttpResponseSummary(openResult.StatusCode,
-                        openResult.StatusCode >= 200 && openResult.StatusCode < 300, "", ctype);
+                    string ctype = TryGetHeaderFirstValue(headers: openResult.ResponseHeaders, name: "Content-Type") ??
+                                   "n/a";
+                    LogStreamingHttpResponseSummary(code: openResult.StatusCode,
+                        success: openResult.StatusCode >= 200 && openResult.StatusCode < 300, reason: "",
+                        contentType: ctype);
 
                     if (openResult.StatusCode < 200 || openResult.StatusCode >= 300)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
-                        string streamBody = openResult.ErrorBodyText ?? "";
-                        string streamErr = !string.IsNullOrEmpty(streamBody)
+                        string streamBody = AgentSessionRedaction.Scrub(text: openResult.ErrorBodyText, credential: credential,
+                            echoedPrompt: privatePrompt ??= PromptTextForRedaction(messages: msgs));
+                        string streamErr = !string.IsNullOrEmpty(value: streamBody)
                             ? $"HTTP {openResult.StatusCode} | Body: {streamBody}"
                             : $"HTTP {openResult.StatusCode}";
-                        _log.Warn(
-                            $"MeaiOpenAiChatClient: stream error - {FormatHttpErrorForLog(openResult.StatusCode, streamBody)}",
-                            LogTag.Llm);
+                        LlmApiSurface rejectedSurface = surface;
+                        if (TrySelectAlternateSurface(status: openResult.StatusCode, body: streamBody, surfaceState: surfaceState, surface: ref surface,
+                                used: ref surfaceSwitchUsed))
+                        {
+                            string fallbackModel = await ResolveSurfaceFallbackModelAsync(surface: surface, model: model,
+                                body: streamBody, cancellationToken: cancellationToken);
+                            if (fallbackModel != null)
+                            {
+                                LogSurfaceRetry(surface: surface);
+                                model = fallbackModel;
+                                url = BuildRequestUrl(surface: surface);
+                                reqBody = BuildRequestBody(msgs: msgs, options: options, streaming: true,
+                                    surface: surface, model: model);
+                                json = JsonConvert.SerializeObject(value: reqBody);
+                                continue;
+                            }
+                            surface = rejectedSurface;
+                        }
 
-                        bool canRetryTransient = attempt < transientLocalLlmReloadMaxAttempts
-                                                 && IsTransientLocalLlmReloadError(openResult.StatusCode, streamBody,
-                                                     streamErr);
+                        if (surface != LlmApiSurface.AnthropicMessages &&
+                            TryRepairRejectedThinking(status: openResult.StatusCode, body: streamBody, request: reqBody, steps: ref thinkingRepairSteps))
+                        {
+                            _log.Info(
+                                message:
+                                $"MeaiOpenAiChatClient: stream error - {FormatHttpErrorForLog(status: openResult.StatusCode, body: streamBody)}",
+                                tag: LogTag.Llm);
+                            json = JsonConvert.SerializeObject(value: reqBody);
+                            continue;
+                        }
+
+                        _log.Warn(
+                            message:
+                            $"MeaiOpenAiChatClient: stream error - {FormatHttpErrorForLog(status: openResult.StatusCode, body: streamBody)}",
+                            tag: LogTag.Llm);
+
+                        if (surface == LlmApiSurface.Responses &&
+                            TryRepairResponsesRejection(status: openResult.StatusCode, body: streamBody,
+                                request: reqBody, used: ref responsesRepairUsed))
+                        {
+                            json = JsonConvert.SerializeObject(value: reqBody);
+                            continue;
+                        }
+
+                        if (surface != LlmApiSurface.AnthropicMessages &&
+                            TryRepairRejectedParameters(status: openResult.StatusCode, body: streamBody, request: reqBody,
+                                used: ref reasoningRetryUsed))
+                        {
+                            json = JsonConvert.SerializeObject(value: reqBody);
+                            continue;
+                        }
+
+                        bool canRetryTransient = LlmTransientRetryScope.Current == null &&
+                                                 attempt < transientLocalLlmReloadMaxAttempts
+                                                 && IsTransientLocalLlmReloadError(httpStatus: openResult.StatusCode,
+                                                     responseBody: streamBody,
+                                                     transportError: streamErr);
 
                         if (canRetryTransient)
                         {
                             _log.Info(
+                                message:
                                 "MeaiOpenAiChatClient: transient local LLM on stream-open; retrying after backoff...",
-                                LogTag.Llm);
-                            await BackoffWithTimeoutBudgetAsync(Math.Min(6000, 900 * attempt), timeoutBudget, cancellationToken);
+                                tag: LogTag.Llm);
+                            await BackoffWithTimeoutBudgetAsync(milliseconds: Math.Min(val1: 6000, val2: 900 * attempt),
+                                budget: timeoutBudget,
+                                cancellationToken: cancellationToken);
                             continue;
                         }
 
-                        if (IsRetryableHttpStatus(openResult.StatusCode))
+                        if (LlmTransientRetryScope.Current == null &&
+                            IsRetryableHttpStatus(status: openResult.StatusCode))
                         {
                             if (rateLimitRetriesLeft > 0)
                             {
                                 rateLimitRetriesLeft--;
                                 int transientBackoffMs = ResolveRateLimitBackoffMs(
-                                    openResult.ResponseHeaders, RateLimitMaxRetries - rateLimitRetriesLeft,
-                                    streamBody);
+                                    headers: openResult.ResponseHeaders,
+                                    retryIndex: RateLimitMaxRetries - rateLimitRetriesLeft,
+                                    errorBody: streamBody);
                                 _log.Warn(
+                                    message:
                                     $"MeaiOpenAiChatClient: HTTP {openResult.StatusCode} (transient) on stream-open - retrying after {transientBackoffMs}ms ({rateLimitRetriesLeft} retries left)...",
-                                    LogTag.Llm);
-                                await BackoffWithTimeoutBudgetAsync(transientBackoffMs, timeoutBudget, cancellationToken);
+                                    tag: LogTag.Llm);
+                                await BackoffWithTimeoutBudgetAsync(milliseconds: transientBackoffMs,
+                                    budget: timeoutBudget,
+                                    cancellationToken: cancellationToken);
                                 continue;
                             }
 
@@ -594,29 +1061,31 @@ namespace CoreAI.Infrastructure.Llm
                             // the same turn - request → retry → fallback request → typed error. The
                             // fallback runs with a ZERO transient budget so the turn ends after it.
                             _log.Warn(
+                                message:
                                 $"MeaiOpenAiChatClient: HTTP {openResult.StatusCode} persisted after {RateLimitMaxRetries} stream retries - falling back to ONE non-streaming completion for this turn.",
-                                LogTag.Llm);
+                                tag: LogTag.Llm);
                             fallBackToNonStreaming = true;
                             break;
                         }
 
-                        throw BuildHttpException(openResult.StatusCode, streamBody,
-                            FormatHttpErrorForLog(openResult.StatusCode, streamBody),
-                            openResult.ResponseHeaders);
+                        RecordTerminalSurfaceFailure(surfaceState: surfaceState, surface: surface, status: openResult.StatusCode);
+                        throw BuildHttpException(statusCode: openResult.StatusCode, responseBody: streamBody,
+                            errorDetail: FormatHttpErrorForLog(status: openResult.StatusCode, body: streamBody),
+                            responseHeaders: openResult.ResponseHeaders,
+                            localEndpoint: LlmProviderTemplateCatalog.IsLocalAddress(baseUrl: url));
                     }
 
                     cancellationToken.ThrowIfCancellationRequested();
                     Stream? stream = openResult.ResponseStream;
                     if (stream == null)
-                    {
-                        throw new LlmClientException("HTTP stream: success status but no response stream.",
-                            LlmErrorCode.BackendUnavailable);
-                    }
+                        throw new LlmClientException(message: "HTTP stream: success status but no response stream.",
+                            errorCode: LlmErrorCode.BackendUnavailable);
 
                     // WHY: Request-local evidence must not yield a chunk and prematurely commit fallback routing.
                     providerResponseState?.RecordResponse();
 
-                    SseToolCallAccumulator toolAccumulator = new(_log);
+                    ISseWireParser wireParser = CreateStreamParser(surface: surface, headers: openResult.ResponseHeaders);
+                    int composingCharactersReported = 0;
 
                     bool sawTerminalFrame = false;
                     bool sawUsableOutput = false;
@@ -625,13 +1094,14 @@ namespace CoreAI.Infrastructure.Llm
                     // WHY: buffering (Mono on Windows can hold lines back until a larger buffer fills, collapsing
                     // 100+ token-by-token deltas into 2 large yields). ReadAsync gives true low-latency streaming.
                     await foreach (string line in ReadUtf8LinesFromStreamAsync(
-                                       stream,
-                                       timeoutBudget,
-                                       cancellationToken))
+                                       stream: stream,
+                                       timeoutBudget: timeoutBudget,
+                                       cancellationToken: cancellationToken))
                     {
                         timeoutBudget.ThrowIfExpired();
+                        if (line.Length > 0) recorder?.MarkFirstEvent();
 
-                        if (IsSseDoneLine(line))
+                        if (wireParser.IsTerminalLine(line: line))
                         {
                             sawTerminalFrame = true;
                             break;
@@ -639,16 +1109,34 @@ namespace CoreAI.Infrastructure.Llm
 
                         // WHY: one line in, at most one update out — no `line + "\n"` copy and no Split
                         // array to re-find a boundary the reader already framed (see ParseSseLine).
-                        int fragmentsBefore = toolAccumulator.FragmentVersion;
-                        MEAI.ChatResponseUpdate update = ParseSseLine(line, toolAccumulator);
-                        bool semanticProgress = IsSemanticStreamingProgress(update) || toolAccumulator.FragmentVersion != fragmentsBefore;
+                        int fragmentsBefore = wireParser.FragmentVersion;
+                        MEAI.ChatResponseUpdate update;
+                        try
+                        {
+                            update = wireParser.ParseLine(line: line);
+                        }
+                        catch (LlmClientException ex)
+                        {
+                            RecordTerminalSurfaceFailure(surfaceState: surfaceState, surface: surface, status: ex.HttpStatus ?? 0);
+                            throw ScrubFailure(failure: ex, credential: credential,
+                                privatePrompt: privatePrompt ??= PromptTextForRedaction(messages: msgs));
+                        }
+                        if (update != null && update.Contents.Any(IsModelOutput))
+                            Compatibility?.VerifyModel(surface: surface, source: "chat", atUtc: DateTimeOffset.UtcNow);
+                        bool semanticProgress = IsSemanticStreamingProgress(update: update) ||
+                                                wireParser.FragmentVersion != fragmentsBefore;
                         if (semanticProgress)
                             timeoutBudget.ResetResponseWait();
                         sawTerminalFrame |= update?.FinishReason != null;
-                        sawUsableOutput |= !string.IsNullOrEmpty(update?.Text) ||
-                            update?.Contents?.Any(c => c is MEAI.FunctionCallContent) == true;
+                        sawUsableOutput |= !string.IsNullOrEmpty(value: update?.Text) ||
+                                           update?.Contents?.Any(c => c is MEAI.FunctionCallContent) == true ||
+                                           (surface == LlmApiSurface.AnthropicMessages &&
+                                            (update?.FinishReason == MEAI.ChatFinishReason.Length ||
+                                             update?.FinishReason == MEAI.ChatFinishReason.ContentFilter ||
+                                             update?.FinishReason?.Value == "pause_turn"));
                         if (update != null)
                         {
+                            providerBudget?.Observe(update: update);
                             parsedSseDeltas++;
                             // WHY: the provider's delta is passed through EXACTLY as it arrived. This
                             // used to re-cut any text-only delta over 24 characters into word-sized
@@ -662,39 +1150,59 @@ namespace CoreAI.Infrastructure.Llm
                             // and hiding that here hides it from whoever would otherwise fix it.
                             double consumerStarted = MonotonicSeconds();
                             yield return update;
-                            timeoutBudget.ExcludeConsumerWait(MonotonicSeconds() - consumerStarted);
+                            timeoutBudget.ExcludeConsumerWait(seconds: MonotonicSeconds() - consumerStarted);
+                        }
+                        else if (wireParser.FedArgumentCharacters - composingCharactersReported >=
+                                 ToolCallComposingStepCharacters)
+                        {
+                            // WHY not counted as a parsed delta: it carries nothing of the answer, so the
+                            // empty-stream check must go on judging the stream by what the model said.
+                            composingCharactersReported = wireParser.FedArgumentCharacters;
+                            double consumerStarted = MonotonicSeconds();
+                            yield return BuildToolCallComposingUpdate(toolName: wireParser.LastFedToolName,
+                                characters: composingCharactersReported);
+                            timeoutBudget.ExcludeConsumerWait(seconds: MonotonicSeconds() - consumerStarted);
                         }
 
                         // WHY: Execute-as-you-stream: surface every tool call whose arguments JSON is
                         // already complete NOW, instead of holding all calls until the final Flush.
                         // The consumer (MeaiLlmClient) can then run each call while the model is
                         // still generating the rest of the turn.
-                        MEAI.ChatResponseUpdate completedCalls = toolAccumulator.DrainCompleted();
+                        MEAI.ChatResponseUpdate completedCalls = wireParser.DrainCompleted();
                         if (completedCalls != null)
                         {
                             parsedSseDeltas++;
                             sawUsableOutput = true;
                             double consumerStarted = MonotonicSeconds();
                             yield return completedCalls;
-                            timeoutBudget.ExcludeConsumerWait(MonotonicSeconds() - consumerStarted);
+                            timeoutBudget.ExcludeConsumerWait(seconds: MonotonicSeconds() - consumerStarted);
                         }
 
+                        if (wireParser.StreamEnded) break;
                     }
 
                     cancellationToken.ThrowIfCancellationRequested();
                     if (!sawTerminalFrame)
-                        throw new LlmClientException("LLM SSE ended before a terminal completion frame.", LlmErrorCode.BackendUnavailable);
+                    {
+                        RecordTerminalSurfaceFailure(surfaceState: surfaceState, surface: surface, status: 0);
+                        throw new LlmClientException(message: "LLM SSE ended before a terminal completion frame.",
+                            errorCode: LlmErrorCode.BackendUnavailable);
+                    }
 
-                    MEAI.ChatResponseUpdate flushed = toolAccumulator.Flush();
+                    MEAI.ChatResponseUpdate flushed = wireParser.Flush();
                     if (flushed != null)
                     {
                         parsedSseDeltas++;
-                        sawUsableOutput = true;
+                        sawUsableOutput |= !string.IsNullOrEmpty(value: flushed.Text) ||
+                                           flushed.Contents?.Any(c => c is MEAI.FunctionCallContent) == true;
                         yield return flushed;
                     }
 
                     if (parsedSseDeltas == 0)
                     {
+                        if (LlmTransientRetryScope.Current != null)
+                            throw new LlmClientException(message: "LLM stream completed without content.",
+                                errorCode: LlmErrorCode.EmptyResponse);
                         // WHY: An SSE 200 with zero deltas usually hides an upstream rate limit (e.g. an
                         // OpenRouter 429 behind a proxy): the stream is starved, but the SAME provider
                         // often still answers a plain completion. Retry the stream only a couple of
@@ -703,25 +1211,32 @@ namespace CoreAI.Infrastructure.Llm
                         // that will not produce tokens - the chat stays "busy" that whole time.
                         if (attempt < emptyStreamMaxAttempts)
                         {
-                            int emptyStreamBackoffMs = Math.Min(6000, 900 * attempt);
+                            int emptyStreamBackoffMs = Math.Min(val1: 6000, val2: 900 * attempt);
                             _log.Warn(
+                                message:
                                 $"MeaiOpenAiChatClient: HTTP 200 but 0 parsed SSE deltas (likely only upstream keep-alive comments - provider/model produced no tokens). " +
                                 $"Retrying (attempt {attempt + 1}/{emptyStreamMaxAttempts}) after {emptyStreamBackoffMs}ms backoff...",
-                                LogTag.Llm);
-                            await BackoffWithTimeoutBudgetAsync(emptyStreamBackoffMs, timeoutBudget, cancellationToken);
+                                tag: LogTag.Llm);
+                            await BackoffWithTimeoutBudgetAsync(milliseconds: emptyStreamBackoffMs,
+                                budget: timeoutBudget, cancellationToken: cancellationToken);
                             continue;
                         }
 
                         _log.Warn(
+                            message:
                             "MeaiOpenAiChatClient: stream ended with HTTP success but 0 parsed SSE deltas after " +
                             $"{emptyStreamMaxAttempts} attempts - falling back to a NON-streaming completion for this turn.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
                         fallBackToNonStreaming = true;
                         break;
                     }
 
+                    surfaceState?.RecordSurfaceResult(surface: surface, usableReply: sawUsableOutput,
+                        attemptedAlternate: surfaceSwitchUsed, wireModel: _settings.UseAdvisedModelOnSurfaceFallback ? model : null);
                     if (!sawUsableOutput)
-                        throw new LlmClientException("LLM stream completed without visible text or tool calls.", LlmErrorCode.EmptyResponse);
+                        throw new LlmClientException(
+                            message: "LLM stream completed without visible text or tool calls.",
+                            errorCode: LlmErrorCode.EmptyResponse);
 
                     // WHY: Provider reasoning is diagnostics and must never become visible TextContent.
                     yield break;
@@ -735,20 +1250,22 @@ namespace CoreAI.Infrastructure.Llm
                 // zero exceptions, and the caller would report a meaningless "stream ended without
                 // content" while the real HTTP status stayed in the log only.
                 _log.Warn(
+                    message:
                     $"MeaiOpenAiChatClient: stream exhausted all {transientLocalLlmReloadMaxAttempts} attempts without a usable response.",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
                 throw new LlmClientException(
-                    "LLM stream exhausted all attempts without a response.",
-                    LlmErrorCode.BackendUnavailable);
+                    message: "LLM stream exhausted all attempts without a response.",
+                    errorCode: LlmErrorCode.BackendUnavailable);
             }
 
             // WHY: Zero transient budget: this IS the fallback request; if it fails too, the typed
             // error surfaces (request → retry → fallback → error, no hidden extra rounds).
-            MEAI.ChatResponse full = await GetResponseCoreAsync(msgs, options, 0, cancellationToken, timeoutBudget);
-            foreach (MEAI.ChatResponseUpdate u in FullResponseToSimulatedStreamingUpdates(full))
-            {
+            providerBudget?.FinishAttempt();
+            MEAI.ChatResponse full = await GetResponseCoreAsync(chatMessages: msgs, options: options,
+                transientHttpRetries: 0, cancellationToken: cancellationToken, timeoutBudget: timeoutBudget,
+                recorder: recorder);
+            foreach (MEAI.ChatResponseUpdate u in FullResponseToSimulatedStreamingUpdates(response: full))
                 yield return u;
-            }
         }
 
         /// <summary>
@@ -767,7 +1284,7 @@ namespace CoreAI.Infrastructure.Llm
             byte[] byteBuffer = new byte[8192];
             char[] charBuffer = new char[8192];
             Decoder decoder = Encoding.UTF8.GetDecoder();
-            StringBuilder lineBuilder = new(256);
+            StringBuilder lineBuilder = new(capacity: 256);
 
             while (true)
             {
@@ -775,14 +1292,13 @@ namespace CoreAI.Infrastructure.Llm
                 // UnitySynchronizationContext, otherwise it gets posted to the (non-existent)
                 // browser ThreadPool and the read pump silently halts after the first await.
                 int read = await AwaitWithTimeoutBudgetAsync(
-                    token => stream.ReadAsync(byteBuffer, 0, byteBuffer.Length, token),
-                    timeoutBudget, cancellationToken);
-                if (read <= 0)
-                {
-                    break;
-                }
+                    token => stream.ReadAsync(buffer: byteBuffer, offset: 0, count: byteBuffer.Length,
+                        cancellationToken: token),
+                    budget: timeoutBudget, cancellationToken: cancellationToken);
+                if (read <= 0) break;
 
-                int charCount = decoder.GetChars(byteBuffer, 0, read, charBuffer, 0, false);
+                int charCount = decoder.GetChars(bytes: byteBuffer, byteIndex: 0, byteCount: read, chars: charBuffer,
+                    charIndex: 0, flush: false);
                 for (int i = 0; i < charCount; i++)
                 {
                     char c = charBuffer[i];
@@ -793,18 +1309,16 @@ namespace CoreAI.Infrastructure.Llm
                     }
                     else if (c != '\r')
                     {
-                        lineBuilder.Append(c);
+                        lineBuilder.Append(value: c);
                     }
                 }
             }
 
             while (true)
             {
-                int flushedChars = decoder.GetChars(byteBuffer, 0, 0, charBuffer, 0, true);
-                if (flushedChars <= 0)
-                {
-                    break;
-                }
+                int flushedChars = decoder.GetChars(bytes: byteBuffer, byteIndex: 0, byteCount: 0, chars: charBuffer,
+                    charIndex: 0, flush: true);
+                if (flushedChars <= 0) break;
 
                 for (int i = 0; i < flushedChars; i++)
                 {
@@ -816,22 +1330,22 @@ namespace CoreAI.Infrastructure.Llm
                     }
                     else if (c != '\r')
                     {
-                        lineBuilder.Append(c);
+                        lineBuilder.Append(value: c);
                     }
                 }
             }
 
-            if (lineBuilder.Length > 0)
-            {
-                yield return lineBuilder.ToString();
-            }
+            if (lineBuilder.Length > 0) yield return lineBuilder.ToString();
         }
 
         private ResponseWaitBudget CreateTimeoutBudget(MEAI.ChatOptions options)
         {
-            return new ResponseWaitBudget(MonotonicSeconds, Math.Max(0, _settings.RequestTimeoutSeconds),
-                Math.Max(0, _settings.ResponseWaitTimeoutSeconds ?? (int)Math.Ceiling(CoreAISettings.LlmResponseWaitTimeoutSeconds)),
-                GetProviderResponseState(options));
+            return new ResponseWaitBudget(now: MonotonicSeconds,
+                totalSeconds: Math.Max(val1: 0, val2: _settings.RequestTimeoutSeconds),
+                responseWaitSeconds: Math.Max(val1: 0,
+                    val2: _settings.ResponseWaitTimeoutSeconds ??
+                          (int)Math.Ceiling(a: CoreAISettings.LlmResponseWaitTimeoutSeconds)),
+                providerResponseState: GetProviderResponseState(options: options));
         }
 
         private async Task BackoffWithTimeoutBudgetAsync(int milliseconds, ResponseWaitBudget budget,
@@ -839,35 +1353,36 @@ namespace CoreAI.Infrastructure.Llm
         {
             await AwaitWithTimeoutBudgetAsync(async token =>
             {
-                await BackoffDelayAsync(milliseconds, token);
+                await BackoffDelayAsync(milliseconds: milliseconds, cancellationToken: token);
                 return true;
-            }, budget, cancellationToken);
+            }, budget: budget, cancellationToken: cancellationToken);
         }
 
         private async Task<T> AwaitWithTimeoutBudgetAsync<T>(Func<CancellationToken, Task<T>> operation,
             ResponseWaitBudget budget, CancellationToken cancellationToken)
         {
             int? milliseconds = budget.RemainingMilliseconds();
-            using CancellationTokenSource operationCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task<T> operationTask = operation(operationCts.Token);
+            using CancellationTokenSource operationCts =
+                CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            Task<T> operationTask = operation(arg: operationCts.Token);
             if (!milliseconds.HasValue || operationTask.IsCompleted)
             {
                 T result = await operationTask;
-                return ValidateOperationResult(result, budget);
+                return ValidateOperationResult(result: result, budget: budget);
             }
 
             using CancellationTokenSource delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            Task delayTask = HostDelayAsync(milliseconds.Value, delayCts.Token);
+            Task delayTask = HostDelayAsync(milliseconds: milliseconds.Value, cancellationToken: delayCts.Token);
             Task completed = await Task.WhenAny(operationTask, delayTask);
-            if (ReferenceEquals(completed, operationTask))
+            if (ReferenceEquals(objA: completed, objB: operationTask))
             {
                 delayCts.Cancel();
                 T result = await operationTask;
-                return ValidateOperationResult(result, budget);
+                return ValidateOperationResult(result: result, budget: budget);
             }
 
             operationCts.Cancel();
-            _ = DisposeAbandonedOperationAsync(operationTask);
+            _ = DisposeAbandonedOperationAsync(operation: operationTask);
             cancellationToken.ThrowIfCancellationRequested();
             throw budget.BuildTimeoutException(budgetTimerFired: true);
         }
@@ -893,43 +1408,65 @@ namespace CoreAI.Infrastructure.Llm
                 ResponseWaitSeconds = responseWaitSeconds;
             }
 
-            public void ResetResponseWait() => _lastProgress = _now();
+            public void ResetResponseWait()
+            {
+                _lastProgress = _now();
+            }
 
-            public void ExcludeConsumerWait(double seconds) => _lastProgress += Math.Max(0, seconds);
+            public void ExcludeConsumerWait(double seconds)
+            {
+                _lastProgress += Math.Max(val1: 0, val2: seconds);
+            }
 
             public int? RemainingMilliseconds()
             {
                 double now = _now();
                 double totalRemaining = _totalSeconds > 0 ? _totalSeconds - (now - _started) : double.PositiveInfinity;
-                double responseRemaining = ResponseWaitSeconds > 0 ? ResponseWaitSeconds - (now - _lastProgress) : double.PositiveInfinity;
-                double remaining = Math.Min(totalRemaining, responseRemaining);
-                _bindingKind = double.IsPositiveInfinity(remaining) ? LlmTimeoutKind.Transport
+                double responseRemaining = ResponseWaitSeconds > 0
+                    ? ResponseWaitSeconds - (now - _lastProgress)
+                    : double.PositiveInfinity;
+                double remaining = Math.Min(val1: totalRemaining, val2: responseRemaining);
+                _bindingKind = double.IsPositiveInfinity(d: remaining) ? LlmTimeoutKind.Transport
                     : totalRemaining <= responseRemaining ? LlmTimeoutKind.TotalDeadline : LlmTimeoutKind.ResponseWait;
                 if (remaining <= 0)
                     throw BuildTimeoutException();
-                return double.IsPositiveInfinity(remaining) ? null
-                    : (int)Math.Min(int.MaxValue, Math.Max(1, Math.Ceiling(remaining * 1000)));
+                return double.IsPositiveInfinity(d: remaining)
+                    ? null
+                    : (int)Math.Min(val1: int.MaxValue,
+                        val2: Math.Max(val1: 1, val2: Math.Ceiling(a: remaining * 1000)));
             }
 
-            public void ThrowIfExpired() => RemainingMilliseconds();
+            public void ThrowIfExpired()
+            {
+                RemainingMilliseconds();
+            }
 
             public LlmClientException BuildTimeoutException(bool budgetTimerFired = false)
             {
-                _providerResponseState?.SuppressRetries();
                 double now = _now();
                 // WHY: Owned timers can fire slightly before the monotonic clock reaches their rounded deadline.
                 const double timerToleranceSeconds = 0.25;
                 bool totalExpired = _totalSeconds > 0 && now - _started >= _totalSeconds - timerToleranceSeconds;
-                bool responseWaitExpired = ResponseWaitSeconds > 0 && now - _lastProgress >= ResponseWaitSeconds - timerToleranceSeconds;
-                LlmTimeoutKind kind = budgetTimerFired ? _bindingKind : totalExpired ? LlmTimeoutKind.TotalDeadline
+                bool responseWaitExpired = ResponseWaitSeconds > 0 &&
+                                           now - _lastProgress >= ResponseWaitSeconds - timerToleranceSeconds;
+                LlmTimeoutKind kind = budgetTimerFired ? _bindingKind
+                    : totalExpired ? LlmTimeoutKind.TotalDeadline
                     : responseWaitExpired ? LlmTimeoutKind.ResponseWait : LlmTimeoutKind.Transport;
-                _providerResponseState?.RecordTimeout(kind);
+                // WHY: Retry transient transport failures, but never restart an owned deadline or override its cancellation race.
+                if (LlmTransientRetryScope.Current == null || kind == LlmTimeoutKind.TotalDeadline ||
+                    kind == LlmTimeoutKind.ResponseWait || ResponseWaitSeconds > 0)
+                    _providerResponseState?.SuppressRetries();
+                _providerResponseState?.RecordTimeout(kind: kind);
                 string message = kind == LlmTimeoutKind.TotalDeadline
                     ? $"LLM total request timeout expired after {_totalSeconds}s."
                     : kind == LlmTimeoutKind.ResponseWait
-                        ? $"LLM response wait expired after {ResponseWaitSeconds}s without generation progress."
+                        ? $"LLM response wait expired after {ResponseWaitSeconds}s without generation progress. " +
+                          "An endpoint that answers one request at a time (a one-slot local server) queues the others: " +
+                          "cap parallel requests for it (AiOrchestrationQueueOptions.MaxConcurrent, the settings' " +
+                          "'Concurrent orchestrator runs', or OrchestratorModeOptions.MaxParallelSubAgents) or raise " +
+                          "the response wait."
                         : "LLM transport timed out before the request budget expired.";
-                return new LlmClientException(message, LlmErrorCode.Timeout, timeoutKind: kind);
+                return new LlmClientException(message: message, errorCode: LlmErrorCode.Timeout, timeoutKind: kind);
             }
         }
 
@@ -962,20 +1499,79 @@ namespace CoreAI.Infrastructure.Llm
             }
         }
 
-        private List<KeyValuePair<string, string>> BuildTransportHeaders(string url, bool acceptEventStream)
+        private string ScrubDiagnosticContent(string text)
+        {
+            return AgentSessionRedaction.Scrub(text: text, credential: _settings.ApiKey);
+        }
+
+        private static IReadOnlyList<string> PromptTextForRedaction(IReadOnlyList<MEAI.ChatMessage> messages)
+        {
+            List<string> text = new();
+            foreach (MEAI.ChatMessage message in messages)
+                foreach (MEAI.AIContent content in message.Contents)
+                {
+                    string value = content switch
+                    {
+                        MEAI.TextContent visible => visible.Text,
+                        MEAI.TextReasoningContent reasoning => reasoning.Text,
+                        _ => null
+                    };
+                    if (string.IsNullOrWhiteSpace(value: value)) continue;
+                    text.Add(item: value.Trim());
+                    if (value.IndexOf(value: '\n') >= 0)
+                        foreach (string line in value.Split('\n'))
+                            if (!string.IsNullOrWhiteSpace(value: line)) text.Add(item: line.Trim());
+                }
+            return text;
+        }
+
+        private static LlmClientException ScrubFailure(LlmClientException failure, string credential,
+            IReadOnlyList<string> privatePrompt)
+        {
+            return new LlmClientException(
+                message: AgentSessionRedaction.Scrub(text: failure.Message, credential: credential, echoedPrompt: privatePrompt),
+                errorCode: failure.ErrorCode, timeoutKind: failure.TimeoutKind,
+                httpStatus: failure.HttpStatus, retryAfterSeconds: failure.RetryAfterSeconds,
+                providerErrorBody: AgentSessionRedaction.Scrub(text: failure.ProviderErrorBody, credential: credential,
+                    echoedPrompt: privatePrompt)) { IsLocalEndpoint = failure.IsLocalEndpoint };
+        }
+
+        private static string TransportExceptionDetail(Exception exception) => exception.InnerException == null
+            ? exception.Message
+            : $"{exception.Message} ({exception.InnerException.GetType().Name}: {exception.InnerException.Message})";
+
+        private LlmClientException DescribeTransportFailure(string error, int timeoutSeconds)
+        {
+#if UNITY_WEBGL && !UNITY_EDITOR
+            const bool inBrowser = true;
+#else
+            const bool inBrowser = false;
+#endif
+            LlmConnectionProblem cause = LlmConnectionCheck.ClassifyNoReply(transportError: error, inBrowser: inBrowser);
+            return new LlmClientException(message: LlmEndpointReadinessPolicy.DescribeNoReply(timeoutSeconds: timeoutSeconds,
+                transportError: error, baseUrl: ScrubDiagnosticContent(text: _settings.ApiBaseUrl), inBrowser: inBrowser),
+                errorCode: cause == LlmConnectionProblem.Timeout ? LlmErrorCode.Timeout : LlmErrorCode.BackendUnavailable);
+        }
+
+        private List<KeyValuePair<string, string>> BuildTransportHeaders(string url, LlmApiSurface surface,
+            bool acceptEventStream)
         {
 #if UNITY_WEBGL && !UNITY_EDITOR
             const bool omitCorsSensitiveCorrelationHeaders = true;
 #else
             const bool omitCorsSensitiveCorrelationHeaders = false;
 #endif
+            OpenAiHttpSurface protocol = OpenAiHttpSurface.For(surface: surface);
+            if (protocol.RequiresNativeHeaders)
+                return protocol.NativeHeaders(key: _settings.ApiKey, browser: omitCorsSensitiveCorrelationHeaders);
+
             return BuildTransportHeadersCore(
-                url,
-                acceptEventStream,
-                omitCorsSensitiveCorrelationHeaders,
-                ResolveAuthorizationHeader(),
-                _settings,
-                _log);
+                url: url,
+                acceptEventStream: acceptEventStream,
+                omitCorsSensitiveCorrelationHeaders: omitCorsSensitiveCorrelationHeaders,
+                authorizationHeader: ResolveAuthorizationHeader(),
+                settings: _settings,
+                log: _log);
         }
 
         /// <summary>
@@ -991,12 +1587,12 @@ namespace CoreAI.Infrastructure.Llm
             ILog log)
         {
             return BuildTransportHeadersCore(
-                url,
-                acceptEventStream,
-                omitCorsSensitiveCorrelationHeaders,
-                authorizationHeader,
-                settings,
-                log);
+                url: url,
+                acceptEventStream: acceptEventStream,
+                omitCorsSensitiveCorrelationHeaders: omitCorsSensitiveCorrelationHeaders,
+                authorizationHeader: authorizationHeader,
+                settings: settings,
+                log: log);
         }
 
         private static List<KeyValuePair<string, string>> BuildTransportHeadersCore(
@@ -1010,20 +1606,20 @@ namespace CoreAI.Infrastructure.Llm
             _ = acceptEventStream;
             List<KeyValuePair<string, string>> list = new();
 
-            if (url.Contains("openrouter", StringComparison.OrdinalIgnoreCase))
+            if (url.Contains(value: "openrouter", comparisonType: StringComparison.OrdinalIgnoreCase))
             {
-                list.Add(new KeyValuePair<string, string>(OpenAiHttpConstants.HttpRefererHeaderName,
-                    OpenAiHttpConstants.HttpRefererUnityUrl));
-                list.Add(new KeyValuePair<string, string>("X-Title", "CoreAI"));
-                log.Info("MeaiOpenAiChatClient: Added OpenRouter headers", LogTag.Llm);
+                list.Add(item: new KeyValuePair<string, string>(key: OpenAiHttpConstants.HttpRefererHeaderName,
+                    value: OpenAiHttpConstants.HttpRefererUnityUrl));
+                list.Add(item: new KeyValuePair<string, string>(key: "X-Title", value: "CoreAI"));
+                log.Info(message: "MeaiOpenAiChatClient: Added OpenRouter headers", tag: LogTag.Llm);
             }
 
-            if (!string.IsNullOrWhiteSpace(authorizationHeader))
+            if (!string.IsNullOrWhiteSpace(value: authorizationHeader))
             {
                 string trimmedAuth = authorizationHeader.Trim();
-                list.Add(new KeyValuePair<string, string>("Authorization", trimmedAuth));
-                log.Info($"MeaiOpenAiChatClient: Authorization header set (len={trimmedAuth.Length})",
-                    LogTag.Llm);
+                list.Add(item: new KeyValuePair<string, string>(key: "Authorization", value: trimmedAuth));
+                log.Info(message: $"MeaiOpenAiChatClient: Authorization header set (len={trimmedAuth.Length})",
+                    tag: LogTag.Llm);
             }
 
             // WHY: WebGL in the browser: cross-origin requests trigger CORS preflight for non-safelisted headers.
@@ -1035,20 +1631,15 @@ namespace CoreAI.Infrastructure.Llm
                 LlmRequestContextFrame ctx = LlmRequestContext.Current;
                 if (ctx != null)
                 {
-                    if (!string.IsNullOrEmpty(ctx.IdempotencyKey))
-                    {
-                        list.Add(new KeyValuePair<string, string>("Idempotency-Key", ctx.IdempotencyKey));
-                    }
+                    if (!string.IsNullOrEmpty(value: ctx.IdempotencyKey))
+                        list.Add(item: new KeyValuePair<string, string>(key: "Idempotency-Key",
+                            value: ctx.IdempotencyKey));
 
-                    if (!string.IsNullOrEmpty(ctx.TraceId))
-                    {
-                        list.Add(new KeyValuePair<string, string>("X-Request-Id", ctx.TraceId));
-                    }
+                    if (!string.IsNullOrEmpty(value: ctx.TraceId))
+                        list.Add(item: new KeyValuePair<string, string>(key: "X-Request-Id", value: ctx.TraceId));
 
-                    if (!string.IsNullOrEmpty(ctx.AgentRoleId))
-                    {
-                        list.Add(new KeyValuePair<string, string>("X-Coreai-Role", ctx.AgentRoleId));
-                    }
+                    if (!string.IsNullOrEmpty(value: ctx.AgentRoleId))
+                        list.Add(item: new KeyValuePair<string, string>(key: "X-Coreai-Role", value: ctx.AgentRoleId));
                 }
 
                 ILlmAuthContextProvider auth = settings is IOpenAiAuthContextSettings scopedAuth
@@ -1056,20 +1647,14 @@ namespace CoreAI.Infrastructure.Llm
                     : LlmAuthContextRegistry.Current;
                 if (auth != null)
                 {
-                    if (!string.IsNullOrEmpty(auth.TenantId))
-                    {
-                        list.Add(new KeyValuePair<string, string>("X-Tenant-Id", auth.TenantId));
-                    }
+                    if (!string.IsNullOrEmpty(value: auth.TenantId))
+                        list.Add(item: new KeyValuePair<string, string>(key: "X-Tenant-Id", value: auth.TenantId));
 
-                    if (!string.IsNullOrEmpty(auth.UserId))
-                    {
-                        list.Add(new KeyValuePair<string, string>("X-User-Id", auth.UserId));
-                    }
+                    if (!string.IsNullOrEmpty(value: auth.UserId))
+                        list.Add(item: new KeyValuePair<string, string>(key: "X-User-Id", value: auth.UserId));
 
-                    if (!string.IsNullOrEmpty(auth.SessionId))
-                    {
-                        list.Add(new KeyValuePair<string, string>("X-Session-Id", auth.SessionId));
-                    }
+                    if (!string.IsNullOrEmpty(value: auth.SessionId))
+                        list.Add(item: new KeyValuePair<string, string>(key: "X-Session-Id", value: auth.SessionId));
                 }
             }
 
@@ -1078,33 +1663,25 @@ namespace CoreAI.Infrastructure.Llm
             {
                 IReadOnlyList<KeyValuePair<string, string>>? extra = hp.GetHeaders();
                 if (extra != null)
-                {
                     foreach (KeyValuePair<string, string> kv in extra)
-                    {
-                        if (!string.IsNullOrEmpty(kv.Key))
+                        if (!string.IsNullOrEmpty(value: kv.Key))
                         {
                             if (omitCorsSensitiveCorrelationHeaders &&
-                                IsCorsSensitiveCorrelationHeader(kv.Key))
-                            {
+                                IsCorsSensitiveCorrelationHeader(headerName: kv.Key))
                                 continue;
-                            }
 
-                            list.Add(kv);
+                            list.Add(item: kv);
                         }
-                    }
-                }
 
                 if (!omitCorsSensitiveCorrelationHeaders)
                 {
-                    if (!string.IsNullOrEmpty(hp.IdempotencyKey) && !ContainsHeader(list, "Idempotency-Key"))
-                    {
-                        list.Add(new KeyValuePair<string, string>("Idempotency-Key", hp.IdempotencyKey));
-                    }
+                    if (!string.IsNullOrEmpty(value: hp.IdempotencyKey) &&
+                        !ContainsHeader(list: list, name: "Idempotency-Key"))
+                        list.Add(item: new KeyValuePair<string, string>(key: "Idempotency-Key",
+                            value: hp.IdempotencyKey));
 
-                    if (!string.IsNullOrEmpty(hp.RequestId) && !ContainsHeader(list, "X-Request-Id"))
-                    {
-                        list.Add(new KeyValuePair<string, string>("X-Request-Id", hp.RequestId));
-                    }
+                    if (!string.IsNullOrEmpty(value: hp.RequestId) && !ContainsHeader(list: list, name: "X-Request-Id"))
+                        list.Add(item: new KeyValuePair<string, string>(key: "X-Request-Id", value: hp.RequestId));
                 }
             }
 
@@ -1113,23 +1690,22 @@ namespace CoreAI.Infrastructure.Llm
 
         private static bool IsCorsSensitiveCorrelationHeader(string headerName)
         {
-            return string.Equals(headerName, "X-Request-Id", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(headerName, "Idempotency-Key", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(headerName, "X-Coreai-Role", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(headerName, "X-Tenant-Id", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(headerName, "X-User-Id", StringComparison.OrdinalIgnoreCase)
-                   || string.Equals(headerName, "X-Session-Id", StringComparison.OrdinalIgnoreCase);
+            return string.Equals(a: headerName, b: "X-Request-Id", comparisonType: StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(a: headerName, b: "Idempotency-Key",
+                       comparisonType: StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(a: headerName, b: "X-Coreai-Role",
+                       comparisonType: StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(a: headerName, b: "X-Tenant-Id", comparisonType: StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(a: headerName, b: "X-User-Id", comparisonType: StringComparison.OrdinalIgnoreCase)
+                   || string.Equals(a: headerName, b: "X-Session-Id",
+                       comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         private static bool ContainsHeader(List<KeyValuePair<string, string>> list, string name)
         {
             foreach (KeyValuePair<string, string> kv in list)
-            {
-                if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
+                if (string.Equals(a: kv.Key, b: name, comparisonType: StringComparison.OrdinalIgnoreCase))
                     return true;
-                }
-            }
 
             return false;
         }
@@ -1137,18 +1713,11 @@ namespace CoreAI.Infrastructure.Llm
         private static string? TryGetHeaderFirstValue(IReadOnlyDictionary<string, IEnumerable<string>> headers,
             string name)
         {
-            if (headers == null)
-            {
-                return null;
-            }
+            if (headers == null) return null;
 
             foreach (KeyValuePair<string, IEnumerable<string>> kv in headers)
-            {
-                if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
+                if (string.Equals(a: kv.Key, b: name, comparisonType: StringComparison.OrdinalIgnoreCase))
                     return kv.Value?.FirstOrDefault();
-                }
-            }
 
             return null;
         }
@@ -1168,12 +1737,9 @@ namespace CoreAI.Infrastructure.Llm
         private static IEnumerable<MEAI.ChatResponseUpdate> FullResponseToSimulatedStreamingUpdates(
             MEAI.ChatResponse response)
         {
-            if (response == null)
-            {
-                yield break;
-            }
+            if (response == null) yield break;
 
-            MEAI.ChatResponseUpdate terminal = new(MEAI.ChatRole.Assistant, "")
+            MEAI.ChatResponseUpdate terminal = new(role: MEAI.ChatRole.Assistant, content: "")
             {
                 ModelId = response.ModelId,
                 ResponseId = response.ResponseId,
@@ -1183,61 +1749,49 @@ namespace CoreAI.Infrastructure.Llm
             {
                 terminal.MessageId = message.MessageId;
                 foreach (MEAI.AIContent content in message.Contents)
-                {
-                    yield return new MEAI.ChatResponseUpdate(message.Role, "")
+                    yield return new MEAI.ChatResponseUpdate(role: message.Role, content: "")
                     {
                         ModelId = response.ModelId,
                         ResponseId = response.ResponseId,
                         MessageId = message.MessageId,
                         Contents = new List<MEAI.AIContent> { content }
                     };
-                }
             }
 
-            if (response.Usage != null)
-            {
-                terminal.Contents.Add(new MEAI.UsageContent(response.Usage));
-            }
+            if (response.Usage != null) terminal.Contents.Add(item: new MEAI.UsageContent(details: response.Usage));
 
-            if (response.Usage != null || response.FinishReason.HasValue)
-            {
-                yield return terminal;
-            }
+            if (response.Usage != null || response.FinishReason.HasValue) yield return terminal;
         }
 
         private void LogStreamingHttpResponseSummary(int code, bool success, string reason, string contentType)
         {
             string reasonOut = reason ?? "";
-            string ctype = string.IsNullOrEmpty(contentType) ? "n/a" : contentType;
+            string ctype = string.IsNullOrEmpty(value: contentType) ? "n/a" : contentType;
 
             if (success)
-            {
                 _log.Info(
+                    message:
                     $"MeaiOpenAiChatClient: stream HTTP {code} {reasonOut} | Content-Type: {ctype} | reading SSE body",
-                    LogTag.Llm);
-            }
+                    tag: LogTag.Llm);
             else
-            {
                 _log.Warn(
+                    message:
                     $"MeaiOpenAiChatClient: stream HTTP {code} {reasonOut} FAILED | Content-Type: {ctype} | reading error body",
-                    LogTag.Llm);
-            }
+                    tag: LogTag.Llm);
         }
 
         private Task BackoffDelayAsync(int milliseconds, CancellationToken cancellationToken)
         {
-            if (milliseconds <= 0)
-            {
-                return Task.CompletedTask;
-            }
+            if (milliseconds <= 0) return Task.CompletedTask;
 
-            return HostDelayAsync(milliseconds, cancellationToken);
+            return HostDelayAsync(milliseconds: milliseconds, cancellationToken: cancellationToken);
         }
 
         /// <summary>Delay that completes on hosts without a timer thread (WebGL) via the marshaler.</summary>
         private Task HostDelayAsync(int milliseconds, CancellationToken cancellationToken)
         {
-            return HostDelayAsync(_asyncMarshaler, milliseconds, cancellationToken);
+            return HostDelayAsync(marshaler: _asyncMarshaler, milliseconds: milliseconds,
+                cancellationToken: cancellationToken);
         }
 
         private static Task HostDelayAsync(ILlmAsyncMarshaler? marshaler, int milliseconds,
@@ -1245,23 +1799,19 @@ namespace CoreAI.Infrastructure.Llm
         {
             ILlmAsyncMarshaler? effective = marshaler ?? DefaultAsyncMarshaler;
             return effective != null
-                ? effective.DelayAsync(milliseconds, cancellationToken)
-                : Task.Delay(milliseconds, cancellationToken);
+                ? effective.DelayAsync(milliseconds: milliseconds, cancellationToken: cancellationToken)
+                : Task.Delay(millisecondsDelay: milliseconds, cancellationToken: cancellationToken);
         }
 
         private string ResolveAuthorizationHeader()
         {
-            if (!string.IsNullOrWhiteSpace(_settings.AuthorizationHeader))
-            {
+            if (!string.IsNullOrWhiteSpace(value: _settings.AuthorizationHeader))
                 return _settings.AuthorizationHeader.Trim();
-            }
 
             if (_settings is IOpenAiAuthContextSettings scopedAuth)
-            {
                 return scopedAuth.AuthContextProvider?.GetAuthorizationHeader()?.Trim() ?? "";
-            }
 
-            return string.IsNullOrWhiteSpace(_settings.ApiKey)
+            return string.IsNullOrWhiteSpace(value: _settings.ApiKey)
                 ? ""
                 : "Bearer " + _settings.ApiKey;
         }
@@ -1270,71 +1820,70 @@ namespace CoreAI.Infrastructure.Llm
             int statusCode,
             string responseBody,
             string errorDetail,
-            IReadOnlyDictionary<string, IEnumerable<string>> responseHeaders)
+            IReadOnlyDictionary<string, IEnumerable<string>> responseHeaders,
+            bool localEndpoint = false)
         {
             int status = statusCode;
-            LlmErrorCode code = MapHttpStatus(status, responseBody, errorDetail);
-            int? retryAfter = TryParseRetryAfterHeaders(responseHeaders);
+            LlmErrorCode code = MapHttpStatus(status: status, body: responseBody, fallback: errorDetail);
+            int? retryAfter = TryParseRetryAfterHeaders(headers: responseHeaders);
+            LlmTransientRetryScope retryOwner = LlmTransientRetryScope.Current;
+            if (retryOwner != null)
+            {
+                string header = TryGetHeaderFirstValue(headers: responseHeaders, name: "Retry-After");
+                if (double.TryParse(s: header, style: System.Globalization.NumberStyles.Float,
+                        provider: System.Globalization.CultureInfo.InvariantCulture, result: out double seconds) &&
+                    seconds >= 0)
+                    retryOwner.RetryAfterSeconds = seconds;
+                else if (DateTimeOffset.TryParse(input: header,
+                             formatProvider: System.Globalization.CultureInfo.InvariantCulture,
+                             styles: System.Globalization.DateTimeStyles.AssumeUniversal,
+                             result: out DateTimeOffset retryDate))
+                    retryOwner.RetryAfterSeconds =
+                        Math.Max(val1: 0, val2: (retryDate - DateTimeOffset.UtcNow).TotalSeconds);
+                else
+                    retryOwner.RetryAfterSeconds =
+                        TryParseRetryWindowSecondsFromBody(errorBody: responseBody) ?? retryAfter;
+            }
+
             if (!retryAfter.HasValue)
             {
                 // WHY: WebGL fetch cannot see Retry-After unless CORS exposes it; Groq-style bodies
                 // carry the window as "Please try again in 14.017s" - surface it on the typed
                 // error so upper layers can show a meaningful "retry in Ns" instead of nothing.
-                double? bodyWindow = TryParseRetryWindowSecondsFromBody(responseBody);
-                if (bodyWindow.HasValue)
-                {
-                    retryAfter = (int)Math.Ceiling(bodyWindow.Value);
-                }
+                double? bodyWindow = TryParseRetryWindowSecondsFromBody(errorBody: responseBody);
+                if (bodyWindow.HasValue) retryAfter = (int)Math.Ceiling(a: bodyWindow.Value);
             }
-
-            // WHY: The exception Message is surfaced up the stack and logged (result.Error). Redact it at the
-            // source, not just at the log call: a 401 (invalid-credentials) parsed error.message can echo the
-            // submitted key/token, so use the already-redacted detail instead of ExtractProviderMessage. Every
-            // other status (including 403 forbidden/permission/geo) keeps its parsed provider message, capped
-            // so a huge body cannot dump content into logs.
-            string providerMessage = status == 401
-                ? errorDetail
-                : TruncateMessageForException(ExtractProviderMessage(responseBody, errorDetail));
 
             return new LlmClientException(
-                $"HTTP error {status}: {providerMessage}",
-                code,
-                status > 0 ? status : null,
-                retryAfter,
-                responseBody);
+                message: status > 0 ? errorDetail : "No readable HTTP response.",
+                errorCode: code,
+                httpStatus: status > 0 ? status : null,
+                retryAfterSeconds: retryAfter,
+                providerErrorBody: LlmErrorPresentation.ScrubProviderError(text: responseBody))
+                { IsLocalEndpoint = localEndpoint };
         }
 
-        private static string TruncateMessageForException(string message)
+        private static string RequestAuthorization(IReadOnlyList<KeyValuePair<string, string>> headers)
         {
-            if (string.IsNullOrEmpty(message) || message.Length <= MaxErrorBodyLogChars)
-            {
-                return message ?? "";
-            }
-
-            return message.Substring(0, MaxErrorBodyLogChars) +
-                   $"... [+{message.Length - MaxErrorBodyLogChars} chars]";
+            foreach (KeyValuePair<string, string> header in headers)
+                if (string.Equals(a: header.Key, b: "Authorization", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(a: header.Key, b: "x-api-key", comparisonType: StringComparison.OrdinalIgnoreCase))
+                    return header.Value;
+            return "";
         }
 
         private static int? TryParseRetryAfterHeaders(IReadOnlyDictionary<string, IEnumerable<string>>? headers)
         {
-            if (headers == null || headers.Count == 0)
-            {
-                return null;
-            }
+            if (headers == null || headers.Count == 0) return null;
 
-            string? retryMsHeader = GetHeaderValues(headers, "Retry-After-Ms")?.FirstOrDefault();
-            if (!string.IsNullOrEmpty(retryMsHeader) &&
-                float.TryParse(retryMsHeader, System.Globalization.NumberStyles.Float,
-                    System.Globalization.CultureInfo.InvariantCulture, out float retryMs))
-            {
-                return (int)Math.Ceiling(retryMs / 1000f);
-            }
+            string? retryMsHeader = GetHeaderValues(headers: headers, name: "Retry-After-Ms")?.FirstOrDefault();
+            if (!string.IsNullOrEmpty(value: retryMsHeader) &&
+                float.TryParse(s: retryMsHeader, style: System.Globalization.NumberStyles.Float,
+                    provider: System.Globalization.CultureInfo.InvariantCulture, result: out float retryMs))
+                return (int)Math.Ceiling(a: retryMs / 1000f);
 
-            string? retryHeader = GetHeaderValues(headers, "Retry-After")?.FirstOrDefault();
-            if (int.TryParse(retryHeader, out int parsedRetry))
-            {
-                return parsedRetry;
-            }
+            string? retryHeader = GetHeaderValues(headers: headers, name: "Retry-After")?.FirstOrDefault();
+            if (int.TryParse(s: retryHeader, result: out int parsedRetry)) return parsedRetry;
 
             return null;
         }
@@ -1343,12 +1892,8 @@ namespace CoreAI.Infrastructure.Llm
             string name)
         {
             foreach (KeyValuePair<string, IEnumerable<string>> kv in headers)
-            {
-                if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
+                if (string.Equals(a: kv.Key, b: name, comparisonType: StringComparison.OrdinalIgnoreCase))
                     return kv.Value;
-                }
-            }
 
             return null;
         }
@@ -1357,18 +1902,13 @@ namespace CoreAI.Infrastructure.Llm
         {
             string text = $"{responseBody ?? ""} {transportError ?? ""}".ToLowerInvariant();
 
-            if (!(text.Contains("model reloaded") ||
-                  text.Contains("model is loading") ||
-                  text.Contains("loading the model") ||
-                  text.Contains("model not ready")))
-            {
+            if (!(text.Contains(value: "model reloaded") ||
+                  text.Contains(value: "model is loading") ||
+                  text.Contains(value: "loading the model") ||
+                  text.Contains(value: "model not ready")))
                 return false;
-            }
 
-            if (httpStatus == 401 || httpStatus == 403)
-            {
-                return false;
-            }
+            if (httpStatus == 401 || httpStatus == 403) return false;
 
             return true;
         }
@@ -1376,75 +1916,47 @@ namespace CoreAI.Infrastructure.Llm
         private static LlmErrorCode MapHttpStatus(int status, string body, string fallback)
         {
             string text = ((body ?? "") + " " + (fallback ?? "")).ToLowerInvariant();
-            if (status == 413)
-            {
-                return LlmErrorCode.ContextLengthExceeded;
-            }
+            if (status == 413) return LlmErrorCode.ContextLengthExceeded;
 
-            if (status == 401 || status == 403)
-            {
-                return LlmErrorCode.AuthExpired;
-            }
+            if (status == 401 || status == 403) return LlmErrorCode.AuthExpired;
 
-            if (status == 409 || text.Contains("quota") || text.Contains("quota_exceeded"))
-            {
+            if (status == 409 || text.Contains(value: "quota") || text.Contains(value: "quota_exceeded"))
                 return LlmErrorCode.QuotaExceeded;
-            }
 
             // WHY: 402 says the provider account is out of credit. Replaying it with the same key
             // returns the same 402 forever, so it must NOT reach the transient ProviderError bucket
             // that the retry/fallback decorators replay. Checked after the quota branch on purpose:
             // a 402 whose body already says "quota" keeps the older, equally permanent QuotaExceeded.
-            if (status == 402)
-            {
-                return LlmErrorCode.PaymentRequired;
-            }
+            if (status == 402) return LlmErrorCode.PaymentRequired;
 
-            if (status == 429 || ContainsRateLimitToken(text))
-            {
-                return LlmErrorCode.RateLimited;
-            }
+            if (status == 429 || ContainsRateLimitToken(lowerText: text)) return LlmErrorCode.RateLimited;
 
             // WHY: llama.cpp-family servers (llama-server, LM Studio, Jan) refuse an oversized prompt with
             // HTTP 400, type "exceed_context_size_error" and the message "request (N tokens) exceeds the
             // available context size (M tokens)". Neither is an OpenAI phrasing, so this 400 used to become
             // a plain InvalidRequest and the orchestrator's overflow recovery never ran. Both the structured
             // type and the human phrase are matched because proxies differ in which of the two survives.
-            if (text.Contains("context_length_exceeded") || text.Contains("exceed_context_size") ||
-                text.Contains("exceeds the available context size") ||
-                text.Contains("exceeds the context length") ||
-                text.Contains("maximum context") || text.Contains("context window") ||
-                text.Contains("too many tokens") || text.Contains("token limit") ||
-                text.Contains("prompt is too long") || text.Contains("input is too long"))
-            {
+            if (text.Contains(value: "context_length_exceeded") || text.Contains(value: "exceed_context_size") ||
+                text.Contains(value: "exceeds the available context size") ||
+                text.Contains(value: "exceeds the context length") ||
+                text.Contains(value: "maximum context") || text.Contains(value: "context window") ||
+                text.Contains(value: "too many tokens") || text.Contains(value: "token limit") ||
+                text.Contains(value: "prompt is too long") || text.Contains(value: "input is too long"))
                 return LlmErrorCode.ContextLengthExceeded;
-            }
 
-            if (status == 400 || status == 422)
-            {
-                return LlmErrorCode.InvalidRequest;
-            }
+            if (status == 400 || status == 422) return LlmErrorCode.InvalidRequest;
 
             // WHY: 408 is the one 4xx a replay can actually clear, so it is classified before the
             // permanent-4xx sweep below (and matches IsRetryableHttpStatus, which already retries it).
-            if (status == 408)
-            {
-                return LlmErrorCode.Timeout;
-            }
+            if (status == 408) return LlmErrorCode.Timeout;
 
-            if (status >= 500 || status == 0)
-            {
-                return LlmErrorCode.BackendUnavailable;
-            }
+            if (status >= 500 || status == 0) return LlmErrorCode.BackendUnavailable;
 
             // WHY: every remaining 4xx (404 model/route missing, 405, 410, 451, ...) is a permanent
             // refusal. Falling through to ProviderError made the streaming retry and the fallback
             // decorator replay it as if the backend were merely flaky, multiplying the user's wait
             // by the retry budget for an answer that could never change.
-            if (status >= 400 && status < 500)
-            {
-                return LlmErrorCode.PermanentProviderError;
-            }
+            if (status >= 400 && status < 500) return LlmErrorCode.PermanentProviderError;
 
             return LlmErrorCode.ProviderError;
         }
@@ -1456,181 +1968,144 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static bool ContainsRateLimitToken(string lowerText)
         {
-            return lowerText.Contains("rate limit") ||
-                   lowerText.Contains("rate-limit") ||
-                   lowerText.Contains("rate_limit") ||
-                   lowerText.Contains("ratelimit") ||
-                   lowerText.Contains("too many requests");
+            return lowerText.Contains(value: "rate limit") ||
+                   lowerText.Contains(value: "rate-limit") ||
+                   lowerText.Contains(value: "rate_limit") ||
+                   lowerText.Contains(value: "ratelimit") ||
+                   lowerText.Contains(value: "too many requests");
         }
 
         /// <summary>EditMode tests: HTTP status + body/detail text → typed error code classification.</summary>
         internal static LlmErrorCode MapHttpStatusForTests(int status, string body, string fallback)
         {
-            return MapHttpStatus(status, body, fallback);
+            return MapHttpStatus(status: status, body: body, fallback: fallback);
         }
 
         /// <summary>EditMode tests: the typed HTTP exception built from a provider error response,
         /// so tests can assert the exception message never carries the raw/untruncated body.</summary>
         internal static LlmClientException BuildHttpExceptionForTests(int status, string body)
         {
-            return BuildHttpException(status, body, FormatHttpErrorForLog(status, body), null);
+            return BuildHttpException(statusCode: status, responseBody: body,
+                errorDetail: FormatHttpErrorForLog(status: status, body: body), responseHeaders: null);
         }
 
-        private const int MaxErrorBodyLogChars = 500;
-
-        /// <summary>
-        /// Redacts a provider HTTP error body for logging: auth-failure bodies (401/403) can echo the
-        /// submitted key/token, so their body is never logged; other bodies are truncated so a large
-        /// provider error can't dump prompt echoes or unbounded content into the log. The full body is
-        /// still used for retry/classification logic and the typed error, just not written verbatim to logs.
-        /// </summary>
+        /// <summary>Formats provider failures for diagnostics using recognized categories and fields.</summary>
         internal static string FormatHttpErrorForLog(int status, string body)
         {
-            if (string.IsNullOrEmpty(body))
-            {
-                return $"HTTP {status}";
-            }
+            string result = $"HTTP {status}";
+            if (string.IsNullOrWhiteSpace(value: body)) return result;
 
-            // WHY: Only 401 (invalid-credentials) bodies routinely echo the submitted key/token, so only they
-            // are fully blanked. 403 (forbidden / permission / geo-block / model-access) carries useful,
-            // non-secret diagnostics, so it is truncated like any other status rather than blanked.
-            if (status == 401)
+            // WHY: Any provider field can echo the prompt. Emit vocabulary controlled by the client.
+            string detail = MapHttpStatus(status: status, body: body, fallback: "") switch
             {
-                return $"HTTP {status} | Body: [redacted auth error body]";
-            }
-
-            string trimmed = body.Trim();
-            if (trimmed.Length > MaxErrorBodyLogChars)
-            {
-                trimmed = trimmed.Substring(0, MaxErrorBodyLogChars) +
-                          $"... [+{trimmed.Length - MaxErrorBodyLogChars} chars]";
-            }
-
-            return $"HTTP {status} | Body: {trimmed}";
+                LlmErrorCode.ContextLengthExceeded => "request exceeds the context window",
+                LlmErrorCode.RateLimited => "provider rate limit",
+                LlmErrorCode.QuotaExceeded => "provider quota exceeded",
+                LlmErrorCode.PaymentRequired => "provider payment required",
+                LlmErrorCode.AuthExpired when status == 401 => "authentication rejected (provider body redacted)",
+                LlmErrorCode.AuthExpired when body.IndexOf(value: "region is not supported",
+                    comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 => "region is not supported",
+                LlmErrorCode.AuthExpired => "access forbidden",
+                LlmErrorCode.InvalidRequest when body.IndexOf(value: "missing model",
+                    comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 => "missing model",
+                LlmErrorCode.InvalidRequest => "provider rejected the request",
+                LlmErrorCode.BackendUnavailable => "provider unavailable",
+                _ => "provider request failed"
+            };
+            return result + ": " + detail;
         }
 
-        private static string ExtractProviderMessage(string responseBody, string fallback)
-        {
-            if (string.IsNullOrWhiteSpace(responseBody))
-            {
-                return fallback ?? "";
-            }
-
-            try
-            {
-                JObject root = JObject.Parse(responseBody);
-                string message = root["error"]?["message"]?.ToString()
-                                 ?? root["message"]?.ToString()
-                                 ?? root["detail"]?.ToString();
-                if (!string.IsNullOrWhiteSpace(message))
-                {
-                    return message;
-                }
-            }
-            catch
-            {
-            }
-
-            return fallback ?? responseBody;
-        }
-
-        internal static MEAI.ChatResponse ParseResponse(string json, ILog? log = null)
+        internal static MEAI.ChatResponse ParseResponse(string json, ILog? log = null, bool allowOrphanClose = true)
         {
             ILog logger = log ?? NullLog.Instance;
             try
             {
-                JObject root = JObject.Parse(json);
-                JArray choices = root["choices"] as JArray;
+                JObject root = JObject.Parse(json: json);
+                JArray choices = root[propertyName: "choices"] as JArray;
                 if (choices == null || choices.Count == 0)
-                {
-                    return new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, ""));
-                }
+                    return new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                        content: ""));
 
-                JToken choice0 = choices[0];
+                JToken choice0 = choices[index: 0];
                 JToken msg = choice0?["message"];
-                string content = ParseAssistantMessageVisibleText(msg);
-                string reasoning = ExtractAssistantMessageReasoningText(msg);
+                string raw = msg is JObject message
+                    ? ExtractMessageContentString(contentToken: message[propertyName: "content"])
+                    : msg?.Type == JTokenType.String ? msg.Value<string>() ?? "" : "";
+                string reasoning = ExtractReasoningFieldText(obj: msg as JObject);
+                string content = raw;
+                if (LlmReasoningText.HasThinkTag(text: raw))
+                {
+                    StringBuilder hidden = new();
+                    ThinkBlockStreamFilter filter = new(allowOrphanClose: allowOrphanClose)
+                        { ReasoningSink = part => hidden.Append(value: part) };
+                    content = filter.ProcessChunk(chunk: raw) + filter.Flush();
+                    reasoning += hidden.ToString();
+                }
 
                 JArray toolCalls = msg?["tool_calls"] as JArray;
                 bool hasToolCalls = toolCalls != null && toolCalls.Count > 0;
 
                 List<MEAI.AIContent> contents = new();
-                // WHY: In the RedoSchool incident reasoning_content ended up in the persisted note instead
+                // WHY: In a reported incident reasoning_content ended up in the persisted note instead
                 // of the answer. Keep the reasoning in the diagnostic TextReasoningContent only.
-                if (!string.IsNullOrEmpty(reasoning))
-                {
-                    contents.Add(new MEAI.TextReasoningContent(reasoning));
-                }
+                if (!string.IsNullOrEmpty(value: reasoning))
+                    contents.Add(item: new MEAI.TextReasoningContent(text: reasoning));
 
-                if (!string.IsNullOrEmpty(content))
-                {
-                    contents.Add(new MEAI.TextContent(content));
-                }
+                if (!string.IsNullOrEmpty(value: content)) contents.Add(item: new MEAI.TextContent(text: content));
 
                 if (hasToolCalls)
-                {
                     foreach (JToken tc in toolCalls)
                     {
-                        JObject func = tc["function"] as JObject;
+                        JObject func = tc[key: "function"] as JObject;
                         if (func == null)
                         {
                             logger.Warn(
+                                message:
                                 "MeaiOpenAiChatClient: dropped non-streaming tool call without a 'function' object.",
-                                LogTag.Llm);
+                                tag: LogTag.Llm);
                             continue;
                         }
 
-                        contents.Add(ParseNonStreamingToolCall(tc, func, logger));
+                        contents.Add(item: ParseNonStreamingToolCall(tc: tc, func: func, log: logger));
                     }
-                }
 
-                MEAI.ChatMessage assistant = new(MEAI.ChatRole.Assistant, contents);
-                string wireId = root["id"]?.ToString();
-                if (string.IsNullOrWhiteSpace(wireId))
-                {
+                MEAI.ChatMessage assistant = new(role: MEAI.ChatRole.Assistant, contents: contents);
+                string wireId = root[propertyName: "id"]?.ToString();
+                if (string.IsNullOrWhiteSpace(value: wireId))
                     // WHY: llama.cpp / LM Studio omit the response id. A stable per-response id is
                     // what groups streamed updates into messages downstream, so synthesize one.
                     wireId = SynthResponseId();
-                }
                 else
-                {
                     wireId = wireId.Trim();
-                }
 
                 assistant.MessageId = wireId;
-                MEAI.ChatResponse response = new(assistant)
+                MEAI.ChatResponse response = new(message: assistant)
                 {
                     ResponseId = wireId
                 };
 
                 string finishValue = choice0?["finish_reason"]?.ToString();
-                if (!string.IsNullOrWhiteSpace(finishValue))
-                {
-                    response.FinishReason = MapFinishReason(finishValue.Trim());
-                }
+                if (!string.IsNullOrWhiteSpace(value: finishValue))
+                    response.FinishReason = MapFinishReason(value: finishValue.Trim());
 
                 // WHY: the provider names the model it ACTUALLY served (a proxy/router may pick a different
                 // one than the client asked for, and under ServerManagedApi the client asks for nothing at
                 // all). Carrying it out is what lets usage history and cost telemetry report the truth.
-                string servedModel = root["model"]?.ToString();
-                if (!string.IsNullOrWhiteSpace(servedModel))
-                {
-                    response.ModelId = servedModel.Trim();
-                }
+                string servedModel = root[propertyName: "model"]?.ToString();
+                if (!string.IsNullOrWhiteSpace(value: servedModel)) response.ModelId = servedModel.Trim();
 
-                if (root["usage"] is JObject usage)
-                {
-                    response.Usage = BuildUsageDetailsFromOpenAiUsageObject(usage);
-                }
+                if (root[propertyName: "usage"] is JObject usage)
+                    response.Usage = BuildUsageDetailsFromOpenAiUsageObject(usage: usage);
 
                 return response;
             }
             catch (Exception ex)
             {
                 logger.Warn(
+                    message:
                     $"MeaiOpenAiChatClient: failed to parse non-streaming response JSON - returning empty assistant message: {ex.Message}",
-                    LogTag.Llm);
-                return new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, ""));
+                    tag: LogTag.Llm);
+                return new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, content: ""));
             }
         }
 
@@ -1642,22 +2117,24 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static MEAI.FunctionCallContent ParseNonStreamingToolCall(JToken tc, JObject func, ILog log)
         {
-            string callId = tc["id"]?.ToString() ?? "";
-            string name = func["name"]?.ToString() ?? "";
-            string argsJson = func["arguments"]?.ToString() ?? "{}";
+            string callId = tc[key: "id"]?.ToString() ?? "";
+            string name = func[propertyName: "name"]?.ToString() ?? "";
+            string argsJson = func[propertyName: "arguments"]?.ToString() ?? "{}";
 
             Dictionary<string, object?> args;
             try
             {
-                args = JsonConvert.DeserializeObject<Dictionary<string, object?>>(argsJson)
+                args = JsonConvert.DeserializeObject<Dictionary<string, object?>>(value: argsJson,
+                           settings: ToolExecutionPolicy.RawArgumentJsonSettings(name: name))
                        ?? new Dictionary<string, object?>();
             }
             catch (JsonException ex)
             {
                 log.Warn(
+                    message:
                     $"MeaiOpenAiChatClient: non-streaming tool call '{name}' (id='{callId}') had malformed arguments JSON - " +
                     $"surfacing raw string via parse-error markers instead of dropping the whole message: {ex.Message}",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
                 args = new Dictionary<string, object?>
                 {
                     { ToolCallArgumentMarkers.RawArgumentsKey, argsJson },
@@ -1665,19 +2142,7 @@ namespace CoreAI.Infrastructure.Llm
                 };
             }
 
-            return new MEAI.FunctionCallContent(callId, name, args);
-        }
-
-        private static string StripRedactedThinkingBlock(string text)
-        {
-            if (string.IsNullOrEmpty(text))
-            {
-                return text ?? "";
-            }
-
-            return System.Text.RegularExpressions.Regex.Replace(text,
-                @"<think>[\s\S]*?</think>\s*", "",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase).Trim();
+            return new MEAI.FunctionCallContent(callId: callId, name: name, arguments: args);
         }
 
         /// <summary>
@@ -1687,159 +2152,49 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static string ExtractReasoningFieldText(JObject obj)
         {
-            if (obj == null)
-            {
-                return "";
-            }
+            if (obj == null) return "";
 
-            string text = ExtractMessageContentString(obj["reasoning_content"]);
-            if (!string.IsNullOrEmpty(text)) return text;
-            text = ExtractMessageContentString(obj["reasoning"]);
-            if (!string.IsNullOrEmpty(text)) return text;
-            text = ExtractMessageContentString(obj["reasoningContent"]);
-            return !string.IsNullOrEmpty(text) ? text : ExtractMessageContentString(obj["reasoning_text"]);
-        }
-
-        /// <summary>
-        /// Extracts the inner text of every inline <c>&lt;think&gt;...&lt;/think&gt;</c> block so
-        /// hidden reasoning stripped from the visible answer can still surface as
-        /// <see cref="MEAI.TextReasoningContent"/> instead of being silently discarded.
-        /// </summary>
-        private static string ExtractInlineThinkText(string text)
-        {
-            if (string.IsNullOrEmpty(text))
-            {
-                return "";
-            }
-
-            System.Text.RegularExpressions.MatchCollection matches =
-                System.Text.RegularExpressions.Regex.Matches(text,
-                    @"<think>([\s\S]*?)</think>",
-                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-            if (matches.Count == 0)
-            {
-                return "";
-            }
-
-            StringBuilder sb = new();
-            foreach (System.Text.RegularExpressions.Match m in matches)
-            {
-                string inner = m.Groups[1].Value.Trim();
-                if (inner.Length == 0)
-                {
-                    continue;
-                }
-
-                if (sb.Length > 0)
-                {
-                    sb.Append('\n');
-                }
-
-                sb.Append(inner);
-            }
-
-            return sb.ToString();
+            string text = ExtractMessageContentString(contentToken: obj[propertyName: "reasoning_content"]);
+            if (!string.IsNullOrEmpty(value: text)) return text;
+            text = ExtractMessageContentString(contentToken: obj[propertyName: "reasoning"]);
+            if (!string.IsNullOrEmpty(value: text)) return text;
+            text = ExtractMessageContentString(contentToken: obj[propertyName: "reasoningContent"]);
+            return !string.IsNullOrEmpty(value: text)
+                ? text
+                : ExtractMessageContentString(contentToken: obj[propertyName: "reasoning_text"]);
         }
 
         private static string ExtractMessageContentString(JToken contentToken)
         {
-            if (contentToken == null || contentToken.Type == JTokenType.Null)
-            {
-                return "";
-            }
+            if (contentToken == null || contentToken.Type == JTokenType.Null) return "";
 
-            if (contentToken.Type == JTokenType.String)
-            {
-                return contentToken.Value<string>() ?? "";
-            }
+            if (contentToken.Type == JTokenType.String) return contentToken.Value<string>() ?? "";
 
             if (contentToken.Type == JTokenType.Array)
             {
                 StringBuilder sb = new();
                 foreach (JToken part in contentToken)
-                {
                     if (part.Type == JTokenType.String)
                     {
-                        if (sb.Length > 0)
-                        {
-                            sb.Append('\n');
-                        }
+                        if (sb.Length > 0) sb.Append(value: '\n');
 
-                        sb.Append(part.ToString());
+                        sb.Append(value: part.ToString());
                     }
                     else if (part is JObject o)
                     {
-                        string t = o["text"]?.ToString();
-                        if (!string.IsNullOrEmpty(t))
+                        string t = o[propertyName: "text"]?.ToString();
+                        if (!string.IsNullOrEmpty(value: t))
                         {
-                            if (sb.Length > 0)
-                            {
-                                sb.Append('\n');
-                            }
+                            if (sb.Length > 0) sb.Append(value: '\n');
 
-                            sb.Append(t);
+                            sb.Append(value: t);
                         }
                     }
-                }
 
                 return sb.ToString();
             }
 
             return contentToken.ToString();
-        }
-
-        private static string ParseAssistantMessageVisibleText(JToken msg)
-        {
-            if (msg == null || msg.Type == JTokenType.Null || msg.Type == JTokenType.Undefined)
-            {
-                return "";
-            }
-
-            if (msg.Type == JTokenType.String)
-            {
-                return StripRedactedThinkingBlock(msg.Value<string>() ?? "");
-            }
-
-            if (msg.Type != JTokenType.Object)
-            {
-                return "";
-            }
-
-            JObject m = (JObject)msg;
-
-            string content = StripRedactedThinkingBlock(ExtractMessageContentString(m["content"]));
-            if (!string.IsNullOrWhiteSpace(content))
-            {
-                return content;
-            }
-
-            return "";
-        }
-
-        /// <summary>
-        /// Collects the hidden reasoning of one non-streaming assistant message: the provider
-        /// reasoning field (<c>reasoning_content</c>/<c>reasoning</c>/<c>reasoningContent</c>) plus
-        /// any inline <c>&lt;think&gt;</c> blocks that <see cref="StripRedactedThinkingBlock"/>
-        /// removes from the visible text. Both sources surface as
-        /// <see cref="MEAI.TextReasoningContent"/> so the UI can show a collapsible thinking section.
-        /// </summary>
-        private static string ExtractAssistantMessageReasoningText(JToken msg)
-        {
-            if (msg is not JObject m)
-            {
-                return "";
-            }
-
-            string fieldReasoning = ExtractReasoningFieldText(m);
-            string inlineThink = ExtractInlineThinkText(ExtractMessageContentString(m["content"]));
-            if (string.IsNullOrEmpty(fieldReasoning))
-            {
-                return inlineThink;
-            }
-
-            return string.IsNullOrEmpty(inlineThink)
-                ? fieldReasoning
-                : fieldReasoning + "\n" + inlineThink;
         }
 
         /// <summary>
@@ -1857,36 +2212,22 @@ namespace CoreAI.Infrastructure.Llm
         {
             start = 0;
             end = 0;
-            if (string.IsNullOrEmpty(line))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: line)) return false;
 
             int first = 0;
-            while (first < line.Length && char.IsWhiteSpace(line[first]))
-            {
-                first++;
-            }
+            while (first < line.Length && char.IsWhiteSpace(c: line[index: first])) first++;
 
             int last = line.Length - 1;
-            while (last >= first && char.IsWhiteSpace(line[last]))
-            {
-                last--;
-            }
+            while (last >= first && char.IsWhiteSpace(c: line[index: last])) last--;
 
             // WHY: OpenAI uses "data: {...}"; some local servers (LM Studio, llama.cpp) omit the space after "data:".
             if (last - first + 1 < SseDataPrefix.Length ||
-                string.Compare(line, first, SseDataPrefix, 0, SseDataPrefix.Length,
-                    StringComparison.OrdinalIgnoreCase) != 0)
-            {
+                string.Compare(strA: line, indexA: first, strB: SseDataPrefix, indexB: 0, length: SseDataPrefix.Length,
+                    comparisonType: StringComparison.OrdinalIgnoreCase) != 0)
                 return false;
-            }
 
             int payload = first + SseDataPrefix.Length;
-            while (payload <= last && char.IsWhiteSpace(line[payload]))
-            {
-                payload++;
-            }
+            while (payload <= last && char.IsWhiteSpace(c: line[index: payload])) payload++;
 
             start = payload;
             end = last + 1;
@@ -1907,11 +2248,32 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>Whitelisted <c>generation_progress.phase</c> value treated as safe liveness progress.</summary>
         public const string GenerationProgressPhaseProcessing = "processing";
 
+        /// <summary>
+        /// MEAI update metadata key of the tool-call composing signal: the model is streaming a tool call's
+        /// arguments, which show nothing until the call is complete. The value is the tool's name (empty when
+        /// the provider has not sent it yet); <see cref="ToolCallComposingCharactersMetadataKey"/> carries the
+        /// size. The update has no text and no content.
+        /// </summary>
+        public const string ToolCallComposingMetadataKey = "coreai_tool_call_composing";
+
+        /// <summary>
+        /// MEAI update metadata key next to <see cref="ToolCallComposingMetadataKey"/>: argument characters
+        /// received so far in this response, over all its tool calls (an <see cref="int"/>).
+        /// </summary>
+        public const string ToolCallComposingCharactersMetadataKey = "coreai_tool_call_composing_characters";
+
+        /// <summary>
+        /// Argument characters between two composing signals. WHY a step: a signal per fragment would double
+        /// the updates of a long call for a number nobody reads that often, and a short call needs none.
+        /// </summary>
+        public const int ToolCallComposingStepCharacters = 256;
+
         /// <summary>True when the payload range found by <see cref="TryGetSseDataRange"/> is <c>[DONE]</c>.</summary>
         private static bool IsSseDoneRange(string line, int start, int end)
         {
             return end - start == SseDonePayload.Length &&
-                   string.CompareOrdinal(line, start, SseDonePayload, 0, SseDonePayload.Length) == 0;
+                   string.CompareOrdinal(strA: line, indexA: start, strB: SseDonePayload, indexB: 0,
+                       length: SseDonePayload.Length) == 0;
         }
 
         /// <summary>
@@ -1926,44 +2288,110 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static MEAI.ChatResponseUpdate ParseSseLine(string line, SseToolCallAccumulator accumulator)
         {
-            if (!TryGetSseDataRange(line, out int start, out int end) ||
+            return ParseSseLine(line: line, accumulator: accumulator, contentFastPath: true);
+        }
+
+        private static MEAI.ChatResponseUpdate ParseSseLine(string line, SseToolCallAccumulator accumulator,
+            bool contentFastPath)
+        {
+            if (!TryGetSseDataRange(line: line, start: out int start, end: out int end) ||
                 end <= start ||
-                IsSseDoneRange(line, start, end))
+                IsSseDoneRange(line: line, start: start, end: end))
+                return null;
+
+            if (contentFastPath &&
+                SseContentDeltaReader.TryRead(line: line, start: start, end: end,
+                    delta: out SseContentDeltaReader.Delta delta))
+                return BuildContentDeltaUpdate(delta: in delta, accumulator: accumulator);
+
+            return ExtractDeltaUpdate(json: line.Substring(startIndex: start, length: end - start),
+                accumulator: accumulator);
+        }
+
+        /// <summary>
+        /// The update <see cref="ExtractDeltaUpdate"/> builds for a chunk <see cref="SseContentDeltaReader"/>
+        /// accepted, step for step: the wire id is latched first, then the content (with its reasoning) or the
+        /// reasoning alone, the served model, and the response and message ids. An accepted chunk has no tool
+        /// calls, no usage and no finish reason, so those steps of the full path do nothing for it.
+        /// </summary>
+        private static MEAI.ChatResponseUpdate BuildContentDeltaUpdate(in SseContentDeltaReader.Delta delta,
+            SseToolCallAccumulator accumulator)
+        {
+            accumulator.LatchWireId(wireId: delta.Id);
+            // WHY the same split as the full parse: inline think text leaves the visible delta on both paths.
+            string visible = accumulator.SplitThink(chunk: delta.Content, reasoning: out string inlineReasoning);
+            string reasoning = (delta.Reasoning ?? "") + inlineReasoning;
+            MEAI.ChatResponseUpdate update;
+            if (!string.IsNullOrEmpty(value: visible))
             {
+                update = new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: visible);
+                if (!string.IsNullOrEmpty(value: reasoning))
+                    update.Contents.Add(item: new MEAI.TextReasoningContent(text: reasoning));
+            }
+            else if (!string.IsNullOrEmpty(value: reasoning))
+            {
+                update = new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "");
+                update.Contents = new List<MEAI.AIContent> { new MEAI.TextReasoningContent(text: reasoning) };
+            }
+            else
+            {
+                // WHY: the chunk was a possible tag the filter holds until the next one; the full parse yields nothing too.
                 return null;
             }
 
-            return ExtractDeltaUpdate(line.Substring(start, end - start), accumulator);
+            if (!string.IsNullOrWhiteSpace(value: delta.Model)) update.ModelId = delta.Model.Trim();
+
+            update.ResponseId = accumulator.LatchedOrSyntheticId();
+            update.MessageId = accumulator.MessageId;
+            return update;
+        }
+
+        /// <summary>
+        /// EditMode tests: every line of <paramref name="lines"/> through ONE accumulator (as one streamed
+        /// attempt), with the content fast path on or off, so the two paths can be compared update by update.
+        /// </summary>
+        internal static List<MEAI.ChatResponseUpdate> ParseSseLinesForTests(IReadOnlyList<string> lines,
+            bool contentFastPath)
+        {
+            SseToolCallAccumulator accumulator = new();
+            List<MEAI.ChatResponseUpdate> updates = new(capacity: lines.Count);
+            for (int index = 0; index < lines.Count; index++)
+                updates.Add(item: ParseSseLine(line: lines[index: index], accumulator: accumulator,
+                    contentFastPath: contentFastPath));
+
+            return updates;
+        }
+
+        /// <summary>EditMode tests: true when the content fast path accepts the data line <paramref name="line"/>.</summary>
+        internal static bool SseContentFastPathAcceptsForTests(string line)
+        {
+            return TryGetSseDataRange(line: line, start: out int start, end: out int end) && end > start &&
+                   !IsSseDoneRange(line: line, start: start, end: end) &&
+                   SseContentDeltaReader.TryRead(line: line, start: start, end: end,
+                       delta: out SseContentDeltaReader.Delta _);
         }
 
         private static IEnumerable<MEAI.ChatResponseUpdate> ParseSseUpdates(string raw,
             SseToolCallAccumulator accumulator)
         {
-            string[] lines = raw.Split('\n');
+            string[] lines = raw.Split(separator: '\n');
             foreach (string line in lines)
             {
-                if (!TryGetSseDataRange(line, out int start, out int end) || end <= start)
-                {
-                    continue;
-                }
+                if (!TryGetSseDataRange(line: line, start: out int start, end: out int end) || end <= start) continue;
 
-                if (IsSseDoneRange(line, start, end))
-                {
-                    yield break;
-                }
+                if (IsSseDoneRange(line: line, start: start, end: end)) yield break;
 
                 MEAI.ChatResponseUpdate update =
-                    ExtractDeltaUpdate(line.Substring(start, end - start), accumulator);
-                if (update != null)
-                {
-                    yield return update;
-                }
+                    ExtractDeltaUpdate(json: line.Substring(startIndex: start, length: end - start),
+                        accumulator: accumulator);
+                if (update != null) yield return update;
             }
         }
 
         private static bool IsSseDoneLine(string line)
         {
-            return TryGetSseDataRange(line, out int start, out int end) && IsSseDoneRange(line, start, end);
+            return TryGetSseDataRange(line: line, start: out int start, end: out int end) &&
+                   IsSseDoneRange(line: line, start: start, end: end);
         }
 
         /// <summary>
@@ -1976,18 +2404,11 @@ namespace CoreAI.Infrastructure.Llm
         private static bool HasUsageContent(MEAI.ChatResponseUpdate update)
         {
             IList<MEAI.AIContent> contents = update.Contents;
-            if (contents == null)
-            {
-                return false;
-            }
+            if (contents == null) return false;
 
             for (int i = 0; i < contents.Count; i++)
-            {
-                if (contents[i] is MEAI.UsageContent)
-                {
+                if (contents[index: i] is MEAI.UsageContent)
                     return true;
-                }
-            }
 
             return false;
         }
@@ -1995,12 +2416,12 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>EditMode tests: full SSE line(s) including the <c>data:</c> prefix.</summary>
         internal static IEnumerable<MEAI.ChatResponseUpdate> ParseSseUpdatesForTests(string raw)
         {
-            return ParseSseUpdates(raw, new SseToolCallAccumulator());
+            return ParseSseUpdates(raw: raw, accumulator: new SseToolCallAccumulator());
         }
 
         internal static bool IsSseDoneLineForTests(string line)
         {
-            return IsSseDoneLine(line);
+            return IsSseDoneLine(line: line);
         }
 
         /// <summary>
@@ -2009,7 +2430,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static MEAI.ChatResponseUpdate ParseSseLineForTests(string line)
         {
-            return ParseSseLine(line, new SseToolCallAccumulator());
+            return ParseSseLine(line: line, accumulator: new SseToolCallAccumulator());
         }
 
         /// <summary>
@@ -2019,8 +2440,8 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         internal static string SseDataPayloadForTests(string line)
         {
-            return TryGetSseDataRange(line, out int start, out int end)
-                ? line.Substring(start, end - start)
+            return TryGetSseDataRange(line: line, start: out int start, end: out int end)
+                ? line.Substring(startIndex: start, length: end - start)
                 : null;
         }
 
@@ -2034,58 +2455,114 @@ namespace CoreAI.Infrastructure.Llm
             JObject root;
             try
             {
-                using StringReader source = new(json);
-                using JsonTextReader reader = new(source) { DateParseHandling = DateParseHandling.None };
-                root = JObject.Load(reader);
-                while (reader.Read()) { }
+                using StringReader source = new(s: json);
+                using JsonTextReader reader = new(reader: source) { DateParseHandling = DateParseHandling.None };
+                root = JObject.Load(reader: reader);
+                while (reader.Read())
+                {
+                }
             }
             catch (JsonException)
             {
                 throw MalformedSsePayload();
             }
 
-            if (root["error"] != null || root["error_code"] != null)
+            if (root[propertyName: "error"] != null || root[propertyName: "error_code"] != null)
             {
-                string statusText = (root["error"] as JObject)?["code"]?.ToString() ?? root["status_code"]?.ToString();
-                int status = int.TryParse(statusText, out int reportedStatus) && reportedStatus >= 400 && reportedStatus <= 599
-                    ? reportedStatus : 502;
-                string category = root["error_code"]?.ToString() ?? "";
-                LlmErrorCode code = string.Equals(category, "timeout", StringComparison.OrdinalIgnoreCase)
-                    ? LlmErrorCode.Timeout : MapHttpStatus(status, "", "");
+                string statusText = (root[propertyName: "error"] as JObject)?["code"]?.ToString() ??
+                                    root[propertyName: "status_code"]?.ToString();
+                int status = int.TryParse(s: statusText, result: out int reportedStatus) && reportedStatus >= 400 &&
+                             reportedStatus <= 599
+                    ? reportedStatus
+                    : 502;
+                string category = root[propertyName: "error_code"]?.ToString() ?? "";
+                LlmErrorCode code =
+                    string.Equals(a: category, b: "timeout", comparisonType: StringComparison.OrdinalIgnoreCase)
+                        ? LlmErrorCode.Timeout
+                        : MapHttpStatus(status: status, body: "", fallback: "");
                 // WHY: Raw SSE error bodies may contain credentials or private diagnostics.
-                throw new LlmClientException("LLM streaming response reported an upstream error.", code, status);
+                throw new LlmClientException(message: "LLM streaming response reported an upstream error.",
+                    errorCode: code, httpStatus: status);
             }
 
-            ValidateSsePayload(root);
-            accumulator.LatchWireId(root["id"]?.ToString());
-            string finishValue = (root["choices"] as JArray)?.First?["finish_reason"]?.ToString();
-            MEAI.ChatResponseUpdate update = ExtractDeltaUpdateCore(root, accumulator);
-            if (update == null && !string.IsNullOrWhiteSpace(finishValue))
+            string nativeType = root[propertyName: "type"]?.Value<string>();
+            if (nativeType == "message_stop")
             {
-                update = new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, "");
-            }
-            if (update == null)
-            {
-                return null;
-            }
-
-            if (!HasUsageContent(update))
-            {
-                MEAI.ChatResponseUpdate usageUpdate = TryParseStreamingUsageChunk(root);
-                if (usageUpdate != null)
+                accumulator.AnthropicMessageStopped = true;
+                return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "")
                 {
-                    foreach (MEAI.AIContent usageContent in usageUpdate.Contents)
-                    {
-                        update.Contents.Add(usageContent);
-                    }
-                }
+                    ModelId = accumulator.AnthropicModel,
+                    ResponseId = accumulator.LatchedOrSyntheticId(),
+                    MessageId = accumulator.MessageId,
+                    FinishReason = accumulator.AnthropicFinishReason ?? MEAI.ChatFinishReason.Stop
+                };
             }
 
-            string servedModel = root["model"]?.ToString();
-            if (string.IsNullOrEmpty(update.ModelId) && !string.IsNullOrWhiteSpace(servedModel))
+            if (nativeType == "message_start" || nativeType == "message_delta")
             {
-                update.ModelId = servedModel.Trim();
+                JObject reported = nativeType == "message_start"
+                    ? root[propertyName: "message"]?["usage"] as JObject
+                    : root[propertyName: "usage"] as JObject;
+                if (nativeType == "message_start")
+                {
+                    accumulator.AnthropicModel = root[propertyName: "message"]?["model"]?.Value<string>();
+                    accumulator.LatchWireId(wireId: root[propertyName: "message"]?["id"]?.Value<string>());
+                }
+
+                string nativeStopReason = root[propertyName: "delta"]?["stop_reason"]?.Value<string>();
+                if (!string.IsNullOrWhiteSpace(value: nativeStopReason))
+                    accumulator.AnthropicFinishReason = MapFinishReason(value: nativeStopReason);
+                JObject deltaUsage = new();
+                foreach (JProperty counter in reported?.Properties() ?? Enumerable.Empty<JProperty>())
+                {
+                    if (counter.Value.Type != JTokenType.Integer) continue;
+                    long current = counter.Value.Value<long>();
+                    long previous = accumulator.AnthropicUsage[propertyName: counter.Name]?.Value<long>() ?? 0;
+                    deltaUsage[propertyName: counter.Name] = Math.Max(val1: 0L, val2: current - previous);
+                    accumulator.AnthropicUsage[propertyName: counter.Name] = current;
+                }
+
+                if (deltaUsage[propertyName: "input_tokens"] == null) deltaUsage[propertyName: "input_tokens"] = 0;
+                MEAI.ChatResponseUpdate measured =
+                    TryParseStreamingUsageChunk(obj: new JObject { [propertyName: "usage"] = deltaUsage });
+                if (measured == null && !string.IsNullOrWhiteSpace(value: nativeStopReason))
+                    measured = new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "");
+                if (measured != null)
+                {
+                    measured.ModelId = accumulator.AnthropicModel;
+                    measured.ResponseId = accumulator.LatchedOrSyntheticId();
+                    measured.MessageId = accumulator.MessageId;
+                    if (!string.IsNullOrWhiteSpace(value: nativeStopReason))
+                        measured.FinishReason = accumulator.AnthropicFinishReason;
+                }
+
+                return measured;
             }
+
+            if (nativeType == "content_block_delta" &&
+                root[propertyName: "delta"]?["type"]?.Value<string>() == "text_delta")
+                return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant,
+                        content: root[propertyName: "delta"]?["text"]?.Value<string>() ?? "")
+                    { ModelId = accumulator.AnthropicModel };
+            ValidateSsePayload(root: root);
+            accumulator.LatchWireId(wireId: root[propertyName: "id"]?.ToString());
+            string finishValue = (root[propertyName: "choices"] as JArray)?.First?["finish_reason"]?.ToString();
+            MEAI.ChatResponseUpdate update = ExtractDeltaUpdateCore(obj: root, accumulator: accumulator);
+            if (update == null && !string.IsNullOrWhiteSpace(value: finishValue))
+                update = new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "");
+            if (update == null) return null;
+
+            if (!HasUsageContent(update: update))
+            {
+                MEAI.ChatResponseUpdate usageUpdate = TryParseStreamingUsageChunk(obj: root);
+                if (usageUpdate != null)
+                    foreach (MEAI.AIContent usageContent in usageUpdate.Contents)
+                        update.Contents.Add(item: usageContent);
+            }
+
+            string servedModel = root[propertyName: "model"]?.ToString();
+            if (string.IsNullOrEmpty(value: update.ModelId) && !string.IsNullOrWhiteSpace(value: servedModel))
+                update.ModelId = servedModel.Trim();
 
             // WHY: one latch per attempt (the accumulator is created fresh per attempt): the first
             // chunk carrying a wire id fixes the response identity, later id-less chunks backfill
@@ -2094,10 +2571,8 @@ namespace CoreAI.Infrastructure.Llm
             update.ResponseId = wireId;
             update.MessageId = accumulator.MessageId;
 
-            if (!string.IsNullOrWhiteSpace(finishValue))
-            {
-                update.FinishReason = MapFinishReason(finishValue.Trim());
-            }
+            if (!string.IsNullOrWhiteSpace(value: finishValue))
+                update.FinishReason = MapFinishReason(value: finishValue.Trim());
 
             return update;
         }
@@ -2107,86 +2582,85 @@ namespace CoreAI.Infrastructure.Llm
             try
             {
                 JToken choice0 = null;
-                if (obj["choices"] is JArray choiceArr && choiceArr.Count > 0)
-                {
-                    choice0 = choiceArr[0];
-                }
+                if (obj[propertyName: "choices"] is JArray choiceArr && choiceArr.Count > 0)
+                    choice0 = choiceArr[index: 0];
 
                 if (choice0 == null || choice0.Type != JTokenType.Object)
-                {
-                    return TryParseStreamingUsageChunk(obj) ?? TryParseGenerationProgressChunk(obj);
-                }
+                    return TryParseStreamingUsageChunk(obj: obj) ?? TryParseGenerationProgressChunk(obj: obj);
 
                 JObject choice = (JObject)choice0;
-                JToken delta = choice["delta"];
+                JToken delta = choice[propertyName: "delta"];
 
                 if (delta != null && delta.Type == JTokenType.Object)
                 {
                     JObject deltaObj = (JObject)delta;
-                    string reasoningDelta = ExtractReasoningFieldText(deltaObj);
+                    string reasoningDelta = ExtractReasoningFieldText(obj: deltaObj);
 
-                    string deltaContent = deltaObj["content"]?.ToString();
-                    JArray toolCallsArray = deltaObj["tool_calls"] as JArray;
+                    string deltaContent = deltaObj[propertyName: "content"]?.ToString();
+                    JArray toolCallsArray = deltaObj[propertyName: "tool_calls"] as JArray;
 
                     if (toolCallsArray != null && toolCallsArray.Count > 0)
-                    {
                         foreach (JToken tc in toolCallsArray)
                         {
-                            int? index = tc["index"]?.Value<int>();
-                            string callId = tc["id"]?.ToString();
-                            JToken func = tc["function"];
+                            int? index = tc[key: "index"]?.Value<int>();
+                            string callId = tc[key: "id"]?.ToString();
+                            JToken func = tc[key: "function"];
                             string name = func?["name"]?.ToString();
                             string argsFrag = func?["arguments"]?.ToString();
 
-                            accumulator.Feed(index, callId, name, argsFrag);
+                            accumulator.Feed(index: index, callId: callId, name: name, argumentsFragment: argsFrag);
                         }
-                    }
 
-                    if (!string.IsNullOrEmpty(deltaContent))
+                    // WHY split here: inline think text (closed, orphan or unterminated) becomes reasoning content at
+                    // the transport, with the same rules across chunk boundaries, so no consumer sees the tags.
+                    string visibleDelta = accumulator.SplitThink(chunk: deltaContent,
+                        reasoning: out string inlineReasoning);
+                    reasoningDelta = (reasoningDelta ?? "") + inlineReasoning;
+                    if (!string.IsNullOrEmpty(value: visibleDelta))
                     {
-                        MEAI.ChatResponseUpdate contentUpdate = new(MEAI.ChatRole.Assistant, deltaContent);
-                        if (!string.IsNullOrEmpty(reasoningDelta))
-                        {
-                            contentUpdate.Contents.Add(new MEAI.TextReasoningContent(reasoningDelta));
-                        }
+                        MEAI.ChatResponseUpdate contentUpdate =
+                            new(role: MEAI.ChatRole.Assistant, content: visibleDelta);
+                        if (!string.IsNullOrEmpty(value: reasoningDelta))
+                            contentUpdate.Contents.Add(item: new MEAI.TextReasoningContent(text: reasoningDelta));
 
                         return contentUpdate;
                     }
 
-                    if (!string.IsNullOrEmpty(reasoningDelta))
+                    if (!string.IsNullOrEmpty(value: reasoningDelta))
                     {
                         // WHY: DeepSeek/Qwen reasoning models stream their thinking as
                         // delta.reasoning_content with content=null. Surfacing it as
                         // TextReasoningContent (never TextContent) keeps the visible answer clean
                         // while still counting as a REAL parsed delta, so the empty-stream
                         // retry/fallback does not fire on a turn that is actively thinking.
-                        MEAI.ChatResponseUpdate reasoningUpdate = new(MEAI.ChatRole.Assistant, "");
+                        MEAI.ChatResponseUpdate reasoningUpdate = new(role: MEAI.ChatRole.Assistant, content: "");
                         reasoningUpdate.Contents = new List<MEAI.AIContent>
                         {
-                            new MEAI.TextReasoningContent(reasoningDelta)
+                            new MEAI.TextReasoningContent(text: reasoningDelta)
                         };
                         return reasoningUpdate;
                     }
                 }
 
                 // WHY: Local servers (LM Studio / llama.cpp) sometimes stream only `message` or `text` per chunk.
-                string messageText = ParseAssistantMessageVisibleText(choice["message"]);
-                if (!string.IsNullOrWhiteSpace(messageText))
-                {
-                    return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, messageText);
-                }
+                JToken messageToken = choice[propertyName: "message"];
+                string rawMessage = messageToken is JObject messageObject
+                    ? ExtractMessageContentString(contentToken: messageObject[propertyName: "content"])
+                    : messageToken?.Type == JTokenType.String
+                        ? messageToken.Value<string>() ?? ""
+                        : "";
+                MEAI.ChatResponseUpdate messageUpdate = SplitThinkUpdate(raw: rawMessage, accumulator: accumulator);
+                if (messageUpdate != null) return messageUpdate;
 
-                JToken legacyText = choice["text"];
+                JToken legacyText = choice[propertyName: "text"];
                 if (legacyText != null && legacyText.Type == JTokenType.String)
                 {
-                    string t = StripRedactedThinkingBlock(legacyText.Value<string>() ?? "");
-                    if (!string.IsNullOrWhiteSpace(t))
-                    {
-                        return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, t);
-                    }
+                    MEAI.ChatResponseUpdate legacyUpdate =
+                        SplitThinkUpdate(raw: legacyText.Value<string>() ?? "", accumulator: accumulator);
+                    if (legacyUpdate != null) return legacyUpdate;
                 }
 
-                return TryParseStreamingUsageChunk(obj) ?? TryParseGenerationProgressChunk(obj);
+                return TryParseStreamingUsageChunk(obj: obj) ?? TryParseGenerationProgressChunk(obj: obj);
             }
             catch (Exception ex) when (ex is JsonException || ex is ArgumentException ||
                                        ex is InvalidOperationException || ex is FormatException ||
@@ -2196,10 +2670,29 @@ namespace CoreAI.Infrastructure.Llm
             }
         }
 
+        /// <summary>
+        /// An update for whole-message text a local server streams per chunk: its visible part and its inline
+        /// reasoning, split by the attempt's stream filter; null when nothing visible or hidden is ready.
+        /// </summary>
+        private static MEAI.ChatResponseUpdate SplitThinkUpdate(string raw, SseToolCallAccumulator accumulator)
+        {
+            if (string.IsNullOrEmpty(value: raw)) return null;
+
+            string visible = accumulator.SplitThink(chunk: raw, reasoning: out string reasoning);
+            bool hasVisible = !string.IsNullOrEmpty(value: visible);
+            if (!hasVisible && string.IsNullOrEmpty(value: reasoning)) return null;
+
+            MEAI.ChatResponseUpdate update = new(role: MEAI.ChatRole.Assistant, content: hasVisible ? visible : "");
+            if (!hasVisible) update.Contents = new List<MEAI.AIContent>();
+            if (!string.IsNullOrEmpty(value: reasoning))
+                update.Contents.Add(item: new MEAI.TextReasoningContent(text: reasoning));
+            return update;
+        }
+
         private static LlmClientException MalformedSsePayload()
         {
-            return new LlmClientException("LLM streaming response contained a malformed data payload.",
-                LlmErrorCode.ProviderError);
+            return new LlmClientException(message: "LLM streaming response contained a malformed data payload.",
+                errorCode: LlmErrorCode.ProviderError);
         }
 
         private static bool HasSseValue(JToken token)
@@ -2209,55 +2702,48 @@ namespace CoreAI.Infrastructure.Llm
 
         private static void RequireSseType(JToken token, JTokenType type)
         {
-            if (HasSseValue(token) && token.Type != type)
-            {
-                throw MalformedSsePayload();
-            }
+            if (HasSseValue(token: token) && token.Type != type) throw MalformedSsePayload();
         }
 
         private static void ValidateSsePayload(JObject root)
         {
-            RequireSseType(root["choices"], JTokenType.Array);
-            RequireSseType(root["usage"], JTokenType.Object);
-            if (root["usage"] is JObject usage)
-            {
+            RequireSseType(token: root[propertyName: "choices"], type: JTokenType.Array);
+            RequireSseType(token: root[propertyName: "usage"], type: JTokenType.Object);
+            if (root[propertyName: "usage"] is JObject usage)
                 foreach (string counter in new[] { "prompt_tokens", "completion_tokens", "total_tokens" })
                 {
-                    RequireSseType(usage[counter], JTokenType.Integer);
-                    if (HasSseValue(usage[counter]) &&
-                        (!int.TryParse(usage[counter].ToString(), out int value) || value < 0))
-                    {
+                    RequireSseType(token: usage[propertyName: counter], type: JTokenType.Integer);
+                    if (HasSseValue(token: usage[propertyName: counter]) &&
+                        (!int.TryParse(s: usage[propertyName: counter].ToString(), result: out int value) || value < 0))
                         throw MalformedSsePayload();
-                    }
                 }
-            }
 
-            if (root["choices"] is not JArray choices) return;
+            if (root[propertyName: "choices"] is not JArray choices) return;
             foreach (JToken choice in choices)
             {
                 if (choice is not JObject) throw MalformedSsePayload();
-                RequireSseType(choice["finish_reason"], JTokenType.String);
-                RequireSseType(choice["text"], JTokenType.String);
-                RequireSseType(choice["delta"], JTokenType.Object);
-                if (HasSseValue(choice["message"]) && choice["message"].Type != JTokenType.String &&
-                    choice["message"].Type != JTokenType.Object) throw MalformedSsePayload();
-                if (choice["delta"] is not JObject delta) continue;
-                RequireSseType(delta["content"], JTokenType.String);
-                RequireSseType(delta["tool_calls"], JTokenType.Array);
-                if (delta["tool_calls"] is not JArray toolCalls) continue;
+                RequireSseType(token: choice[key: "finish_reason"], type: JTokenType.String);
+                RequireSseType(token: choice[key: "text"], type: JTokenType.String);
+                RequireSseType(token: choice[key: "delta"], type: JTokenType.Object);
+                if (HasSseValue(token: choice[key: "message"]) && choice[key: "message"].Type != JTokenType.String &&
+                    choice[key: "message"].Type != JTokenType.Object) throw MalformedSsePayload();
+                if (choice[key: "delta"] is not JObject delta) continue;
+                RequireSseType(token: delta[propertyName: "content"], type: JTokenType.String);
+                RequireSseType(token: delta[propertyName: "tool_calls"], type: JTokenType.Array);
+                if (delta[propertyName: "tool_calls"] is not JArray toolCalls) continue;
                 foreach (JToken toolCall in toolCalls)
                 {
                     if (toolCall is not JObject) throw MalformedSsePayload();
-                    RequireSseType(toolCall["index"], JTokenType.Integer);
-                    if (HasSseValue(toolCall["index"]) &&
-                        (!int.TryParse(toolCall["index"].ToString(), out int index) || index < 0))
+                    RequireSseType(token: toolCall[key: "index"], type: JTokenType.Integer);
+                    if (HasSseValue(token: toolCall[key: "index"]) &&
+                        (!int.TryParse(s: toolCall[key: "index"].ToString(), result: out int index) || index < 0))
                         throw MalformedSsePayload();
-                    RequireSseType(toolCall["id"], JTokenType.String);
-                    RequireSseType(toolCall["function"], JTokenType.Object);
-                    if (toolCall["function"] is JObject function)
+                    RequireSseType(token: toolCall[key: "id"], type: JTokenType.String);
+                    RequireSseType(token: toolCall[key: "function"], type: JTokenType.Object);
+                    if (toolCall[key: "function"] is JObject function)
                     {
-                        RequireSseType(function["name"], JTokenType.String);
-                        RequireSseType(function["arguments"], JTokenType.String);
+                        RequireSseType(token: function[propertyName: "name"], type: JTokenType.String);
+                        RequireSseType(token: function[propertyName: "arguments"], type: JTokenType.String);
                     }
                 }
             }
@@ -2266,15 +2752,19 @@ namespace CoreAI.Infrastructure.Llm
         private static bool IsSemanticStreamingProgress(MEAI.ChatResponseUpdate update)
         {
             if (update == null) return false;
-            if (!string.IsNullOrEmpty(update.Text)) return true;
-            return update.Contents?.Any(content => content is MEAI.TextReasoningContent reasoning &&
-                !string.IsNullOrEmpty(reasoning.Text) || content is MEAI.FunctionCallContent) == true;
+            if (!string.IsNullOrEmpty(value: update.Text)) return true;
+            return update.Contents?.Any(content => (content is MEAI.TextReasoningContent reasoning &&
+                                                    !string.IsNullOrEmpty(value: reasoning.Text)) ||
+                                                   content is MEAI.FunctionCallContent) == true;
         }
 
         private static LlmProviderResponseState GetProviderResponseState(MEAI.ChatOptions options)
         {
-            return options?.AdditionalProperties?.TryGetValue(LlmProviderResponseState.MetadataKey, out object state) == true
-                ? state as LlmProviderResponseState : null;
+            return options?.AdditionalProperties?.TryGetValue(key: LlmProviderResponseState.MetadataKey,
+                       value: out object state) ==
+                   true
+                ? state as LlmProviderResponseState
+                : null;
         }
 
         /// <summary>
@@ -2287,45 +2777,66 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static MEAI.ChatResponseUpdate TryParseGenerationProgressChunk(JObject obj)
         {
-            if (obj["generation_progress"] is not JObject progress)
-            {
-                return null;
-            }
+            if (obj[propertyName: "generation_progress"] is not JObject progress) return null;
 
-            string phase = progress["phase"]?.ToString()?.Trim() ?? "";
-            if (!string.Equals(phase, GenerationProgressPhaseProcessing, StringComparison.OrdinalIgnoreCase))
-            {
+            string phase = progress[propertyName: "phase"]?.ToString()?.Trim() ?? "";
+            if (!string.Equals(a: phase, b: GenerationProgressPhaseProcessing,
+                    comparisonType: StringComparison.OrdinalIgnoreCase))
                 return null;
-            }
 
-            MEAI.ChatResponseUpdate update = new(MEAI.ChatRole.Assistant, "");
+            MEAI.ChatResponseUpdate update = new(role: MEAI.ChatRole.Assistant, content: "");
             update.AdditionalProperties ??= new MEAI.AdditionalPropertiesDictionary();
-            update.AdditionalProperties[GenerationProgressMetadataKey] = GenerationProgressPhaseProcessing;
+            update.AdditionalProperties[key: GenerationProgressMetadataKey] = GenerationProgressPhaseProcessing;
             return update;
+        }
+
+        /// <summary>
+        /// The metadata-only update that says a tool call is being composed (see
+        /// <see cref="ToolCallComposingMetadataKey"/>).
+        /// </summary>
+        private static MEAI.ChatResponseUpdate BuildToolCallComposingUpdate(string toolName, int characters)
+        {
+            MEAI.ChatResponseUpdate update = new(role: MEAI.ChatRole.Assistant, content: "");
+            update.AdditionalProperties ??= new MEAI.AdditionalPropertiesDictionary();
+            update.AdditionalProperties[key: ToolCallComposingMetadataKey] = toolName ?? "";
+            update.AdditionalProperties[key: ToolCallComposingCharactersMetadataKey] = characters;
+            return update;
+        }
+
+        /// <summary>
+        /// Reads the tool-call composing signal off <paramref name="update"/>; false for every other update.
+        /// </summary>
+        public static bool TryReadToolCallComposing(MEAI.ChatResponseUpdate update, out string toolName,
+            out int characters)
+        {
+            toolName = "";
+            characters = 0;
+            MEAI.AdditionalPropertiesDictionary properties = update?.AdditionalProperties;
+            if (properties == null ||
+                !properties.TryGetValue(key: ToolCallComposingMetadataKey, value: out object name))
+                return false;
+
+            toolName = name as string ?? "";
+            if (properties.TryGetValue(key: ToolCallComposingCharactersMetadataKey, value: out object size) &&
+                size is int count)
+                characters = Math.Max(val1: 0, val2: count);
+
+            return true;
         }
 
         /// <summary>OpenAI streaming: final SSE object may have <c>choices: []</c> and root <c>usage</c> when <c>stream_options.include_usage</c> is set.</summary>
         private static MEAI.ChatResponseUpdate TryParseStreamingUsageChunk(JObject obj)
         {
-            JToken usageTok = obj["usage"];
-            if (usageTok == null || usageTok.Type == JTokenType.Null)
-            {
-                return null;
-            }
+            JToken usageTok = obj[propertyName: "usage"];
+            if (usageTok == null || usageTok.Type == JTokenType.Null) return null;
 
-            if (usageTok is not JObject uo)
-            {
-                return null;
-            }
+            if (usageTok is not JObject uo) return null;
 
-            MEAI.UsageDetails details = BuildUsageDetailsFromOpenAiUsageObject(uo);
-            if (details == null)
-            {
-                return null;
-            }
+            MEAI.UsageDetails details = BuildUsageDetailsFromOpenAiUsageObject(usage: uo);
+            if (details == null) return null;
 
-            MEAI.ChatResponseUpdate update = new(MEAI.ChatRole.Assistant, "");
-            update.Contents = new List<MEAI.AIContent> { new MEAI.UsageContent(details) };
+            MEAI.ChatResponseUpdate update = new(role: MEAI.ChatRole.Assistant, content: "");
+            update.Contents = new List<MEAI.AIContent> { new MEAI.UsageContent(details: details) };
             return update;
         }
 
@@ -2342,22 +2853,41 @@ namespace CoreAI.Infrastructure.Llm
         /// <c>AdditionalCounts</c>, which the native <c>UsageDetails.Add</c> sums key-by-key across
         /// roundtrips exactly like the typed fields would. One carrier, not two.
         /// </remarks>
-        private static MEAI.UsageDetails BuildUsageDetailsFromOpenAiUsageObject(JObject usage)
+        public static (long Input, long Cached, long Written) ReadPromptCacheUsage(JObject usage)
         {
-            int prompt = usage["prompt_tokens"]?.ToObject<int>() ?? 0;
-            int completion = usage["completion_tokens"]?.ToObject<int>() ?? 0;
-            int total = usage["total_tokens"]?.ToObject<int>() ?? 0;
-            MEAI.AdditionalPropertiesDictionary<long> additionalCounts = BuildAdditionalUsageCounts(usage);
-            if (prompt == 0 && completion == 0 && total == 0 &&
-                (additionalCounts == null || additionalCounts.Count == 0))
+            if (usage == null) return (0, 0, 0);
+
+            JToken details = usage[propertyName: "prompt_tokens_details"] ?? usage[propertyName: "input_tokens_details"];
+            long input = usage[propertyName: "prompt_tokens"]?.Value<long>() ??
+                         usage[propertyName: "input_tokens"]?.Value<long>() ?? 0;
+            long? anthropicRead = usage[propertyName: "cache_read_input_tokens"]?.Value<long>();
+            long? anthropicWrite = usage[propertyName: "cache_creation_input_tokens"]?.Value<long>();
+            if (details == null && (anthropicRead.HasValue || anthropicWrite.HasValue))
             {
-                return null;
+                long read = anthropicRead ?? 0;
+                long creation = anthropicWrite ?? 0;
+                return (input + read + creation, read, creation);
             }
 
-            if (total == 0)
-            {
-                total = prompt + completion;
-            }
+            long cached = details?["cached_tokens"]?.Value<long>() ?? 0;
+            long written = details?["cache_write_tokens"]?.Value<long>() ??
+                           usage[propertyName: "cache_write_tokens"]?.Value<long>() ?? 0;
+            return (input, cached, written);
+        }
+
+        /// <summary>Maps provider usage onto MEAI's shared token counters.</summary>
+        private static MEAI.UsageDetails BuildUsageDetailsFromOpenAiUsageObject(JObject usage)
+        {
+            long prompt = ReadPromptCacheUsage(usage: usage).Input;
+            int completion = usage[propertyName: "completion_tokens"]?.ToObject<int>() ??
+                             usage[propertyName: "output_tokens"]?.ToObject<int>() ?? 0;
+            long total = usage[propertyName: "total_tokens"]?.Value<long>() ?? 0;
+            MEAI.AdditionalPropertiesDictionary<long> additionalCounts = BuildAdditionalUsageCounts(usage: usage);
+            if (prompt == 0 && completion == 0 && total == 0 &&
+                (additionalCounts == null || additionalCounts.Count == 0))
+                return null;
+
+            if (total == 0) total = prompt + completion;
 
             return new MEAI.UsageDetails
             {
@@ -2375,45 +2905,39 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static MEAI.ChatFinishReason MapFinishReason(string value)
         {
-            if (string.Equals(value, "stop", StringComparison.OrdinalIgnoreCase))
-            {
+            if (string.Equals(a: value, b: "stop", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a: value, b: "end_turn", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a: value, b: "stop_sequence", comparisonType: StringComparison.OrdinalIgnoreCase))
                 return MEAI.ChatFinishReason.Stop;
-            }
 
-            if (string.Equals(value, "length", StringComparison.OrdinalIgnoreCase))
-            {
+            if (string.Equals(a: value, b: "length", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a: value, b: "max_tokens", comparisonType: StringComparison.OrdinalIgnoreCase))
                 return MEAI.ChatFinishReason.Length;
-            }
 
-            if (string.Equals(value, "tool_calls", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(value, "function_call", StringComparison.OrdinalIgnoreCase))
-            {
+            if (string.Equals(a: value, b: "tool_calls", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a: value, b: "tool_use", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a: value, b: "function_call", comparisonType: StringComparison.OrdinalIgnoreCase))
                 return MEAI.ChatFinishReason.ToolCalls;
-            }
 
-            if (string.Equals(value, "content_filter", StringComparison.OrdinalIgnoreCase))
-            {
+            if (string.Equals(a: value, b: "content_filter", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(a: value, b: "refusal", comparisonType: StringComparison.OrdinalIgnoreCase))
                 return MEAI.ChatFinishReason.ContentFilter;
-            }
 
-            return new MEAI.ChatFinishReason(value);
+            return new MEAI.ChatFinishReason(value: value);
         }
 
         /// <summary>Synthetic per-response id for providers that omit the OpenAI response <c>id</c>.</summary>
         private static string SynthResponseId()
         {
-            return "synth_chatcmpl_" + Guid.NewGuid().ToString("N");
+            return "synth_chatcmpl_" + Guid.NewGuid().ToString(format: "N");
         }
 
         private static MEAI.AdditionalPropertiesDictionary<long> BuildAdditionalUsageCounts(JObject usage)
         {
-            if (usage == null)
-            {
-                return null;
-            }
+            if (usage == null) return null;
 
             MEAI.AdditionalPropertiesDictionary<long> counts = new();
-            AddAdditionalUsageCounts(counts, usage, "");
+            AddAdditionalUsageCounts(counts: counts, token: usage, prefix: "");
             return counts.Count > 0 ? counts : null;
         }
 
@@ -2422,44 +2946,36 @@ namespace CoreAI.Infrastructure.Llm
             JToken token,
             string prefix)
         {
-            if (counts == null || token == null)
-            {
-                return;
-            }
+            if (counts == null || token == null) return;
 
             if (token is JObject obj)
             {
                 foreach (JProperty property in obj.Properties())
                 {
-                    string childPrefix = string.IsNullOrEmpty(prefix)
+                    string childPrefix = string.IsNullOrEmpty(value: prefix)
                         ? property.Name
                         : prefix + "." + property.Name;
-                    AddAdditionalUsageCounts(counts, property.Value, childPrefix);
+                    AddAdditionalUsageCounts(counts: counts, token: property.Value, prefix: childPrefix);
                 }
 
                 return;
             }
 
-            if (token.Type != JTokenType.Integer || string.IsNullOrEmpty(prefix))
-            {
-                return;
-            }
+            if (token.Type != JTokenType.Integer || string.IsNullOrEmpty(value: prefix)) return;
 
             long value = token.Value<long>();
             // Only the three counters MEAI types are skipped here; every other leaf (cache reads and
             // writes, reasoning, audio, vendor extensions) keeps its dotted wire path as the key.
             if (value > 0 &&
-                !string.Equals(prefix, "prompt_tokens", StringComparison.Ordinal) &&
-                !string.Equals(prefix, "completion_tokens", StringComparison.Ordinal) &&
-                !string.Equals(prefix, "total_tokens", StringComparison.Ordinal))
-            {
-                counts[prefix] = value;
-            }
+                !string.Equals(a: prefix, b: "prompt_tokens", comparisonType: StringComparison.Ordinal) &&
+                !string.Equals(a: prefix, b: "completion_tokens", comparisonType: StringComparison.Ordinal) &&
+                !string.Equals(a: prefix, b: "total_tokens", comparisonType: StringComparison.Ordinal))
+                counts[key: prefix] = value;
         }
 
         internal static MEAI.ChatResponseUpdate ParseSseDataLineForTests(string dataJson)
         {
-            return ExtractDeltaUpdate(dataJson, new SseToolCallAccumulator());
+            return ExtractDeltaUpdate(json: dataJson, accumulator: new SseToolCallAccumulator());
         }
 
         /// <summary>EditMode tests: simulated streaming updates built from a full response
@@ -2467,7 +2983,7 @@ namespace CoreAI.Infrastructure.Llm
         internal static List<MEAI.ChatResponseUpdate> FullResponseToSimulatedStreamingUpdatesForTests(
             MEAI.ChatResponse response)
         {
-            return FullResponseToSimulatedStreamingUpdates(response).ToList();
+            return FullResponseToSimulatedStreamingUpdates(response: response).ToList();
         }
 
         /// <summary>
@@ -2477,10 +2993,7 @@ namespace CoreAI.Infrastructure.Llm
         internal static MEAI.ChatResponseUpdate AccumulateToolCallDeltasForTests(IEnumerable<string> dataJsonChunks)
         {
             SseToolCallAccumulator accumulator = new();
-            foreach (string dataJson in dataJsonChunks)
-            {
-                ExtractDeltaUpdate(dataJson, accumulator);
-            }
+            foreach (string dataJson in dataJsonChunks) ExtractDeltaUpdate(json: dataJson, accumulator: accumulator);
 
             return accumulator.Flush();
         }
@@ -2496,18 +3009,18 @@ namespace CoreAI.Infrastructure.Llm
             List<MEAI.ChatResponseUpdate> perChunk = new();
             foreach (string dataJson in dataJsonChunks)
             {
-                ExtractDeltaUpdate(dataJson, accumulator);
-                perChunk.Add(accumulator.DrainCompleted());
+                ExtractDeltaUpdate(json: dataJson, accumulator: accumulator);
+                perChunk.Add(item: accumulator.DrainCompleted());
             }
 
-            perChunk.Add(accumulator.Flush());
+            perChunk.Add(item: accumulator.Flush());
             return perChunk;
         }
 
         /// <summary>EditMode tests: direct access to the complete-JSON-object detector.</summary>
         internal static bool IsCompleteJsonObjectForTests(string s)
         {
-            return SseToolCallAccumulator.IsCompleteJsonObject(s);
+            return SseToolCallAccumulator.IsCompleteJsonObject(s: s);
         }
 
         /// <summary>
@@ -2521,7 +3034,7 @@ namespace CoreAI.Infrastructure.Llm
             SseToolCallAccumulator accumulator = new();
             foreach (string dataJson in dataJsonChunks)
             {
-                ExtractDeltaUpdate(dataJson, accumulator);
+                ExtractDeltaUpdate(json: dataJson, accumulator: accumulator);
                 accumulator.DrainCompleted();
             }
 
@@ -2539,11 +3052,9 @@ namespace CoreAI.Infrastructure.Llm
         {
             SseToolCallAccumulator accumulator = new();
             foreach (string fragment in argumentFragments)
-            {
-                accumulator.Feed(0, "call_probe", "probe", fragment);
-            }
+                accumulator.Feed(index: 0, callId: "call_probe", name: "probe", argumentsFragment: fragment);
 
-            return accumulator.ArgumentsCompleteForTests(0);
+            return accumulator.ArgumentsCompleteForTests(index: 0);
         }
 
         /// <summary>EditMode tests: marker key carrying the raw argument string when JSON parsing failed.</summary>
@@ -2558,6 +3069,11 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private sealed class SseToolCallAccumulator
         {
+            internal JObject AnthropicUsage { get; } = new();
+            internal string AnthropicModel { get; set; }
+            internal MEAI.ChatFinishReason? AnthropicFinishReason { get; set; }
+            internal bool AnthropicMessageStopped { get; set; }
+
             /// <summary>Marker key carrying the raw argument string when it failed to parse as JSON.</summary>
             internal const string RawArgumentsKey = ToolCallArgumentMarkers.RawArgumentsKey;
 
@@ -2565,7 +3081,7 @@ namespace CoreAI.Infrastructure.Llm
             internal const string ParseErrorKey = ToolCallArgumentMarkers.ParseErrorKey;
 
             private readonly List<PendingToolCall> _pending = new();
-            private readonly Dictionary<string, PendingToolCall> _pendingById = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, PendingToolCall> _pendingById = new(comparer: StringComparer.Ordinal);
             private readonly Dictionary<int, PendingToolCall> _pendingByIndex = new();
 
             /// <summary>
@@ -2579,8 +3095,8 @@ namespace CoreAI.Infrastructure.Llm
                 int leftIndex = left.Index ?? int.MaxValue;
                 int rightIndex = right.Index ?? int.MaxValue;
                 return leftIndex != rightIndex
-                    ? leftIndex.CompareTo(rightIndex)
-                    : left.Sequence.CompareTo(right.Sequence);
+                    ? leftIndex.CompareTo(value: rightIndex)
+                    : left.Sequence.CompareTo(value: right.Sequence);
             };
 
             // WHY: Tombstones for calls already surfaced by DrainCompleted(). One accumulator instance
@@ -2590,7 +3106,7 @@ namespace CoreAI.Infrastructure.Llm
             // trailing empty deltas) for a call that already drained and EXECUTED from creating a
             // fresh pending entry and running the call a second time.
             private readonly HashSet<int> _drainedIndexes = new();
-            private readonly HashSet<string> _drainedIds = new(StringComparer.Ordinal);
+            private readonly HashSet<string> _drainedIds = new(comparer: StringComparer.Ordinal);
             private bool _warnedIgnoredDrainedFragment;
 
             private readonly ILog _log;
@@ -2606,6 +3122,12 @@ namespace CoreAI.Infrastructure.Llm
 
             internal int FragmentVersion { get; private set; }
 
+            /// <summary>Argument characters fed so far in this response, over all its tool calls.</summary>
+            internal int FedArgumentCharacters { get; private set; }
+
+            /// <summary>Name of the tool call that took the latest fragment; empty until a name arrived.</summary>
+            internal string LastFedToolName { get; private set; } = "";
+
             /// <summary>
             /// The ONE place accumulated arguments turn into a string. Single funnel on purpose: it
             /// keeps the cost countable, and it makes an accidental "just call ToString() to check
@@ -2620,7 +3142,7 @@ namespace CoreAI.Infrastructure.Llm
             /// <summary>EditMode tests: the incremental completeness verdict for one pending index.</summary>
             internal bool ArgumentsCompleteForTests(int index)
             {
-                return _pendingByIndex.TryGetValue(index, out PendingToolCall pending) &&
+                return _pendingByIndex.TryGetValue(key: index, value: out PendingToolCall pending) &&
                        pending.HasCompleteArgumentsJson;
             }
 
@@ -2632,9 +3154,35 @@ namespace CoreAI.Infrastructure.Llm
 
             internal string MessageId => _messageId ??= LatchedOrSyntheticId();
 
-            public SseToolCallAccumulator(ILog log = null)
+            public SseToolCallAccumulator(ILog log = null, bool allowOrphanClose = false)
             {
                 _log = log ?? NullLog.Instance;
+                _think = new ThinkBlockStreamFilter(allowOrphanClose: allowOrphanClose)
+                    { ReasoningSink = span => _thinkSpans.Append(value: span) };
+            }
+
+            private readonly ThinkBlockStreamFilter _think;
+            private readonly StringBuilder _thinkSpans = new();
+
+            /// <summary>
+            /// The visible part of one streamed content chunk; the inline reasoning it closed or continued goes to
+            /// <paramref name="reasoning"/>. A possible tag split across chunks is held until the next one.
+            /// </summary>
+            public string SplitThink(string chunk, out string reasoning)
+            {
+                string visible = string.IsNullOrEmpty(value: chunk) ? "" : _think.ProcessChunk(chunk: chunk);
+                reasoning = _thinkSpans.ToString();
+                _thinkSpans.Clear();
+                return visible;
+            }
+
+            /// <summary>What the stream filter still holds when the stream ends: visible text, or reasoning.</summary>
+            public string FlushThink(out string reasoning)
+            {
+                string tail = _think.Flush();
+                reasoning = _thinkSpans.ToString();
+                _thinkSpans.Clear();
+                return tail;
             }
 
             /// <summary>
@@ -2644,10 +3192,8 @@ namespace CoreAI.Infrastructure.Llm
             /// </summary>
             internal void LatchWireId(string wireId)
             {
-                if (!string.IsNullOrWhiteSpace(wireId) && string.IsNullOrEmpty(LatchedResponseId))
-                {
+                if (!string.IsNullOrWhiteSpace(value: wireId) && string.IsNullOrEmpty(value: LatchedResponseId))
                     LatchedResponseId = wireId.Trim();
-                }
             }
 
             /// <summary>
@@ -2656,15 +3202,9 @@ namespace CoreAI.Infrastructure.Llm
             /// </summary>
             internal string LatchedOrSyntheticId()
             {
-                if (!string.IsNullOrEmpty(LatchedResponseId))
-                {
-                    return LatchedResponseId;
-                }
+                if (!string.IsNullOrEmpty(value: LatchedResponseId)) return LatchedResponseId;
 
-                if (string.IsNullOrEmpty(_syntheticResponseId))
-                {
-                    _syntheticResponseId = SynthResponseId();
-                }
+                if (string.IsNullOrEmpty(value: _syntheticResponseId)) _syntheticResponseId = SynthResponseId();
 
                 return _syntheticResponseId;
             }
@@ -2677,74 +3217,69 @@ namespace CoreAI.Infrastructure.Llm
             /// </summary>
             public void Feed(int? index, string callId, string name, string argumentsFragment)
             {
-                if (!string.IsNullOrEmpty(callId) || !string.IsNullOrEmpty(name) || !string.IsNullOrEmpty(argumentsFragment)) FragmentVersion++;
+                if (!string.IsNullOrEmpty(value: callId) || !string.IsNullOrEmpty(value: name) ||
+                    !string.IsNullOrEmpty(value: argumentsFragment)) FragmentVersion++;
 
-                string stableId = string.IsNullOrWhiteSpace(callId) ? null : callId;
-                PendingToolCall entry = ResolveEntry(index, stableId, name, argumentsFragment);
-                if (entry == null)
-                {
-                    return;
-                }
+                string stableId = string.IsNullOrWhiteSpace(value: callId) ? null : callId;
+                PendingToolCall entry = ResolveEntry(index: index, stableId: stableId, name: name,
+                    argumentsFragment: argumentsFragment);
+                if (entry == null) return;
 
-                if (!string.IsNullOrEmpty(stableId) && string.IsNullOrEmpty(entry.Id))
+                if (!string.IsNullOrEmpty(value: stableId) && string.IsNullOrEmpty(value: entry.Id))
                 {
                     entry.Id = stableId;
-                    _pendingById[stableId] = entry;
+                    _pendingById[key: stableId] = entry;
                 }
 
-                if (!string.IsNullOrEmpty(name))
+                if (!string.IsNullOrEmpty(value: name)) entry.Name = name;
+
+                if (!string.IsNullOrEmpty(value: argumentsFragment))
                 {
-                    entry.Name = name;
+                    entry.AppendArguments(fragment: argumentsFragment);
+                    FedArgumentCharacters += argumentsFragment.Length;
                 }
 
-                if (!string.IsNullOrEmpty(argumentsFragment))
-                {
-                    entry.AppendArguments(argumentsFragment);
-                }
+                if (!string.IsNullOrEmpty(value: entry.Name)) LastFedToolName = entry.Name;
             }
 
             private PendingToolCall ResolveEntry(int? index, string stableId, string name, string argumentsFragment)
             {
-                if (IsDrainedTombstone(index, stableId))
+                if (IsDrainedTombstone(index: index, stableId: stableId))
                 {
                     if (!_warnedIgnoredDrainedFragment)
                     {
                         _warnedIgnoredDrainedFragment = true;
                         _log.Warn(
+                            message:
                             "MeaiOpenAiChatClient: ignoring streamed tool-call fragment for an already-drained call " +
                             $"(index={(index.HasValue ? index.Value.ToString() : "n/a")}, id='{stableId ?? ""}') - " +
                             "provider re-sent cumulative arguments or a trailing empty delta after the call executed.",
-                            LogTag.Llm);
+                            tag: LogTag.Llm);
                     }
 
                     return null;
                 }
 
-                if (!string.IsNullOrEmpty(stableId) &&
-                    _pendingById.TryGetValue(stableId, out PendingToolCall byId))
+                if (!string.IsNullOrEmpty(value: stableId) &&
+                    _pendingById.TryGetValue(key: stableId, value: out PendingToolCall byId))
                 {
-                    AttachIndexIfSafe(byId, index);
+                    AttachIndexIfSafe(entry: byId, index: index);
                     return byId;
                 }
 
-                if (index.HasValue && _pendingByIndex.TryGetValue(index.Value, out PendingToolCall byIndex))
+                if (index.HasValue && _pendingByIndex.TryGetValue(key: index.Value, value: out PendingToolCall byIndex))
                 {
-                    if (!string.IsNullOrEmpty(stableId) &&
-                        !string.IsNullOrEmpty(byIndex.Id) &&
-                        !string.Equals(byIndex.Id, stableId, StringComparison.Ordinal))
-                    {
-                        return CreateEntry(index, stableId);
-                    }
+                    if (!string.IsNullOrEmpty(value: stableId) &&
+                        !string.IsNullOrEmpty(value: byIndex.Id) &&
+                        !string.Equals(a: byIndex.Id, b: stableId, comparisonType: StringComparison.Ordinal))
+                        return CreateEntry(index: index, stableId: stableId);
 
                     return byIndex;
                 }
 
-                if (!index.HasValue && string.IsNullOrEmpty(stableId))
+                if (!index.HasValue && string.IsNullOrEmpty(value: stableId))
                 {
-                    if (_pending.Count == 1)
-                    {
-                        return _pending[0];
-                    }
+                    if (_pending.Count == 1) return _pending[index: 0];
 
                     if (_pending.Count > 1)
                     {
@@ -2752,17 +3287,14 @@ namespace CoreAI.Infrastructure.Llm
                         // whose accumulated argument JSON is still open can own more argument text,
                         // so a single open call among the pending ones is an unambiguous target.
                         PendingToolCall soleOpen = FindSoleOpenPendingCall();
-                        if (soleOpen != null)
-                        {
-                            return soleOpen;
-                        }
+                        if (soleOpen != null) return soleOpen;
 
-                        MarkAmbiguousMissingIndex(name, argumentsFragment);
+                        MarkAmbiguousMissingIndex(name: name, argumentsFragment: argumentsFragment);
                         return null;
                     }
                 }
 
-                return CreateEntry(index, stableId);
+                return CreateEntry(index: index, stableId: stableId);
             }
 
             /// <summary>
@@ -2784,15 +3316,9 @@ namespace CoreAI.Infrastructure.Llm
                 PendingToolCall sole = null;
                 foreach (PendingToolCall pending in _pending)
                 {
-                    if (!IsOpenForMoreArguments(pending))
-                    {
-                        continue;
-                    }
+                    if (!IsOpenForMoreArguments(pending: pending)) continue;
 
-                    if (sole != null)
-                    {
-                        return null;
-                    }
+                    if (sole != null) return null;
 
                     sole = pending;
                 }
@@ -2807,29 +3333,21 @@ namespace CoreAI.Infrastructure.Llm
             /// </summary>
             private bool IsDrainedTombstone(int? index, string stableId)
             {
-                if (!string.IsNullOrEmpty(stableId))
-                {
-                    return _drainedIds.Contains(stableId);
-                }
+                if (!string.IsNullOrEmpty(value: stableId)) return _drainedIds.Contains(item: stableId);
 
-                return index.HasValue && _drainedIndexes.Contains(index.Value);
+                return index.HasValue && _drainedIndexes.Contains(item: index.Value);
             }
 
             private void AttachIndexIfSafe(PendingToolCall entry, int? index)
             {
-                if (!index.HasValue || entry.Index.HasValue)
-                {
-                    return;
-                }
+                if (!index.HasValue || entry.Index.HasValue) return;
 
-                if (_pendingByIndex.TryGetValue(index.Value, out PendingToolCall existing) &&
-                    !ReferenceEquals(existing, entry))
-                {
+                if (_pendingByIndex.TryGetValue(key: index.Value, value: out PendingToolCall existing) &&
+                    !ReferenceEquals(objA: existing, objB: entry))
                     return;
-                }
 
                 entry.Index = index;
-                _pendingByIndex[index.Value] = entry;
+                _pendingByIndex[key: index.Value] = entry;
             }
 
             private PendingToolCall CreateEntry(int? index, string stableId)
@@ -2840,20 +3358,17 @@ namespace CoreAI.Infrastructure.Llm
                     Id = stableId,
                     Sequence = _nextSequence++
                 };
-                _pending.Add(entry);
+                _pending.Add(item: entry);
 
                 if (index.HasValue)
                 {
-                    _pendingByIndex[index.Value] = entry;
+                    _pendingByIndex[key: index.Value] = entry;
                     // WHY: A new call (fresh id) reusing a drained index takes the index over: id-less
                     // follow-up fragments for it must route here, not be swallowed by the tombstone.
-                    _drainedIndexes.Remove(index.Value);
+                    _drainedIndexes.Remove(item: index.Value);
                 }
 
-                if (!string.IsNullOrEmpty(stableId))
-                {
-                    _pendingById[stableId] = entry;
-                }
+                if (!string.IsNullOrEmpty(value: stableId)) _pendingById[key: stableId] = entry;
 
                 return entry;
             }
@@ -2867,20 +3382,18 @@ namespace CoreAI.Infrastructure.Llm
                 int poisoned = 0;
                 foreach (PendingToolCall pending in _pending)
                 {
-                    if (!IsOpenForMoreArguments(pending))
-                    {
-                        continue;
-                    }
+                    if (!IsOpenForMoreArguments(pending: pending)) continue;
 
                     pending.ForceParseError = true;
                     poisoned++;
                 }
 
                 _log.Warn(
+                    message:
                     "MeaiOpenAiChatClient: streamed tool-call fragment had no id/index while multiple calls were pending; " +
                     $"dropping ambiguous fragment and marking {poisoned} still-open call(s) as parse errors " +
                     $"(name='{name ?? ""}', args length={argumentsFragment?.Length ?? 0}).",
-                    LogTag.Llm);
+                    tag: LogTag.Llm);
             }
 
             /// <summary>
@@ -2896,54 +3409,47 @@ namespace CoreAI.Infrastructure.Llm
             /// </summary>
             public MEAI.ChatResponseUpdate DrainCompleted()
             {
-                if (_pending.Count == 0)
-                {
-                    return null;
-                }
+                if (_pending.Count == 0) return null;
 
                 // WHY in place instead of OrderBy().ThenBy(): this runs once per streamed SSE line while
                 // any call is pending, and the LINQ pipeline allocated its iterators, key arrays and
                 // comparers every time to reorder two or three entries. The comparison is a total order
                 // (Sequence is unique), so the sorted result is identical to the stable LINQ one.
-                _pending.Sort(ByProviderOrder);
+                _pending.Sort(comparison: ByProviderOrder);
 
                 List<PendingToolCall> ready = null;
                 foreach (PendingToolCall pending in _pending)
                 {
-                    if (!IsReadyToDrain(pending))
-                    {
+                    if (!IsReadyToDrain(pending: pending))
                         break; // an unready entry blocks everything after it (index-order contract)
-                    }
 
-                    (ready ??= new List<PendingToolCall>()).Add(pending);
+                    (ready ??= new List<PendingToolCall>()).Add(item: pending);
                 }
 
-                if (ready == null)
-                {
-                    return null;
-                }
+                if (ready == null) return null;
 
-                MEAI.ChatResponseUpdate update = new(MEAI.ChatRole.Assistant, "");
+                MEAI.ChatResponseUpdate update = new(role: MEAI.ChatRole.Assistant, content: "");
                 update.Contents = new List<MEAI.AIContent>();
                 foreach (PendingToolCall pending in ready)
                 {
                     Dictionary<string, object> args =
-                        ParseArguments(MaterialiseArguments(pending), pending.Name, pending);
-                    update.Contents.Add(new MEAI.FunctionCallContent(
-                        pending.Id ?? $"sse_{pending.Name}_{Guid.NewGuid():N}",
-                        pending.Name, args));
+                        ParseArguments(argsStr: MaterialiseArguments(pending: pending), name: pending.Name,
+                            pending: pending);
+                    update.Contents.Add(item: new MEAI.FunctionCallContent(
+                        callId: pending.Id ?? $"sse_{pending.Name}_{Guid.NewGuid():N}",
+                        name: pending.Name, arguments: args));
 
-                    _pending.Remove(pending);
-                    if (!string.IsNullOrEmpty(pending.Id))
+                    _pending.Remove(item: pending);
+                    if (!string.IsNullOrEmpty(value: pending.Id))
                     {
-                        _pendingById.Remove(pending.Id);
-                        _drainedIds.Add(pending.Id);
+                        _pendingById.Remove(key: pending.Id);
+                        _drainedIds.Add(item: pending.Id);
                     }
 
                     if (pending.Index.HasValue)
                     {
-                        _pendingByIndex.Remove(pending.Index.Value);
-                        _drainedIndexes.Add(pending.Index.Value);
+                        _pendingByIndex.Remove(key: pending.Index.Value);
+                        _drainedIndexes.Add(item: pending.Index.Value);
                     }
                 }
 
@@ -2955,10 +3461,7 @@ namespace CoreAI.Infrastructure.Llm
 
             private static bool IsReadyToDrain(PendingToolCall pending)
             {
-                if (string.IsNullOrEmpty(pending.Name) || pending.ForceParseError)
-                {
-                    return false;
-                }
+                if (string.IsNullOrEmpty(value: pending.Name) || pending.ForceParseError) return false;
 
                 return pending.HasCompleteArgumentsJson;
             }
@@ -2972,31 +3475,20 @@ namespace CoreAI.Infrastructure.Llm
             internal static bool IsCompleteJsonObject(string s)
             {
                 int i = 0;
-                while (i < s.Length && char.IsWhiteSpace(s[i]))
-                {
-                    i++;
-                }
+                while (i < s.Length && char.IsWhiteSpace(c: s[index: i])) i++;
 
-                if (i >= s.Length || s[i] != '{')
-                {
-                    return false;
-                }
+                if (i >= s.Length || s[index: i] != '{') return false;
 
                 int depth = 0;
                 bool inString = false;
                 for (; i < s.Length; i++)
                 {
-                    char c = s[i];
+                    char c = s[index: i];
                     if (inString)
                     {
                         if (c == '\\')
-                        {
                             i++; // skip the escaped char (covers \" and \\)
-                        }
-                        else if (c == '"')
-                        {
-                            inString = false;
-                        }
+                        else if (c == '"') inString = false;
                     }
                     else if (c == '"')
                     {
@@ -3012,12 +3504,8 @@ namespace CoreAI.Infrastructure.Llm
                         if (depth == 0)
                         {
                             for (i++; i < s.Length; i++)
-                            {
-                                if (!char.IsWhiteSpace(s[i]))
-                                {
+                                if (!char.IsWhiteSpace(c: s[index: i]))
                                     return false; // trailing junk: not exactly one object
-                                }
-                            }
 
                             return true;
                         }
@@ -3029,47 +3517,41 @@ namespace CoreAI.Infrastructure.Llm
 
             public MEAI.ChatResponseUpdate Flush()
             {
-                if (_pending.Count == 0)
-                {
-                    return null;
-                }
+                if (_pending.Count == 0) return null;
 
-                MEAI.ChatResponseUpdate update = new(MEAI.ChatRole.Assistant, "");
+                MEAI.ChatResponseUpdate update = new(role: MEAI.ChatRole.Assistant, content: "");
                 update.Contents = new List<MEAI.AIContent>();
 
                 // WHY: Emit in ascending tool-call index order so the FunctionCallContent order is
                 // deterministic and matches the provider's tool_calls index order (same comparison as
                 // DrainCompleted, so the two can never disagree about "provider order").
-                _pending.Sort(ByProviderOrder);
+                _pending.Sort(comparison: ByProviderOrder);
                 foreach (PendingToolCall pending in _pending)
                 {
-                    if (string.IsNullOrEmpty(pending.Name))
+                    if (string.IsNullOrEmpty(value: pending.Name))
                     {
-                        if (!string.IsNullOrEmpty(pending.Id) || pending.ArgumentsLength > 0)
-                        {
+                        if (!string.IsNullOrEmpty(value: pending.Id) || pending.ArgumentsLength > 0)
                             _log.Warn(
+                                message:
                                 $"MeaiOpenAiChatClient: dropped streamed tool call at {pending.IdentityLabel} - missing function name " +
                                 $"(id='{pending.Id ?? ""}', args length={pending.ArgumentsLength}).",
-                                LogTag.Llm);
-                        }
+                                tag: LogTag.Llm);
 
                         continue;
                     }
 
                     Dictionary<string, object> args =
-                        ParseArguments(MaterialiseArguments(pending), pending.Name, pending);
-                    update.Contents.Add(new MEAI.FunctionCallContent(
-                        pending.Id ?? $"sse_{pending.Name}_{Guid.NewGuid():N}",
-                        pending.Name, args));
+                        ParseArguments(argsStr: MaterialiseArguments(pending: pending), name: pending.Name,
+                            pending: pending);
+                    update.Contents.Add(item: new MEAI.FunctionCallContent(
+                        callId: pending.Id ?? $"sse_{pending.Name}_{Guid.NewGuid():N}",
+                        name: pending.Name, arguments: args));
                 }
 
                 _pending.Clear();
                 _pendingById.Clear();
                 _pendingByIndex.Clear();
-                if (update.Contents.Count == 0)
-                {
-                    return null;
-                }
+                if (update.Contents.Count == 0) return null;
 
                 string wireId = LatchedOrSyntheticId();
                 update.ResponseId = wireId;
@@ -3087,35 +3569,31 @@ namespace CoreAI.Infrastructure.Llm
                 if (pending.ForceParseError)
                 {
                     _log.Warn(
+                        message:
                         $"MeaiOpenAiChatClient: streamed tool call '{name}' ({pending.IdentityLabel}) was marked ambiguous - " +
                         "surfacing raw arguments instead of invoking with possibly merged args.",
-                        LogTag.Llm);
-                    return BuildParseErrorArguments(argsStr);
+                        tag: LogTag.Llm);
+                    return BuildParseErrorArguments(argsStr: argsStr);
                 }
 
-                if (string.IsNullOrEmpty(argsStr))
-                {
-                    return new Dictionary<string, object>();
-                }
+                if (string.IsNullOrEmpty(value: argsStr)) return new Dictionary<string, object>();
 
                 try
                 {
-                    Dictionary<string, object> parsed =
-                        JsonConvert.DeserializeObject<Dictionary<string, object>>(argsStr);
-                    if (parsed != null)
-                    {
-                        return parsed;
-                    }
+                    Dictionary<string, object> parsed = JsonConvert.DeserializeObject<Dictionary<string, object>>(
+                        value: argsStr, settings: ToolExecutionPolicy.RawArgumentJsonSettings(name: name));
+                    if (parsed != null) return parsed;
                 }
                 catch (JsonException ex)
                 {
                     _log.Warn(
+                        message:
                         $"MeaiOpenAiChatClient: streamed tool call '{name}' ({pending.IdentityLabel}) had malformed/truncated " +
                         $"arguments JSON - surfacing raw string instead of empty args: {ex.Message}",
-                        LogTag.Llm);
+                        tag: LogTag.Llm);
                 }
 
-                return BuildParseErrorArguments(argsStr);
+                return BuildParseErrorArguments(argsStr: argsStr);
             }
 
             private static Dictionary<string, object> BuildParseErrorArguments(string argsStr)
@@ -3181,12 +3659,9 @@ namespace CoreAI.Infrastructure.Llm
 
                 public void AppendArguments(string fragment)
                 {
-                    if (string.IsNullOrEmpty(fragment))
-                    {
-                        return;
-                    }
+                    if (string.IsNullOrEmpty(value: fragment)) return;
 
-                    _arguments.Append(fragment);
+                    _arguments.Append(value: fragment);
                     ScanAppended();
                 }
 
@@ -3207,14 +3682,11 @@ namespace CoreAI.Infrastructure.Llm
                             return;
                         }
 
-                        char symbol = _arguments[_scanned];
+                        char symbol = _arguments[index: _scanned];
                         switch (_state)
                         {
                             case ScanState.BeforeObject:
-                                if (char.IsWhiteSpace(symbol))
-                                {
-                                    continue;
-                                }
+                                if (char.IsWhiteSpace(c: symbol)) continue;
 
                                 if (symbol != '{')
                                 {
@@ -3238,13 +3710,8 @@ namespace CoreAI.Infrastructure.Llm
                                 if (_inString)
                                 {
                                     if (symbol == '\\')
-                                    {
                                         _skipEscaped = true;
-                                    }
-                                    else if (symbol == '"')
-                                    {
-                                        _inString = false;
-                                    }
+                                    else if (symbol == '"') _inString = false;
 
                                     continue;
                                 }
@@ -3260,20 +3727,15 @@ namespace CoreAI.Infrastructure.Llm
                                 else if (symbol == '}')
                                 {
                                     _depth--;
-                                    if (_depth == 0)
-                                    {
-                                        _state = ScanState.Closed;
-                                    }
+                                    if (_depth == 0) _state = ScanState.Closed;
                                 }
 
                                 continue;
 
                             case ScanState.Closed:
-                                if (!char.IsWhiteSpace(symbol))
-                                {
+                                if (!char.IsWhiteSpace(c: symbol))
                                     // Trailing junk: not exactly one object, and more text cannot fix it.
                                     _state = ScanState.Invalid;
-                                }
 
                                 continue;
                         }
@@ -3285,12 +3747,76 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>Test hook: exposes the wire-payload message serialization.</summary>
         internal static List<Dictionary<string, object>> BuildMessagesPayloadForTests(List<MEAI.ChatMessage> msgs)
         {
-            return BuildMessagesPayloadStatic(msgs);
+            return BuildMessagesPayloadStatic(msgs: msgs);
         }
 
         private List<Dictionary<string, object>> BuildMessagesPayload(List<MEAI.ChatMessage> msgs)
         {
-            return BuildMessagesPayloadStatic(msgs);
+            List<Dictionary<string, object>> payload = BuildMessagesPayloadStatic(msgs: msgs);
+            if (_settings.ReplayToolReasoning ?? EchoesReasoningContent(apiBaseUrl: _settings.ApiBaseUrl))
+                EchoReasoningContent(msgs: msgs, payload: payload);
+
+            return payload;
+        }
+
+        /// <summary>
+        /// Whether the endpoint wants an assistant message's reasoning back as <c>reasoning_content</c> inside the
+        /// current tool loop: DeepSeek (thinking with tool calls is refused without it) and Moonshot's Kimi API. Other
+        /// wires carry reasoning their own way (Responses items, Anthropic signed blocks) or not at all, and a
+        /// self-hosted server's handling of the field is unverified, so it stays off there.
+        /// </summary>
+        internal static bool EchoesReasoningContent(string apiBaseUrl)
+        {
+            if (!Uri.TryCreate(uriString: apiBaseUrl, uriKind: UriKind.Absolute, result: out Uri endpoint)) return false;
+
+            string host = endpoint.Host.ToLowerInvariant();
+            return host == "api.deepseek.com" || host == "api.moonshot.ai" || host == "api.moonshot.cn";
+        }
+
+        /// <summary>
+        /// Adds each assistant message's reasoning as <c>reasoning_content</c>, only for the messages after the last
+        /// user message (the current turn's tool loop). Reasoning never goes back in a later turn: the stored history
+        /// holds none, and a message before the last user message is never given it here.
+        /// </summary>
+        internal static void EchoReasoningContent(List<MEAI.ChatMessage> msgs, List<Dictionary<string, object>> payload)
+        {
+            int lastUser = FindCurrentTurnBoundary(messages: msgs);
+            Queue<(MEAI.ChatMessage Message, bool InTurn)> assistants = new();
+            for (int i = 0; i < msgs.Count; i++)
+                if (msgs[index: i].Role == MEAI.ChatRole.Assistant)
+                    assistants.Enqueue(item: (msgs[index: i], i > lastUser));
+
+            foreach (Dictionary<string, object> message in payload)
+            {
+                if (message[key: "role"]?.ToString() != "assistant" || assistants.Count == 0) continue;
+
+                (MEAI.ChatMessage assistant, bool inTurn) = assistants.Dequeue();
+                if (!inTurn) continue;
+
+                string reasoning = string.Concat(values: assistant.Contents.OfType<MEAI.TextReasoningContent>()
+                    .Select(part => part.Text));
+                if (!string.IsNullOrEmpty(value: reasoning)) message[key: "reasoning_content"] = reasoning;
+            }
+        }
+
+        private static int FindCurrentTurnBoundary(IReadOnlyList<MEAI.ChatMessage> messages)
+        {
+            int lastUser = -1;
+            int lastVolatile = -1;
+            for (int i = 0; i < messages.Count; i++)
+            {
+                MEAI.ChatMessage message = messages[index: i];
+                if (message.AdditionalProperties?.TryGetValue(key: LlmCompletionRequest.VolatilePromptKey,
+                        value: out object marked) == true && marked is true)
+                    lastVolatile = i;
+                if (message.Role == MEAI.ChatRole.User &&
+                    !message.Contents.Any(part => part is MEAI.FunctionResultContent) &&
+                    !ToolCallHistoryTrimmer.IsCameraFeedback(message: message) &&
+                    !ToolCallHistoryTrimmer.IsToolImageFeedback(message: message))
+                    lastUser = i;
+            }
+
+            return lastVolatile >= 0 ? lastVolatile : lastUser;
         }
 
         private static List<Dictionary<string, object>> BuildMessagesPayloadStatic(List<MEAI.ChatMessage> msgs)
@@ -3315,10 +3841,9 @@ namespace CoreAI.Infrastructure.Llm
                 string content = msg.Text;
                 if (content.Length == 0 && msg.Contents.Count > 0 &&
                     !msg.Contents.Any(part => part is MEAI.TextContent))
-                {
                     // WHY: Reasoning is diagnostic-only; echoing a reasoning-only message as content leaks it into the next prompt.
-                    content = string.Join("\n", msg.Contents.Where(c => c is not MEAI.TextReasoningContent).Select(c => c.ToString()));
-                }
+                    content = string.Join(separator: "\n",
+                        values: msg.Contents.Where(c => c is not MEAI.TextReasoningContent).Select(c => c.ToString()));
 
                 Dictionary<string, object> msgDict = new()
                 {
@@ -3344,42 +3869,21 @@ namespace CoreAI.Infrastructure.Llm
                                 { "role", "tool" }
                             };
                             string toolCallId = functionResult.CallId;
-                            if (string.IsNullOrEmpty(toolCallId) && pendingSyntheticToolCallIds.Count > 0)
-                            {
+                            if (string.IsNullOrEmpty(value: toolCallId) && pendingSyntheticToolCallIds.Count > 0)
                                 // WHY: Pair with the synthetic id the assistant echo emitted for the
                                 // id-less call this result answers (see queue comment above).
                                 toolCallId = pendingSyntheticToolCallIds.Dequeue();
-                            }
 
-                            if (!string.IsNullOrEmpty(toolCallId))
-                            {
-                                resultDict["tool_call_id"] = toolCallId;
-                            }
+                            if (!string.IsNullOrEmpty(value: toolCallId)) resultDict[key: "tool_call_id"] = toolCallId;
 
-                            string resultStr = functionResult.Result switch
-                            {
-                                string s => s,
-                                // WHY: fail-closed. An image result that somehow reached the wire unlifted
-                                // sends its summary text only - never the image bytes as text.
-                                LlmToolImageResult imageResult => imageResult.Text,
-                                // WHY: Newtonsoft serializes System.Text.Json's JsonElement struct by
-                                // reflection into a useless {"ValueKind":N}, which would blind the
-                                // model to its own tool results - emit the element's real JSON.
-                                System.Text.Json.JsonElement je =>
-                                    je.ValueKind == System.Text.Json.JsonValueKind.String
-                                        ? je.GetString() ?? ""
-                                        : je.GetRawText(),
-                                null => "",
-                                _ => JsonConvert.SerializeObject(functionResult.Result)
-                            };
-                            resultDict["content"] = string.IsNullOrEmpty(resultStr) ? "success" : resultStr;
-                            messages.Add(resultDict);
+                            resultDict[key: "content"] = FunctionResultWireText(result: functionResult.Result);
+                            messages.Add(item: resultDict);
                         }
 
                         continue;
                     }
 
-                    msgDict["content"] = content;
+                    msgDict[key: "content"] = content;
                 }
                 else if (msg.Role == MEAI.ChatRole.Assistant && msg.Contents != null)
                 {
@@ -3389,20 +3893,20 @@ namespace CoreAI.Infrastructure.Llm
                         List<Dictionary<string, object>> toolCallsList = new();
                         for (int callIndex = 0; callIndex < funcCalls.Count; callIndex++)
                         {
-                            MEAI.FunctionCallContent call = funcCalls[callIndex];
+                            MEAI.FunctionCallContent call = funcCalls[index: callIndex];
 
                             // WHY: Never invent a RANDOM id: a Guid here could not be reproduced on the
                             // matching tool-role reply, leaving the model with an unanswered call it
                             // then re-issues. Derive a deterministic synthetic id instead and queue
                             // it so the paired tool result (also id-less) reuses the exact same id.
                             string callId = call.CallId;
-                            if (string.IsNullOrEmpty(callId))
+                            if (string.IsNullOrEmpty(value: callId))
                             {
                                 callId = $"synth_{assistantToolCallMessageIndex}_{callIndex}";
-                                pendingSyntheticToolCallIds.Enqueue(callId);
+                                pendingSyntheticToolCallIds.Enqueue(item: callId);
                             }
 
-                            toolCallsList.Add(new Dictionary<string, object>
+                            toolCallsList.Add(item: new Dictionary<string, object>
                             {
                                 { "id", callId },
                                 { "type", "function" },
@@ -3410,20 +3914,20 @@ namespace CoreAI.Infrastructure.Llm
                                     "function", new Dictionary<string, object>
                                     {
                                         { "name", call.Name },
-                                        { "arguments", SerializeToolCallArguments(call.Arguments) }
+                                        { "arguments", SerializeToolCallArguments(arguments: call.Arguments) }
                                     }
                                 }
                             });
                         }
 
                         assistantToolCallMessageIndex++;
-                        msgDict["tool_calls"] = toolCallsList;
+                        msgDict[key: "tool_calls"] = toolCallsList;
                         MEAI.TextContent textContent = msg.Contents.OfType<MEAI.TextContent>().FirstOrDefault();
-                        msgDict["content"] = textContent?.Text ?? "";
+                        msgDict[key: "content"] = textContent?.Text ?? "";
                     }
                     else
                     {
-                        msgDict["content"] = content;
+                        msgDict[key: "content"] = content;
                     }
                 }
                 else
@@ -3431,11 +3935,11 @@ namespace CoreAI.Infrastructure.Llm
                     // WHY: an image-only user message has no TextContent, so `content` is the stringified
                     // fallback ("Microsoft.Extensions.AI.DataContent"); that type name must not reach the
                     // model as a text part next to the image. Image parts are built from the real text.
-                    object wireContent = BuildOpenAiMessageContent(msg.Text, msg.Contents);
-                    msgDict["content"] = wireContent is string ? content : wireContent;
+                    object wireContent = BuildOpenAiMessageContent(text: msg.Text, contents: msg.Contents);
+                    msgDict[key: "content"] = wireContent is string ? content : wireContent;
                 }
 
-                messages.Add(msgDict);
+                messages.Add(item: msgDict);
             }
 
             return messages;
@@ -3452,8 +3956,7 @@ namespace CoreAI.Infrastructure.Llm
         private static string SerializeToolCallArguments(IDictionary<string, object?> arguments)
         {
             if (arguments != null &&
-                arguments.TryGetValue(ToolCallArgumentMarkers.RawArgumentsKey, out object? rawArguments))
-            {
+                arguments.TryGetValue(key: ToolCallArgumentMarkers.RawArgumentsKey, value: out object? rawArguments))
                 return rawArguments switch
                 {
                     string s => s,
@@ -3462,9 +3965,8 @@ namespace CoreAI.Infrastructure.Llm
                     null => "",
                     _ => rawArguments.ToString() ?? ""
                 };
-            }
 
-            return JsonConvert.SerializeObject(arguments ?? new Dictionary<string, object?>());
+            return JsonConvert.SerializeObject(value: arguments ?? new Dictionary<string, object?>());
         }
 
         /// <summary>
@@ -3478,36 +3980,24 @@ namespace CoreAI.Infrastructure.Llm
         {
             List<string> imageUrls = null;
             if (contents != null)
-            {
                 foreach (MEAI.AIContent c in contents)
                 {
-                    string url = TryGetImageUrl(c);
-                    if (!string.IsNullOrEmpty(url))
-                    {
-                        (imageUrls ??= new List<string>()).Add(url);
-                    }
+                    string url = TryGetImageUrl(content: c);
+                    if (!string.IsNullOrEmpty(value: url)) (imageUrls ??= new List<string>()).Add(item: url);
                 }
-            }
 
-            if (imageUrls == null)
-            {
-                return text ?? "";
-            }
+            if (imageUrls == null) return text ?? "";
 
             List<object> parts = new();
-            if (!string.IsNullOrEmpty(text))
-            {
-                parts.Add(new Dictionary<string, object> { { "type", "text" }, { "text", text } });
-            }
+            if (!string.IsNullOrEmpty(value: text))
+                parts.Add(item: new Dictionary<string, object> { { "type", "text" }, { "text", text } });
 
             foreach (string url in imageUrls)
-            {
-                parts.Add(new Dictionary<string, object>
+                parts.Add(item: new Dictionary<string, object>
                 {
                     { "type", "image_url" },
                     { "image_url", new Dictionary<string, object> { { "url", url } } }
                 });
-            }
 
             return parts;
         }
@@ -3516,10 +4006,11 @@ namespace CoreAI.Infrastructure.Llm
         {
             switch (content)
             {
-                case MEAI.DataContent data when IsImageMediaType(data.MediaType):
-                    return AiUserMessageBuilder.GetOrBuildWireUrl(data, NormalizeImageMediaType(data.MediaType),
-                        DataUrlBuilder);
-                case MEAI.UriContent uri when IsImageMediaType(uri.MediaType):
+                case MEAI.DataContent data when IsImageMediaType(mediaType: data.MediaType):
+                    return AiUserMessageBuilder.GetOrBuildWireUrl(content: data,
+                        mediaType: NormalizeImageMediaType(mediaType: data.MediaType),
+                        build: DataUrlBuilder);
+                case MEAI.UriContent uri when IsImageMediaType(mediaType: uri.MediaType):
                     return uri.Uri?.ToString();
                 default:
                     return null;
@@ -3539,62 +4030,127 @@ namespace CoreAI.Infrastructure.Llm
         {
             int prefixLength = 5 + mediaType.Length + 8;
             int base64Length = checked((data.Length + 2) / 3 * 4);
-            return string.Create(prefixLength + base64Length, (mediaType, data), static (span, state) =>
+            return string.Create(length: prefixLength + base64Length, state: (mediaType, data), static (span, state) =>
             {
-                "data:".AsSpan().CopyTo(span);
-                state.mediaType.AsSpan().CopyTo(span.Slice(5));
-                ";base64,".AsSpan().CopyTo(span.Slice(5 + state.mediaType.Length));
-                Convert.TryToBase64Chars(state.data.Span, span.Slice(13 + state.mediaType.Length), out _);
+                "data:".AsSpan().CopyTo(destination: span);
+                state.mediaType.AsSpan().CopyTo(destination: span.Slice(start: 5));
+                ";base64,".AsSpan().CopyTo(destination: span.Slice(start: 5 + state.mediaType.Length));
+                Convert.TryToBase64Chars(bytes: state.data.Span, chars: span.Slice(start: 13 + state.mediaType.Length),
+                    charsWritten: out _);
             });
         }
 
         private static bool IsImageMediaType(string mediaType)
         {
-            return !string.IsNullOrEmpty(mediaType) &&
-                   mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+            return !string.IsNullOrEmpty(value: mediaType) &&
+                   mediaType.StartsWith(value: "image/", comparisonType: StringComparison.OrdinalIgnoreCase);
         }
 
         private static string NormalizeImageMediaType(string mediaType)
         {
-            return string.IsNullOrEmpty(mediaType) ? "image/jpeg" : mediaType;
+            return string.IsNullOrEmpty(value: mediaType) ? "image/jpeg" : mediaType;
+        }
+
+        /// <summary>
+        /// Sets the effort of a Chat Completions request to none in whichever field carries it: the OpenAI
+        /// <c>reasoning_effort</c> or the OpenRouter <c>reasoning</c> object. Returns false when no effort other
+        /// than none was sent.
+        /// </summary>
+        private static bool TurnToolReasoningOff(Dictionary<string, object> request)
+        {
+            if (request.TryGetValue(key: "reasoning_effort", value: out object effortValue))
+            {
+                if (effortValue is string effort && effort == "none") return false;
+
+                request[key: "reasoning_effort"] = "none";
+                return true;
+            }
+
+            if (!request.TryGetValue(key: "reasoning", value: out object routerValue) || routerValue == null ||
+                JToken.FromObject(o: routerValue) is not JObject router)
+                return false;
+
+            string routerEffort = router[propertyName: "effort"]?.ToString();
+            if (routerEffort == "none" || (routerEffort == null && router[propertyName: "max_tokens"] == null))
+                return false;
+
+            router[propertyName: "effort"] = "none";
+            router.Remove(propertyName: "max_tokens");
+            request[key: "reasoning"] = router;
+            return true;
+        }
+
+        /// <summary>
+        /// True when a request's <c>tools</c> value holds at least one entry. WHY not <c>JArray.FromObject</c>: a raw
+        /// provider body may carry a scalar there, and converting it throws before the server's answer is read.
+        /// </summary>
+        private static bool HasToolEntries(object value)
+        {
+            return value switch
+            {
+                JArray array => array.Count > 0,
+                System.Collections.ICollection collection => collection.Count > 0,
+                _ => false
+            };
+        }
+
+        private bool AppliesLearnedToolReasoningOff()
+        {
+            return TryReadCapability(name: LearnedToolReasoningOff, value: out string learned) &&
+                   (learned != LearnedToolReasoningResponses || _settings.ApiSurface != LlmApiSurface.Auto);
         }
 
         /// <summary>Maps the native MEAI tool policy to the shared chat/completions wire contract.</summary>
-        private void ApplyToolCallingOptions(Dictionary<string, object> request, MEAI.ChatOptions options)
+        private void ApplyToolCallingOptions(Dictionary<string, object> request, MEAI.ChatOptions options, bool isGpt62)
         {
-            if (!_supportsNativeToolCalling)
+            bool responsesOnly = _settings.ApiSurface == LlmApiSurface.ChatCompletions && !isGpt62 &&
+                LlmReasoningDialectResolver.RequiresResponsesForTools(apiBaseUrl: _settings.ApiBaseUrl,
+                model: _settings.Model);
+            if (responsesOnly && request.TryGetValue(key: "reasoning_effort", value: out object effort) &&
+                effort is string mode && (mode == "none" || mode == "minimal"))
+                request[key: "reasoning_effort"] = "low";
+
+            if (!SupportsNativeToolsOn(surface: LlmApiSurface.ChatCompletions) || responsesOnly)
             {
-                request.Remove("tools");
-                request.Remove("tool_choice");
-                request.Remove("parallel_tool_calls");
+                request.Remove(key: "tools");
+                request.Remove(key: "tool_choice");
+                request.Remove(key: "parallel_tool_calls");
                 return;
             }
+
+            bool declaresTools = request.TryGetValue(key: "tools", value: out object tools) &&
+                                 HasToolEntries(value: tools);
+            if (declaresTools && _settings.ApiSurface == LlmApiSurface.ChatCompletions &&
+                LlmReasoningDialectResolver.RequiresToolReasoningOff(apiBaseUrl: _settings.ApiBaseUrl,
+                    model: _settings.Model))
+                request[key: "reasoning_effort"] = "none";
+            else if (declaresTools && AppliesLearnedToolReasoningOff())
+                TurnToolReasoningOff(request: request);
 
             // WHY: Explicit per-request policy wins over provider defaults, including raw ExtraBodyJson.
             // The restriction must survive even when there are no tool definitions in this request.
             switch (options?.ToolMode)
             {
                 case MEAI.NoneChatToolMode:
-                    request["tool_choice"] = "none";
+                    request[key: "tool_choice"] = "none";
                     break;
                 case MEAI.AutoChatToolMode:
-                    request["tool_choice"] = "auto";
+                    request[key: "tool_choice"] = "auto";
                     break;
                 case MEAI.RequiredChatToolMode required:
-                    request["tool_choice"] = string.IsNullOrEmpty(required.RequiredFunctionName)
+                    request[key: "tool_choice"] = string.IsNullOrEmpty(value: required.RequiredFunctionName)
                         ? "required"
                         : new Dictionary<string, object>
                         {
-                            ["type"] = "function",
-                            ["function"] = new Dictionary<string, object> { ["name"] = required.RequiredFunctionName }
+                            [key: "type"] = "function",
+                            [key: "function"] = new Dictionary<string, object>
+                                { [key: "name"] = required.RequiredFunctionName }
                         };
                     break;
             }
 
             if (options?.AllowMultipleToolCalls is bool allowMultiple)
-            {
-                request["parallel_tool_calls"] = allowMultiple;
-            }
+                request[key: "parallel_tool_calls"] = allowMultiple;
         }
 
         /// <summary>
@@ -3608,12 +4164,11 @@ namespace CoreAI.Infrastructure.Llm
         {
             List<Dictionary<string, object>> toolsList = new();
             if (options?.Tools != null)
-            {
                 foreach (MEAI.AITool tool in options.Tools)
-                {
-                    if (tool is MEAI.AIFunction af)
-                    {
-                        toolsList.Add(new Dictionary<string, object>
+                    // WHY: A replayed schema is declaration-only; it serializes to the same wire shape
+                    // but carries no invocable binding.
+                    if (tool is MEAI.AIFunctionDeclaration af)
+                        toolsList.Add(item: new Dictionary<string, object>
                         {
                             { "type", "function" },
                             {
@@ -3621,13 +4176,10 @@ namespace CoreAI.Infrastructure.Llm
                                 {
                                     { "name", af.Name },
                                     { "description", af.Description },
-                                    { "parameters", JsonConvert.DeserializeObject(af.JsonSchema.ToString()) }
+                                    { "parameters", JsonConvert.DeserializeObject(value: af.JsonSchema.ToString()) }
                                 }
                             }
                         });
-                    }
-                }
-            }
 
             return toolsList;
         }
@@ -3635,136 +4187,406 @@ namespace CoreAI.Infrastructure.Llm
         private void ApplyBaseRequestOptions(Dictionary<string, object> request, MEAI.ChatOptions options)
         {
             float? temperature = options?.Temperature ?? _settings.TemperatureOverride;
-            if (temperature.HasValue)
+            if (temperature.HasValue) request[key: "temperature"] = temperature.Value;
+
+            int? maxTokens = ResolveRequestTokenCap(options: options);
+            if (maxTokens > 0) request[key: "max_tokens"] = maxTokens.Value;
+        }
+
+        private void ApplyLearnedCapabilities(Dictionary<string, object> request)
+        {
+            if (Compatibility is OpenAiRequestCompatibility compatibility)
             {
-                request["temperature"] = temperature.Value;
+                ApplyCapabilities(request: request, adjustments: compatibility.Snapshot());
+                return;
             }
 
-            int? maxTokens = ResolveRequestTokenCap(options);
-            if (maxTokens > 0)
+            lock (CapabilityGate)
             {
-                request["max_tokens"] = maxTokens.Value;
+                if (SessionCapabilities.TryGetValue(key: CapabilityId, value: out Dictionary<string, string> adjustments))
+                    ApplyCapabilities(request: request, adjustments: adjustments);
             }
         }
 
+        private void ApplyCapabilities(Dictionary<string, object> request, Dictionary<string, string> adjustments)
+        {
+            foreach (KeyValuePair<string, string> adjustment in adjustments)
+            {
+                if (RequiresExactReasoningControl(request: request, parameter: adjustment.Key)) continue;
+                // WHY: some tool contracts require explicit none even when a tool-free request rejected the field.
+                if (adjustment.Key == "reasoning_effort" &&
+                    LlmReasoningDialectResolver.RequiresToolReasoningOff(apiBaseUrl: _settings.ApiBaseUrl,
+                        model: _settings.Model) &&
+                    request.TryGetValue(key: "tools", value: out object tools) &&
+                    JArray.FromObject(o: tools).Count > 0) continue;
+                ApplyCapability(request: request, parameter: adjustment.Key, replacement: adjustment.Value);
+            }
+        }
+
+        private static void ApplyCapability(Dictionary<string, object> request, string parameter, string replacement)
+        {
+            if (!request.TryGetValue(key: parameter, value: out object value)) return;
+            request.Remove(key: parameter);
+            if (replacement == "none") request[key: parameter] = "none";
+            else if (!string.IsNullOrEmpty(value: replacement)) request[key: replacement] = value;
+        }
+
+        private static bool RequiresExactReasoningControl(Dictionary<string, object> request, string parameter)
+        {
+            if (!request.TryGetValue(key: parameter, value: out object value) || value == null) return false;
+            if (parameter == "reasoning_effort")
+                return new[] { "none", "minimal", "xhigh", "max" }.Contains(value: value?.ToString());
+            if (parameter == "enable_thinking") return value is bool enabled && !enabled;
+            if (parameter == "thinking")
+                return JToken.FromObject(o: value) is JObject thinking &&
+                       (thinking[propertyName: "type"]?.Value<string>() == "disabled" ||
+                        thinking[propertyName: "type"]?.Value<string>() == "adaptive");
+            if (parameter == "reasoning" || parameter == "output_config")
+                return JToken.FromObject(o: value) is JObject config &&
+                       new[] { "none", "minimal", "xhigh", "max" }.Contains(value: config[propertyName: "effort"]
+                           ?.Value<string>());
+            if (parameter == "chat_template_kwargs")
+                return JToken.FromObject(o: value) is JObject template &&
+                       template[propertyName: "enable_thinking"]?.Type == JTokenType.Boolean &&
+                       template[propertyName: "enable_thinking"].Value<bool>() == false;
+            return false;
+        }
+
+        private static void ApplyProviderRetryAdjustments(Dictionary<string, object> request)
+        {
+            LlmTransientRetryScope scope = LlmTransientRetryScope.Current;
+            if (scope?.IsProviderAttempt != true) return;
+            foreach (KeyValuePair<string, object> adjustment in scope.Session.BodyAdjustments)
+            {
+                if (RequiresExactReasoningControl(request: request, parameter: adjustment.Key)) continue;
+                if (adjustment.Value == null) request.Remove(key: adjustment.Key);
+                else request[key: adjustment.Key] = adjustment.Value;
+            }
+        }
+
+        private bool TryRepairRejectedParameters(int status, string body, Dictionary<string, object> request,
+            ref bool used)
+        {
+            LlmTransientRetryScope scope = LlmTransientRetryScope.Current;
+            if (scope != null && (!scope.IsProviderAttempt || scope.Session.ParameterRepairUsed)) return false;
+            if (scope != null && scope.Session.AttemptIndex >= scope.Session.MaxAttempts - 1) return false;
+            if (used || status != 400) return false;
+            Dictionary<string, object> before =
+                scope != null ? new Dictionary<string, object>(dictionary: request) : null;
+            if (!TryDisableRejectedReasoning(status: status, body: body, request: request, used: ref used))
+                return false;
+            if (scope != null)
+            {
+                scope.Session.ParameterRepairUsed = true;
+                scope.Session.ParameterRepairAttempts++;
+                foreach (KeyValuePair<string, object> entry in before)
+                    if (!request.TryGetValue(key: entry.Key, value: out object value))
+                        scope.Session.BodyAdjustments[key: entry.Key] = null;
+                    else if (!Equals(objA: entry.Value, objB: value))
+                        scope.Session.BodyAdjustments[key: entry.Key] = value;
+                foreach (KeyValuePair<string, object> entry in request)
+                    if (!before.ContainsKey(key: entry.Key))
+                        scope.Session.BodyAdjustments[key: entry.Key] = entry.Value;
+            }
+
+            return true;
+        }
+
+        private bool TryDisableRejectedReasoning(int status, string body, Dictionary<string, object> request,
+            ref bool used)
+        {
+            if (used || status != 400 || string.IsNullOrEmpty(value: body)) return false;
+            string parameter = "";
+            string message = "";
+            string errorCode = "";
+            try
+            {
+                JObject error = JObject.Parse(json: body)[propertyName: "error"] as JObject;
+                parameter = error?["param"]?.Type == JTokenType.String
+                    ? error[propertyName: "param"].Value<string>()
+                    : "";
+                message = error?["message"]?.Type == JTokenType.String
+                    ? error[propertyName: "message"].Value<string>()
+                    : "";
+                errorCode = error?["code"]?.Type == JTokenType.String
+                    ? error[propertyName: "code"].Value<string>()
+                    : "";
+            }
+            catch (JsonException)
+            {
+                return false;
+            }
+
+            string lower = message.ToLowerInvariant();
+            // WHY: a router (OpenRouter) carries the effort in its own reasoning object and forwards OpenAI's refusal
+            // of tools with an effort; the request has no reasoning_effort to repair, but the fix is the same: none.
+            if (!request.ContainsKey(key: "reasoning_effort") && request.ContainsKey(key: "reasoning") &&
+                request.TryGetValue(key: "tools", value: out object routedTools) &&
+                HasToolEntries(value: routedTools) &&
+                OpenAiApiSurfaceResolver.IsResponsesRequiredRejection(status: status, body: body) &&
+                TurnToolReasoningOff(request: request))
+            {
+                used = true;
+                bool firstRouted = RememberCapability(name: LearnedToolReasoningOff, value: LearnedToolReasoningResponses);
+
+                if (firstRouted)
+                    _log.Warn(message: "MeaiOpenAiChatClient: server rejected reasoning with function tools; retrying " +
+                                       "once with reasoning off. Requests with function tools send reasoning effort " +
+                                       "none to this endpoint and model during this session; requests without " +
+                                       "tools keep their effort.",
+                        tag: LogTag.Llm);
+                return true;
+            }
+
+            string[] optional =
+            {
+                "reasoning_effort", "temperature", "max_tokens", "max_completion_tokens", "parallel_tool_calls",
+                "stream_options", "top_p", "stop", "frequency_penalty", "presence_penalty", "seed", "logprobs",
+                "top_logprobs",
+                "enable_thinking", "chat_template_kwargs", "thinking_budget", "reasoning_budget_tokens", "thinking",
+                "reasoning", "response_format", "verbosity", "max_output_tokens", "include"
+            };
+            if (string.IsNullOrEmpty(value: parameter))
+                parameter = optional.FirstOrDefault(field =>
+                    request.ContainsKey(key: field) && lower.Contains(value: field)) ?? "";
+            if (!request.ContainsKey(key: parameter) || new[]
+                        { "model", "messages", "input", "tools", "tool_choice", "stream", "functions", "function_call" }
+                    .Contains(value: parameter)) return false;
+            bool unsupported = new[]
+                    { "unsupported", "not supported", "unknown", "unrecognized", "not allowed", "not permitted" }
+                .Any(predicate: lower.Contains);
+            bool hasTools = request.TryGetValue(key: "tools", value: out object tools) &&
+                            HasToolEntries(value: tools);
+            bool effortNotNone = parameter == "reasoning_effort" &&
+                                 !string.Equals(a: request[key: parameter]?.ToString(), b: "none",
+                                     comparisonType: StringComparison.OrdinalIgnoreCase);
+            // WHY: "use /v1/responses or set reasoning_effort to 'none'" refuses the combination of tools and an
+            // effort, not the parameter. Learning "reasoning_effort unsupported" from it removed thinking from every
+            // later request of the endpoint, including Auto requests that would have switched to Responses.
+            bool responsesRequired = effortNotNone && hasTools &&
+                                     OpenAiApiSurfaceResolver.IsResponsesRequiredRejection(status: status, body: body);
+            bool reasoningToolConflict = responsesRequired ||
+                                         (parameter == "reasoning_effort" && unsupported &&
+                                          (lower.Contains(value: "not supported with tools") ||
+                                           lower.Contains(value: "unsupported with tools") ||
+                                           lower.Contains(value: "not allowed with tools") ||
+                                           lower.Contains(value: "not permitted with tools")) &&
+                                          hasTools &&
+                                          LlmReasoningDialectResolver.IsOpenAiReasoningModel(
+                                              apiBaseUrl: _settings.ApiBaseUrl,
+                                              model: _settings.Model) &&
+                                          effortNotNone);
+            // WHY: A rejected value or tool combination says nothing about support for the parameter on later turns.
+            bool valueRejection = lower.Contains(value: "value") || lower.Contains(value: "range") ||
+                                  lower.Contains(value: "must be") ||
+                                  lower.Contains(value: "only") || lower.Contains(value: "invalid") ||
+                                  errorCode.IndexOf(value: "value",
+                                      comparisonType: StringComparison.OrdinalIgnoreCase) >= 0;
+            bool parameterRejection = lower.Contains(value: "parameter") || lower.Contains(value: "argument") ||
+                                      lower.Contains(value: "field") ||
+                                      lower.TrimEnd(trimChar: '.').Equals(value: "unsupported " + parameter,
+                                          comparisonType: StringComparison.Ordinal) ||
+                                      lower.TrimEnd(trimChar: '.').Equals(value: parameter + " is not supported",
+                                          comparisonType: StringComparison.Ordinal);
+            bool unsupportedParameter = !valueRejection && !lower.Contains(value: "with tools") &&
+                                        (string.Equals(a: errorCode, b: "unsupported_parameter",
+                                             comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                                         (unsupported && parameterRejection));
+            if (!reasoningToolConflict && !unsupportedParameter) return false;
+            if (!reasoningToolConflict && RequiresExactReasoningControl(request: request, parameter: parameter))
+                return false;
+            string replacement = null;
+            if (parameter == "max_tokens" && lower.Contains(value: "max_completion_tokens"))
+                replacement = "max_completion_tokens";
+            else if (parameter == "max_completion_tokens" && lower.Contains(value: "max_tokens"))
+                replacement = "max_tokens";
+            else if (reasoningToolConflict) replacement = "none";
+            used = true;
+            // WHY: the tool conflict has its own key so tool-free requests keep their effort.
+            string key = reasoningToolConflict ? LearnedToolReasoningOff : parameter;
+            string remembered = reasoningToolConflict && responsesRequired ? LearnedToolReasoningResponses : replacement;
+            bool first = RememberCapability(name: key, value: remembered);
+
+            ApplyCapability(request: request, parameter: parameter, replacement: replacement);
+            if (first)
+                _log.Warn(message: "MeaiOpenAiChatClient: server rejected " + parameter + "; retrying once " +
+                                   (replacement == "none" ? "with reasoning off." :
+                                       replacement == null ? "without that parameter." : "using " + replacement + ".") +
+                                   (reasoningToolConflict
+                                       ? " Requests with function tools send reasoning_effort none to this endpoint " +
+                                         "and model during this session; requests without tools keep their effort."
+                                       : " This adjustment is remembered for this endpoint and model during this session."),
+                    tag: LogTag.Llm);
+            return true;
+        }
+
+        /// <summary>Session capability key: this endpoint and model refuse function tools with a reasoning effort.</summary>
+        private const string LearnedToolReasoningOff = "reasoning_effort+tools";
+
+        /// <summary>
+        /// Value of <see cref="LearnedToolReasoningOff"/> when the refusal named <c>/v1/responses</c>. WHY separate: on
+        /// <c>Auto</c> the same refusal switches the endpoint to Responses, so the "none with tools" fallback learned
+        /// on a <c>ChatCompletions</c> setting must not silently remove thinking from Auto tool turns.
+        /// </summary>
+        private const string LearnedToolReasoningResponses = "responses";
+
         private int? ResolveRequestTokenCap(MEAI.ChatOptions options)
         {
-            if (options?.MaxOutputTokens.HasValue == true)
-            {
-                return options.MaxOutputTokens;
-            }
+            if (options?.MaxOutputTokens.HasValue == true) return options.MaxOutputTokens;
 
-            if (options?.AdditionalProperties?.TryGetValue("coreai.max_tokens_resolved", out object resolved) == true &&
+            if (options?.AdditionalProperties?.TryGetValue(key: "coreai.max_tokens_resolved",
+                    value: out object resolved) == true &&
                 resolved is true)
-            {
                 return null;
-            }
 
             return _settings.MaxTokensOverride;
+        }
+
+        private static int? ReadWireOutputCap(Dictionary<string, object> body)
+        {
+            int maximum = Math.Max(val1: PositiveWireCap(body: body, key: "max_tokens"),
+                val2: Math.Max(val1: PositiveWireCap(body: body, key: "max_completion_tokens"),
+                    val2: PositiveWireCap(body: body, key: "max_output_tokens")));
+            return maximum > 0 ? maximum : (int?)null;
+        }
+
+        private static int EstimateBudgetPrompt(Dictionary<string, object> body, string json,
+            List<MEAI.ChatMessage> messages, MEAI.ChatOptions options)
+        {
+            int bytes = Encoding.UTF8.GetByteCount(s: json);
+            // WHY: a Responses pointer can stand in for charged history that is absent from the JSON.
+            return body.ContainsKey(key: "previous_response_id") || body.ContainsKey(key: "conversation")
+                ? Math.Max(val1: bytes, val2: SubAgentBudgetedChatClient.Estimate(messages: messages, options: options))
+                : bytes;
+        }
+
+        private static int PositiveWireCap(Dictionary<string, object> body, string key)
+        {
+            if (!body.TryGetValue(key: key, value: out object raw)) return 0;
+            if (raw is JValue { Type: JTokenType.Integer } token) raw = token.Value;
+            return raw switch
+            {
+                int value when value > 0 => value,
+                long value when value > 0 && value <= int.MaxValue => (int)value,
+                _ => 0
+            };
         }
 
         private void ApplyProviderSpecificRequestBody(Dictionary<string, object> reqBody, MEAI.ChatOptions options)
         {
             string extraBodyJson = _settings.ExtraBodyJson;
-            if (!string.IsNullOrWhiteSpace(extraBodyJson))
-            {
+            if (!string.IsNullOrWhiteSpace(value: extraBodyJson))
                 try
                 {
-                    JObject extra = JObject.Parse(extraBodyJson);
+                    JObject extra = JObject.Parse(json: extraBodyJson);
                     foreach (JProperty property in extra.Properties())
-                    {
-                        reqBody[property.Name] = property.Value;
-                    }
+                        if (property.Name != "model") reqBody[key: property.Name] = property.Value;
                 }
                 catch (Exception ex)
                 {
-                    _log.Warn($"MeaiOpenAiChatClient: ignored invalid ExtraBodyJson: {ex.Message}", LogTag.Llm);
+                    _log.Warn(message: $"MeaiOpenAiChatClient: ignored invalid ExtraBodyJson: {ex.Message}",
+                        tag: LogTag.Llm);
                 }
-            }
 
             float? temperature = options?.Temperature ?? _settings.TemperatureOverride;
-            if (temperature.HasValue)
-            {
-                SetTypedBodyValue(reqBody, "temperature", temperature.Value);
-            }
+            if (temperature.HasValue) SetTypedBodyValue(request: reqBody, key: "temperature", value: temperature.Value);
 
-            int? maxTokens = ResolveRequestTokenCap(options);
+            int? maxTokens = ResolveRequestTokenCap(options: options);
             if (maxTokens > 0)
             {
-                SetTypedBodyValue(reqBody, "max_tokens", maxTokens.Value);
-                RemoveConflictingTokenCap(reqBody, "max_completion_tokens");
+                SetTypedBodyValue(request: reqBody, key: "max_tokens", value: maxTokens.Value);
+                RemoveConflictingTokenCap(request: reqBody, key: "max_completion_tokens");
             }
             else if (maxTokens.HasValue ||
-                     (options?.AdditionalProperties?.TryGetValue("coreai.max_tokens_resolved", out object resolved) == true &&
+                     (options?.AdditionalProperties?.TryGetValue(key: "coreai.max_tokens_resolved",
+                          value: out object resolved) ==
+                      true &&
                       resolved is true))
             {
-                RemoveConflictingTokenCap(reqBody, "max_tokens");
-                RemoveConflictingTokenCap(reqBody, "max_completion_tokens");
+                RemoveConflictingTokenCap(request: reqBody, key: "max_tokens");
+                RemoveConflictingTokenCap(request: reqBody, key: "max_completion_tokens");
             }
 
-            ApplySamplingOptions(reqBody, options);
-            ApplyReasoningOptions(reqBody, options, maxTokens);
+            ApplySamplingOptions(request: reqBody, options: options);
+            ApplyReasoningOptions(request: reqBody, options: options, maxTokens: maxTokens);
+            ApplyOpenAiReasoningCompatibility(request: reqBody);
+        }
+
+        private static readonly string[] OpenAiForeignReasoningFields =
+        {
+            "enable_thinking", "chat_template_kwargs", "thinking_budget", "reasoning_budget_tokens", "thinking", "reasoning"
+        };
+
+        private static readonly string[] OpenAiReasoningSamplingFields =
+        {
+            "temperature", "top_p", "top_logprobs", "logprobs", "stop", "frequency_penalty", "presence_penalty"
+        };
+
+        private void ApplyOpenAiReasoningCompatibility(Dictionary<string, object> request)
+        {
+            string baseUrl = _settings.ApiBaseUrl;
+            string model = RequestModel(body: request);
+            bool reasoning = LlmReasoningDialectResolver.IsOpenAiReasoningModel(apiBaseUrl: baseUrl, model: model);
+            if (reasoning || LlmReasoningDialectResolver.Resolve(apiBaseUrl: baseUrl, dialect: LlmReasoningDialect.Auto,
+                    effort: LlmReasoningEffort.Default) == LlmReasoningDialect.OpenAi)
+                foreach (string field in OpenAiForeignReasoningFields)
+                    request.Remove(key: field);
+            if (!reasoning)
+            {
+                if (LlmReasoningDialectResolver.IsOpenAiNonReasoningModel(apiBaseUrl: baseUrl, model: model))
+                    request.Remove(key: "reasoning_effort");
+                return;
+            }
+
+            // WHY: Model capabilities apply even with provider-default effort or legacy extra-body settings.
+            if (request.TryGetValue(key: "max_tokens", value: out object cap))
+            {
+                request[key: "max_completion_tokens"] = cap;
+                request.Remove(key: "max_tokens");
+            }
+
+            foreach (string field in OpenAiReasoningSamplingFields)
+                request.Remove(key: field);
         }
 
         private void RemoveConflictingTokenCap(Dictionary<string, object> request, string key)
         {
-            if (request.Remove(key))
-            {
-                WarnTypedBodyConflict();
-            }
+            if (request.Remove(key: key)) WarnTypedBodyConflict();
         }
 
         private void SetTypedBodyValue(Dictionary<string, object> request, string key, object value)
         {
-            if (request.TryGetValue(key, out object existing) &&
-                !JToken.DeepEquals(JToken.FromObject(existing), JToken.FromObject(value)))
-            {
+            if (request.TryGetValue(key: key, value: out object existing) &&
+                !JToken.DeepEquals(t1: JToken.FromObject(o: existing), t2: JToken.FromObject(o: value)))
                 WarnTypedBodyConflict();
-            }
 
-            request[key] = value;
+            request[key: key] = value;
         }
 
         private void WarnTypedBodyConflict()
         {
-            if (Interlocked.Exchange(ref _typedBodyConflictWarned, 1) == 0)
-            {
-                _log.Warn("MeaiOpenAiChatClient: typed request settings override conflicting ExtraBodyJson fields.",
-                    LogTag.Llm);
-            }
+            if (Interlocked.Exchange(location1: ref _typedBodyConflictWarned, value: 1) == 0)
+                _log.Warn(
+                    message: "MeaiOpenAiChatClient: typed request settings override conflicting ExtraBodyJson fields.",
+                    tag: LogTag.Llm);
         }
 
         private void ApplySamplingOptions(Dictionary<string, object> request, MEAI.ChatOptions options)
         {
-            if (options == null)
-            {
-                return;
-            }
+            if (options == null) return;
 
-            if (options.TopP.HasValue)
-            {
-                SetTypedBodyValue(request, "top_p", options.TopP.Value);
-            }
+            if (options.TopP.HasValue) SetTypedBodyValue(request: request, key: "top_p", value: options.TopP.Value);
 
-            if (options.Seed.HasValue)
-            {
-                SetTypedBodyValue(request, "seed", options.Seed.Value);
-            }
+            if (options.Seed.HasValue) SetTypedBodyValue(request: request, key: "seed", value: options.Seed.Value);
 
             if (options.StopSequences != null && options.StopSequences.Count > 0)
-            {
-                SetTypedBodyValue(request, "stop", options.StopSequences);
-            }
+                SetTypedBodyValue(request: request, key: "stop", value: options.StopSequences);
 
             if (options.FrequencyPenalty.HasValue)
-            {
-                SetTypedBodyValue(request, "frequency_penalty", options.FrequencyPenalty.Value);
-            }
+                SetTypedBodyValue(request: request, key: "frequency_penalty", value: options.FrequencyPenalty.Value);
 
             if (options.PresencePenalty.HasValue)
-            {
-                SetTypedBodyValue(request, "presence_penalty", options.PresencePenalty.Value);
-            }
+                SetTypedBodyValue(request: request, key: "presence_penalty", value: options.PresencePenalty.Value);
 
             if (options.ResponseFormat is MEAI.ChatResponseFormatJson json)
             {
@@ -3773,150 +4595,308 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     Dictionary<string, object> schema = new()
                     {
-                        ["name"] = string.IsNullOrEmpty(json.SchemaName) ? "response" : json.SchemaName,
-                        ["schema"] = JToken.Parse(json.Schema.Value.GetRawText())
+                        [key: "name"] = string.IsNullOrEmpty(value: json.SchemaName) ? "response" : json.SchemaName,
+                        [key: "schema"] = JToken.Parse(json: json.Schema.Value.GetRawText())
                     };
-                    if (!string.IsNullOrEmpty(json.SchemaDescription))
-                    {
-                        schema["description"] = json.SchemaDescription;
-                    }
+                    if (!string.IsNullOrEmpty(value: json.SchemaDescription))
+                        schema[key: "description"] = json.SchemaDescription;
 
-                    format["type"] = "json_schema";
-                    format["json_schema"] = schema;
+                    format[key: "type"] = "json_schema";
+                    format[key: "json_schema"] = schema;
                 }
                 else
                 {
-                    format["type"] = "json_object";
+                    format[key: "type"] = "json_object";
                 }
 
-                SetTypedBodyValue(request, "response_format", format);
+                SetTypedBodyValue(request: request, key: "response_format", value: format);
             }
             else if (options.ResponseFormat is MEAI.ChatResponseFormatText)
             {
-                SetTypedBodyValue(request, "response_format", new Dictionary<string, object> { ["type"] = "text" });
+                SetTypedBodyValue(request: request, key: "response_format",
+                    value: new Dictionary<string, object> { [key: "type"] = "text" });
             }
         }
 
         private void ApplyReasoningOptions(Dictionary<string, object> request, MEAI.ChatOptions options, int? maxTokens)
         {
             LlmReasoningOptions? requested = null;
-            if (options?.AdditionalProperties?.TryGetValue("coreai.reasoning", out object value) == true &&
+            if (options?.AdditionalProperties?.TryGetValue(key: "coreai.reasoning", value: out object value) == true &&
                 value is LlmReasoningOptions reasoning)
-            {
                 requested = reasoning;
-            }
 
             LlmReasoningEffort effort = requested.HasValue && requested.Value.Effort != LlmReasoningEffort.Default
-                ? requested.Value.Effort : _settings.ReasoningEffort;
+                ? requested.Value.Effort
+                : _settings.ReasoningEffort;
             bool typedEffort = effort != LlmReasoningEffort.Default;
             int? budget = requested?.BudgetTokens ?? (_settings.ThinkingBudgetTokens > 0
-                ? _settings.ThinkingBudgetTokens : (int?)null);
-            if (!typedEffort && !_settings.SendReasoningControls)
-            {
-                return;
-            }
+                ? _settings.ThinkingBudgetTokens
+                : (int?)null);
+            if (!typedEffort && !_settings.SendReasoningControls) return;
 
-            // WHY: Existing profiles use Qwen controls on every host; Auto preserves their exact wire contract.
+            // WHY: Legacy Qwen profiles retain their wire contract, while known cloud hosts select their own dialect.
             LlmReasoningDialect dialect = !typedEffort && _settings.ReasoningDialect == LlmReasoningDialect.Auto
-                ? LlmReasoningDialect.QwenTemplate
-                : LlmReasoningDialectResolver.Resolve(_settings.ApiBaseUrl, _settings.ReasoningDialect, effort,
-                    _settings.ReasoningMode);
-            if (!typedEffort)
-            {
-                effort = _settings.EnableReasoning ? LlmReasoningEffort.Medium : LlmReasoningEffort.None;
-            }
+                ? LlmReasoningDialectResolver.Resolve(apiBaseUrl: _settings.ApiBaseUrl,
+                    dialect: LlmReasoningDialect.Auto, effort: effort)
+                : LlmReasoningDialectResolver.Resolve(apiBaseUrl: _settings.ApiBaseUrl,
+                    dialect: _settings.ReasoningDialect, effort: effort,
+                    legacyMode: _settings.ReasoningMode);
+            if (dialect != LlmReasoningDialect.Off &&
+                LlmReasoningDialectResolver.IsOpenAiReasoningModel(apiBaseUrl: _settings.ApiBaseUrl,
+                    model: RequestModel(body: request)))
+                dialect = LlmReasoningDialect.OpenAi;
+            if (!typedEffort) effort = _settings.EnableReasoning ? LlmReasoningEffort.Medium : LlmReasoningEffort.None;
 
             string effortText = effort.ToString().ToLowerInvariant();
             switch (dialect)
             {
                 case LlmReasoningDialect.OpenAi:
-                    SetTypedBodyValue(request, "reasoning_effort", effortText);
+                    if (LlmReasoningDialectResolver.IsOpenAiNonReasoningModel(apiBaseUrl: _settings.ApiBaseUrl,
+                            model: _settings.Model))
+                    {
+                        request.Remove(key: "reasoning_effort");
+                        break;
+                    }
+
+                    SetTypedBodyValue(request: request, key: "reasoning_effort", value: effortText);
                     if (maxTokens > 0)
                     {
-                        request.Remove("max_tokens");
-                        SetTypedBodyValue(request, "max_completion_tokens", maxTokens.Value);
+                        request.Remove(key: "max_tokens");
+                        SetTypedBodyValue(request: request, key: "max_completion_tokens", value: maxTokens.Value);
                     }
+
                     break;
                 case LlmReasoningDialect.OpenRouter:
-                    Dictionary<string, object> routerReasoning = new() { ["effort"] = effortText };
-                    if (budget > 0)
-                    {
-                        routerReasoning["max_tokens"] = budget.Value;
-                    }
-                    SetTypedBodyValue(request, "reasoning", routerReasoning);
+                    Dictionary<string, object> routerReasoning = new() { [key: "effort"] = effortText };
+                    if (budget > 0 && effort != LlmReasoningEffort.None)
+                        routerReasoning[key: "max_tokens"] = budget.Value;
+                    SetTypedBodyValue(request: request, key: "reasoning", value: routerReasoning);
                     break;
                 case LlmReasoningDialect.QwenTemplate:
+                    if (effort == LlmReasoningEffort.Max || effort == LlmReasoningEffort.XHigh)
+                        throw new NotSupportedException(
+                            message:
+                            "This thinking-template dialect has no XHigh/Max effort mapping. Configure a provider-specific dialect instead.");
                     bool enabled = effort != LlmReasoningEffort.None;
-                    SetTypedBodyValue(request, "enable_thinking", enabled);
-                    if (request.TryGetValue("chat_template_kwargs", out object template) &&
-                        template is JObject templateObject && templateObject.TryGetValue("enable_thinking", out JToken flag) &&
-                        !JToken.DeepEquals(flag, new JValue(enabled)))
-                    {
+                    SetTypedBodyValue(request: request, key: "enable_thinking", value: enabled);
+                    if (request.TryGetValue(key: "chat_template_kwargs", value: out object template) &&
+                        template is JObject templateObject &&
+                        templateObject.TryGetValue(propertyName: "enable_thinking", value: out JToken flag) &&
+                        !JToken.DeepEquals(t1: flag, t2: new JValue(value: enabled)))
                         WarnTypedBodyConflict();
-                    }
-                    ApplyChatTemplateThinkingFlag(request, enabled);
-                    if (budget > 0)
-                    {
-                        SetTypedBodyValue(request, "thinking_budget", budget.Value);
-                    }
+                    ApplyChatTemplateThinkingFlag(reqBody: request, enableThinking: enabled);
+                    if (budget > 0) SetTypedBodyValue(request: request, key: "thinking_budget", value: budget.Value);
                     break;
                 case LlmReasoningDialect.LlamaCpp:
-                    SetTypedBodyValue(request, "reasoning_effort", effortText);
-                    ApplyChatTemplateThinkingFlag(request, effort != LlmReasoningEffort.None);
+                    SetTypedBodyValue(request: request, key: "reasoning_effort", value: effortText);
+                    ApplyChatTemplateThinkingFlag(reqBody: request, enableThinking: effort != LlmReasoningEffort.None);
                     if (budget > 0)
-                    {
-                        SetTypedBodyValue(request, "reasoning_budget_tokens", budget.Value);
-                    }
+                        SetTypedBodyValue(request: request, key: "reasoning_budget_tokens", value: budget.Value);
                     break;
                 case LlmReasoningDialect.AnthropicCompat:
+                    string claudeModel = (_settings.Model ?? "").ToLowerInvariant().Replace(oldChar: '.', newChar: '-');
+                    if (effort == LlmReasoningEffort.None &&
+                        (claudeModel.StartsWith(value: "claude-sonnet-5-5", comparisonType: StringComparison.Ordinal) ||
+                         claudeModel.StartsWith(value: "claude-opus-5-5", comparisonType: StringComparison.Ordinal) ||
+                         claudeModel.StartsWith(value: "claude-fable-", comparisonType: StringComparison.Ordinal) ||
+                         claudeModel.StartsWith(value: "claude-mythos-", comparisonType: StringComparison.Ordinal)))
+                        throw new NotSupportedException(
+                            message:
+                            "This Claude model cannot disable thinking. Off cannot be mapped to a mode that still thinks.");
+                    if (effort == LlmReasoningEffort.Minimal &&
+                        LlmReasoningDialectResolver.UsesAnthropicAdaptiveThinking(model: _settings.Model))
+                        throw new NotSupportedException(
+                            message:
+                            "Adaptive Claude does not define Minimal effort. Select Low or Off where supported.");
+                    if (LlmReasoningDialectResolver.UsesAnthropicAdaptiveThinking(model: _settings.Model) &&
+                        !budget.HasValue && effort != LlmReasoningEffort.None && effort != LlmReasoningEffort.Minimal)
+                    {
+                        SetTypedBodyValue(request: request, key: "thinking",
+                            value: new Dictionary<string, object> { [key: "type"] = "adaptive" });
+                        JObject outputConfig = request.TryGetValue(key: "output_config", value: out object output) &&
+                                               output != null
+                            ? JObject.FromObject(o: output)
+                            : new JObject();
+                        outputConfig[propertyName: "effort"] = effortText;
+                        SetTypedBodyValue(request: request, key: "output_config", value: outputConfig);
+                        break;
+                    }
+
+                    if (effort == LlmReasoningEffort.Max || effort == LlmReasoningEffort.XHigh)
+                        throw new NotSupportedException(
+                            message:
+                            "XHigh/Max requires an adaptive Claude model and no fixed thinking budget; it cannot be represented by a smaller fixed budget.");
                     Dictionary<string, object> thinking = new()
                     {
-                        ["type"] = effort == LlmReasoningEffort.None ? "disabled" : "enabled"
+                        [key: "type"] = effort == LlmReasoningEffort.None ? "disabled" : "enabled"
                     };
                     if (effort != LlmReasoningEffort.None)
                     {
                         int defaultBudget = effort switch
                         {
                             LlmReasoningEffort.High => 8192,
-                            LlmReasoningEffort.XHigh => 16384,
                             LlmReasoningEffort.Medium => 4096,
                             _ => 1024
                         };
-                        thinking["budget_tokens"] = Math.Max(1024, budget ?? defaultBudget);
+                        thinking[key: "budget_tokens"] = Math.Max(val1: 1024, val2: budget ?? defaultBudget);
                     }
-                    SetTypedBodyValue(request, "thinking", thinking);
+
+                    SetTypedBodyValue(request: request, key: "thinking", value: thinking);
+                    if (effort == LlmReasoningEffort.None &&
+                        request.TryGetValue(key: "output_config", value: out object rawOutput) && rawOutput != null)
+                    {
+                        JObject offOutput = JObject.FromObject(o: rawOutput);
+                        offOutput.Remove(propertyName: "effort");
+                        SetTypedBodyValue(request: request, key: "output_config", value: offOutput);
+                    }
+
                     break;
                 case LlmReasoningDialect.GeminiCompat:
-                    effortText = effort switch
-                    {
-                        LlmReasoningEffort.Minimal => "low",
-                        LlmReasoningEffort.XHigh => "high",
-                        _ => effortText
-                    };
-                    SetTypedBodyValue(request, "reasoning_effort", effortText);
+                    if (effort == LlmReasoningEffort.Max)
+                        throw new NotSupportedException(
+                            message:
+                            "Gemini does not define Max effort. Select a supported mode or configure a different provider dialect.");
+                    string geminiModel = (_settings.Model ?? "").ToLowerInvariant();
+                    if (effort == LlmReasoningEffort.None &&
+                        (geminiModel.StartsWith(value: "gemini-3", comparisonType: StringComparison.Ordinal) ||
+                         geminiModel.StartsWith(value: "gemini-4", comparisonType: StringComparison.Ordinal) ||
+                         geminiModel.StartsWith(value: "gemini-2.5-pro", comparisonType: StringComparison.Ordinal)))
+                        throw new NotSupportedException(
+                            message: "This Gemini model cannot disable thinking. Select a supported effort mode.");
+                    SetTypedBodyValue(request: request, key: "reasoning_effort", value: effortText);
                     break;
                 case LlmReasoningDialect.PassthroughEffort:
-                    SetTypedBodyValue(request, "reasoning_effort", effortText);
+                    SetTypedBodyValue(request: request, key: "reasoning_effort", value: effortText);
                     break;
             }
+        }
+
+        private bool AllowsOrphanThinkClose => _settings.AllowOrphanThinkClose ??
+            (_settings.ReasoningDialect == LlmReasoningDialect.QwenTemplate ||
+             _settings.ReasoningDialect == LlmReasoningDialect.LlamaCpp ||
+             (Uri.TryCreate(uriString: _settings.ApiBaseUrl, uriKind: UriKind.Absolute, result: out Uri endpoint) &&
+              endpoint.IsLoopback));
+
+        /// <summary>
+        /// Starts the journal record of one request when the host attached a journal scope to the options
+        /// (<see cref="CoreAI.Diagnostics.AgentRequestJournalScope.Attach"/>); null otherwise. Text is recorded only
+        /// while this endpoint logs its input (<see cref="IOpenAiHttpSettings.LogLlmInput"/>).
+        /// </summary>
+        private AgentRequestRecorder BeginJournalRecord(MEAI.ChatOptions? options, bool streaming)
+        {
+            AgentRequestJournalScope scope = AgentRequestJournalScope.Of(options: options);
+            if (scope == null) return null;
+
+            LlmReasoningEffort effort = _settings.ReasoningEffort;
+            if (options?.AdditionalProperties?.TryGetValue(key: "coreai.reasoning", value: out object value) == true &&
+                value is LlmReasoningOptions reasoning && reasoning.Effort != LlmReasoningEffort.Default)
+                effort = reasoning.Effort;
+
+            return scope.Begin(streaming: streaming, effortResolved: effort.ToString().ToLowerInvariant(),
+                contentAllowed: _settings.LogLlmInput,
+                partsOfBody: body => LlmChatMessageAssembly.PartsOfWireBody(bodyJson: body), model: _settings.Model,
+                credential: _settings.ApiKey);
+        }
+
+        internal static string SurfaceName(LlmApiSurface surface)
+        {
+            return surface switch
+            {
+                LlmApiSurface.Responses => "responses",
+                LlmApiSurface.AnthropicMessages => "anthropic_messages",
+                LlmApiSurface.ChatCompletions => "chat_completions",
+                _ => surface.ToString().ToLowerInvariant()
+            };
+        }
+
+        /// <summary>
+        /// The reasoning fields of a request body as one line (<c>reasoning_effort=high</c>,
+        /// <c>reasoning.effort=low, reasoning.summary=auto</c>, <c>thinking.type=enabled, thinking.budget_tokens=4096</c>);
+        /// empty when the body carries none.
+        /// </summary>
+        internal static string DescribeSentEffort(IDictionary<string, object> body)
+        {
+            if (body == null) return "";
+
+            List<string> fields = new();
+            AddField(fields: fields, name: "reasoning_effort", value: Field(container: body, key: "reasoning_effort"));
+            AddNested(fields: fields, name: "reasoning", container: Field(container: body, key: "reasoning"));
+            AddNested(fields: fields, name: "thinking", container: Field(container: body, key: "thinking"));
+            AddField(fields: fields, name: "output_config.effort",
+                value: Field(container: Field(container: body, key: "output_config"), key: "effort"));
+            AddField(fields: fields, name: "enable_thinking", value: Field(container: body, key: "enable_thinking"));
+            AddField(fields: fields, name: "chat_template_kwargs.enable_thinking",
+                value: Field(container: Field(container: body, key: "chat_template_kwargs"), key: "enable_thinking"));
+            AddField(fields: fields, name: "thinking_budget", value: Field(container: body, key: "thinking_budget"));
+            AddField(fields: fields, name: "reasoning_budget_tokens",
+                value: Field(container: body, key: "reasoning_budget_tokens"));
+            return string.Join(separator: ", ", values: fields);
+        }
+
+        private static object Field(object container, string key)
+        {
+            switch (container)
+            {
+                case IDictionary<string, object> dictionary:
+                    return dictionary.TryGetValue(key: key, value: out object value) ? value : null;
+                case JObject json:
+                    return json[propertyName: key];
+                default:
+                    return null;
+            }
+        }
+
+        private static void AddNested(List<string> fields, string name, object container)
+        {
+            switch (container)
+            {
+                case IDictionary<string, object> dictionary:
+                    foreach (KeyValuePair<string, object> pair in dictionary)
+                        AddField(fields: fields, name: name + "." + pair.Key, value: pair.Value);
+                    break;
+                case JObject json:
+                    foreach (JProperty property in json.Properties())
+                        AddField(fields: fields, name: name + "." + property.Name, value: property.Value);
+                    break;
+                default:
+                    AddField(fields: fields, name: name, value: container);
+                    break;
+            }
+        }
+
+        private static void AddField(List<string> fields, string name, object value)
+        {
+            if (value == null || value is JToken { Type: JTokenType.Null }) return;
+
+            string text = value switch
+            {
+                bool flag => flag ? "true" : "false",
+                JValue json => Convert.ToString(value: json.Value,
+                    provider: System.Globalization.CultureInfo.InvariantCulture)?.ToLowerInvariant() ?? "",
+                JToken json => json.ToString(formatting: Formatting.None),
+                IFormattable number => number.ToString(format: null,
+                    formatProvider: System.Globalization.CultureInfo.InvariantCulture),
+                _ => value.ToString()
+            };
+            fields.Add(item: name + "=" + text);
         }
 
         private static void ApplyChatTemplateThinkingFlag(Dictionary<string, object> reqBody, bool enableThinking)
         {
             const string key = "chat_template_kwargs";
-            if (reqBody.TryGetValue(key, out object existing) && existing is JObject jObject)
+            if (reqBody.TryGetValue(key: key, value: out object existing) && existing is JObject jObject)
             {
-                jObject["enable_thinking"] = enableThinking;
+                jObject[propertyName: "enable_thinking"] = enableThinking;
                 return;
             }
 
             if (existing is Dictionary<string, object> dict)
             {
-                dict["enable_thinking"] = enableThinking;
+                dict[key: "enable_thinking"] = enableThinking;
                 return;
             }
 
-            reqBody[key] = new Dictionary<string, object>
+            reqBody[key: key] = new Dictionary<string, object>
             {
                 { "enable_thinking", enableThinking }
             };
@@ -3928,27 +4908,15 @@ namespace CoreAI.Infrastructure.Llm
 
         public object? GetService(Type serviceType, object? serviceKey = null)
         {
-            if (serviceType == null)
-            {
-                throw new ArgumentNullException(nameof(serviceType));
-            }
+            if (serviceType == null) throw new ArgumentNullException(paramName: nameof(serviceType));
 
-            if (serviceKey != null)
-            {
-                return null;
-            }
+            if (serviceKey != null) return null;
 
-            if (serviceType == typeof(MEAI.ChatClientMetadata))
-            {
-                return BuildClientMetadata();
-            }
+            if (serviceType == typeof(MEAI.ChatClientMetadata)) return BuildClientMetadata();
 
             // WHY: self fallback for MEAI middleware that resolves the inner client by its own
             // type (IChatClient or this concrete type) instead of asking for metadata.
-            if (serviceType.IsInstanceOfType(this))
-            {
-                return this;
-            }
+            if (serviceType.IsInstanceOfType(o: this)) return this;
 
             return null;
         }
@@ -3962,31 +4930,28 @@ namespace CoreAI.Infrastructure.Llm
         private MEAI.ChatClientMetadata BuildClientMetadata()
         {
             string baseUrl = _settings.ApiBaseUrl ?? "";
-            string providerName = baseUrl.IndexOf("openrouter", StringComparison.OrdinalIgnoreCase) >= 0
-                ? "openrouter"
-                : "openai";
+            string providerName =
+                baseUrl.IndexOf(value: "openrouter", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0
+                    ? "openrouter"
+                    : "openai";
 
             Uri providerUri = null;
             string trimmedUrl = baseUrl.Trim();
-            if (!string.IsNullOrEmpty(trimmedUrl))
-            {
+            if (!string.IsNullOrEmpty(value: trimmedUrl))
                 try
                 {
-                    providerUri = new Uri(trimmedUrl);
+                    providerUri = new Uri(uriString: trimmedUrl);
                 }
                 catch (UriFormatException)
                 {
                     providerUri = null;
                 }
-            }
 
             string model = _settings.Model?.Trim();
-            if (string.IsNullOrEmpty(model))
-            {
-                model = null;
-            }
+            if (string.IsNullOrEmpty(value: model)) model = null;
 
-            return new MEAI.ChatClientMetadata(providerName, providerUri, model);
+            return new MEAI.ChatClientMetadata(providerName: providerName, providerUri: providerUri,
+                defaultModelId: model);
         }
     }
 }

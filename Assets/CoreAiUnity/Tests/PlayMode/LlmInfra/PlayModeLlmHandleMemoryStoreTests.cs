@@ -26,37 +26,39 @@ namespace CoreAI.Tests.PlayMode
             InMemoryStore store = new();
             IAgentMemoryStore seen = null;
             PlayModeProductionLikeLlmHandle handle = new(
-                original,
-                PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp,
+                client: original,
+                resolvedBackend: PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp,
                 rebuildWithMemoryStore: memoryStore =>
                 {
                     seen = memoryStore;
                     return rebuilt;
                 });
 
-            ILlmClient wrapped = handle.WrapWithMemoryStore(store);
+            ILlmClient wrapped = handle.WrapWithMemoryStore(memoryStore: store);
 
-            Assert.AreSame(rebuilt, wrapped);
-            Assert.AreSame(store, seen);
+            Assert.AreSame(expected: rebuilt, actual: wrapped);
+            Assert.AreSame(expected: store, actual: seen);
         }
 
         [Test]
         public void WrapWithMemoryStore_LiveBackendWithoutRebuildPath_Throws()
         {
             PlayModeProductionLikeLlmHandle handle = new(
-                new SentinelLlmClient(),
-                PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp);
+                client: new SentinelLlmClient(),
+                resolvedBackend: PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp);
 
-            Assert.Throws<InvalidOperationException>(() => handle.WrapWithMemoryStore(new InMemoryStore()));
+            Assert.Throws<InvalidOperationException>(() =>
+                handle.WrapWithMemoryStore(memoryStore: new InMemoryStore()));
         }
 
         [Test]
         public void WrapWithMemoryStore_OfflineStub_IsReturnedUnchanged()
         {
             SentinelLlmClient stub = new();
-            PlayModeProductionLikeLlmHandle handle = new(stub, PlayModeProductionLikeLlmBackend.Offline);
+            PlayModeProductionLikeLlmHandle handle = new(client: stub,
+                resolvedBackend: PlayModeProductionLikeLlmBackend.Offline);
 
-            Assert.AreSame(stub, handle.WrapWithMemoryStore(new InMemoryStore()));
+            Assert.AreSame(expected: stub, actual: handle.WrapWithMemoryStore(memoryStore: new InMemoryStore()));
         }
 
         [Test]
@@ -66,21 +68,25 @@ namespace CoreAI.Tests.PlayMode
             Assert.Ignore("COREAI_LLM is not set: HTTP LLM clients are excluded from the build.");
 #else
             PlayModeOpenAiTestConfig.ResolvedConfig config = new(
-                "http://offline.invalid/v1", "", "offline-model", streaming: false, nativeTools: true,
+                baseUrl: "http://offline.invalid/v1", apiKey: "", model: "offline-model", streaming: false,
+                nativeTools: true,
                 extraBodyJson: "");
             PlayModeProductionLikeLlmHandle handle =
-                PlayModeProductionLikeLlmFactory.CreateOpenAiHandle(config, 0.1f, 5);
+                PlayModeProductionLikeLlmFactory.CreateOpenAiHandle(config: config, temperature: 0.1f,
+                    timeoutSeconds: 5);
             try
             {
                 MeaiLlmClient bare = (MeaiLlmClient)handle.Client;
-                MeaiLlmClient wrapped = (MeaiLlmClient)handle.WrapWithMemoryStore(new InMemoryStore());
+                MeaiLlmClient wrapped = (MeaiLlmClient)handle.WrapWithMemoryStore(memoryStore: new InMemoryStore());
                 List<ILlmTool> memoryOnly = new() { new MemoryLlmTool() };
 
-                Assert.AreEqual(0, bare.BuildAIFunctions(memoryOnly, BuiltInAgentRoleIds.Programmer).Count,
-                    "the raw factory client carries no store, so memory cannot bind there");
-                Assert.AreEqual(1, wrapped.BuildAIFunctions(memoryOnly, BuiltInAgentRoleIds.Programmer).Count,
-                    "the wrapped client must bind the memory tool");
-                Assert.IsTrue(wrapped.SupportsNativeToolCalling);
+                Assert.AreEqual(expected: 0,
+                    actual: bare.BuildAIFunctions(tools: memoryOnly, roleId: BuiltInAgentRoleIds.Agent).Count,
+                    message: "the raw factory client carries no store, so memory cannot bind there");
+                Assert.AreEqual(expected: 1,
+                    actual: wrapped.BuildAIFunctions(tools: memoryOnly, roleId: BuiltInAgentRoleIds.Agent).Count,
+                    message: "the wrapped client must bind the memory tool");
+                Assert.IsTrue(condition: wrapped.SupportsNativeToolCalling);
             }
             finally
             {
@@ -96,20 +102,23 @@ namespace CoreAI.Tests.PlayMode
             Assert.Ignore("COREAI_LLM is not set: HTTP LLM clients are excluded from the build.");
 #else
             PlayModeOpenAiTestConfig.ResolvedConfig config = new(
-                "http://offline.invalid/v1", "", "offline-model", streaming: false, nativeTools: false,
+                baseUrl: "http://offline.invalid/v1", apiKey: "", model: "offline-model", streaming: false,
+                nativeTools: false,
                 extraBodyJson: "");
             PlayModeProductionLikeLlmHandle handle =
-                PlayModeProductionLikeLlmFactory.CreateOpenAiHandle(config, 0.1f, 5);
+                PlayModeProductionLikeLlmFactory.CreateOpenAiHandle(config: config, temperature: 0.1f,
+                    timeoutSeconds: 5);
             try
             {
-                MeaiLlmClient wrapped = (MeaiLlmClient)handle.WrapWithMemoryStore(new InMemoryStore());
+                MeaiLlmClient wrapped = (MeaiLlmClient)handle.WrapWithMemoryStore(memoryStore: new InMemoryStore());
 
-                Assert.IsFalse(handle.Client.SupportsNativeToolCalling);
-                Assert.IsFalse(wrapped.SupportsNativeToolCalling);
+                Assert.IsFalse(condition: handle.Client.SupportsNativeToolCalling);
+                Assert.IsFalse(condition: wrapped.SupportsNativeToolCalling);
                 List<ILlmTool> memoryOnly = new() { new MemoryLlmTool() };
-                Assert.AreEqual(1, wrapped.BuildAIFunctions(memoryOnly, BuiltInAgentRoleIds.Programmer).Count,
-                    "Text channel clients must bind memory after rebuilding with its store.");
-                Assert.AreNotSame(handle.Client, wrapped);
+                Assert.AreEqual(expected: 1,
+                    actual: wrapped.BuildAIFunctions(tools: memoryOnly, roleId: BuiltInAgentRoleIds.Agent).Count,
+                    message: "Text channel clients must bind memory after rebuilding with its store.");
+                Assert.AreNotSame(expected: handle.Client, actual: wrapped);
             }
             finally
             {
@@ -118,39 +127,39 @@ namespace CoreAI.Tests.PlayMode
 #endif
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void BenchmarkHttpHandle_UnlimitedTotalBudgetKeepsDefaultResponseWaitAndNoTemperature(bool target)
         {
 #if !COREAI_LLM
             Assert.Ignore("COREAI_LLM is not set: HTTP LLM clients are excluded from the build.");
 #else
             PlayModeOpenAiTestConfig.ResolvedConfig config = new(
-                "http://offline.invalid/v1", "", "offline-model", streaming: true, nativeTools: true,
+                baseUrl: "http://offline.invalid/v1", apiKey: "", model: "offline-model", streaming: true,
+                nativeTools: true,
                 extraBodyJson: "");
             PlayModeProductionLikeLlmHandle handle;
             if (target)
-            {
-                Assert.IsTrue(PlayModeProductionLikeLlmFactory.TryCreateForEndpoint(config.BaseUrl, config.Model,
-                    "", null, 0, out handle, out string reason), reason);
-            }
+                Assert.IsTrue(condition: PlayModeProductionLikeLlmFactory.TryCreateForEndpoint(baseUrl: config.BaseUrl,
+                    model: config.Model,
+                    apiKey: "", temperature: null, timeoutSeconds: 0, handle: out handle,
+                    ignoreReason: out string reason), message: reason);
             else
-            {
-                handle = PlayModeProductionLikeLlmFactory.CreateOpenAiHandle(config, null, 0);
-            }
+                handle = PlayModeProductionLikeLlmFactory.CreateOpenAiHandle(config: config, temperature: null,
+                    timeoutSeconds: 0);
             try
             {
-                Assert.AreEqual(0, handle._openAiSettings.RequestTimeoutSeconds);
-                Assert.AreEqual(0, handle._coreAiSettings.LlmRequestTimeoutSeconds);
-                Assert.AreEqual(180, handle._coreAiSettings.LlmResponseWaitTimeoutSeconds);
-                Assert.AreEqual(180, handle._openAiSettings.ResponseWaitTimeoutSeconds,
-                    "The HTTP settings must pin the response wait without consulting global settings.");
-                AssertClientBudgets(handle.Client, 0);
-                Assert.IsFalse(handle._openAiSettings.OverrideTemperature);
-                MeaiLlmClient rebuilt = (MeaiLlmClient)handle.WrapWithMemoryStore(new InMemoryStore());
-                Assert.IsNotNull(rebuilt);
-                Assert.AreEqual(0, handle._openAiSettings.RequestTimeoutSeconds);
-                Assert.AreEqual(0, handle._coreAiSettings.LlmRequestTimeoutSeconds);
+                Assert.AreEqual(expected: 0, actual: handle._openAiSettings.RequestTimeoutSeconds);
+                Assert.AreEqual(expected: 0, actual: handle._coreAiSettings.LlmRequestTimeoutSeconds);
+                Assert.AreEqual(expected: 180, actual: handle._coreAiSettings.LlmResponseWaitTimeoutSeconds);
+                Assert.AreEqual(expected: 180, actual: handle._openAiSettings.ResponseWaitTimeoutSeconds,
+                    message: "The HTTP settings must pin the response wait without consulting global settings.");
+                AssertClientBudgets(client: handle.Client, totalSeconds: 0);
+                Assert.IsFalse(condition: handle._openAiSettings.OverrideTemperature);
+                MeaiLlmClient rebuilt = (MeaiLlmClient)handle.WrapWithMemoryStore(memoryStore: new InMemoryStore());
+                Assert.IsNotNull(anObject: rebuilt);
+                Assert.AreEqual(expected: 0, actual: handle._openAiSettings.RequestTimeoutSeconds);
+                Assert.AreEqual(expected: 0, actual: handle._coreAiSettings.LlmRequestTimeoutSeconds);
             }
             finally
             {
@@ -159,10 +168,10 @@ namespace CoreAI.Tests.PlayMode
 #endif
         }
 
-        [TestCase(PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp, 0)]
-        [TestCase(PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp, 5)]
-        [TestCase(PlayModeProductionLikeLlmBackend.LlmUnity, 0)]
-        [TestCase(PlayModeProductionLikeLlmBackend.LlmUnity, 5)]
+        [TestCase(arg1: PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp, arg2: 0)]
+        [TestCase(arg1: PlayModeProductionLikeLlmBackend.OpenAiCompatibleHttp, arg2: 5)]
+        [TestCase(arg1: PlayModeProductionLikeLlmBackend.LlmUnity, arg2: 0)]
+        [TestCase(arg1: PlayModeProductionLikeLlmBackend.LlmUnity, arg2: 5)]
         public void AssetBackends_OverrideBudgetsWithoutMutatingSharedAsset(
             PlayModeProductionLikeLlmBackend backend, int totalSeconds)
         {
@@ -170,32 +179,36 @@ namespace CoreAI.Tests.PlayMode
             Assert.Ignore("COREAI_LLM is not set: HTTP LLM clients are excluded from the build.");
 #else
             CoreAISettingsAsset shared = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            shared.ConfigureHttpApi("http://offline.invalid/v1", "", "model", 0.7f, 120,
+            shared.ConfigureHttpApi(baseUrl: "http://offline.invalid/v1", key: "", model: "model", temperature: 0.7f,
+                timeoutSeconds: 120,
                 overrideTemperature: true);
             CoreAISettingsOptions options = shared.ToOptions();
             options.LlmRequestTimeoutSeconds = 120;
             options.LlmResponseWaitTimeoutSeconds = 0;
-            shared.ApplyOptions(options);
+            shared.ApplyOptions(options: options);
             PlayModeProductionLikeLlmHandle handle = null;
             try
             {
-                handle = PlayModeProductionLikeLlmFactory.CreateAssetHttpHandle(shared, null, totalSeconds, backend);
-                Assert.AreNotSame(shared, handle._coreAiSettings);
-                Assert.AreEqual(totalSeconds, handle._coreAiSettings.LlmRequestTimeoutSeconds);
-                Assert.AreEqual(totalSeconds, handle._coreAiSettings.EffectiveHttpRequestTimeoutSeconds);
-                Assert.AreEqual(180, handle._coreAiSettings.LlmResponseWaitTimeoutSeconds);
-                Assert.IsFalse(handle._coreAiSettings.OverrideTemperature);
-                AssertClientBudgets(handle.Client, totalSeconds);
-                AssertClientBudgets(handle.WrapWithMemoryStore(new InMemoryStore()), totalSeconds);
-                Assert.AreEqual(120, shared.RequestTimeoutSeconds);
-                Assert.AreEqual(120, shared.LlmRequestTimeoutSeconds);
-                Assert.AreEqual(0, shared.LlmResponseWaitTimeoutSeconds);
-                Assert.IsTrue(shared.OverrideTemperature);
+                handle = PlayModeProductionLikeLlmFactory.CreateAssetHttpHandle(settings: shared, temperature: null,
+                    timeoutSeconds: totalSeconds, backend: backend);
+                Assert.AreNotSame(expected: shared, actual: handle._coreAiSettings);
+                Assert.AreEqual(expected: totalSeconds, actual: handle._coreAiSettings.LlmRequestTimeoutSeconds);
+                Assert.AreEqual(expected: totalSeconds,
+                    actual: handle._coreAiSettings.EffectiveHttpRequestTimeoutSeconds);
+                Assert.AreEqual(expected: 180, actual: handle._coreAiSettings.LlmResponseWaitTimeoutSeconds);
+                Assert.IsFalse(condition: handle._coreAiSettings.OverrideTemperature);
+                AssertClientBudgets(client: handle.Client, totalSeconds: totalSeconds);
+                AssertClientBudgets(client: handle.WrapWithMemoryStore(memoryStore: new InMemoryStore()),
+                    totalSeconds: totalSeconds);
+                Assert.AreEqual(expected: 120, actual: shared.RequestTimeoutSeconds);
+                Assert.AreEqual(expected: 120, actual: shared.LlmRequestTimeoutSeconds);
+                Assert.AreEqual(expected: 0, actual: shared.LlmResponseWaitTimeoutSeconds);
+                Assert.IsTrue(condition: shared.OverrideTemperature);
             }
             finally
             {
                 handle?.Dispose();
-                UnityEngine.Object.DestroyImmediate(shared);
+                UnityEngine.Object.DestroyImmediate(obj: shared);
             }
 #endif
         }
@@ -205,21 +218,26 @@ namespace CoreAI.Tests.PlayMode
         {
             const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
             MeaiLlmClient meai = client as MeaiLlmClient ??
-                (MeaiLlmClient)typeof(OpenAiChatLlmClient).GetField("_client", fields).GetValue(client);
+                                 (MeaiLlmClient)typeof(OpenAiChatLlmClient)
+                                     .GetField(name: "_client", bindingAttr: fields)
+                                     .GetValue(obj: client);
             Microsoft.Extensions.AI.IChatClient inner = (Microsoft.Extensions.AI.IChatClient)typeof(MeaiLlmClient)
-                .GetField("_innerClient", fields).GetValue(meai);
-            MeaiOpenAiChatClient http = (MeaiOpenAiChatClient)inner.GetService(typeof(MeaiOpenAiChatClient));
+                .GetField(name: "_innerClient", bindingAttr: fields).GetValue(obj: meai);
+            MeaiOpenAiChatClient http =
+                (MeaiOpenAiChatClient)inner.GetService(serviceType: typeof(MeaiOpenAiChatClient));
             IOpenAiHttpSettings actual = (IOpenAiHttpSettings)typeof(MeaiOpenAiChatClient)
-                .GetField("_settings", fields).GetValue(http);
-            Assert.AreEqual(totalSeconds, actual.RequestTimeoutSeconds);
-            Assert.AreEqual(180, actual.ResponseWaitTimeoutSeconds);
+                .GetField(name: "_settings", bindingAttr: fields).GetValue(obj: http);
+            Assert.AreEqual(expected: totalSeconds, actual: actual.RequestTimeoutSeconds);
+            Assert.AreEqual(expected: 180, actual: actual.ResponseWaitTimeoutSeconds);
             ICoreAISettings previous = CoreAISettings.Instance;
             try
             {
                 CoreAISettings.Instance = new CoreAISettingsOptions { LlmResponseWaitTimeoutSeconds = 0 };
-                object budget = typeof(MeaiOpenAiChatClient).GetMethod("CreateTimeoutBudget", fields)
-                    .Invoke(http, new object[] { null });
-                Assert.AreEqual(180, budget.GetType().GetProperty("ResponseWaitSeconds").GetValue(budget),
+                object budget = typeof(MeaiOpenAiChatClient).GetMethod(name: "CreateTimeoutBudget", bindingAttr: fields)
+                    .Invoke(obj: http, parameters: new object[] { null });
+                Assert.AreEqual(expected: 180,
+                    actual: budget.GetType().GetProperty(name: "ResponseWaitSeconds").GetValue(obj: budget),
+                    message:
                     "The executing client must retain its response wait when a scene disables the global wait.");
             }
             finally
@@ -234,7 +252,7 @@ namespace CoreAI.Tests.PlayMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
         }
     }

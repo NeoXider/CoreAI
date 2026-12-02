@@ -24,7 +24,7 @@ namespace CoreAI.Tests.EditMode
     public sealed class CoreAiFacadeEditModeTests
     {
         private SynchronizationContext _previousSynchronizationContext;
-        private readonly List<CoreAISettingsAsset> _ownedSettings = new List<CoreAISettingsAsset>();
+        private readonly List<CoreAISettingsAsset> _ownedSettings = new();
 
         /// <summary>
         /// WHY this fixture detaches: it asserts through Assert.ThrowsAsync/CatchAsync, which BLOCK
@@ -36,19 +36,17 @@ namespace CoreAI.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
             try
             {
                 foreach (CoreAISettingsAsset settings in _ownedSettings)
-                {
-                    UnityEngine.Object.DestroyImmediate(settings);
-                }
+                    UnityEngine.Object.DestroyImmediate(obj: settings);
             }
             finally
             {
@@ -59,7 +57,7 @@ namespace CoreAI.Tests.EditMode
         private CoreAISettingsAsset CreateSettings()
         {
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            _ownedSettings.Add(settings);
+            _ownedSettings.Add(item: settings);
             settings.ConfigureOffline();
             return settings;
         }
@@ -73,7 +71,8 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void IsReady_WithoutLifetimeScope_ReturnsFalse()
         {
-            Assert.IsFalse(CoreAi.IsReady, "Without a CoreAILifetimeScope in the scene the facade must not report itself ready");
+            Assert.IsFalse(condition: CoreAi.IsReady,
+                message: "Without a CoreAILifetimeScope in the scene the facade must not report itself ready");
         }
 
         [Test]
@@ -94,27 +93,22 @@ namespace CoreAI.Tests.EditMode
                     try
                     {
                         for (int n = 0; n < 500; n++)
-                        {
                             if (mutator)
-                            {
                                 CoreAi.SetResolver(() => new TestStubOrchestrator());
-                            }
                             else
-                            {
                                 _ = CoreAi.IsReady;
-                            }
-                        }
                     }
                     catch (Exception ex)
                     {
-                        Interlocked.CompareExchange(ref captured, ex, null);
+                        Interlocked.CompareExchange(location1: ref captured, value: ex, comparand: null);
                     }
                 });
             }
 
-            Assert.IsTrue(Task.WaitAll(workers, TimeSpan.FromSeconds(10)),
-                "Concurrent IsReady/SetResolver workers should finish without deadlocking.");
-            Assert.IsNull(captured, $"IsReady must acquire SyncRoot so it is thread-safe: {captured}");
+            Assert.IsTrue(condition: Task.WaitAll(tasks: workers, timeout: TimeSpan.FromSeconds(value: 10)),
+                message: "Concurrent IsReady/SetResolver workers should finish without deadlocking.");
+            Assert.IsNull(anObject: captured,
+                message: $"IsReady must acquire SyncRoot so it is thread-safe: {captured}");
         }
 
         [Test]
@@ -129,7 +123,8 @@ namespace CoreAI.Tests.EditMode
         public void GetSettings_WithoutLifetimeScope_ReturnsNull()
         {
             ICoreAISettings settings = CoreAi.GetSettings();
-            Assert.IsNull(settings,
+            Assert.IsNull(anObject: settings,
+                message:
                 "Without a scope GetSettings returns null (the caller is expected to use CoreAISettings.Instance itself)");
         }
 
@@ -137,29 +132,29 @@ namespace CoreAI.Tests.EditMode
         public void GetChatService_WithoutLifetimeScope_ThrowsInvalidOperation()
         {
             InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => CoreAi.GetChatService());
-            StringAssert.Contains("CoreAILifetimeScope", ex.Message,
-                "The exception must point at where to look for the problem");
+            StringAssert.Contains(expected: "CoreAILifetimeScope", actual: ex.Message,
+                message: "The exception must point at where to look for the problem");
         }
 
         [Test]
         public void TryGetChatService_WithoutLifetimeScope_ReturnsFalse()
         {
-            Assert.IsFalse(CoreAi.TryGetChatService(out _),
-                "Without a scope TryGet does not throw and returns false");
+            Assert.IsFalse(condition: CoreAi.TryGetChatService(chatService: out _),
+                message: "Without a scope TryGet does not throw and returns false");
         }
 
         [Test]
         public void GetOrchestrator_WithoutLifetimeScope_ThrowsInvalidOperation()
         {
             InvalidOperationException ex = Assert.Throws<InvalidOperationException>(() => CoreAi.GetOrchestrator());
-            StringAssert.Contains("IAiOrchestrationService", ex.Message,
-                "The exception must explain that no orchestrator is registered");
+            StringAssert.Contains(expected: "IAiOrchestrationService", actual: ex.Message,
+                message: "The exception must explain that no orchestrator is registered");
         }
 
         [Test]
         public void TryGetOrchestrator_WithoutLifetimeScope_ReturnsFalse()
         {
-            Assert.IsFalse(CoreAi.TryGetOrchestrator(out _));
+            Assert.IsFalse(condition: CoreAi.TryGetOrchestrator(orchestrator: out _));
         }
 
         [Test]
@@ -170,12 +165,12 @@ namespace CoreAI.Tests.EditMode
 
             IAiOrchestrationService resolved = CoreAi.GetOrchestrator();
 
-            Assert.AreSame(resolverOrchestrator, resolved);
-            Assert.IsTrue(CoreAi.IsReady);
-            Assert.IsNull(CoreAi.GetSettings());
-            Assert.IsTrue(CoreAi.TryGetOrchestrator(out IAiOrchestrationService second));
-            Assert.AreSame(resolverOrchestrator, second);
-            Assert.AreSame(resolverOrchestrator, CoreAi.GetOrchestrator());
+            Assert.AreSame(expected: resolverOrchestrator, actual: resolved);
+            Assert.IsTrue(condition: CoreAi.IsReady);
+            Assert.IsNull(anObject: CoreAi.GetSettings());
+            Assert.IsTrue(condition: CoreAi.TryGetOrchestrator(orchestrator: out IAiOrchestrationService second));
+            Assert.AreSame(expected: resolverOrchestrator, actual: second);
+            Assert.AreSame(expected: resolverOrchestrator, actual: CoreAi.GetOrchestrator());
         }
 
         [Test]
@@ -183,49 +178,50 @@ namespace CoreAI.Tests.EditMode
         {
             const string RoleId = "ActorWiringRegression";
             LocalActorIdentityProvider actorIdentityProvider = new(
-                "facade-actor",
-                "facade-session",
-                "",
-                ActorGrantSet.None,
-                AgentMemoryScope.Empty);
+                actorId: "facade-actor",
+                sessionId: "facade-session",
+                worldId: "",
+                grants: ActorGrantSet.None,
+                memoryScope: AgentMemoryScope.Empty);
             RecordingMemoryStore backingStore = new();
             FixedMemoryScopeProvider legacyScopeProvider = new();
-            ScopedAgentMemoryStoreDecorator memoryStore = new(backingStore, legacyScopeProvider);
+            ScopedAgentMemoryStoreDecorator memoryStore = new(inner: backingStore, scopeProvider: legacyScopeProvider);
             BlockingFirstLlmClient llmClient = new();
             CoreAISettingsAsset settings = CreateSettings();
             CoreAISettingsAsset otherSettings = CreateSettings();
 
             ContainerBuilder builder = new();
-            builder.RegisterInstance<IActorIdentityProvider>(actorIdentityProvider);
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.RegisterInstance<IActorIdentityProvider>(instance: actorIdentityProvider);
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
-            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(settings);
-            builder.RegisterAgentPrompts(null);
-            builder.RegisterInstance<ILlmClient>(llmClient);
-            builder.RegisterInstance<IAiOrchestrationMetrics>(new NullAiOrchestrationMetrics());
-            builder.RegisterInstance(new AiOrchestrationQueueOptions { MaxConcurrent = 1 });
-            builder.RegisterInstance<IAuthorityHost>(new SoloAuthorityHost());
-            builder.RegisterInstance<IAgentMemoryScopeProvider>(legacyScopeProvider);
-            builder.RegisterInstance<IAgentMemoryStore>(memoryStore);
+            builder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(instance: settings);
+            builder.RegisterAgentPrompts(manifest: null);
+            builder.RegisterInstance<ILlmClient>(instance: llmClient);
+            builder.RegisterInstance<IAiOrchestrationMetrics>(instance: new NullAiOrchestrationMetrics());
+            builder.RegisterInstance(instance: new AiOrchestrationQueueOptions { MaxConcurrent = 1 });
+            builder.RegisterInstance<IAuthorityHost>(instance: new SoloAuthorityHost());
+            builder.RegisterInstance<IAgentMemoryScopeProvider>(instance: legacyScopeProvider);
+            builder.RegisterInstance<IAgentMemoryStore>(instance: memoryStore);
             builder.RegisterCorePortable(
                 suppressDefaultConversationSummaryStore: false,
                 suppressDefaultAgentMemoryStore: true);
 
             LocalActorIdentityProvider otherActorIdentityProvider = new(
-                "facade-actor-2", "facade-session-2", "", ActorGrantSet.None, AgentMemoryScope.Empty);
+                actorId: "facade-actor-2", sessionId: "facade-session-2", worldId: "", grants: ActorGrantSet.None,
+                memoryScope: AgentMemoryScope.Empty);
             SequentialLlmClient otherLlmClient = new();
             ContainerBuilder otherBuilder = new();
-            otherBuilder.RegisterInstance<IActorIdentityProvider>(otherActorIdentityProvider);
-            otherBuilder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            otherBuilder.RegisterInstance<IActorIdentityProvider>(instance: otherActorIdentityProvider);
+            otherBuilder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             otherBuilder.RegisterCore();
-            otherBuilder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(otherSettings);
-            otherBuilder.RegisterAgentPrompts(null);
-            otherBuilder.RegisterInstance<ILlmClient>(otherLlmClient);
-            otherBuilder.RegisterInstance<IAiOrchestrationMetrics>(new NullAiOrchestrationMetrics());
-            otherBuilder.RegisterInstance(new AiOrchestrationQueueOptions { MaxConcurrent = 1 });
-            otherBuilder.RegisterInstance<IAuthorityHost>(new SoloAuthorityHost());
-            otherBuilder.RegisterInstance<IAgentMemoryScopeProvider>(legacyScopeProvider);
-            otherBuilder.RegisterInstance<IAgentMemoryStore>(memoryStore);
+            otherBuilder.RegisterInstance<ICoreAISettings, CoreAISettingsAsset>(instance: otherSettings);
+            otherBuilder.RegisterAgentPrompts(manifest: null);
+            otherBuilder.RegisterInstance<ILlmClient>(instance: otherLlmClient);
+            otherBuilder.RegisterInstance<IAiOrchestrationMetrics>(instance: new NullAiOrchestrationMetrics());
+            otherBuilder.RegisterInstance(instance: new AiOrchestrationQueueOptions { MaxConcurrent = 1 });
+            otherBuilder.RegisterInstance<IAuthorityHost>(instance: new SoloAuthorityHost());
+            otherBuilder.RegisterInstance<IAgentMemoryScopeProvider>(instance: legacyScopeProvider);
+            otherBuilder.RegisterInstance<IAgentMemoryStore>(instance: memoryStore);
             otherBuilder.RegisterCorePortable(
                 suppressDefaultConversationSummaryStore: false,
                 suppressDefaultAgentMemoryStore: true);
@@ -234,6 +230,11 @@ namespace CoreAI.Tests.EditMode
             {
                 using IObjectResolver container = builder.Build();
                 using IObjectResolver otherContainer = otherBuilder.Build();
+                // WHY: a request for a role nothing defines fails loudly after the runtime-policy sprint. This
+                // fixture's custom role must be registered in both compositions; a prompt provider alone is not
+                // enough, and the wiring under test (durable key + actor cancellation) is unchanged by doing so.
+                container.Resolve<AgentMemoryPolicy>().ConfigureRole(roleId: RoleId);
+                otherContainer.Resolve<AgentMemoryPolicy>().ConfigureRole(roleId: RoleId);
                 IAiOrchestrationService orchestrator = container.Resolve<IAiOrchestrationService>();
                 IAiOrchestrationService otherOrchestrator = otherContainer.Resolve<IAiOrchestrationService>();
                 CoreAi.SetResolver(() => orchestrator);
@@ -244,15 +245,16 @@ namespace CoreAI.Tests.EditMode
                     Hint = "first",
                     CancellationScope = "legacy-first"
                 };
-                Task<string> first = CoreAi.OrchestrateAsync(firstRequest);
+                Task<string> first = CoreAi.OrchestrateAsync(task: firstRequest);
 
                 Task firstStarted = llmClient.FirstCallStarted.Task;
-                Task startWinner = await Task.WhenAny(firstStarted, Task.Delay(TimeSpan.FromSeconds(5)));
-                Assert.AreSame(firstStarted, startWinner, "The first production request did not reach the LLM.");
+                Task startWinner = await Task.WhenAny(firstStarted, Task.Delay(delay: TimeSpan.FromSeconds(value: 5)));
+                Assert.AreSame(expected: firstStarted, actual: startWinner,
+                    message: "The first production request did not reach the LLM.");
                 await firstStarted;
 
                 // WHY: Distinct logical scopes remain independent; the host explicitly stops its actor session.
-                CoreAi.StopAgent(RoleId, firstRequest.ActorContext);
+                CoreAi.StopAgent(roleId: RoleId, actorContext: firstRequest.ActorContext);
 
                 AiTaskRequest secondRequest = new()
                 {
@@ -260,33 +262,30 @@ namespace CoreAI.Tests.EditMode
                     Hint = "second",
                     CancellationScope = "legacy-second"
                 };
-                Task<string> second = CoreAi.OrchestrateAsync(secondRequest);
-                Task secondWinner = await Task.WhenAny(second, Task.Delay(TimeSpan.FromSeconds(5)));
+                Task<string> second = CoreAi.OrchestrateAsync(task: secondRequest);
+                Task secondWinner = await Task.WhenAny(second, Task.Delay(delay: TimeSpan.FromSeconds(value: 5)));
 
-                Assert.AreSame(second, secondWinner,
-                    "A new logical scope must run after the host explicitly stops the actor session.");
-                Assert.AreEqual("ok", await second);
+                Assert.AreSame(expected: second, actual: secondWinner,
+                    message: "A new logical scope must run after the host explicitly stops the actor session.");
+                Assert.AreEqual(expected: "ok", actual: await second);
                 // WHY: TaskCanceledException derives from OperationCanceledException, and
                 // ThrowsAsync matches the exact type — CatchAsync accepts either.
-                Assert.CatchAsync<OperationCanceledException>(async () =>
-                {
-                    await first;
-                });
+                Assert.CatchAsync<OperationCanceledException>(async () => { await first; });
 
-                ActorContext expectedActor = actorIdentityProvider.GetActorContext(RoleId);
+                ActorContext expectedActor = actorIdentityProvider.GetActorContext(roleId: RoleId);
                 // WHY: AgentMemoryScopeKey.Resolve(ActorContext, roleId) does not replicate the
                 // host-scope-provider fallback the real in-turn path uses, so it cannot predict this
                 // key independently - assert the property it stands for directly instead: one single
                 // key was used, and it is actor-derived, not the bare RoleId legacy key.
-                Assert.AreEqual(1, backingStore.SeenKeys.Length,
-                    "Both requests of the same actor/session must resolve to one durable memory key.");
+                Assert.AreEqual(expected: 1, actual: backingStore.SeenKeys.Length,
+                    message: "Both requests of the same actor/session must resolve to one durable memory key.");
                 string firstActorKey = backingStore.SeenKeys[0];
-                StringAssert.IsMatch("^actor-v1-[0-9a-f]{64}$", firstActorKey,
-                    "The scoped production memory store must receive the ActorId-derived durable key.");
-                Assert.AreEqual(expectedActor.ActorId, firstRequest.ActorContext?.ActorId);
-                Assert.AreEqual(expectedActor.SessionId, firstRequest.ActorContext?.SessionId);
-                Assert.AreEqual(expectedActor.ActorId, secondRequest.ActorContext?.ActorId);
-                Assert.AreEqual(expectedActor.SessionId, secondRequest.ActorContext?.SessionId);
+                StringAssert.IsMatch(pattern: "^actor-v1-[0-9a-f]{64}$", actual: firstActorKey,
+                    message: "The scoped production memory store must receive the ActorId-derived durable key.");
+                Assert.AreEqual(expected: expectedActor.ActorId, actual: firstRequest.ActorContext?.ActorId);
+                Assert.AreEqual(expected: expectedActor.SessionId, actual: firstRequest.ActorContext?.SessionId);
+                Assert.AreEqual(expected: expectedActor.ActorId, actual: secondRequest.ActorContext?.ActorId);
+                Assert.AreEqual(expected: expectedActor.SessionId, actual: secondRequest.ActorContext?.SessionId);
 
                 // WHY (F14): a key matching "^actor-v1-[0-9a-f]{64}$" alone proves nothing - any SHA-256 of
                 // anything satisfies it. Run a second, different actor through the SAME long-lived
@@ -299,13 +298,14 @@ namespace CoreAI.Tests.EditMode
                     RoleId = RoleId,
                     Hint = "other-actor"
                 };
-                Assert.AreEqual("reply-1", await CoreAi.OrchestrateAsync(otherActorRequest));
+                Assert.AreEqual(expected: "reply-1", actual: await CoreAi.OrchestrateAsync(task: otherActorRequest));
 
-                Assert.AreEqual(2, backingStore.SeenKeys.Length,
-                    "A different actor must resolve to its own durable memory key.");
+                Assert.AreEqual(expected: 2, actual: backingStore.SeenKeys.Length,
+                    message: "A different actor must resolve to its own durable memory key.");
                 Assert.IsFalse(
-                    string.Equals(backingStore.SeenKeys[0], backingStore.SeenKeys[1], StringComparison.Ordinal),
-                    "Two different actors must never collide on the same durable memory key.");
+                    condition: string.Equals(a: backingStore.SeenKeys[0], b: backingStore.SeenKeys[1],
+                        comparisonType: StringComparison.Ordinal),
+                    message: "Two different actors must never collide on the same durable memory key.");
             }
             finally
             {
@@ -325,29 +325,30 @@ namespace CoreAI.Tests.EditMode
             // process-wide pin in ScopedAgentMemoryStoreDecorator required, and no such pin can distinguish
             // this from a genuine tenant/topic change (see AgentMemoryActorScopeKeyEditModeTests'
             // OneLongLivedDecorator tests for the fork case).
-            AgentMemoryScope stableLessonScope = new AgentMemoryScope("school-tenant", "learner-1", "lesson-7", "unit-3");
-            ReconnectingIdentityProvider identityProvider = new ReconnectingIdentityProvider(
-                "durable-reconnect-actor",
-                "session-before",
-                stableLessonScope);
-            RecordingMemoryStore backingStore = new RecordingMemoryStore();
-            FixedMemoryScopeProvider legacyScopeProvider = new FixedMemoryScopeProvider();
-            ScopedAgentMemoryStoreDecorator memoryStore = new ScopedAgentMemoryStoreDecorator(
-                backingStore, legacyScopeProvider);
-            SequentialLlmClient llmClient = new SequentialLlmClient();
-            ContainerBuilder builder = new ContainerBuilder();
-            builder.RegisterInstance<IActorIdentityProvider>(identityProvider);
-            builder.RegisterInstance<ICoreAISettings>(new ProductionTestSettings());
-            builder.RegisterInstance<ILlmClient>(llmClient);
-            builder.RegisterInstance<IAuthorityHost>(new SoloAuthorityHost());
-            builder.RegisterInstance<IAiGameCommandSink>(new NoopCommandSink());
-            builder.RegisterInstance<IAgentSystemPromptProvider>(new StubPromptProvider());
+            AgentMemoryScope stableLessonScope = new(tenantId: "school-tenant", userId: "learner-1",
+                sessionId: "lesson-7", topicId: "unit-3");
+            ReconnectingIdentityProvider identityProvider = new(
+                actorId: "durable-reconnect-actor",
+                sessionId: "session-before",
+                memoryScope: stableLessonScope);
+            RecordingMemoryStore backingStore = new();
+            FixedMemoryScopeProvider legacyScopeProvider = new();
+            ScopedAgentMemoryStoreDecorator memoryStore = new(
+                inner: backingStore, scopeProvider: legacyScopeProvider);
+            SequentialLlmClient llmClient = new();
+            ContainerBuilder builder = new();
+            builder.RegisterInstance<IActorIdentityProvider>(instance: identityProvider);
+            builder.RegisterInstance<ICoreAISettings>(instance: new ProductionTestSettings());
+            builder.RegisterInstance<ILlmClient>(instance: llmClient);
+            builder.RegisterInstance<IAuthorityHost>(instance: new SoloAuthorityHost());
+            builder.RegisterInstance<IAiGameCommandSink>(instance: new NoopCommandSink());
+            builder.RegisterInstance<IAgentSystemPromptProvider>(instance: new StubPromptProvider());
             builder.RegisterInstance<IAgentUserPromptTemplateProvider>(
-                new NoAgentUserPromptTemplateProvider());
-            builder.RegisterInstance<IAiOrchestrationMetrics>(new NullAiOrchestrationMetrics());
-            builder.RegisterInstance(new AiOrchestrationQueueOptions { MaxConcurrent = 1 });
-            builder.RegisterInstance<IAgentMemoryScopeProvider>(legacyScopeProvider);
-            builder.RegisterInstance<IAgentMemoryStore>(memoryStore);
+                instance: new NoAgentUserPromptTemplateProvider());
+            builder.RegisterInstance<IAiOrchestrationMetrics>(instance: new NullAiOrchestrationMetrics());
+            builder.RegisterInstance(instance: new AiOrchestrationQueueOptions { MaxConcurrent = 1 });
+            builder.RegisterInstance<IAgentMemoryScopeProvider>(instance: legacyScopeProvider);
+            builder.RegisterInstance<IAgentMemoryStore>(instance: memoryStore);
             builder.RegisterCorePortable(
                 suppressDefaultConversationSummaryStore: false,
                 suppressDefaultAgentMemoryStore: true);
@@ -357,45 +358,45 @@ namespace CoreAI.Tests.EditMode
             CoreAi.SetResolver(() => orchestrator);
             try
             {
-                AiTaskRequest firstRequest = new AiTaskRequest
+                AiTaskRequest firstRequest = new()
                 {
                     RoleId = RoleId,
                     Hint = "first-turn"
                 };
-                Assert.AreEqual("reply-1", await CoreAi.OrchestrateAsync(firstRequest));
+                Assert.AreEqual(expected: "reply-1", actual: await CoreAi.OrchestrateAsync(task: firstRequest));
                 ActorContext firstActor = firstRequest.ActorContext.Value;
 
-                identityProvider.Reconnect("session-after", stableLessonScope);
+                identityProvider.Reconnect(sessionId: "session-after", memoryScope: stableLessonScope);
 
-                AiTaskRequest secondRequest = new AiTaskRequest
+                AiTaskRequest secondRequest = new()
                 {
                     RoleId = RoleId,
                     Hint = "second-turn"
                 };
-                Assert.AreEqual("reply-2", await CoreAi.OrchestrateAsync(secondRequest));
+                Assert.AreEqual(expected: "reply-2", actual: await CoreAi.OrchestrateAsync(task: secondRequest));
                 ActorContext secondActor = secondRequest.ActorContext.Value;
 
-                Assert.AreEqual(firstActor.ActorId, secondActor.ActorId);
-                Assert.AreNotEqual(firstActor.SessionId, secondActor.SessionId);
-                Assert.AreEqual(firstActor.MemoryScope.TenantId, secondActor.MemoryScope.TenantId);
-                Assert.AreEqual(firstActor.MemoryScope.UserId, secondActor.MemoryScope.UserId);
-                Assert.AreEqual(firstActor.MemoryScope.TopicId, secondActor.MemoryScope.TopicId);
+                Assert.AreEqual(expected: firstActor.ActorId, actual: secondActor.ActorId);
+                Assert.AreNotEqual(expected: firstActor.SessionId, actual: secondActor.SessionId);
+                Assert.AreEqual(expected: firstActor.MemoryScope.TenantId, actual: secondActor.MemoryScope.TenantId);
+                Assert.AreEqual(expected: firstActor.MemoryScope.UserId, actual: secondActor.MemoryScope.UserId);
+                Assert.AreEqual(expected: firstActor.MemoryScope.TopicId, actual: secondActor.MemoryScope.TopicId);
                 // WHY: the low-level connection SessionId differs (a genuine reconnect), but the durable
                 // key must come out identical because it is derived from ActorId + AgentMemoryScope only -
                 // never from ActorContext.SessionId. Proves the real production behavior directly: exactly
                 // one durable key was ever written to, with no pin anywhere in the memory decorator.
-                Assert.AreEqual(1, backingStore.SeenKeys.Length,
-                    "A reconnect that resumes the same AgentMemoryScope must never fork a durable actor " +
-                    "into a second memory key.");
+                Assert.AreEqual(expected: 1, actual: backingStore.SeenKeys.Length,
+                    message: "A reconnect that resumes the same AgentMemoryScope must never fork a durable actor " +
+                             "into a second memory key.");
                 string durableKey = backingStore.SeenKeys[0];
-                StringAssert.IsMatch("^actor-v1-[0-9a-f]{64}$", durableKey);
+                StringAssert.IsMatch(pattern: "^actor-v1-[0-9a-f]{64}$", actual: durableKey);
 
-                ChatMessage[] history = backingStore.GetChatHistory(durableKey);
-                Assert.AreEqual(4, history.Length);
-                StringAssert.Contains("first-turn", history[0].Content);
-                Assert.AreEqual("reply-1", history[1].Content);
-                StringAssert.Contains("second-turn", history[2].Content);
-                Assert.AreEqual("reply-2", history[3].Content);
+                ChatMessage[] history = backingStore.GetChatHistory(roleId: durableKey);
+                Assert.AreEqual(expected: 4, actual: history.Length);
+                StringAssert.Contains(expected: "first-turn", actual: history[0].Content);
+                Assert.AreEqual(expected: "reply-1", actual: history[1].Content);
+                StringAssert.Contains(expected: "second-turn", actual: history[2].Content);
+                Assert.AreEqual(expected: "reply-2", actual: history[3].Content);
             }
             finally
             {
@@ -403,23 +404,23 @@ namespace CoreAI.Tests.EditMode
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void StopAgent_UsesActorCancellationAcrossFacadeAndInjectedChatService(bool throughChatService)
         {
             RoleCancellationOrchestrator orchestrator = new();
             if (throughChatService)
             {
-                CoreAI.Chat.CoreAiChatService service = new(orchestrator,
+                Chat.CoreAiChatService service = new(orchestrator: orchestrator,
                     actorIdentityProvider: orchestrator.IdentityProvider);
-                service.StopAgent("Teacher");
+                service.StopAgent(roleId: "Teacher");
             }
             else
             {
                 CoreAi.SetResolver(() => orchestrator);
                 try
                 {
-                    CoreAi.StopAgent("Teacher");
+                    CoreAi.StopAgent(roleId: "Teacher");
                 }
                 finally
                 {
@@ -427,26 +428,37 @@ namespace CoreAI.Tests.EditMode
                 }
             }
 
-            Assert.AreEqual("Teacher", orchestrator.StoppedRole);
-            Assert.AreEqual("facade-stop-actor", orchestrator.StoppedActor.ActorId);
-            Assert.AreEqual("facade-stop-session", orchestrator.StoppedActor.SessionId);
-            Assert.IsNull(orchestrator.StoppedScope, "Actor stop must not use global scope cancellation.");
-            Assert.IsNull(orchestrator.GloballyStoppedRole, "Actor stop must not use global role cancellation.");
+            Assert.AreEqual(expected: "Teacher", actual: orchestrator.StoppedRole);
+            Assert.AreEqual(expected: "facade-stop-actor", actual: orchestrator.StoppedActor.ActorId);
+            Assert.AreEqual(expected: "facade-stop-session", actual: orchestrator.StoppedActor.SessionId);
+            if (throughChatService)
+                Assert.AreEqual(expected: "facade-stop-session", actual: orchestrator.ScopedCancellation,
+                    message: "The chat service stops only the actor's connection scope.");
+            Assert.IsNull(anObject: orchestrator.StoppedScope,
+                message: "Actor stop must not use global scope cancellation.");
+            Assert.IsNull(anObject: orchestrator.GloballyStoppedRole,
+                message: "Actor stop must not use global role cancellation.");
         }
 
+        // WHY: the facade stops through IActorAiTaskCancellation, while the chat service stops the actor's
+        // connection scope through IActorScopedAiTaskCancellation after the orchestration-policy sprint. The
+        // fake records both seams so the same actor/role assertion covers both public entry points.
         private sealed class RoleCancellationOrchestrator : IAiOrchestrationService, IRoleAiTaskCancellation,
-            IActorAiTaskCancellation, IAiActorContextResolver
+            IActorAiTaskCancellation, IActorScopedAiTaskCancellation, IAiActorContextResolver
         {
             public string StoppedRole;
             public string StoppedScope;
+            public string ScopedCancellation;
             public string GloballyStoppedRole;
             public ActorContext StoppedActor;
+
             public IActorIdentityProvider IdentityProvider { get; } = new LocalActorIdentityProvider(
-                "facade-stop-actor", "facade-stop-session", "", ActorGrantSet.None, AgentMemoryScope.Empty);
+                actorId: "facade-stop-actor", sessionId: "facade-stop-session", worldId: "", grants: ActorGrantSet.None,
+                memoryScope: AgentMemoryScope.Empty);
 
             public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult("");
+                return Task.FromResult(result: "");
             }
 
             public void CancelRoleTasks(string roleId)
@@ -460,9 +472,16 @@ namespace CoreAI.Tests.EditMode
                 StoppedActor = actorContext;
             }
 
+            public void CancelActorScope(ActorContext actorContext, string roleId, string cancellationScope)
+            {
+                StoppedRole = roleId;
+                StoppedActor = actorContext;
+                ScopedCancellation = cancellationScope;
+            }
+
             public ActorContext ResolveActorContext(AiTaskRequest request)
             {
-                request.ActorContext ??= IdentityProvider.GetActorContext(request.RoleId);
+                request.ActorContext ??= IdentityProvider.GetActorContext(roleId: request.RoleId);
                 return request.ActorContext.Value;
             }
 
@@ -476,7 +495,7 @@ namespace CoreAI.Tests.EditMode
         {
             public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -498,17 +517,17 @@ namespace CoreAI.Tests.EditMode
             private int _callCount;
 
             public TaskCompletionSource<bool> FirstCallStarted { get; } =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             public async Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                int call = Interlocked.Increment(ref _callCount);
+                int call = Interlocked.Increment(location: ref _callCount);
                 if (call == 1)
                 {
-                    FirstCallStarted.TrySetResult(true);
-                    await Task.Delay(Timeout.Infinite, cancellationToken);
+                    FirstCallStarted.TrySetResult(result: true);
+                    await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: cancellationToken);
                 }
 
                 return new LlmCompletionResult { Ok = true, Content = "ok" };
@@ -523,8 +542,8 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                int call = Interlocked.Increment(ref _callCount);
-                return Task.FromResult(new LlmCompletionResult
+                int call = Interlocked.Increment(location: ref _callCount);
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = true,
                     Content = $"reply-{call}"
@@ -534,33 +553,33 @@ namespace CoreAI.Tests.EditMode
 
         private sealed class RecordingMemoryStore : IAgentMemoryStore
         {
-            private readonly ConcurrentDictionary<string, byte> _seenKeys = new(StringComparer.Ordinal);
-            private readonly InMemoryAgentMemoryStore _inner = new InMemoryAgentMemoryStore();
+            private readonly ConcurrentDictionary<string, byte> _seenKeys = new(comparer: StringComparer.Ordinal);
+            private readonly InMemoryAgentMemoryStore _inner = new();
 
-            public string[] SeenKeys => new List<string>(_seenKeys.Keys).ToArray();
+            public string[] SeenKeys => new List<string>(collection: _seenKeys.Keys).ToArray();
 
             public bool TryLoad(string roleId, out AgentMemoryState state)
             {
-                Record(roleId);
-                return _inner.TryLoad(roleId, out state);
+                Record(roleId: roleId);
+                return _inner.TryLoad(roleId: roleId, state: out state);
             }
 
             public void Save(string roleId, AgentMemoryState state)
             {
-                Record(roleId);
-                _inner.Save(roleId, state);
+                Record(roleId: roleId);
+                _inner.Save(roleId: roleId, state: state);
             }
 
             public void Clear(string roleId)
             {
-                Record(roleId);
-                _inner.Clear(roleId);
+                Record(roleId: roleId);
+                _inner.Clear(roleId: roleId);
             }
 
             public void ClearChatHistory(string roleId)
             {
-                Record(roleId);
-                _inner.ClearChatHistory(roleId);
+                Record(roleId: roleId);
+                _inner.ClearChatHistory(roleId: roleId);
             }
 
             public void AppendChatMessage(
@@ -569,19 +588,19 @@ namespace CoreAI.Tests.EditMode
                 string content,
                 bool persistToDisk = true)
             {
-                Record(roleId);
-                _inner.AppendChatMessage(roleId, role, content, persistToDisk);
+                Record(roleId: roleId);
+                _inner.AppendChatMessage(roleId: roleId, role: role, content: content, persistToDisk: persistToDisk);
             }
 
             public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
             {
-                Record(roleId);
-                return _inner.GetChatHistory(roleId, maxMessages);
+                Record(roleId: roleId);
+                return _inner.GetChatHistory(roleId: roleId, maxMessages: maxMessages);
             }
 
             private void Record(string roleId)
             {
-                _seenKeys.TryAdd(roleId ?? "", 0);
+                _seenKeys.TryAdd(key: roleId ?? "", value: 0);
             }
         }
 
@@ -596,22 +615,22 @@ namespace CoreAI.Tests.EditMode
                 AgentMemoryScope memoryScope)
             {
                 _actorId = actorId;
-                Reconnect(sessionId, memoryScope);
+                Reconnect(sessionId: sessionId, memoryScope: memoryScope);
             }
 
             public ActorContext GetActorContext(string roleId)
             {
-                return _current.GetActorContext(roleId);
+                return _current.GetActorContext(roleId: roleId);
             }
 
             public void Reconnect(string sessionId, AgentMemoryScope memoryScope)
             {
                 _current = new LocalActorIdentityProvider(
-                    _actorId,
-                    sessionId,
-                    "world",
-                    ActorGrantSet.None,
-                    memoryScope);
+                    actorId: _actorId,
+                    sessionId: sessionId,
+                    worldId: "world",
+                    grants: ActorGrantSet.None,
+                    memoryScope: memoryScope);
             }
         }
 
@@ -657,7 +676,8 @@ namespace CoreAI.Tests.EditMode
         {
             public AgentMemoryScope GetScope(string roleId)
             {
-                return new AgentMemoryScope("legacy-tenant", "legacy-user", "legacy-session", "");
+                return new AgentMemoryScope(tenantId: "legacy-tenant", userId: "legacy-user",
+                    sessionId: "legacy-session", topicId: "");
             }
         }
     }

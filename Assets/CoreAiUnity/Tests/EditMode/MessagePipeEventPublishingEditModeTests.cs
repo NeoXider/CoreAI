@@ -36,37 +36,44 @@ namespace CoreAI.Tests.EditMode
 
             // LlmBackendSelected
             AssertRoundTrip(
-                new LlmBackendSelected("t", "r", "p", LlmExecutionMode.Auto, "Test"),
+                evt: new LlmBackendSelected(traceId: "t", roleId: "r", routingProfileId: "p",
+                    executionMode: LlmExecutionMode.Auto, clientType: "Test"),
                 e => e.RoleId == "r" && e.TraceId == "t");
 
             // LlmRequestStarted
             AssertRoundTrip(
-                new LlmRequestStarted("t", "r", "p", LlmExecutionMode.Auto, true),
+                evt: new LlmRequestStarted(traceId: "t", roleId: "r", routingProfileId: "p",
+                    executionMode: LlmExecutionMode.Auto, streaming: true),
                 e => e.RoleId == "r" && e.Streaming);
 
             // LlmRequestCompleted
             AssertRoundTrip(
-                new LlmRequestCompleted("t", "r", "p", LlmExecutionMode.Auto, false, true, ""),
+                evt: new LlmRequestCompleted(traceId: "t", roleId: "r", routingProfileId: "p",
+                    executionMode: LlmExecutionMode.Auto, streaming: false, success: true, error: ""),
                 e => e.RoleId == "r" && e.Success);
 
             // LlmUsageReported
             AssertRoundTrip(
-                new LlmUsageReported("t", "r", "p", LlmExecutionMode.Auto, "m", 10, 20, 30, false, true),
+                evt: new LlmUsageReported(traceId: "t", roleId: "r", routingProfileId: "p",
+                    executionMode: LlmExecutionMode.Auto, model: "m", promptTokens: 10, completionTokens: 20,
+                    totalTokens: 30, streaming: false, success: true),
                 e => e.PromptTokens == 10 && e.CompletionTokens == 20);
 
             // LlmToolCallStarted
             AssertRoundTrip(
-                new LlmToolCallStarted("t", "r", "memory", "{}"),
+                evt: new LlmToolCallStarted(traceId: "t", roleId: "r", toolName: "memory", argumentsJson: "{}"),
                 e => e.ToolName == "memory");
 
             // LlmToolCallCompleted
             AssertRoundTrip(
-                new LlmToolCallCompleted("t", "r", "memory", "{}", "{\"ok\":true}", 5d),
+                evt: new LlmToolCallCompleted(traceId: "t", roleId: "r", toolName: "memory", argumentsJson: "{}",
+                    resultJson: "{\"ok\":true}", durationMs: 5d),
                 e => e.ToolName == "memory" && e.DurationMs == 5d);
 
             // LlmToolCallFailed
             AssertRoundTrip(
-                new LlmToolCallFailed("t", "r", "memory", "{}", "boom", 1d),
+                evt: new LlmToolCallFailed(traceId: "t", roleId: "r", toolName: "memory", argumentsJson: "{}",
+                    error: "boom", durationMs: 1d),
                 e => e.ToolName == "memory" && e.Error == "boom");
         }
 
@@ -76,7 +83,7 @@ namespace CoreAI.Tests.EditMode
             GlobalMessagePipeMinimalBootstrap.EnsureInitializedForLlmDiagnostics();
             Assert.DoesNotThrow(() =>
                 GlobalMessagePipeMinimalBootstrap.EnsureInitializedForLlmDiagnostics());
-            Assert.That(GlobalMessagePipe.IsInitialized, Is.True);
+            Assert.That(actual: GlobalMessagePipe.IsInitialized, expression: Is.True);
         }
 
         // ────── Group 2: ToolExecutionPolicy → MessagePipe (non-streaming) ──────
@@ -90,24 +97,25 @@ namespace CoreAI.Tests.EditMode
             List<LlmToolCallCompleted> completedEvents = new();
 
             using IDisposable s1 = GlobalMessagePipe.GetSubscriber<LlmToolCallStarted>()
-                .Subscribe(e => startedEvents.Add(e));
+                .Subscribe(e => startedEvents.Add(item: e));
             using IDisposable s2 = GlobalMessagePipe.GetSubscriber<LlmToolCallCompleted>()
-                .Subscribe(e => completedEvents.Add(e));
+                .Subscribe(e => completedEvents.Add(item: e));
 
-            ToolExecutionPolicy policy = CreatePolicy("Teacher", "trace-1");
+            ToolExecutionPolicy policy = CreatePolicy(roleId: "Teacher", traceId: "trace-1");
             MEAI.ChatOptions options = MakeChatOptions(("memory", "{\"Success\":true}"));
-            MEAI.FunctionCallContent fc = MakeToolCall("memory");
+            MEAI.FunctionCallContent fc = MakeToolCall(name: "memory");
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(fc, options, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: fc, chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded);
-            Assert.AreEqual(1, startedEvents.Count, "Should publish LlmToolCallStarted");
-            Assert.AreEqual("memory", startedEvents[0].ToolName);
-            Assert.AreEqual("Teacher", startedEvents[0].RoleId);
-            Assert.AreEqual(1, completedEvents.Count, "Should publish LlmToolCallCompleted");
-            Assert.AreEqual("memory", completedEvents[0].ToolName);
-            Assert.That(completedEvents[0].DurationMs, Is.GreaterThanOrEqualTo(0));
+            Assert.IsTrue(condition: result.Succeeded);
+            Assert.AreEqual(expected: 1, actual: startedEvents.Count, message: "Should publish LlmToolCallStarted");
+            Assert.AreEqual(expected: "memory", actual: startedEvents[index: 0].ToolName);
+            Assert.AreEqual(expected: "Teacher", actual: startedEvents[index: 0].RoleId);
+            Assert.AreEqual(expected: 1, actual: completedEvents.Count, message: "Should publish LlmToolCallCompleted");
+            Assert.AreEqual(expected: "memory", actual: completedEvents[index: 0].ToolName);
+            Assert.That(actual: completedEvents[index: 0].DurationMs, expression: Is.GreaterThanOrEqualTo(expected: 0));
         }
 
         [Test]
@@ -119,22 +127,23 @@ namespace CoreAI.Tests.EditMode
             List<LlmToolCallFailed> failedEvents = new();
 
             using IDisposable s1 = GlobalMessagePipe.GetSubscriber<LlmToolCallStarted>()
-                .Subscribe(e => startedEvents.Add(e));
+                .Subscribe(e => startedEvents.Add(item: e));
             using IDisposable s2 = GlobalMessagePipe.GetSubscriber<LlmToolCallFailed>()
-                .Subscribe(e => failedEvents.Add(e));
+                .Subscribe(e => failedEvents.Add(item: e));
 
-            ToolExecutionPolicy policy = CreatePolicy("Teacher", "trace-2");
+            ToolExecutionPolicy policy = CreatePolicy(roleId: "Teacher", traceId: "trace-2");
             MEAI.ChatOptions options = MakeChatOptions(("memory", "{\"Success\":false,\"Error\":\"oops\"}"));
-            MEAI.FunctionCallContent fc = MakeToolCall("memory");
+            MEAI.FunctionCallContent fc = MakeToolCall(name: "memory");
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(fc, options, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: fc, chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual(1, startedEvents.Count);
-            Assert.AreEqual(1, failedEvents.Count,
-                "Should publish LlmToolCallFailed for unsuccessful result");
-            Assert.AreEqual("memory", failedEvents[0].ToolName);
+            Assert.IsFalse(condition: result.Succeeded);
+            Assert.AreEqual(expected: 1, actual: startedEvents.Count);
+            Assert.AreEqual(expected: 1, actual: failedEvents.Count,
+                message: "Should publish LlmToolCallFailed for unsuccessful result");
+            Assert.AreEqual(expected: "memory", actual: failedEvents[index: 0].ToolName);
         }
 
         [Test]
@@ -146,22 +155,23 @@ namespace CoreAI.Tests.EditMode
             List<LlmToolCallFailed> failedEvents = new();
 
             using IDisposable s1 = GlobalMessagePipe.GetSubscriber<LlmToolCallStarted>()
-                .Subscribe(e => startedEvents.Add(e));
+                .Subscribe(e => startedEvents.Add(item: e));
             using IDisposable s2 = GlobalMessagePipe.GetSubscriber<LlmToolCallFailed>()
-                .Subscribe(e => failedEvents.Add(e));
+                .Subscribe(e => failedEvents.Add(item: e));
 
-            ToolExecutionPolicy policy = CreatePolicyForTools("Teacher", "trace-3",
-                new StubTool("boom_tool"));
-            MEAI.ChatOptions options = MakeChatOptionsWithThrow("boom_tool");
-            MEAI.FunctionCallContent fc = MakeToolCall("boom_tool");
+            ToolExecutionPolicy policy = CreatePolicyForTools(roleId: "Teacher", traceId: "trace-3",
+                new StubTool(name: "boom_tool"));
+            MEAI.ChatOptions options = MakeChatOptionsWithThrow(name: "boom_tool");
+            MEAI.FunctionCallContent fc = MakeToolCall(name: "boom_tool");
 
             ToolExecutionPolicy.ToolCallResult result =
-                await policy.ExecuteSingleAsync(fc, options, CancellationToken.None);
+                await policy.ExecuteSingleAsync(fc: fc, chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual(1, startedEvents.Count, "Should publish Started");
-            Assert.AreEqual(1, failedEvents.Count, "Should publish Failed on exception");
-            Assert.That(failedEvents[0].Error, Does.Contain("kaboom"));
+            Assert.IsFalse(condition: result.Succeeded);
+            Assert.AreEqual(expected: 1, actual: startedEvents.Count, message: "Should publish Started");
+            Assert.AreEqual(expected: 1, actual: failedEvents.Count, message: "Should publish Failed on exception");
+            Assert.That(actual: failedEvents[index: 0].Error, expression: Does.Contain(expected: "kaboom"));
         }
 
         [Test]
@@ -173,20 +183,21 @@ namespace CoreAI.Tests.EditMode
             List<LlmToolCallFailed> failedEvents = new();
 
             using IDisposable s1 = GlobalMessagePipe.GetSubscriber<LlmToolCallStarted>()
-                .Subscribe(e => startedEvents.Add(e));
+                .Subscribe(e => startedEvents.Add(item: e));
             using IDisposable s2 = GlobalMessagePipe.GetSubscriber<LlmToolCallFailed>()
-                .Subscribe(e => failedEvents.Add(e));
+                .Subscribe(e => failedEvents.Add(item: e));
 
-            ToolExecutionPolicy policy = CreatePolicy("Teacher", "trace-4");
+            ToolExecutionPolicy policy = CreatePolicy(roleId: "Teacher", traceId: "trace-4");
             // No tools in ChatOptions → "not found"
             MEAI.ChatOptions options = new() { Tools = new List<MEAI.AITool>() };
-            MEAI.FunctionCallContent fc = MakeToolCall("memory");
+            MEAI.FunctionCallContent fc = MakeToolCall(name: "memory");
 
-            await policy.ExecuteSingleAsync(fc, options, CancellationToken.None);
+            await policy.ExecuteSingleAsync(fc: fc, chatOptions: options, cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(0, startedEvents.Count, "Should NOT publish Started for missing tool");
-            Assert.AreEqual(1, failedEvents.Count, "Should publish Failed for missing tool");
-            Assert.AreEqual("memory", failedEvents[0].ToolName);
+            Assert.AreEqual(expected: 0, actual: startedEvents.Count,
+                message: "Should NOT publish Started for missing tool");
+            Assert.AreEqual(expected: 1, actual: failedEvents.Count, message: "Should publish Failed for missing tool");
+            Assert.AreEqual(expected: "memory", actual: failedEvents[index: 0].ToolName);
         }
 
         [Test]
@@ -198,30 +209,31 @@ namespace CoreAI.Tests.EditMode
             List<LlmToolCallCompleted> completedEvents = new();
 
             using IDisposable s1 = GlobalMessagePipe.GetSubscriber<LlmToolCallStarted>()
-                .Subscribe(e => startedEvents.Add(e));
+                .Subscribe(e => startedEvents.Add(item: e));
             using IDisposable s2 = GlobalMessagePipe.GetSubscriber<LlmToolCallCompleted>()
-                .Subscribe(e => completedEvents.Add(e));
+                .Subscribe(e => completedEvents.Add(item: e));
 
-            ToolExecutionPolicy policy = CreatePolicyForTools("Batch", "trace-5",
-                new StubTool("tool_a"), new StubTool("tool_b"));
+            ToolExecutionPolicy policy = CreatePolicyForTools(roleId: "Batch", traceId: "trace-5",
+                new StubTool(name: "tool_a"), new StubTool(name: "tool_b"));
             MEAI.ChatOptions options = MakeChatOptions(
                 ("tool_a", "{\"Success\":true}"),
                 ("tool_b", "{\"Success\":true}"));
 
             List<MEAI.FunctionCallContent> calls = new()
             {
-                MakeToolCall("tool_a"),
-                MakeToolCall("tool_b")
+                MakeToolCall(name: "tool_a"),
+                MakeToolCall(name: "tool_b")
             };
 
             ToolExecutionPolicy.BatchToolCallResult batch =
-                await policy.ExecuteBatchAsync(calls, options, CancellationToken.None);
+                await policy.ExecuteBatchAsync(toolCalls: calls, chatOptions: options,
+                    cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(batch.AnyFailed);
-            Assert.AreEqual(2, startedEvents.Count, "Should fire Started for each tool");
-            Assert.AreEqual(2, completedEvents.Count, "Should fire Completed for each tool");
-            Assert.AreEqual("tool_a", startedEvents[0].ToolName);
-            Assert.AreEqual("tool_b", startedEvents[1].ToolName);
+            Assert.IsFalse(condition: batch.AnyFailed);
+            Assert.AreEqual(expected: 2, actual: startedEvents.Count, message: "Should fire Started for each tool");
+            Assert.AreEqual(expected: 2, actual: completedEvents.Count, message: "Should fire Completed for each tool");
+            Assert.AreEqual(expected: "tool_a", actual: startedEvents[index: 0].ToolName);
+            Assert.AreEqual(expected: "tool_b", actual: startedEvents[index: 1].ToolName);
         }
 
         // ────── Group 3: SmartToolCallingChatClient end-to-end ──────
@@ -235,42 +247,42 @@ namespace CoreAI.Tests.EditMode
             List<LlmToolCallCompleted> completedEvents = new();
 
             using IDisposable s1 = GlobalMessagePipe.GetSubscriber<LlmToolCallStarted>()
-                .Subscribe(e => startedEvents.Add(e));
+                .Subscribe(e => startedEvents.Add(item: e));
             using IDisposable s2 = GlobalMessagePipe.GetSubscriber<LlmToolCallCompleted>()
-                .Subscribe(e => completedEvents.Add(e));
+                .Subscribe(e => completedEvents.Add(item: e));
 
             int iter = 0;
             ScriptedChatClient inner = new(_ =>
             {
                 iter++;
                 return iter == 1
-                    ? MakeToolCallResponse("memory")
-                    : MakeTextResponse("Done.");
+                    ? MakeToolCallResponse(toolName: "memory")
+                    : MakeTextResponse(text: "Done.");
             });
 
             ICoreAISettings settings = new StubSettings();
-            SmartToolCallingChatClient client = new(inner, NullLog.Instance, settings,
-                true,
-                new List<ILlmTool> { new StubTool("memory") },
-                "Teacher", 3, "e2e-1",
-                MessagePipeToolCallEventPublisher.Instance,
-                NullToolExecutionNotifier.Instance);
+            SmartToolCallingChatClient client = new(innerClient: inner, logger: NullLog.Instance, settings: settings,
+                allowDuplicateToolCalls: true,
+                tools: new List<ILlmTool> { new StubTool(name: "memory") },
+                roleId: "Teacher", maxConsecutiveErrors: 3, traceId: "e2e-1",
+                eventPublisher: MessagePipeToolCallEventPublisher.Instance,
+                notifier: NullToolExecutionNotifier.Instance);
 
             MEAI.AIFunction memFunc = MEAI.AIFunctionFactory.Create(
-                (Func<string>)(() => "{\"Success\":true}"),
-                new MEAI.AIFunctionFactoryOptions { Name = "memory" });
+                method: (Func<string>)(() => "{\"Success\":true}"),
+                options: new MEAI.AIFunctionFactoryOptions { Name = "memory" });
             MEAI.ChatOptions options = new() { Tools = new List<MEAI.AITool> { memFunc } };
             List<MEAI.ChatMessage> messages = new()
             {
-                new MEAI.ChatMessage(MEAI.ChatRole.User, "test")
+                new MEAI.ChatMessage(role: MEAI.ChatRole.User, content: "test")
             };
 
-            await client.GetResponseAsync(messages, options);
+            await client.GetResponseAsync(chatMessages: messages, options: options);
 
-            Assert.AreEqual(1, startedEvents.Count, "Should publish Started");
-            Assert.AreEqual(1, completedEvents.Count, "Should publish Completed");
-            Assert.AreEqual("memory", completedEvents[0].ToolName);
-            Assert.AreEqual("Teacher", completedEvents[0].RoleId);
+            Assert.AreEqual(expected: 1, actual: startedEvents.Count, message: "Should publish Started");
+            Assert.AreEqual(expected: 1, actual: completedEvents.Count, message: "Should publish Completed");
+            Assert.AreEqual(expected: "memory", actual: completedEvents[index: 0].ToolName);
+            Assert.AreEqual(expected: "Teacher", actual: completedEvents[index: 0].RoleId);
         }
 
         // ────── Group 4: Streaming parity ──────
@@ -284,37 +296,37 @@ namespace CoreAI.Tests.EditMode
             List<LlmToolCallStarted> nsStarted = new();
             List<LlmToolCallCompleted> nsCompleted = new();
             using (GlobalMessagePipe.GetSubscriber<LlmToolCallStarted>()
-                       .Subscribe(e => nsStarted.Add(e)))
+                       .Subscribe(e => nsStarted.Add(item: e)))
             using (GlobalMessagePipe.GetSubscriber<LlmToolCallCompleted>()
-                       .Subscribe(e => nsCompleted.Add(e)))
+                       .Subscribe(e => nsCompleted.Add(item: e)))
             {
-                ToolExecutionPolicy policy = CreatePolicy("Role", "ns");
-                await policy.ExecuteSingleAsync(MakeToolCall("memory"),
-                    MakeChatOptions(("memory", "{\"Success\":true}")),
-                    CancellationToken.None);
+                ToolExecutionPolicy policy = CreatePolicy(roleId: "Role", traceId: "ns");
+                await policy.ExecuteSingleAsync(fc: MakeToolCall(name: "memory"),
+                    chatOptions: MakeChatOptions(("memory", "{\"Success\":true}")),
+                    cancellationToken: CancellationToken.None);
             }
 
             // Streaming path (same ToolExecutionPolicy + MessagePipeToolCallEventPublisher)
             List<LlmToolCallStarted> sStarted = new();
             List<LlmToolCallCompleted> sCompleted = new();
             using (GlobalMessagePipe.GetSubscriber<LlmToolCallStarted>()
-                       .Subscribe(e => sStarted.Add(e)))
+                       .Subscribe(e => sStarted.Add(item: e)))
             using (GlobalMessagePipe.GetSubscriber<LlmToolCallCompleted>()
-                       .Subscribe(e => sCompleted.Add(e)))
+                       .Subscribe(e => sCompleted.Add(item: e)))
             {
-                ToolExecutionPolicy policy = CreatePolicy("Role", "s");
-                List<MEAI.FunctionCallContent> calls = new() { MakeToolCall("memory") };
-                await policy.ExecuteBatchAsync(calls,
-                    MakeChatOptions(("memory", "{\"Success\":true}")),
-                    CancellationToken.None);
+                ToolExecutionPolicy policy = CreatePolicy(roleId: "Role", traceId: "s");
+                List<MEAI.FunctionCallContent> calls = new() { MakeToolCall(name: "memory") };
+                await policy.ExecuteBatchAsync(toolCalls: calls,
+                    chatOptions: MakeChatOptions(("memory", "{\"Success\":true}")),
+                    cancellationToken: CancellationToken.None);
             }
 
-            Assert.AreEqual(nsStarted.Count, sStarted.Count,
-                "Started event count must match between streaming and non-streaming");
-            Assert.AreEqual(nsCompleted.Count, sCompleted.Count,
-                "Completed event count must match between streaming and non-streaming");
-            Assert.AreEqual(nsStarted[0].ToolName, sStarted[0].ToolName);
-            Assert.AreEqual(nsCompleted[0].ToolName, sCompleted[0].ToolName);
+            Assert.AreEqual(expected: nsStarted.Count, actual: sStarted.Count,
+                message: "Started event count must match between streaming and non-streaming");
+            Assert.AreEqual(expected: nsCompleted.Count, actual: sCompleted.Count,
+                message: "Completed event count must match between streaming and non-streaming");
+            Assert.AreEqual(expected: nsStarted[index: 0].ToolName, actual: sStarted[index: 0].ToolName);
+            Assert.AreEqual(expected: nsCompleted[index: 0].ToolName, actual: sCompleted[index: 0].ToolName);
         }
 
         // ────── Group 5: VContainer Child Scope ──────
@@ -324,23 +336,24 @@ namespace CoreAI.Tests.EditMode
         {
             ContainerBuilder parentBuilder = new();
             MessagePipeOptions opts = parentBuilder.RegisterMessagePipe();
-            parentBuilder.RegisterMessageBroker<LlmToolCallCompleted>(opts);
-            parentBuilder.RegisterMessageBroker<LlmToolCallStarted>(opts);
-            parentBuilder.RegisterMessageBroker<LlmToolCallFailed>(opts);
+            parentBuilder.RegisterMessageBroker<LlmToolCallCompleted>(options: opts);
+            parentBuilder.RegisterMessageBroker<LlmToolCallStarted>(options: opts);
+            parentBuilder.RegisterMessageBroker<LlmToolCallFailed>(options: opts);
 
             using IObjectResolver parent = parentBuilder.Build();
             using IObjectResolver child = parent.CreateScope(_ => { });
 
             List<LlmToolCallCompleted> received = new();
             using IDisposable d = child.Resolve<ISubscriber<LlmToolCallCompleted>>()
-                .Subscribe(e => received.Add(e));
+                .Subscribe(e => received.Add(item: e));
 
             parent.Resolve<IPublisher<LlmToolCallCompleted>>().Publish(
-                new LlmToolCallCompleted("t", "Teacher", "memory", "{}", "{\"ok\":true}", 5d));
+                message: new LlmToolCallCompleted(traceId: "t", roleId: "Teacher", toolName: "memory",
+                    argumentsJson: "{}", resultJson: "{\"ok\":true}", durationMs: 5d));
 
-            Assert.AreEqual(1, received.Count, "Child scope should receive parent events");
-            Assert.AreEqual("memory", received[0].ToolName);
-            Assert.AreEqual("Teacher", received[0].RoleId);
+            Assert.AreEqual(expected: 1, actual: received.Count, message: "Child scope should receive parent events");
+            Assert.AreEqual(expected: "memory", actual: received[index: 0].ToolName);
+            Assert.AreEqual(expected: "Teacher", actual: received[index: 0].RoleId);
         }
 
         [Test]
@@ -348,14 +361,14 @@ namespace CoreAI.Tests.EditMode
         {
             ContainerBuilder parentBuilder = new();
             MessagePipeOptions opts = parentBuilder.RegisterMessagePipe();
-            parentBuilder.RegisterMessageBroker<LlmToolCallStarted>(opts);
-            parentBuilder.RegisterMessageBroker<LlmToolCallCompleted>(opts);
-            parentBuilder.RegisterMessageBroker<LlmToolCallFailed>(opts);
-            parentBuilder.RegisterMessageBroker<LlmBackendSelected>(opts);
-            parentBuilder.RegisterMessageBroker<LlmRequestStarted>(opts);
-            parentBuilder.RegisterMessageBroker<LlmRequestCompleted>(opts);
-            parentBuilder.RegisterMessageBroker<LlmUsageReported>(opts);
-            parentBuilder.RegisterMessageBroker<ApplyAiGameCommand>(opts);
+            parentBuilder.RegisterMessageBroker<LlmToolCallStarted>(options: opts);
+            parentBuilder.RegisterMessageBroker<LlmToolCallCompleted>(options: opts);
+            parentBuilder.RegisterMessageBroker<LlmToolCallFailed>(options: opts);
+            parentBuilder.RegisterMessageBroker<LlmBackendSelected>(options: opts);
+            parentBuilder.RegisterMessageBroker<LlmRequestStarted>(options: opts);
+            parentBuilder.RegisterMessageBroker<LlmRequestCompleted>(options: opts);
+            parentBuilder.RegisterMessageBroker<LlmUsageReported>(options: opts);
+            parentBuilder.RegisterMessageBroker<ApplyAiGameCommand>(options: opts);
 
             using IObjectResolver parent = parentBuilder.Build();
             using IObjectResolver child = parent.CreateScope(_ => { });
@@ -371,23 +384,31 @@ namespace CoreAI.Tests.EditMode
             using IDisposable d8 = child.Resolve<ISubscriber<ApplyAiGameCommand>>().Subscribe(_ => total++);
 
             parent.Resolve<IPublisher<LlmToolCallStarted>>()
-                .Publish(new LlmToolCallStarted("", "", "", ""));
+                .Publish(message: new LlmToolCallStarted(traceId: "", roleId: "", toolName: "", argumentsJson: ""));
             parent.Resolve<IPublisher<LlmToolCallCompleted>>()
-                .Publish(new LlmToolCallCompleted("", "", "", "", "", 0));
+                .Publish(message: new LlmToolCallCompleted(traceId: "", roleId: "", toolName: "", argumentsJson: "",
+                    resultJson: "", durationMs: 0));
             parent.Resolve<IPublisher<LlmToolCallFailed>>()
-                .Publish(new LlmToolCallFailed("", "", "", "", "", 0));
+                .Publish(message: new LlmToolCallFailed(traceId: "", roleId: "", toolName: "", argumentsJson: "",
+                    error: "", durationMs: 0));
             parent.Resolve<IPublisher<LlmBackendSelected>>()
-                .Publish(new LlmBackendSelected("", "", "", LlmExecutionMode.Auto, ""));
+                .Publish(message: new LlmBackendSelected(traceId: "", roleId: "", routingProfileId: "",
+                    executionMode: LlmExecutionMode.Auto, clientType: ""));
             parent.Resolve<IPublisher<LlmRequestStarted>>()
-                .Publish(new LlmRequestStarted("", "", "", LlmExecutionMode.Auto, false));
+                .Publish(message: new LlmRequestStarted(traceId: "", roleId: "", routingProfileId: "",
+                    executionMode: LlmExecutionMode.Auto, streaming: false));
             parent.Resolve<IPublisher<LlmRequestCompleted>>()
-                .Publish(new LlmRequestCompleted("", "", "", LlmExecutionMode.Auto, false, true, ""));
+                .Publish(message: new LlmRequestCompleted(traceId: "", roleId: "", routingProfileId: "",
+                    executionMode: LlmExecutionMode.Auto, streaming: false, success: true, error: ""));
             parent.Resolve<IPublisher<LlmUsageReported>>()
-                .Publish(new LlmUsageReported("", "", "", LlmExecutionMode.Auto, "", 0, 0, 0, false, true));
+                .Publish(message: new LlmUsageReported(traceId: "", roleId: "", routingProfileId: "",
+                    executionMode: LlmExecutionMode.Auto, model: "", promptTokens: 0, completionTokens: 0,
+                    totalTokens: 0, streaming: false, success: true));
             parent.Resolve<IPublisher<ApplyAiGameCommand>>()
-                .Publish(new ApplyAiGameCommand { CommandTypeId = "test" });
+                .Publish(message: new ApplyAiGameCommand { CommandTypeId = "test" });
 
-            Assert.AreEqual(8, total, "Child scope must receive all 8 event types from parent");
+            Assert.AreEqual(expected: 8, actual: total,
+                message: "Child scope must receive all 8 event types from parent");
         }
 
         // ────── Group 6: ApplyAiGameCommand ──────
@@ -397,23 +418,23 @@ namespace CoreAI.Tests.EditMode
         {
             ContainerBuilder builder = new();
             MessagePipeOptions opts = builder.RegisterMessagePipe();
-            builder.RegisterMessageBroker<ApplyAiGameCommand>(opts);
+            builder.RegisterMessageBroker<ApplyAiGameCommand>(options: opts);
             using IObjectResolver resolver = builder.Build();
 
             ApplyAiGameCommand received = null;
             using IDisposable d = resolver.Resolve<ISubscriber<ApplyAiGameCommand>>()
                 .Subscribe(e => received = e);
 
-            resolver.Resolve<IPublisher<ApplyAiGameCommand>>().Publish(new ApplyAiGameCommand
+            resolver.Resolve<IPublisher<ApplyAiGameCommand>>().Publish(message: new ApplyAiGameCommand
             {
                 CommandTypeId = "lua",
                 JsonPayload = "{\"action\":\"spawn\"}",
                 SourceRoleId = "Teacher"
             });
 
-            Assert.IsNotNull(received);
-            Assert.AreEqual("lua", received.CommandTypeId);
-            Assert.AreEqual("Teacher", received.SourceRoleId);
+            Assert.IsNotNull(anObject: received);
+            Assert.AreEqual(expected: "lua", actual: received.CommandTypeId);
+            Assert.AreEqual(expected: "Teacher", actual: received.SourceRoleId);
         }
 
         // ════════════════════ Helpers ════════════════════
@@ -428,54 +449,52 @@ namespace CoreAI.Tests.EditMode
                        last = e;
                    }))
             {
-                GlobalMessagePipe.GetPublisher<T>().Publish(evt);
+                GlobalMessagePipe.GetPublisher<T>().Publish(message: evt);
             }
 
-            Assert.AreEqual(1, count, $"Expected 1 {typeof(T).Name} event");
-            Assert.IsTrue(predicate(last), $"{typeof(T).Name} predicate failed");
+            Assert.AreEqual(expected: 1, actual: count, message: $"Expected 1 {typeof(T).Name} event");
+            Assert.IsTrue(condition: predicate(arg: last), message: $"{typeof(T).Name} predicate failed");
         }
 
         private static ToolExecutionPolicy CreatePolicy(string roleId, string traceId)
         {
             return new ToolExecutionPolicy(
-                NullLog.Instance, new StubSettings(),
-                new List<ILlmTool> { new StubTool("memory") },
-                true, roleId, 3, traceId,
-                MessagePipeToolCallEventPublisher.Instance,
-                NullToolExecutionNotifier.Instance);
+                logger: NullLog.Instance, settings: new StubSettings(),
+                originalTools: new List<ILlmTool> { new StubTool(name: "memory") },
+                allowDuplicateToolCalls: true, roleId: roleId, maxConsecutiveErrors: 3, traceId: traceId,
+                eventPublisher: MessagePipeToolCallEventPublisher.Instance,
+                notifier: NullToolExecutionNotifier.Instance);
         }
 
         private static ToolExecutionPolicy CreatePolicyForTools(string roleId, string traceId,
             params ILlmTool[] tools)
         {
             return new ToolExecutionPolicy(
-                NullLog.Instance, new StubSettings(), tools.ToList(),
-                true, roleId, 3, traceId,
-                MessagePipeToolCallEventPublisher.Instance,
-                NullToolExecutionNotifier.Instance);
+                logger: NullLog.Instance, settings: new StubSettings(), originalTools: tools.ToList(),
+                allowDuplicateToolCalls: true, roleId: roleId, maxConsecutiveErrors: 3, traceId: traceId,
+                eventPublisher: MessagePipeToolCallEventPublisher.Instance,
+                notifier: NullToolExecutionNotifier.Instance);
         }
 
         private static MEAI.FunctionCallContent MakeToolCall(string name)
         {
             return new MEAI.FunctionCallContent(
-                $"call_{name}_{Guid.NewGuid():N}",
-                name,
-                new Dictionary<string, object?> { { "key", "value" } });
+                callId: $"call_{name}_{Guid.NewGuid():N}",
+                name: name,
+                arguments: new Dictionary<string, object?> { { "key", "value" } });
         }
 
         private static MEAI.ChatOptions MakeChatOptions(params (string name, string result)[] tools)
         {
             MEAI.ChatOptions opts = new() { Tools = new List<MEAI.AITool>() };
             foreach ((string name, string result) in tools)
-            {
-                opts.Tools.Add(MEAI.AIFunctionFactory.Create(
-                    (Func<string>)(() => result),
-                    new MEAI.AIFunctionFactoryOptions
+                opts.Tools.Add(item: MEAI.AIFunctionFactory.Create(
+                    method: (Func<string>)(() => result),
+                    options: new MEAI.AIFunctionFactoryOptions
                     {
                         Name = name,
                         Description = $"Test tool {name}"
                     }));
-            }
 
             return opts;
         }
@@ -483,24 +502,24 @@ namespace CoreAI.Tests.EditMode
         private static MEAI.ChatOptions MakeChatOptionsWithThrow(string name)
         {
             MEAI.ChatOptions opts = new() { Tools = new List<MEAI.AITool>() };
-            opts.Tools.Add(MEAI.AIFunctionFactory.Create(
-                (Func<string>)(() => throw new InvalidOperationException("kaboom")),
-                new MEAI.AIFunctionFactoryOptions { Name = name }));
+            opts.Tools.Add(item: MEAI.AIFunctionFactory.Create(
+                method: (Func<string>)(() => throw new InvalidOperationException(message: "kaboom")),
+                options: new MEAI.AIFunctionFactoryOptions { Name = name }));
             return opts;
         }
 
         private static MEAI.ChatResponse MakeTextResponse(string text)
         {
-            return new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant, text));
+            return new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, content: text));
         }
 
         private static MEAI.ChatResponse MakeToolCallResponse(string toolName)
         {
             MEAI.FunctionCallContent fc = new(
-                "call_" + Guid.NewGuid().ToString("N"), toolName,
-                new Dictionary<string, object?> { { "action", "write" } });
-            return new MEAI.ChatResponse(new MEAI.ChatMessage(MEAI.ChatRole.Assistant,
-                new List<MEAI.AIContent> { fc }));
+                callId: "call_" + Guid.NewGuid().ToString(format: "N"), name: toolName,
+                arguments: new Dictionary<string, object?> { { "action", "write" } });
+            return new MEAI.ChatResponse(message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant,
+                contents: new List<MEAI.AIContent> { fc }));
         }
 
         // ─── Stubs ───
@@ -554,7 +573,7 @@ namespace CoreAI.Tests.EditMode
                 IEnumerable<MEAI.ChatMessage> chat, MEAI.ChatOptions options = null,
                 CancellationToken ct = default)
             {
-                return Task.FromResult(_fn(++_i));
+                return Task.FromResult(result: _fn(arg: ++_i));
             }
 
             public IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(

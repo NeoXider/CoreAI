@@ -37,29 +37,23 @@ namespace CoreAI.Audit
         public static List<AuditEntry> ReadAll(string filePath)
         {
             List<AuditEntry> entries = new();
-            if (!File.Exists(filePath))
-            {
-                return entries;
-            }
+            if (!File.Exists(path: filePath)) return entries;
 
-            foreach (string line in File.ReadAllLines(filePath))
+            foreach (string line in File.ReadAllLines(path: filePath))
             {
-                if (string.IsNullOrWhiteSpace(line))
-                {
-                    continue;
-                }
+                if (string.IsNullOrWhiteSpace(value: line)) continue;
 
                 JObject obj;
                 try
                 {
-                    obj = ParseLine(line);
+                    obj = ParseLine(line: line);
                 }
                 catch
                 {
                     continue;
                 }
 
-                entries.Add(ToEntry(obj));
+                entries.Add(item: ToEntry(obj: obj));
             }
 
             return entries;
@@ -74,51 +68,44 @@ namespace CoreAI.Audit
         /// </summary>
         public static AuditVerifyResult Verify(string filePath, string hmacKey = null)
         {
-            if (!File.Exists(filePath))
-            {
-                return new AuditVerifyResult(true, 0, -1, "");
-            }
+            if (!File.Exists(path: filePath))
+                return new AuditVerifyResult(ok: true, lineCount: 0, firstBrokenSeq: -1, error: "");
 
-            bool keyed = !string.IsNullOrEmpty(hmacKey);
+            bool keyed = !string.IsNullOrEmpty(value: hmacKey);
 
             string prevHash = "";
             long lineCount = 0;
             int chainResetCount = 0;
             bool first = true;
 
-            foreach (string rawLine in File.ReadAllLines(filePath))
+            foreach (string rawLine in File.ReadAllLines(path: filePath))
             {
-                if (string.IsNullOrWhiteSpace(rawLine))
-                {
-                    continue;
-                }
+                if (string.IsNullOrWhiteSpace(value: rawLine)) continue;
 
                 lineCount++;
 
                 JObject obj;
                 try
                 {
-                    obj = ParseLine(rawLine);
+                    obj = ParseLine(line: rawLine);
                 }
                 catch (Exception ex)
                 {
-                    return new AuditVerifyResult(false, lineCount, lineCount,
-                        $"line {lineCount}: unparsable ({ex.Message})", chainResetCount);
+                    return new AuditVerifyResult(ok: false, lineCount: lineCount, firstBrokenSeq: lineCount,
+                        error: $"line {lineCount}: unparsable ({ex.Message})", chainResetCount: chainResetCount);
                 }
 
-                long seq = obj["Seq"]?.Value<long>() ?? lineCount;
-                string storedPrevHash = (string)obj["prevHash"] ?? "";
-                string storedHash = (string)obj["hash"] ?? "";
-                bool chainReset = (int?)obj["Kind"] == (int)AuditEntryKind.ChainReset;
+                long seq = obj[propertyName: "Seq"]?.Value<long>() ?? lineCount;
+                string storedPrevHash = (string)obj[propertyName: "prevHash"] ?? "";
+                string storedHash = (string)obj[propertyName: "hash"] ?? "";
+                bool chainReset = (int?)obj[propertyName: "Kind"] == (int)AuditEntryKind.ChainReset;
 
                 // Anchored genesis: a file created by rotation starts with a RotationAnchor entry
                 // whose own prevHash is the previous file's final hash, not "". Trust that stored
                 // value as the seed for THIS file's chain so it still verifies standalone (the
                 // cross-file link is embedded on disk rather than required at verify time).
-                if (first && (int?)obj["Kind"] == (int)AuditEntryKind.RotationAnchor)
-                {
+                if (first && (int?)obj[propertyName: "Kind"] == (int)AuditEntryKind.RotationAnchor)
                     prevHash = storedPrevHash;
-                }
 
                 if (chainReset)
                 {
@@ -131,13 +118,14 @@ namespace CoreAI.Audit
                         // ChainReset line plus a forged tail, and still get Ok = true. Everything before a
                         // mid-file reset is unverifiable against what follows: report the break.
                         Logging.Log.Instance.Warn(
+                            message:
                             $"[AuditLogVerifier] ChainReset encountered mid-file at line {lineCount} (seq {seq}) — possible tail truncation.",
-                            Logging.LogTag.Core);
+                            tag: Logging.LogTag.Core);
 
-                        return new AuditVerifyResult(false, lineCount, seq,
-                            $"seq {seq}: ChainReset at line {lineCount} is not the first entry — the chain is " +
-                            "broken here (possible tail truncation or a forged restart)",
-                            chainResetCount);
+                        return new AuditVerifyResult(ok: false, lineCount: lineCount, firstBrokenSeq: seq,
+                            error: $"seq {seq}: ChainReset at line {lineCount} is not the first entry — the chain is " +
+                                   "broken here (possible tail truncation or a forged restart)",
+                            chainResetCount: chainResetCount);
                     }
 
                     prevHash = "";
@@ -146,27 +134,25 @@ namespace CoreAI.Audit
                 first = false;
 
                 if (storedPrevHash != prevHash)
-                {
-                    return new AuditVerifyResult(false, lineCount, seq,
-                        $"seq {seq}: prevHash does not match chain head", chainResetCount);
-                }
+                    return new AuditVerifyResult(ok: false, lineCount: lineCount, firstBrokenSeq: seq,
+                        error: $"seq {seq}: prevHash does not match chain head", chainResetCount: chainResetCount);
 
-                obj["hash"] = "";
-                string preimage = obj.ToString(Formatting.None);
+                obj[propertyName: "hash"] = "";
+                string preimage = obj.ToString(formatting: Formatting.None);
                 string computedHash = keyed
-                    ? AuditHash.HmacChain(hmacKey, prevHash, preimage)
-                    : AuditHash.Chain(prevHash, preimage);
+                    ? AuditHash.HmacChain(key: hmacKey, prevHash: prevHash, jsonLine: preimage)
+                    : AuditHash.Chain(prevHash: prevHash, jsonLine: preimage);
 
                 if (computedHash != storedHash)
-                {
-                    return new AuditVerifyResult(false, lineCount, seq,
-                        $"seq {seq}: hash does not match recomputed chain value", chainResetCount);
-                }
+                    return new AuditVerifyResult(ok: false, lineCount: lineCount, firstBrokenSeq: seq,
+                        error: $"seq {seq}: hash does not match recomputed chain value",
+                        chainResetCount: chainResetCount);
 
                 prevHash = computedHash;
             }
 
-            return new AuditVerifyResult(true, lineCount, -1, "", chainResetCount);
+            return new AuditVerifyResult(ok: true, lineCount: lineCount, firstBrokenSeq: -1, error: "",
+                chainResetCount: chainResetCount);
         }
 
         /// <summary>
@@ -184,82 +170,80 @@ namespace CoreAI.Audit
 
             for (int i = 0; i < filePathsInChronologicalOrder.Count; i++)
             {
-                string path = filePathsInChronologicalOrder[i];
-                AuditVerifyResult standalone = Verify(path, hmacKey);
+                string path = filePathsInChronologicalOrder[index: i];
+                AuditVerifyResult standalone = Verify(filePath: path, hmacKey: hmacKey);
                 if (!standalone.Ok)
-                {
-                    return new AuditVerifyResult(false, totalLines + standalone.LineCount, standalone.FirstBrokenSeq,
-                        $"{Path.GetFileName(path)}: {standalone.Error}", totalChainResets + standalone.ChainResetCount);
-                }
+                    return new AuditVerifyResult(ok: false, lineCount: totalLines + standalone.LineCount,
+                        firstBrokenSeq: standalone.FirstBrokenSeq,
+                        error: $"{Path.GetFileName(path: path)}: {standalone.Error}",
+                        chainResetCount: totalChainResets + standalone.ChainResetCount);
 
                 totalChainResets += standalone.ChainResetCount;
 
-                List<AuditEntry> entries = ReadAll(path);
+                List<AuditEntry> entries = ReadAll(filePath: path);
 
                 if (i > 0)
                 {
                     bool linked = entries.Count > 0
-                                  && entries[0].Kind == AuditEntryKind.RotationAnchor
-                                  && entries[0].PrevHash == expectedAnchorHash;
+                                  && entries[index: 0].Kind == AuditEntryKind.RotationAnchor
+                                  && entries[index: 0].PrevHash == expectedAnchorHash;
 
                     if (!linked)
-                    {
-                        return new AuditVerifyResult(false, totalLines + standalone.LineCount,
-                            entries.Count > 0 ? entries[0].Seq : -1,
-                            $"{Path.GetFileName(path)}: rotation anchor does not link to previous file's final hash",
-                            totalChainResets);
-                    }
+                        return new AuditVerifyResult(ok: false, lineCount: totalLines + standalone.LineCount,
+                            firstBrokenSeq: entries.Count > 0 ? entries[index: 0].Seq : -1,
+                            error:
+                            $"{Path.GetFileName(path: path)}: rotation anchor does not link to previous file's final hash",
+                            chainResetCount: totalChainResets);
                 }
 
                 totalLines += standalone.LineCount;
-                expectedAnchorHash = entries.Count > 0 ? entries[entries.Count - 1].Hash : "";
+                expectedAnchorHash = entries.Count > 0 ? entries[index: entries.Count - 1].Hash : "";
             }
 
-            return new AuditVerifyResult(true, totalLines, -1, "", totalChainResets);
+            return new AuditVerifyResult(ok: true, lineCount: totalLines, firstBrokenSeq: -1, error: "",
+                chainResetCount: totalChainResets);
         }
 
         private static JObject ParseLine(string line)
         {
-            using StringReader stringReader = new(line);
-            using JsonTextReader jsonReader = new(stringReader) { DateParseHandling = DateParseHandling.None };
-            return JObject.Load(jsonReader);
+            using StringReader stringReader = new(s: line);
+            using JsonTextReader jsonReader = new(reader: stringReader) { DateParseHandling = DateParseHandling.None };
+            return JObject.Load(reader: jsonReader);
         }
 
         private static AuditEntry ToEntry(JObject obj)
         {
-            AuditEntryKind kind = (AuditEntryKind)(obj["Kind"]?.Value<int>() ?? 0);
+            AuditEntryKind kind = (AuditEntryKind)(obj[propertyName: "Kind"]?.Value<int>() ?? 0);
 
             DateTime ts = default;
-            string tsRaw = (string)obj["Ts"];
-            if (!string.IsNullOrEmpty(tsRaw))
-            {
+            string tsRaw = (string)obj[propertyName: "Ts"];
+            if (!string.IsNullOrEmpty(value: tsRaw))
                 DateTime.TryParse(
-                    tsRaw,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    System.Globalization.DateTimeStyles.RoundtripKind,
-                    out ts);
-            }
+                    s: tsRaw,
+                    provider: System.Globalization.CultureInfo.InvariantCulture,
+                    styles: System.Globalization.DateTimeStyles.RoundtripKind,
+                    result: out ts);
 
             return new AuditEntry(
-                obj["Seq"]?.Value<long>() ?? 0,
-                kind,
-                (string)obj["TraceId"] ?? "",
-                (string)obj["Actor"] ?? "",
-                (string)obj["Model"] ?? "",
-                (string)obj["PromptHash"] ?? "",
-                (string)obj["ToolName"] ?? "",
-                (string)obj["Args"] ?? "",
-                (string)obj["PolicyDecision"] ?? "",
-                (string)obj["Result"] ?? "",
-                (string)obj["ResultDetail"] ?? "",
-                obj["DurationMs"]?.Value<double>() ?? 0,
-                (string)obj["WorldDiff"] ?? "",
-                (string)obj["RollbackHandle"] ?? "",
-                (string)obj["prevHash"] ?? "",
-                (string)obj["hash"] ?? "",
-                (string)obj["SourceTag"] ?? "",
-                ts,
-                (string)obj["Role"] ?? "");
+                seq: obj[propertyName: "Seq"]?.Value<long>() ?? 0,
+                kind: kind,
+                traceId: (string)obj[propertyName: "TraceId"] ?? "",
+                actor: (string)obj[propertyName: "Actor"] ?? "",
+                model: (string)obj[propertyName: "Model"] ?? "",
+                promptHash: (string)obj[propertyName: "PromptHash"] ?? "",
+                toolName: (string)obj[propertyName: "ToolName"] ?? "",
+                args: (string)obj[propertyName: "Args"] ?? "",
+                policyDecision: (string)obj[propertyName: "PolicyDecision"] ?? "",
+                result: (string)obj[propertyName: "Result"] ?? "",
+                resultDetail: (string)obj[propertyName: "ResultDetail"] ?? "",
+                durationMs: obj[propertyName: "DurationMs"]?.Value<double>() ?? 0,
+                worldDiff: (string)obj[propertyName: "WorldDiff"] ?? "",
+                rollbackHandle: (string)obj[propertyName: "RollbackHandle"] ?? "",
+                prevHash: (string)obj[propertyName: "prevHash"] ?? "",
+                hash: (string)obj[propertyName: "hash"] ?? "",
+                sourceTag: (string)obj[propertyName: "SourceTag"] ?? "",
+                ts: ts,
+                role: (string)obj[propertyName: "Role"] ?? "");
         }
     }
 }

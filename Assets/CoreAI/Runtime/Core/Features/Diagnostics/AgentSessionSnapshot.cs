@@ -33,13 +33,53 @@ namespace CoreAI.Diagnostics
         public List<AgentSessionChatMessageSnapshot> EstimatedRequestChatHistory = new();
         public List<string> Notes = new();
 
+        /// <summary><c>live</c> for a running container, <c>edit</c> for serialized inputs.</summary>
+        public string Mode = "";
+
+        /// <summary>Orchestrator mode of the container: <c>off</c>, <c>team</c> or <c>plan</c>.</summary>
+        public string OrchestrationMode = "off";
+
+        /// <summary>Skills the role's policy lists.</summary>
+        public List<AgentSessionSkillSnapshot> Skills = new();
+
+        /// <summary>Per-part context report from an <see cref="IAgentContextReportSource"/>; null without one.</summary>
+        public AgentSessionContextReportSnapshot ContextReport;
+
+        /// <summary>The role's lead requests the journal keeps, oldest first (copies).</summary>
+        public List<AgentRequestRecord> Requests = new();
+
+        /// <summary>Totals of the role's lead requests since the journal started; null without a journal.</summary>
+        public AgentRequestTotals RequestTotals;
+
+        /// <summary>The role's latest successful lead request as it went on the wire; null when none was recorded.</summary>
+        public AgentRequestWireView LastRequest;
+
+        /// <summary>Sub-agents of the role's sessions, with the same request data per member.</summary>
+        public List<AgentSessionSubAgentSnapshot> SubAgents = new();
+
+        /// <summary>Background tool jobs of the role's agents, with their owners.</summary>
+        public List<AgentSessionJobSnapshot> Jobs = new();
+
+        /// <summary>
+        /// The snapshot as stable machine-readable JSON (<see cref="AgentSessionJson"/>, schema
+        /// <see cref="AgentSessionJson.Schema"/>): sections, paging, clipping and content inclusion come from
+        /// <paramref name="options"/> (defaults when null).
+        /// </summary>
+        public string ToJson(AgentSessionJsonOptions options = null)
+        {
+            return AgentSessionJson.Write(snapshot: this, options: options)
+                .ToString(formatting: options?.Indented == true
+                    ? Newtonsoft.Json.Formatting.Indented
+                    : Newtonsoft.Json.Formatting.None);
+        }
+
         /// <summary>Full dump (statistics + session) as a single string, e.g. for "copy both".</summary>
         public string ToReadableText()
         {
             StringBuilder sb = new();
-            sb.Append(ToStatsText());
+            sb.Append(value: ToStatsText());
             sb.AppendLine();
-            sb.Append(ToSessionText());
+            sb.Append(value: ToSessionText());
             return sb.ToString();
         }
 
@@ -47,63 +87,58 @@ namespace CoreAI.Diagnostics
         public string ToStatsText()
         {
             StringBuilder sb = new();
-            AppendHeader(sb);
+            AppendHeader(sb: sb);
 
-            sb.AppendLine("Role Config");
-            sb.AppendLine("-----------");
-            sb.AppendLine($"WithChatHistory: {RoleConfig.WithChatHistory}");
-            sb.AppendLine($"PersistChatHistory: {RoleConfig.PersistChatHistory}");
-            sb.AppendLine($"ContextTokens: {RoleConfig.ContextTokens}");
-            sb.AppendLine($"MaxChatHistoryMessages: {RoleConfig.MaxChatHistoryMessages}");
-            sb.AppendLine($"UseMemoryTool: {RoleConfig.UseMemoryTool}");
-            sb.AppendLine($"ToolResultMemory: {RoleConfig.ToolResultMemory}");
-            sb.AppendLine($"UseLlmContextCompaction: {RoleConfig.UseLlmContextCompaction}");
-            sb.AppendLine($"MaxOutputTokens: {NullableToString(RoleConfig.MaxOutputTokens)}");
-            sb.AppendLine($"Temperature: {NullableToString(RoleConfig.Temperature)}");
-            sb.AppendLine($"AllowDuplicateToolCalls: {NullableToString(RoleConfig.AllowDuplicateToolCalls)}");
+            sb.AppendLine(value: "Role Config");
+            sb.AppendLine(value: "-----------");
+            sb.AppendLine(value: $"WithChatHistory: {RoleConfig.WithChatHistory}");
+            sb.AppendLine(value: $"PersistChatHistory: {RoleConfig.PersistChatHistory}");
+            sb.AppendLine(value: $"ContextTokens: {RoleConfig.ContextTokens}");
+            sb.AppendLine(value: $"MaxChatHistoryMessages: {RoleConfig.MaxChatHistoryMessages}");
+            sb.AppendLine(value: $"UseMemoryTool: {RoleConfig.UseMemoryTool}");
+            sb.AppendLine(value: $"ToolResultMemory: {RoleConfig.ToolResultMemory}");
+            sb.AppendLine(value: $"UseLlmContextCompaction: {RoleConfig.UseLlmContextCompaction}");
+            sb.AppendLine(value: $"MaxOutputTokens: {NullableToString(value: RoleConfig.MaxOutputTokens)}");
+            sb.AppendLine(value: $"Temperature: {NullableToString(value: RoleConfig.Temperature)}");
+            sb.AppendLine(
+                value: $"AllowDuplicateToolCalls: {NullableToString(value: RoleConfig.AllowDuplicateToolCalls)}");
             sb.AppendLine();
 
-            sb.AppendLine("Token / Context Budget");
-            sb.AppendLine("----------------------");
-            sb.AppendLine($"Context window tokens: {Budget.ContextWindowTokens}");
-            sb.AppendLine($"Reserved completion tokens: {Budget.ReservedForCompletionTokens}");
-            sb.AppendLine($"Fixed prompt tokens (budget policy): {Budget.EstimatedFixedPromptTokens}");
-            sb.AppendLine($"History token budget: {Budget.HistoryTokenBudget}");
-            sb.AppendLine($"Reserved slack tokens: {Budget.ReservedSlackTokens}");
-            sb.AppendLine($"System tokens estimate: {Budget.EstimatedSystemTokens}");
-            sb.AppendLine($"User tokens estimate: {Budget.EstimatedUserTokens}");
-            sb.AppendLine($"Tools tokens estimate: {Budget.EstimatedToolsTokens}");
-            sb.AppendLine($"Stored chat history tokens estimate: {Budget.EstimatedStoredChatHistoryTokens}");
-            sb.AppendLine($"Estimated request chat history tokens: {Budget.EstimatedRequestChatHistoryTokens}");
-            if (Budget.CacheReadTokens > 0)
-            {
-                sb.AppendLine($"Cache read tokens: {Budget.CacheReadTokens}");
-            }
+            sb.AppendLine(value: "Token / Context Budget");
+            sb.AppendLine(value: "----------------------");
+            sb.AppendLine(value: $"Context window tokens: {Budget.ContextWindowTokens}");
+            sb.AppendLine(value: $"Reserved completion tokens: {Budget.ReservedForCompletionTokens}");
+            sb.AppendLine(value: $"Fixed prompt tokens (budget policy): {Budget.EstimatedFixedPromptTokens}");
+            sb.AppendLine(value: $"History token budget: {Budget.HistoryTokenBudget}");
+            sb.AppendLine(value: $"Reserved slack tokens: {Budget.ReservedSlackTokens}");
+            sb.AppendLine(value: $"System tokens estimate: {Budget.EstimatedSystemTokens}");
+            sb.AppendLine(value: $"User tokens estimate: {Budget.EstimatedUserTokens}");
+            sb.AppendLine(value: $"Tools tokens estimate: {Budget.EstimatedToolsTokens}");
+            sb.AppendLine(value: $"Stored chat history tokens estimate: {Budget.EstimatedStoredChatHistoryTokens}");
+            sb.AppendLine(value: $"Estimated request chat history tokens: {Budget.EstimatedRequestChatHistoryTokens}");
+            if (Budget.CacheReadTokens > 0) sb.AppendLine(value: $"Cache read tokens: {Budget.CacheReadTokens}");
 
-            if (Budget.CacheWriteTokens > 0)
-            {
-                sb.AppendLine($"Cache write tokens: {Budget.CacheWriteTokens}");
-            }
+            if (Budget.CacheWriteTokens > 0) sb.AppendLine(value: $"Cache write tokens: {Budget.CacheWriteTokens}");
 
-            sb.AppendLine($"Token estimate scale: {Budget.TokenEstimateScale:0.###}");
+            sb.AppendLine(value: $"Token estimate scale: {Budget.TokenEstimateScale:0.###}");
             sb.AppendLine();
 
-            if (!string.IsNullOrWhiteSpace(SnapshotSource))
+            if (!string.IsNullOrWhiteSpace(value: SnapshotSource))
             {
-                sb.AppendLine("Snapshot");
-                sb.AppendLine("--------");
-                sb.AppendLine($"Source: {SnapshotSource}");
+                sb.AppendLine(value: "Snapshot");
+                sb.AppendLine(value: "--------");
+                sb.AppendLine(value: $"Source: {SnapshotSource}");
                 sb.AppendLine();
             }
 
             if (Notes.Count > 0)
             {
-                sb.AppendLine("Notes");
-                sb.AppendLine("-----");
+                sb.AppendLine(value: "Notes");
+                sb.AppendLine(value: "-----");
                 for (int i = 0; i < Notes.Count; i++)
                 {
-                    sb.Append("- ");
-                    sb.AppendLine(Notes[i] ?? "");
+                    sb.Append(value: "- ");
+                    sb.AppendLine(value: Notes[index: i] ?? "");
                 }
             }
 
@@ -114,12 +149,12 @@ namespace CoreAI.Diagnostics
         public string ToSessionText()
         {
             StringBuilder sb = new();
-            AppendHeader(sb);
+            AppendHeader(sb: sb);
 
-            AppendSystemPromptSections(sb);
-            AppendSection(sb, "User Payload Estimate", UserPayloadEstimate);
-            AppendTools(sb);
-            AppendHistorySections(sb, true);
+            AppendSystemPromptSections(sb: sb);
+            AppendSection(sb: sb, title: "User Payload Estimate", content: UserPayloadEstimate);
+            AppendTools(sb: sb);
+            AppendHistorySections(sb: sb, includeSystemMessages: true);
 
             return sb.ToString();
         }
@@ -128,9 +163,9 @@ namespace CoreAI.Diagnostics
         public string ToSystemPromptText()
         {
             StringBuilder sb = new();
-            AppendHeader(sb);
-            AppendSystemPromptSections(sb);
-            AppendTools(sb);
+            AppendHeader(sb: sb);
+            AppendSystemPromptSections(sb: sb);
+            AppendTools(sb: sb);
             return sb.ToString();
         }
 
@@ -138,75 +173,74 @@ namespace CoreAI.Diagnostics
         public string ToHistoryText()
         {
             StringBuilder sb = new();
-            AppendHeader(sb);
+            AppendHeader(sb: sb);
             sb.AppendLine(
+                value:
                 "System-role messages are omitted from this view. Use the System view for prompts, memory tails, and summaries.");
             sb.AppendLine();
-            AppendHistorySections(sb, false);
+            AppendHistorySections(sb: sb, includeSystemMessages: false);
             return sb.ToString();
         }
 
         private void AppendSystemPromptSections(StringBuilder sb)
         {
-            AppendSection(sb, "Universal System Prompt Prefix", UniversalSystemPromptPrefix);
-            AppendSection(sb, "Base System Prompt", BaseSystemPrompt);
-            AppendSection(sb, "Additional System Prompt", AdditionalSystemPrompt);
-            AppendSection(sb, "Resolved System Prompt", ResolvedSystemPrompt);
-            AppendSection(sb, "Resolved System Prompt + Runtime Context", ResolvedSystemPromptWithRuntimeContext);
-            AppendSection(sb, "Memory", MemoryText);
-            AppendSection(sb, "Conversation Summary", ConversationSummary);
-            AppendSection(sb, "Resolved System Prompt + Memory + Tools", ResolvedSystemPromptWithMemoryAndTools);
-            AppendSection(sb, "Final System Prompt Estimate", ResolvedSystemPromptFinalEstimate);
+            AppendSection(sb: sb, title: "Universal System Prompt Prefix", content: UniversalSystemPromptPrefix);
+            AppendSection(sb: sb, title: "Base System Prompt", content: BaseSystemPrompt);
+            AppendSection(sb: sb, title: "Additional System Prompt", content: AdditionalSystemPrompt);
+            AppendSection(sb: sb, title: "Resolved System Prompt", content: ResolvedSystemPrompt);
+            AppendSection(sb: sb, title: "Resolved System Prompt + Runtime Context",
+                content: ResolvedSystemPromptWithRuntimeContext);
+            AppendSection(sb: sb, title: "Memory", content: MemoryText);
+            AppendSection(sb: sb, title: "Conversation Summary", content: ConversationSummary);
+            AppendSection(sb: sb, title: "Resolved System Prompt + Memory + Tools",
+                content: ResolvedSystemPromptWithMemoryAndTools);
+            AppendSection(sb: sb, title: "Final System Prompt Estimate", content: ResolvedSystemPromptFinalEstimate);
         }
 
         private void AppendTools(StringBuilder sb)
         {
-            sb.AppendLine("Tools");
-            sb.AppendLine("-----");
+            sb.AppendLine(value: "Tools");
+            sb.AppendLine(value: "-----");
             if (Tools.Count == 0)
-            {
-                sb.AppendLine("(none)");
-            }
+                sb.AppendLine(value: "(none)");
             else
-            {
                 for (int i = 0; i < Tools.Count; i++)
                 {
-                    AgentSessionToolSnapshot tool = Tools[i];
-                    sb.AppendLine($"{i + 1}. {tool.Name}");
-                    sb.AppendLine($"   Description: {EmptyLabel(tool.Description)}");
-                    sb.AppendLine($"   AllowDuplicates: {tool.AllowDuplicates}");
-                    sb.AppendLine($"   ParametersSchema: {EmptyLabel(tool.ParametersSchema)}");
+                    AgentSessionToolSnapshot tool = Tools[index: i];
+                    sb.AppendLine(value: $"{i + 1}. {tool.Name}");
+                    sb.AppendLine(value: $"   Description: {EmptyLabel(value: tool.Description)}");
+                    sb.AppendLine(value: $"   AllowDuplicates: {tool.AllowDuplicates}");
+                    sb.AppendLine(value: $"   ParametersSchema: {EmptyLabel(value: tool.ParametersSchema)}");
                 }
-            }
 
             sb.AppendLine();
         }
 
         private void AppendHistorySections(StringBuilder sb, bool includeSystemMessages)
         {
-            AppendMessages(sb, "Stored Chat History", ChatHistory, includeSystemMessages);
-            AppendMessages(sb, "Estimated Request Chat History", EstimatedRequestChatHistory, includeSystemMessages);
+            AppendMessages(sb: sb, title: "Stored Chat History", messages: ChatHistory,
+                includeSystemMessages: includeSystemMessages);
+            AppendMessages(sb: sb, title: "Estimated Request Chat History", messages: EstimatedRequestChatHistory,
+                includeSystemMessages: includeSystemMessages);
         }
 
         private void AppendHeader(StringBuilder sb)
         {
-            sb.AppendLine("CoreAI Agent Session Inspector");
-            sb.AppendLine("==============================");
-            if (!string.IsNullOrWhiteSpace(SnapshotSource))
-            {
-                sb.AppendLine($"Snapshot source: {SnapshotSource}");
-            }
+            sb.AppendLine(value: "CoreAI Agent Session Inspector");
+            sb.AppendLine(value: "==============================");
+            if (!string.IsNullOrWhiteSpace(value: SnapshotSource))
+                sb.AppendLine(value: $"Snapshot source: {SnapshotSource}");
 
-            sb.AppendLine($"RoleId: {RoleId}");
-            sb.AppendLine($"Explicit policy role: {RoleIsExplicitlyConfigured}");
+            sb.AppendLine(value: $"RoleId: {RoleId}");
+            sb.AppendLine(value: $"Explicit policy role: {RoleIsExplicitlyConfigured}");
             sb.AppendLine();
         }
 
         private static void AppendSection(StringBuilder sb, string title, string content)
         {
-            sb.AppendLine(title);
-            sb.AppendLine(new string('-', title.Length));
-            sb.AppendLine(EmptyLabel(content));
+            sb.AppendLine(value: title);
+            sb.AppendLine(value: new string(c: '-', count: title.Length));
+            sb.AppendLine(value: EmptyLabel(value: content));
             sb.AppendLine();
         }
 
@@ -216,11 +250,11 @@ namespace CoreAI.Diagnostics
             IReadOnlyList<AgentSessionChatMessageSnapshot> messages,
             bool includeSystemMessages)
         {
-            sb.AppendLine(title);
-            sb.AppendLine(new string('-', title.Length));
+            sb.AppendLine(value: title);
+            sb.AppendLine(value: new string(c: '-', count: title.Length));
             if (messages == null || messages.Count == 0)
             {
-                sb.AppendLine("(none)");
+                sb.AppendLine(value: "(none)");
                 sb.AppendLine();
                 return;
             }
@@ -228,29 +262,27 @@ namespace CoreAI.Diagnostics
             bool wroteAny = false;
             for (int i = 0; i < messages.Count; i++)
             {
-                AgentSessionChatMessageSnapshot message = messages[i];
+                AgentSessionChatMessageSnapshot message = messages[index: i];
                 if (!includeSystemMessages &&
-                    string.Equals(message.Role, "system", StringComparison.OrdinalIgnoreCase))
-                {
+                    string.Equals(a: message.Role, b: "system", comparisonType: StringComparison.OrdinalIgnoreCase))
                     continue;
-                }
 
                 wroteAny = true;
-                sb.AppendLine($"{i + 1}. [{message.Role}] {message.Timestamp}");
-                sb.AppendLine(message.Content ?? "");
+                sb.AppendLine(value: $"{i + 1}. [{message.Role}] {message.Timestamp}");
+                sb.AppendLine(value: message.Content ?? "");
                 sb.AppendLine();
             }
 
             if (!wroteAny)
             {
-                sb.AppendLine("(none)");
+                sb.AppendLine(value: "(none)");
                 sb.AppendLine();
             }
         }
 
         private static string EmptyLabel(string value)
         {
-            return string.IsNullOrWhiteSpace(value) ? "(empty)" : value;
+            return string.IsNullOrWhiteSpace(value: value) ? "(empty)" : value;
         }
 
         private static string NullableToString<T>(T? value) where T : struct
@@ -266,6 +298,74 @@ namespace CoreAI.Diagnostics
         public string Description;
         public string ParametersSchema;
         public bool AllowDuplicates;
+    }
+
+    /// <summary>One skill of the role.</summary>
+    [Serializable]
+    public sealed class AgentSessionSkillSnapshot
+    {
+        public string Name = "";
+        public string Description = "";
+        public List<string> ToolNames = new();
+        public int InstructionsCharacters;
+    }
+
+    /// <summary>
+    /// One sub-agent of a session: what the orchestrator-mode team reports about it (state, turns, steps) and what the
+    /// request journal recorded for it (requests, totals, the latest request as sent).
+    /// </summary>
+    [Serializable]
+    public sealed class AgentSessionSubAgentSnapshot
+    {
+        /// <summary>Journal key (<c>role|session|path</c>), or <c>team:&lt;conversation&gt;/&lt;name&gt;</c> for a member that sent nothing yet.</summary>
+        public string Key = "";
+
+        public string Name = "";
+        public string RoleId = "";
+        public string SessionKey = "";
+        public List<string> MemberPath = new();
+
+        /// <summary><c>journal</c>, <c>team</c> or <c>journal+team</c>.</summary>
+        public string Source = "";
+
+        public string ConversationId = "";
+        public string SubAgentId = "";
+        public string Label = "";
+        public string State = "";
+        public int Turns;
+        public int Steps;
+        public int ToolCalls;
+        public int PendingMessages;
+        public string TraceId = "";
+        public string LastError = "";
+        public double ElapsedSeconds;
+        public List<AgentRequestRecord> Requests = new();
+        public AgentRequestTotals Totals;
+        public AgentRequestWireView LastRequest;
+    }
+
+    /// <summary>One background tool job and the agent that owns it.</summary>
+    [Serializable]
+    public sealed class AgentSessionJobSnapshot
+    {
+        public string Id = "";
+        public string OwnerKey = "";
+        public string OwnerSession = "";
+        public List<string> OwnerPath = new();
+        public string OwnerName = "";
+        public string Kind = "";
+        public string Label = "";
+
+        /// <summary><c>running</c>, <c>ok</c>, <c>failed</c>, <c>cancelled</c> or <c>interrupted</c>.</summary>
+        public string State = "";
+
+        public string Progress = "";
+        public double Fraction;
+        public double ElapsedSeconds;
+        public int Steps;
+        public bool Detachable;
+        public int OutputLines;
+        public string Error = "";
     }
 
     [Serializable]

@@ -16,10 +16,12 @@ namespace CoreAI.Tests.EditMode
         public void EnsureInitializedForLlmDiagnostics_IsIdempotent_And_DeliversLlmToolCallCompleted()
         {
             GlobalMessagePipeMinimalBootstrap.EnsureInitializedForLlmDiagnostics();
-            Assert.That(GlobalMessagePipe.IsInitialized, Is.True, "First Ensure should set GlobalMessagePipe.");
+            Assert.That(actual: GlobalMessagePipe.IsInitialized, expression: Is.True,
+                message: "First Ensure should set GlobalMessagePipe.");
 
             GlobalMessagePipeMinimalBootstrap.EnsureInitializedForLlmDiagnostics();
-            Assert.That(GlobalMessagePipe.IsInitialized, Is.True, "Second Ensure must not throw and keep provider.");
+            Assert.That(actual: GlobalMessagePipe.IsInitialized, expression: Is.True,
+                message: "Second Ensure must not throw and keep provider.");
 
             int received = 0;
             LlmToolCallCompleted last = default;
@@ -30,17 +32,17 @@ namespace CoreAI.Tests.EditMode
                    }))
             {
                 GlobalMessagePipe.GetPublisher<LlmToolCallCompleted>().Publish(
-                    new LlmToolCallCompleted(
-                        "editmode-bootstrap",
-                        "Creator",
-                        "memory",
-                        "{\"action\":\"write\"}",
-                        "{\"ok\":true}",
-                        1d));
+                    message: new LlmToolCallCompleted(
+                        traceId: "editmode-bootstrap",
+                        roleId: "Creator",
+                        toolName: "memory",
+                        argumentsJson: "{\"action\":\"write\"}",
+                        resultJson: "{\"ok\":true}",
+                        durationMs: 1d));
 
-                Assert.That(received, Is.EqualTo(1));
-                Assert.That(last.ToolName, Is.EqualTo("memory"));
-                Assert.That(last.RoleId, Is.EqualTo("Creator"));
+                Assert.That(actual: received, expression: Is.EqualTo(expected: 1));
+                Assert.That(actual: last.ToolName, expression: Is.EqualTo(expected: "memory"));
+                Assert.That(actual: last.RoleId, expression: Is.EqualTo(expected: "Creator"));
             }
         }
     }

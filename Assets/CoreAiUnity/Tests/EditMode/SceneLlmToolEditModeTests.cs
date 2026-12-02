@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.Ai;
+using Cysharp.Threading.Tasks;
 using Microsoft.Extensions.AI;
 using Newtonsoft.Json.Linq;
 using NUnit.Framework;
@@ -20,12 +21,8 @@ namespace CoreAI.Tests.EditMode
         public void TearDown()
         {
             foreach (GameObject go in _createdObjects)
-            {
                 if (go != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(go);
-                }
-            }
+                    UnityEngine.Object.DestroyImmediate(obj: go);
 
             _createdObjects.Clear();
         }
@@ -33,34 +30,38 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task FindObjectsAsync_NameSearch_RespectsIncludeInactive()
         {
-            string prefix = Guid.NewGuid().ToString("N");
-            GameObject activeMatch = SpawnGameObject($"{prefix}_target_active");
-            SpawnGameObject($"{prefix}_target_inactive", false);
-            SpawnGameObject($"{prefix}_other");
+            string prefix = Guid.NewGuid().ToString(format: "N");
+            GameObject activeMatch = SpawnGameObject(name: $"{prefix}_target_active");
+            SpawnGameObject(name: $"{prefix}_target_inactive", active: false);
+            SpawnGameObject(name: $"{prefix}_other");
 
             SceneLlmTool tool = new();
 
-            JObject activeOnly = await InvokeAsync(tool, "find_objects",
-                new Dictionary<string, object>
+            JObject activeOnly = await InvokeAsync(tool: tool, functionName: "find_objects",
+                args: new Dictionary<string, object>
                 {
                     { "searchTerm", $"{prefix}_target" },
                     { "searchMethod", "name" },
                     { "includeInactive", false }
                 });
-            JArray activeOnlyData = AssertSuccessObjectArray(activeOnly);
-            Assert.AreEqual(1, activeOnlyData.Count);
-            Assert.IsTrue(activeOnlyData.Cast<JObject>().Any(item =>
-                item["name"]?.ToString() == activeMatch.name));
+            JArray activeOnlyData = AssertSuccessObjectArray(response: activeOnly);
+            Assert.AreEqual(expected: 1, actual: activeOnlyData.Count);
+            // WHY: the scene tools deliberately finish on the thread pool (WebGL-safe finally), so this
+            // test's continuation is off the Unity main thread. Read the GameObject only after hopping
+            // back - a direct read there throws "GetName can only be called from the main thread".
+            await UniTask.SwitchToMainThread(timing: PlayerLoopTiming.Update);
+            Assert.IsTrue(condition: activeOnlyData.Cast<JObject>().Any(item =>
+                item[propertyName: "name"]?.ToString() == activeMatch.name));
 
-            JObject withInactive = await InvokeAsync(tool, "find_objects",
-                new Dictionary<string, object>
+            JObject withInactive = await InvokeAsync(tool: tool, functionName: "find_objects",
+                args: new Dictionary<string, object>
                 {
                     { "searchTerm", $"{prefix}_target" },
                     { "searchMethod", "name" },
                     { "includeInactive", true }
                 });
-            JArray withInactiveData = AssertSuccessObjectArray(withInactive);
-            Assert.AreEqual(2, withInactiveData.Count);
+            JArray withInactiveData = AssertSuccessObjectArray(response: withInactive);
+            Assert.AreEqual(expected: 2, actual: withInactiveData.Count);
         }
 
         [Test]
@@ -68,70 +69,78 @@ namespace CoreAI.Tests.EditMode
         {
             SceneLlmTool tool = new();
 
-            JObject response = await InvokeAsync(tool, "get_hierarchy", new Dictionary<string, object>
-            {
-                { "rootInstanceId", -7 }
-            });
+            JObject response = await InvokeAsync(tool: tool, functionName: "get_hierarchy",
+                args: new Dictionary<string, object>
+                {
+                    { "rootInstanceId", -7 }
+                });
 
-            Assert.AreEqual(false, response.Value<bool>("success"));
-            StringAssert.Contains("not found", response.Value<string>("error"));
+            Assert.AreEqual(expected: false, actual: response.Value<bool>(key: "success"));
+            StringAssert.Contains(expected: "not found", actual: response.Value<string>(key: "error"));
         }
 
         [Test]
         public async Task GetHierarchyAsync_WithValidRoot_ReturnsImmediateChildren()
         {
-            string prefix = Guid.NewGuid().ToString("N");
-            GameObject root = SpawnGameObject($"{prefix}_hier_root");
-            SpawnGameObject($"{prefix}_hier_child_1", parent: root.transform);
-            SpawnGameObject($"{prefix}_hier_child_2", parent: root.transform);
+            string prefix = Guid.NewGuid().ToString(format: "N");
+            GameObject root = SpawnGameObject(name: $"{prefix}_hier_root");
+            SpawnGameObject(name: $"{prefix}_hier_child_1", parent: root.transform);
+            SpawnGameObject(name: $"{prefix}_hier_child_2", parent: root.transform);
 
             SceneLlmTool tool = new();
-            JObject response = await InvokeAsync(tool, "get_hierarchy", new Dictionary<string, object>
-            {
-                { "rootInstanceId", GetObjectId(root) }
-            });
+            JObject response = await InvokeAsync(tool: tool, functionName: "get_hierarchy",
+                args: new Dictionary<string, object>
+                {
+                    { "rootInstanceId", GetObjectId(obj: root) }
+                });
 
-            JArray children = AssertSuccessObjectArray(response);
-            Assert.AreEqual(2, children.Count);
-            Assert.IsTrue(children.Cast<JObject>().Any(item => item["name"]?.ToString() == $"{prefix}_hier_child_1"));
-            Assert.IsTrue(children.Cast<JObject>().Any(item => item["name"]?.ToString() == $"{prefix}_hier_child_2"));
+            JArray children = AssertSuccessObjectArray(response: response);
+            Assert.AreEqual(expected: 2, actual: children.Count);
+            Assert.IsTrue(condition: children.Cast<JObject>()
+                .Any(item => item[propertyName: "name"]?.ToString() == $"{prefix}_hier_child_1"));
+            Assert.IsTrue(condition: children.Cast<JObject>()
+                .Any(item => item[propertyName: "name"]?.ToString() == $"{prefix}_hier_child_2"));
         }
 
         [Test]
         public async Task SetTransformAsync_PartialValues_DoNotOverwriteOthers()
         {
-            GameObject go = SpawnGameObject($"{Guid.NewGuid():N}_transform_target");
-            go.transform.position = new Vector3(1f, 2f, 3f);
-            go.transform.eulerAngles = new Vector3(10f, 20f, 30f);
-            go.transform.localScale = new Vector3(1f, 2f, 3f);
+            GameObject go = SpawnGameObject(name: $"{Guid.NewGuid():N}_transform_target");
+            go.transform.position = new Vector3(x: 1f, y: 2f, z: 3f);
+            go.transform.eulerAngles = new Vector3(x: 10f, y: 20f, z: 30f);
+            go.transform.localScale = new Vector3(x: 1f, y: 2f, z: 3f);
 
             SceneLlmTool tool = new();
-            JObject response = await InvokeAsync(tool, "set_transform",
-                new Dictionary<string, object>
+            JObject response = await InvokeAsync(tool: tool, functionName: "set_transform",
+                args: new Dictionary<string, object>
                 {
-                    { "instanceId", GetObjectId(go) },
+                    { "instanceId", GetObjectId(obj: go) },
                     { "px", 9f },
                     { "ry", 45f }
                 });
 
-            Assert.AreEqual(true, response.Value<bool>("success"));
-            Assert.AreEqual(9f, go.transform.position.x, 0.0001f);
-            Assert.AreEqual(2f, go.transform.position.y, 0.0001f);
-            Assert.AreEqual(3f, go.transform.position.z, 0.0001f);
-            Assert.AreEqual(10f, go.transform.eulerAngles.x, 0.0001f);
-            Assert.AreEqual(45f, go.transform.eulerAngles.y, 0.0001f);
-            Assert.AreEqual(30f, go.transform.eulerAngles.z, 0.0001f);
-            Assert.AreEqual(1f, go.transform.localScale.x, 0.0001f);
-            Assert.AreEqual(2f, go.transform.localScale.y, 0.0001f);
-            Assert.AreEqual(3f, go.transform.localScale.z, 0.0001f);
+            Assert.AreEqual(expected: true, actual: response.Value<bool>(key: "success"));
+            // WHY: set_transform ends on the thread pool; the assertions below read Transform and must be
+            // marshalled back to the Unity main thread first (UniTask's hop is a no-op when already there).
+            await UniTask.SwitchToMainThread(timing: PlayerLoopTiming.Update);
+            Assert.AreEqual(expected: 9f, actual: go.transform.position.x, delta: 0.0001f);
+            Assert.AreEqual(expected: 2f, actual: go.transform.position.y, delta: 0.0001f);
+            Assert.AreEqual(expected: 3f, actual: go.transform.position.z, delta: 0.0001f);
+            Assert.AreEqual(expected: 10f, actual: go.transform.eulerAngles.x, delta: 0.0001f);
+            Assert.AreEqual(expected: 45f, actual: go.transform.eulerAngles.y, delta: 0.0001f);
+            Assert.AreEqual(expected: 30f, actual: go.transform.eulerAngles.z, delta: 0.0001f);
+            Assert.AreEqual(expected: 1f, actual: go.transform.localScale.x, delta: 0.0001f);
+            Assert.AreEqual(expected: 2f, actual: go.transform.localScale.y, delta: 0.0001f);
+            Assert.AreEqual(expected: 3f, actual: go.transform.localScale.z, delta: 0.0001f);
         }
 
         private static JArray AssertSuccessObjectArray(JObject response)
         {
-            Assert.AreEqual(true, response.Value<bool>("success"), "Expected success payload");
-            JToken data = response["data"];
-            Assert.IsNotNull(data, "Expected data field");
-            Assert.IsInstanceOf<JArray>(data);
+            Assert.AreEqual(expected: true, actual: response.Value<bool>(key: "success"),
+                message: "Expected success payload");
+            JToken data = response[propertyName: "data"];
+            Assert.IsNotNull(anObject: data, message: "Expected data field");
+            Assert.IsInstanceOf<JArray>(actual: data);
             return (JArray)data;
         }
 
@@ -140,30 +149,25 @@ namespace CoreAI.Tests.EditMode
         {
             AIFunction function = tool.CreateAIFunctions().Single(x => x.Name == functionName);
 
-            object raw = await function.InvokeAsync(new AIFunctionArguments(args), CancellationToken.None);
-            return JObject.Parse(raw?.ToString() ?? "{}");
+            object raw = await function.InvokeAsync(arguments: new AIFunctionArguments(arguments: args),
+                cancellationToken: CancellationToken.None);
+            return JObject.Parse(json: raw?.ToString() ?? "{}");
         }
 
         private static int GetObjectId(UnityEngine.Object obj)
         {
-            if (obj == null)
-            {
-                return 0;
-            }
+            if (obj == null) return 0;
 
             return obj.GetEntityId().GetHashCode();
         }
 
         private GameObject SpawnGameObject(string name, bool active = true, Transform parent = null)
         {
-            GameObject go = new(name);
-            go.SetActive(active);
-            if (parent != null)
-            {
-                go.transform.SetParent(parent, false);
-            }
+            GameObject go = new(name: name);
+            go.SetActive(value: active);
+            if (parent != null) go.transform.SetParent(parent: parent, worldPositionStays: false);
 
-            _createdObjects.Add(go);
+            _createdObjects.Add(item: go);
             return go;
         }
     }

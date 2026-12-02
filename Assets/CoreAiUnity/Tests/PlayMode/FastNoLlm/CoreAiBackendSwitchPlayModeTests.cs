@@ -32,19 +32,19 @@ namespace CoreAI.Tests.PlayMode
             _settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             // Start OFFLINE with a default (non-custom) response so the switch below is observable.
             _settings.ConfigureOffline();
-            CoreAISettingsAsset.SetInstance(_settings);
+            CoreAISettingsAsset.SetInstance(settings: _settings);
 
-            _scopeGo = new GameObject("CoreAiBackendSwitchTestScope");
-            _scopeGo.SetActive(false);
+            _scopeGo = new GameObject(name: "CoreAiBackendSwitchTestScope");
+            _scopeGo.SetActive(value: false);
             CoreAILifetimeScope scope = _scopeGo.AddComponent<CoreAILifetimeScope>();
             typeof(CoreAILifetimeScope)
-                .GetField("coreAiSettings", BindingFlags.NonPublic | BindingFlags.Instance)
-                ?.SetValue(scope, _settings);
+                .GetField(name: "coreAiSettings", bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance)
+                ?.SetValue(obj: scope, value: _settings);
             // WHY: the default Persistent mode appended this fixture's SmartChat turns to the developer's
             // own Application.persistentDataPath/CoreAI/AgentMemory/SmartChat.history.jsonl, which the demo
             // scene and its live tests then replayed to the model as context.
-            scope.SetAgentMemoryPersistenceMode(AgentMemoryPersistenceMode.SessionOnly);
-            _scopeGo.SetActive(true);
+            scope.SetAgentMemoryPersistenceMode(mode: AgentMemoryPersistenceMode.SessionOnly);
+            _scopeGo.SetActive(value: true);
 
             CoreAi.Invalidate();
             yield return null; // let Awake build the container
@@ -53,17 +53,11 @@ namespace CoreAI.Tests.PlayMode
         [UnityTearDown]
         public IEnumerator TearDown()
         {
-            if (_scopeGo != null)
-            {
-                Object.Destroy(_scopeGo);
-            }
+            if (_scopeGo != null) Object.Destroy(obj: _scopeGo);
 
-            CoreAISettingsAsset.SetInstance(_previousInstance);
+            CoreAISettingsAsset.SetInstance(settings: _previousInstance);
             CoreAi.Invalidate();
-            if (_settings != null)
-            {
-                Object.Destroy(_settings);
-            }
+            if (_settings != null) Object.Destroy(obj: _settings);
 
             yield return null;
         }
@@ -72,27 +66,28 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator Status_WithLiveScope_IsLive()
         {
             CoreAiBackendStatus status = CoreAiBackend.Status;
-            Assert.IsTrue(status.IsLive, "A built CoreAILifetimeScope must make the backend status live.");
-            Assert.AreEqual(LlmExecutionMode.Offline, status.Mode);
+            Assert.IsTrue(condition: status.IsLive,
+                message: "A built CoreAILifetimeScope must make the backend status live.");
+            Assert.AreEqual(expected: LlmExecutionMode.Offline, actual: status.Mode);
             yield break;
         }
 
         [UnityTest]
         public IEnumerator SwitchToOfflineCustomResponse_NextRequestUsesIt()
         {
-            bool live = CoreAiBackend.ApplyOffline(true, OfflineMarker, "*");
-            Assert.IsTrue(live, "With a live scope the switch must hot-swap the active client.");
+            bool live = CoreAiBackend.ApplyOffline(useCustomResponse: true, customResponse: OfflineMarker, roles: "*");
+            Assert.IsTrue(condition: live, message: "With a live scope the switch must hot-swap the active client.");
 
-            Task<string> ask = CoreAi.OrchestrateAsync(new AiTaskRequest
+            Task<string> ask = CoreAi.OrchestrateAsync(task: new AiTaskRequest
             {
                 RoleId = BuiltInAgentRoleIds.SmartChat,
                 Hint = "ping"
             });
-            yield return WaitTask(ask, 30f);
+            yield return WaitTask(task: ask, timeoutSeconds: 30f);
 
-            Assert.IsNotNull(ask.Result);
-            StringAssert.Contains(OfflineMarker, ask.Result,
-                "The request AFTER the switch must be served by the swapped offline client.");
+            Assert.IsNotNull(anObject: ask.Result);
+            StringAssert.Contains(expected: OfflineMarker, actual: ask.Result,
+                message: "The request AFTER the switch must be served by the swapped offline client.");
         }
 
         [UnityTest]
@@ -100,27 +95,28 @@ namespace CoreAI.Tests.PlayMode
         {
             // 1) Switch to an unreachable HTTP endpoint: probe must fail with an error, not hang.
             bool live = CoreAiBackend.ApplyHttpApi(
-                "http://127.0.0.1:59999/v1", "test-key", "test-model", timeoutSeconds: 3);
-            Assert.IsTrue(live);
+                baseUrl: "http://127.0.0.1:59999/v1", apiKey: "test-key", model: "test-model", timeoutSeconds: 3);
+            Assert.IsTrue(condition: live);
 
-            Task<CoreAiBackendHealth> verify = CoreAiBackend.VerifyAsync(8);
-            yield return WaitTask(verify, 30f);
+            Task<CoreAiBackendHealth> verify = CoreAiBackend.VerifyAsync(timeoutSeconds: 8);
+            yield return WaitTask(task: verify, timeoutSeconds: 30f);
 
-            Assert.IsFalse(verify.Result.Ok, "Unreachable endpoint must fail the health probe.");
-            Assert.IsNotEmpty(verify.Result.Error);
+            Assert.IsFalse(condition: verify.Result.Ok, message: "Unreachable endpoint must fail the health probe.");
+            Assert.IsNotEmpty(aString: verify.Result.Error);
 
             // 2) Switch back to offline: the same session recovers without any rebuild.
-            Assert.IsTrue(CoreAiBackend.ApplyOffline(true, OfflineMarker, "*"));
+            Assert.IsTrue(condition: CoreAiBackend.ApplyOffline(useCustomResponse: true, customResponse: OfflineMarker,
+                roles: "*"));
 
-            Task<string> ask = CoreAi.OrchestrateAsync(new AiTaskRequest
+            Task<string> ask = CoreAi.OrchestrateAsync(task: new AiTaskRequest
             {
                 RoleId = BuiltInAgentRoleIds.SmartChat,
                 Hint = "ping"
             });
-            yield return WaitTask(ask, 30f);
+            yield return WaitTask(task: ask, timeoutSeconds: 30f);
 
-            StringAssert.Contains(OfflineMarker, ask.Result,
-                "After switching back to offline the request must succeed again.");
+            StringAssert.Contains(expected: OfflineMarker, actual: ask.Result,
+                message: "After switching back to offline the request must succeed again.");
         }
 
         [UnityTest]
@@ -143,29 +139,20 @@ namespace CoreAI.Tests.PlayMode
                 CoreAiBackend.OnBackendChanged -= Handler;
             }
 
-            Assert.IsTrue(observed.HasValue, "OnBackendChanged must fire on a live switch.");
-            Assert.IsTrue(observed.Value.IsLive);
-            Assert.AreEqual(LlmExecutionMode.Offline, observed.Value.Mode);
+            Assert.IsTrue(condition: observed.HasValue, message: "OnBackendChanged must fire on a live switch.");
+            Assert.IsTrue(condition: observed.Value.IsLive);
+            Assert.AreEqual(expected: LlmExecutionMode.Offline, actual: observed.Value.Mode);
             yield break;
         }
 
         private static IEnumerator WaitTask(Task task, float timeoutSeconds)
         {
             float deadline = Time.realtimeSinceStartup + timeoutSeconds;
-            while (!task.IsCompleted && Time.realtimeSinceStartup < deadline)
-            {
-                yield return null;
-            }
+            while (!task.IsCompleted && Time.realtimeSinceStartup < deadline) yield return null;
 
-            if (!task.IsCompleted)
-            {
-                Assert.Fail($"Task did not complete within {timeoutSeconds}s.");
-            }
+            if (!task.IsCompleted) Assert.Fail(message: $"Task did not complete within {timeoutSeconds}s.");
 
-            if (task.IsFaulted)
-            {
-                Assert.Fail($"Task faulted: {task.Exception?.GetBaseException().Message}");
-            }
+            if (task.IsFaulted) Assert.Fail(message: $"Task faulted: {task.Exception?.GetBaseException().Message}");
         }
     }
 }

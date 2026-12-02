@@ -19,7 +19,7 @@ namespace CoreAI.Tests.PlayMode
         {
             public AiTaskRequest InvokeBuildAiTaskRequest(string userText, string roleId)
             {
-                return BuildAiTaskRequest(userText, roleId);
+                return BuildAiTaskRequest(userText: userText, roleId: roleId);
             }
         }
 
@@ -27,68 +27,68 @@ namespace CoreAI.Tests.PlayMode
         {
             protected override AiTaskRequest BuildAiTaskRequest(string userText, string roleId)
             {
-                AiTaskRequest r = base.BuildAiTaskRequest(userText, roleId);
+                AiTaskRequest r = base.BuildAiTaskRequest(userText: userText, roleId: roleId);
                 r.AllowedToolNames = new[] { "custom_tool_a" };
                 return r;
             }
 
             public AiTaskRequest InvokeBuildAiTaskRequest(string userText, string roleId)
             {
-                return BuildAiTaskRequest(userText, roleId);
+                return BuildAiTaskRequest(userText: userText, roleId: roleId);
             }
         }
 
         [UnityTest]
-        [Timeout(60000)]
+        [Timeout(timeout: 60000)]
         public IEnumerator BuildAiTaskRequest_ZeroConfiguration_InPlayMode_UsesCompositionDefaultAndMapsRequest()
         {
-            GameObject go = new("ChatPanel_PlayMode_BuildRequest_Default");
-            go.SetActive(false);
+            GameObject go = new(name: "ChatPanel_PlayMode_BuildRequest_Default");
+            go.SetActive(value: false);
 
             PanelForTesting panel = go.AddComponent<PanelForTesting>();
             yield return null;
 
             // WHY: keeping the object inactive avoids UI bindings; request construction has no UI dependency.
 
-            AiTaskRequest req = panel.InvokeBuildAiTaskRequest(" hello ", "Merchant");
-            AiTaskRequest nextReq = panel.InvokeBuildAiTaskRequest("again", "BlueprintBot");
+            AiTaskRequest req = panel.InvokeBuildAiTaskRequest(userText: " hello ", roleId: "Merchant");
+            AiTaskRequest nextReq = panel.InvokeBuildAiTaskRequest(userText: "again", roleId: "BlueprintBot");
 
-            Assert.AreEqual("Merchant", req.RoleId);
-            Assert.AreEqual(" hello ", req.Hint);
-            Assert.AreEqual("Chat", req.SourceTag);
-            Assert.AreEqual(LlmToolChoiceMode.Auto, req.ForcedToolMode);
-            Assert.IsNull(req.AllowedToolNames);
-            Assert.IsTrue(req.ActorContext.HasValue);
-            Assert.IsTrue(nextReq.ActorContext.HasValue);
+            Assert.AreEqual(expected: "Merchant", actual: req.RoleId);
+            Assert.AreEqual(expected: " hello ", actual: req.Hint);
+            Assert.AreEqual(expected: "Chat", actual: req.SourceTag);
+            Assert.AreEqual(expected: LlmToolChoiceMode.Auto, actual: req.ForcedToolMode);
+            Assert.IsNull(anObject: req.AllowedToolNames);
+            Assert.IsTrue(condition: req.ActorContext.HasValue);
+            Assert.IsTrue(condition: nextReq.ActorContext.HasValue);
             ActorContext actor = req.ActorContext.Value;
             ActorContext nextActor = nextReq.ActorContext.Value;
-            Assert.AreEqual(LocalActorIdentityProvider.DefaultActorId, actor.ActorId);
-            Assert.IsTrue(actor.Grants.IsUnrestricted);
-            Assert.AreEqual(actor.SessionId, req.CancellationScope);
-            Assert.AreEqual(actor.SessionId, nextActor.SessionId);
+            Assert.AreEqual(expected: LocalActorIdentityProvider.DefaultActorId, actual: actor.ActorId);
+            Assert.IsTrue(condition: actor.Grants.IsUnrestricted);
+            Assert.AreEqual(expected: actor.SessionId, actual: req.CancellationScope);
+            Assert.AreEqual(expected: actor.SessionId, actual: nextActor.SessionId);
 
-            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(obj: go);
         }
 
         [UnityTest]
-        [Timeout(60000)]
+        [Timeout(timeout: 60000)]
         public IEnumerator BuildAiTaskRequest_SubclassInPlayMode_PreservesAllowedToolNames()
         {
-            GameObject go = new("ChatPanel_PlayMode_BuildRequest_Override");
-            go.SetActive(false);
+            GameObject go = new(name: "ChatPanel_PlayMode_BuildRequest_Override");
+            go.SetActive(value: false);
 
             PanelWithAllowedTools panel = go.AddComponent<PanelWithAllowedTools>();
             yield return null;
 
-            AiTaskRequest req = panel.InvokeBuildAiTaskRequest("go", "BlueprintBot");
+            AiTaskRequest req = panel.InvokeBuildAiTaskRequest(userText: "go", roleId: "BlueprintBot");
 
-            Assert.AreEqual("BlueprintBot", req.RoleId);
-            Assert.AreEqual("go", req.Hint);
-            Assert.IsNotNull(req.AllowedToolNames);
-            Assert.AreEqual(1, req.AllowedToolNames!.Length);
-            Assert.AreEqual("custom_tool_a", req.AllowedToolNames[0]);
+            Assert.AreEqual(expected: "BlueprintBot", actual: req.RoleId);
+            Assert.AreEqual(expected: "go", actual: req.Hint);
+            Assert.IsNotNull(anObject: req.AllowedToolNames);
+            Assert.AreEqual(expected: 1, actual: req.AllowedToolNames!.Length);
+            Assert.AreEqual(expected: "custom_tool_a", actual: req.AllowedToolNames[0]);
 
-            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(obj: go);
         }
     }
 }

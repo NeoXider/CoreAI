@@ -10,118 +10,122 @@ namespace CoreAI.Tests.EditMode.Audit
         public void ForToolCall_SetsCorrectFields()
         {
             AuditEntry entry = AuditEntry.ForToolCall(
-                1,
-                "trace-1",
-                "creator",
-                "gpt-4",
-                "abc123",
-                "world_command",
-                "{\"action\":\"spawn\"}",
-                "allowed",
-                "ok",
-                "{\"ok\":true}",
-                45);
+                seq: 1,
+                traceId: "trace-1",
+                actor: "creator",
+                model: "gpt-4",
+                promptHash: "abc123",
+                toolName: "world_command",
+                args: "{\"action\":\"spawn\"}",
+                policyDecision: "allowed",
+                result: "ok",
+                resultDetail: "{\"ok\":true}",
+                durationMs: 45);
 
-            Assert.AreEqual(1, entry.Seq);
-            Assert.AreEqual(AuditEntryKind.ToolCall, entry.Kind);
-            Assert.AreEqual("trace-1", entry.TraceId);
-            Assert.AreEqual("creator", entry.Actor);
-            Assert.AreEqual("gpt-4", entry.Model);
-            Assert.AreEqual("abc123", entry.PromptHash);
-            Assert.AreEqual("world_command", entry.ToolName);
-            Assert.AreEqual("allowed", entry.PolicyDecision);
-            Assert.AreEqual("ok", entry.Result);
-            Assert.AreEqual(45, entry.DurationMs);
+            Assert.AreEqual(expected: 1, actual: entry.Seq);
+            Assert.AreEqual(expected: AuditEntryKind.ToolCall, actual: entry.Kind);
+            Assert.AreEqual(expected: "trace-1", actual: entry.TraceId);
+            Assert.AreEqual(expected: "creator", actual: entry.Actor);
+            Assert.AreEqual(expected: "gpt-4", actual: entry.Model);
+            Assert.AreEqual(expected: "abc123", actual: entry.PromptHash);
+            Assert.AreEqual(expected: "world_command", actual: entry.ToolName);
+            Assert.AreEqual(expected: "allowed", actual: entry.PolicyDecision);
+            Assert.AreEqual(expected: "ok", actual: entry.Result);
+            Assert.AreEqual(expected: 45, actual: entry.DurationMs);
         }
 
         [Test]
         public void ForWorldMutation_SetsCorrectFields()
         {
             AuditEntry entry = AuditEntry.ForWorldMutation(
-                2,
-                "trace-2",
-                "mod",
-                "spawn",
-                "{\"prefab\":\"cube\"}",
-                "lua:world_command",
-                true);
+                seq: 2,
+                traceId: "trace-2",
+                actor: "mod",
+                commandTypeId: "spawn",
+                jsonPayload: "{\"prefab\":\"cube\"}",
+                sourceTag: "lua:world_command",
+                success: true);
 
-            Assert.AreEqual(2, entry.Seq);
-            Assert.AreEqual(AuditEntryKind.WorldMutation, entry.Kind);
-            Assert.AreEqual("mod", entry.Actor);
-            Assert.AreEqual("spawn", entry.ToolName);
-            Assert.AreEqual("{\"prefab\":\"cube\"}", entry.Args);
-            Assert.AreEqual("allowed", entry.PolicyDecision);
-            Assert.AreEqual("ok", entry.Result);
-            Assert.AreEqual("lua:world_command", entry.SourceTag);
+            Assert.AreEqual(expected: 2, actual: entry.Seq);
+            Assert.AreEqual(expected: AuditEntryKind.WorldMutation, actual: entry.Kind);
+            Assert.AreEqual(expected: "mod", actual: entry.Actor);
+            Assert.AreEqual(expected: "spawn", actual: entry.ToolName);
+            Assert.AreEqual(expected: "{\"prefab\":\"cube\"}", actual: entry.Args);
+            Assert.AreEqual(expected: "allowed", actual: entry.PolicyDecision);
+            Assert.AreEqual(expected: "ok", actual: entry.Result);
+            Assert.AreEqual(expected: "lua:world_command", actual: entry.SourceTag);
         }
 
         [Test]
         public void ForWorldMutation_Failure_SetsError()
         {
             AuditEntry entry = AuditEntry.ForWorldMutation(
-                3, "t", "a",
-                "spawn", "{}", "test", false);
+                seq: 3, traceId: "t", actor: "a",
+                commandTypeId: "spawn", jsonPayload: "{}", sourceTag: "test", success: false);
 
-            Assert.AreEqual("failed", entry.PolicyDecision);
-            Assert.AreEqual("error", entry.Result);
+            Assert.AreEqual(expected: "failed", actual: entry.PolicyDecision);
+            Assert.AreEqual(expected: "error", actual: entry.Result);
         }
 
         [Test]
         public void ForLlmRequest_SetsCorrectKind()
         {
-            AuditEntry entry = AuditEntry.ForLlmRequest(1, "t", "creator", "gpt-4", "hash", "default", true);
+            AuditEntry entry = AuditEntry.ForLlmRequest(seq: 1, traceId: "t", actor: "creator", model: "gpt-4",
+                promptHash: "hash", routingProfileId: "default", streaming: true);
 
-            Assert.AreEqual(AuditEntryKind.LlmRequest, entry.Kind);
-            Assert.AreEqual("creator", entry.Actor);
-            Assert.AreEqual("pending", entry.Result);
+            Assert.AreEqual(expected: AuditEntryKind.LlmRequest, actual: entry.Kind);
+            Assert.AreEqual(expected: "creator", actual: entry.Actor);
+            Assert.AreEqual(expected: "pending", actual: entry.Result);
         }
 
         [Test]
         public void ForLlmRequest_PreservesPromptHash()
         {
-            AuditEntry entry = AuditEntry.ForLlmRequest(1, "t", "creator", "gpt-4", "prompt-hash-abc", "default", true);
+            AuditEntry entry = AuditEntry.ForLlmRequest(seq: 1, traceId: "t", actor: "creator", model: "gpt-4",
+                promptHash: "prompt-hash-abc", routingProfileId: "default", streaming: true);
 
-            Assert.AreEqual("prompt-hash-abc", entry.PromptHash);
+            Assert.AreEqual(expected: "prompt-hash-abc", actual: entry.PromptHash);
         }
 
         [Test]
         public void ForLlmResponse_SetsCorrectKind()
         {
-            AuditEntry entry = AuditEntry.ForLlmResponse(1, "t", "creator", "gpt-4", "hash", true, "");
+            AuditEntry entry = AuditEntry.ForLlmResponse(seq: 1, traceId: "t", actor: "creator", model: "gpt-4",
+                promptHash: "hash", success: true, error: "");
 
-            Assert.AreEqual(AuditEntryKind.LlmResponse, entry.Kind);
-            Assert.AreEqual("completed", entry.PolicyDecision);
-            Assert.AreEqual("ok", entry.Result);
+            Assert.AreEqual(expected: AuditEntryKind.LlmResponse, actual: entry.Kind);
+            Assert.AreEqual(expected: "completed", actual: entry.PolicyDecision);
+            Assert.AreEqual(expected: "ok", actual: entry.Result);
         }
 
         [Test]
         public void ForLlmResponse_Failure_SetsError()
         {
-            AuditEntry entry = AuditEntry.ForLlmResponse(1, "t", "creator", "gpt-4", "hash", false, "timeout");
+            AuditEntry entry = AuditEntry.ForLlmResponse(seq: 1, traceId: "t", actor: "creator", model: "gpt-4",
+                promptHash: "hash", success: false, error: "timeout");
 
-            Assert.AreEqual("failed", entry.PolicyDecision);
-            Assert.AreEqual("error", entry.Result);
-            Assert.AreEqual("timeout", entry.ResultDetail);
+            Assert.AreEqual(expected: "failed", actual: entry.PolicyDecision);
+            Assert.AreEqual(expected: "error", actual: entry.Result);
+            Assert.AreEqual(expected: "timeout", actual: entry.ResultDetail);
         }
 
         [Test]
         public void Serialization_RoundTrip_KeepsFields()
         {
             AuditEntry original = AuditEntry.ForToolCall(
-                42, "tr", "a", "m", "ph",
-                "test", "{}", "allowed",
-                "ok", "done", 100);
+                seq: 42, traceId: "tr", actor: "a", model: "m", promptHash: "ph",
+                toolName: "test", args: "{}", policyDecision: "allowed",
+                result: "ok", resultDetail: "done", durationMs: 100);
 
-            string json = JsonConvert.SerializeObject(original, new JsonSerializerSettings
+            string json = JsonConvert.SerializeObject(value: original, settings: new JsonSerializerSettings
             {
                 NullValueHandling = NullValueHandling.Ignore
             });
 
-            Assert.IsTrue(json.Contains("\"Seq\":42"));
-            Assert.IsTrue(json.Contains("\"Kind\":"));
-            Assert.IsTrue(json.Contains("\"TraceId\":\"tr\""));
-            Assert.IsTrue(json.Contains("\"PolicyDecision\":\"allowed\""));
+            Assert.IsTrue(condition: json.Contains(value: "\"Seq\":42"));
+            Assert.IsTrue(condition: json.Contains(value: "\"Kind\":"));
+            Assert.IsTrue(condition: json.Contains(value: "\"TraceId\":\"tr\""));
+            Assert.IsTrue(condition: json.Contains(value: "\"PolicyDecision\":\"allowed\""));
         }
     }
 }

@@ -23,6 +23,9 @@ namespace CoreAI.Ai
         /// <summary>Optional maximum response tokens for this profile.</summary>
         public int? MaxOutputTokens { get; set; }
 
+        /// <summary>Thinking for this route. Default inherits the endpoint setting.</summary>
+        public LlmReasoningEffort ReasoningEffort { get; set; } = LlmReasoningEffort.Default;
+
         /// <summary>Named capabilities such as streaming, tools, vision, or json_mode.</summary>
         public IReadOnlyList<string> Capabilities { get; set; } = Array.Empty<string>();
     }

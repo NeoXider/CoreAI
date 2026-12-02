@@ -50,6 +50,7 @@ namespace CoreAI.Ai
     {
         Task<SkillRecord> LoadAsync(string id, CancellationToken cancellationToken = default);
         Task<IReadOnlyList<SkillRecord>> ListAsync(CancellationToken cancellationToken = default);
+
         Task<TResult> MutateAndPublishAsync<TResult>(string id,
             Func<SkillRecord, SkillStoreMutation<TResult>> prepare,
             Func<TResult, CancellationToken, Task> publish, ILlmAsyncMarshaler callbackContext,
@@ -60,8 +61,14 @@ namespace CoreAI.Ai
     public sealed class SkillStoreDurabilityException : IOException
     {
         public SkillStoreDurabilityException(string id, Exception innerException = null)
-            : base($"Skill '{id}' was stored locally, but durability is unconfirmed and this call did not publish it. " +
-                "Do not replay the edit; confirm storage before rehydrating. The write may not survive a restart.", innerException) { }
+            : base(
+                message:
+                $"Skill '{id}' was stored locally, but durability is unconfirmed and this call did not publish it. " +
+                "Do not replay the edit; confirm storage before rehydrating. The write may not survive a restart.",
+                innerException: innerException)
+        {
+        }
+
         public bool Committed => true;
         public bool Durable => false;
         public bool Published => false;
@@ -77,63 +84,123 @@ namespace CoreAI.Ai
         private static readonly ConditionalWeakTable<ISkillStore, SkillOperationGate> Gates = new();
         private readonly ISkillStore _store;
         private readonly SkillOperationGate _gate;
+
         public InlineAsyncSkillStoreAdapter(ISkillStore store)
         {
-            _store = store ?? throw new ArgumentNullException(nameof(store));
-            _gate = Gates.GetValue(store, _ => new SkillOperationGate());
+            _store = store ?? throw new ArgumentNullException(paramName: nameof(store));
+            _gate = Gates.GetValue(key: store, _ => new SkillOperationGate());
         }
-        public void Save(SkillRecord record) { SkillStoreCallbackContext.ThrowIfActive(); using (_gate.EnterSync()) _store.Save(record); }
-        public void Delete(string id) { SkillStoreCallbackContext.ThrowIfActive(); using (_gate.EnterSync()) _store.Delete(id); }
+
+        public void Save(SkillRecord record)
+        {
+            SkillStoreCallbackContext.ThrowIfActive();
+            using (_gate.EnterSync())
+            {
+                _store.Save(record: record);
+            }
+        }
+
+        public void Delete(string id)
+        {
+            SkillStoreCallbackContext.ThrowIfActive();
+            using (_gate.EnterSync())
+            {
+                _store.Delete(id: id);
+            }
+        }
+
         public bool TryLoad(string id, out SkillRecord record)
-        { SkillStoreCallbackContext.ThrowIfActive(); using (_gate.EnterSync()) return _store.TryLoad(id, out record); }
+        {
+            SkillStoreCallbackContext.ThrowIfActive();
+            using (_gate.EnterSync())
+            {
+                return _store.TryLoad(id: id, record: out record);
+            }
+        }
+
         public IReadOnlyList<SkillRecord> List()
-        { SkillStoreCallbackContext.ThrowIfActive(); using (_gate.EnterSync()) return _store.List(); }
+        {
+            SkillStoreCallbackContext.ThrowIfActive();
+            using (_gate.EnterSync())
+            {
+                return _store.List();
+            }
+        }
+
         public async Task<SkillRecord> LoadAsync(string id, CancellationToken cancellationToken = default)
         {
             SkillStoreCallbackContext.ThrowIfActive();
-            using (await _gate.EnterAsync(cancellationToken))
-                return _store.TryLoad(id, out SkillRecord record) ? Copy(record) : null;
+            using (await _gate.EnterAsync(token: cancellationToken))
+            {
+                return _store.TryLoad(id: id, record: out SkillRecord record) ? Copy(record: record) : null;
+            }
         }
+
         public async Task<IReadOnlyList<SkillRecord>> ListAsync(CancellationToken cancellationToken = default)
         {
             SkillStoreCallbackContext.ThrowIfActive();
-            using (await _gate.EnterAsync(cancellationToken))
+            using (await _gate.EnterAsync(token: cancellationToken))
             {
                 List<SkillRecord> result = new();
-                foreach (SkillRecord record in _store.List()) { cancellationToken.ThrowIfCancellationRequested(); result.Add(Copy(record)); }
+                foreach (SkillRecord record in _store.List())
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    result.Add(item: Copy(record: record));
+                }
+
                 return result.AsReadOnly();
             }
         }
+
         public async Task<TResult> MutateAndPublishAsync<TResult>(string id,
             Func<SkillRecord, SkillStoreMutation<TResult>> prepare,
             Func<TResult, CancellationToken, Task> publish, ILlmAsyncMarshaler callbackContext,
             CancellationToken cancellationToken = default)
         {
             SkillStoreCallbackContext.ThrowIfActive();
-            if (prepare == null) throw new ArgumentNullException(nameof(prepare));
-            if (callbackContext == null) throw new ArgumentNullException(nameof(callbackContext));
+            if (prepare == null) throw new ArgumentNullException(paramName: nameof(prepare));
+            if (callbackContext == null) throw new ArgumentNullException(paramName: nameof(callbackContext));
             string key = (id ?? "").Trim();
-            if (key.Length == 0) throw new ArgumentException("Skill id must not be empty.", nameof(id));
-            using (await _gate.EnterAsync(cancellationToken))
+            if (key.Length == 0)
+                throw new ArgumentException(message: "Skill id must not be empty.", paramName: nameof(id));
+            using (await _gate.EnterAsync(token: cancellationToken))
             {
-                _store.TryLoad(key, out SkillRecord current);
+                _store.TryLoad(id: key, record: out SkillRecord current);
                 SkillStoreMutation<TResult> mutation = await callbackContext.InvokeAsync(
-                    () => Task.FromResult(SkillStoreCallbackContext.Run(() => prepare(Copy(current)))), cancellationToken)
-                    ?? throw new InvalidOperationException("Skill store mutator returned null.");
+                                                           () => Task.FromResult(
+                                                               result: SkillStoreCallbackContext.Run(() =>
+                                                                   prepare(arg: Copy(record: current)))),
+                                                           cancellationToken: cancellationToken)
+                                                       ?? throw new InvalidOperationException(
+                                                           message: "Skill store mutator returned null.");
                 cancellationToken.ThrowIfCancellationRequested();
                 if (mutation.Save)
                 {
-                    if (mutation.Record == null || !string.Equals(key, mutation.Record.Id?.Trim(), StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("A skill mutation cannot write a different key.");
-                    _store.Save(Copy(mutation.Record));
+                    if (mutation.Record == null || !string.Equals(a: key, b: mutation.Record.Id?.Trim(),
+                            comparisonType: StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(message: "A skill mutation cannot write a different key.");
+                    _store.Save(record: Copy(record: mutation.Record));
                 }
-                else if (mutation.Delete) _store.Delete(key);
-                await SkillStoreCallbackContext.PublishAsync(key, mutation.Result, publish, callbackContext);
+                else if (mutation.Delete)
+                {
+                    _store.Delete(id: key);
+                }
+
+                await SkillStoreCallbackContext.PublishAsync(id: key, result: mutation.Result, publish: publish,
+                    context: callbackContext);
                 return mutation.Result;
             }
         }
-        private static SkillRecord Copy(SkillRecord record) => record == null ? null : new SkillRecord(
-            record.Id, record.Description, record.Instructions, record.ToolNames, record.Version, record.Sections);
+
+        private static SkillRecord Copy(SkillRecord record)
+        {
+            return record == null
+                ? null
+                : new SkillRecord(
+                    id: record.Id, description: record.Description, instructions: record.Instructions,
+                    toolNames: record.ToolNames, version: record.Version,
+                    sections: record.Sections);
+        }
     }
 
     /// <summary>Serializes legacy callers; synchronous calls fail promptly while async work is pending.</summary>
@@ -145,41 +212,71 @@ namespace CoreAI.Ai
         private int _asyncUsers;
         private int _syncOwnerThread;
         private int _syncDepth;
+
         internal IDisposable EnterSync()
         {
             lock (_state)
             {
                 if (_occupied && _syncOwnerThread == Environment.CurrentManagedThreadId)
-                { _syncDepth++; return new Lease(this, false); }
+                {
+                    _syncDepth++;
+                    return new Lease(owner: this, asynchronous: false);
+                }
+
                 while (_occupied)
                 {
-                    if (_asyncUsers > 0) throw new InvalidOperationException("Skill operation is busy; await the current operation.");
-                    Monitor.Wait(_state);
+                    if (_asyncUsers > 0)
+                        throw new InvalidOperationException(
+                            message: "Skill operation is busy; await the current operation.");
+                    Monitor.Wait(obj: _state);
                 }
+
                 _occupied = true;
                 _syncOwnerThread = Environment.CurrentManagedThreadId;
                 _syncDepth = 1;
-                return new Lease(this, false);
+                return new Lease(owner: this, asynchronous: false);
             }
         }
+
         internal Task<IDisposable> EnterAsync(CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
             lock (_state)
             {
                 _asyncUsers++;
-                if (!_occupied) { _occupied = true; return Task.FromResult<IDisposable>(new Lease(this, true)); }
-                TaskCompletionSource<IDisposable> waiter = new(TaskCreationOptions.None);
-                _waiters.Enqueue(waiter);
-                return AwaitLeaseAsync(waiter, token);
+                if (!_occupied)
+                {
+                    _occupied = true;
+                    return Task.FromResult<IDisposable>(result: new Lease(owner: this, asynchronous: true));
+                }
+
+                TaskCompletionSource<IDisposable> waiter = new(creationOptions: TaskCreationOptions.None);
+                _waiters.Enqueue(item: waiter);
+                return AwaitLeaseAsync(waiter: waiter, token: token);
             }
         }
-        private async Task<IDisposable> AwaitLeaseAsync(TaskCompletionSource<IDisposable> waiter, CancellationToken token)
+
+        private async Task<IDisposable> AwaitLeaseAsync(TaskCompletionSource<IDisposable> waiter,
+            CancellationToken token)
         {
-            using CancellationTokenRegistration registration = token.Register(() => waiter.TrySetCanceled(token));
-            try { return await waiter.Task; }
-            catch { lock (_state) { _asyncUsers--; Monitor.PulseAll(_state); } throw; }
+            using CancellationTokenRegistration registration =
+                token.Register(() => waiter.TrySetCanceled(cancellationToken: token));
+            try
+            {
+                return await waiter.Task;
+            }
+            catch
+            {
+                lock (_state)
+                {
+                    _asyncUsers--;
+                    Monitor.PulseAll(obj: _state);
+                }
+
+                throw;
+            }
         }
+
         private void Release(bool asynchronous)
         {
             TaskCompletionSource<IDisposable> next = null;
@@ -190,6 +287,7 @@ namespace CoreAI.Ai
                     if (--_syncDepth > 0) return;
                     _syncOwnerThread = 0;
                 }
+
                 if (asynchronous) _asyncUsers--;
                 _occupied = false;
                 while (_waiters.Count > 0)
@@ -200,16 +298,29 @@ namespace CoreAI.Ai
                     _occupied = true;
                     break;
                 }
-                Monitor.PulseAll(_state);
+
+                Monitor.PulseAll(obj: _state);
             }
-            if (next != null && !next.TrySetResult(new Lease(this, true))) Release(false);
+
+            if (next != null && !next.TrySetResult(result: new Lease(owner: this, asynchronous: true)))
+                Release(asynchronous: false);
         }
+
         private sealed class Lease : IDisposable
         {
             private SkillOperationGate _owner;
             private readonly bool _asynchronous;
-            internal Lease(SkillOperationGate owner, bool asynchronous) { _owner = owner; _asynchronous = asynchronous; }
-            public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Release(_asynchronous);
+
+            internal Lease(SkillOperationGate owner, bool asynchronous)
+            {
+                _owner = owner;
+                _asynchronous = asynchronous;
+            }
+
+            public void Dispose()
+            {
+                Interlocked.Exchange(location1: ref _owner, value: null)?.Release(asynchronous: _asynchronous);
+            }
         }
     }
 
@@ -238,27 +349,40 @@ namespace CoreAI.Ai
     public sealed class SkillStorePublicationException : InvalidOperationException
     {
         public SkillStorePublicationException(string id, Exception innerException)
-            : base($"Skill '{id}' storage operation completed, but publication failed; stored data was not rolled back.", innerException)
+            : base(
+                message:
+                $"Skill '{id}' storage operation completed, but publication failed; stored data was not rolled back.",
+                innerException: innerException)
         {
         }
     }
 
     internal static class SkillStoreCallbackContext
     {
-        [ThreadStatic] private static bool _active;
+        [ThreadStatic]
+        private static bool _active;
+
         private static readonly AsyncLocal<bool> AsyncActive = new();
 
         internal static void ThrowIfActive()
         {
-            if (_active || AsyncActive.Value) throw new InvalidOperationException("Skill store callbacks must not re-enter skill stores or coordinators.");
+            if (_active || AsyncActive.Value)
+                throw new InvalidOperationException(
+                    message: "Skill store callbacks must not re-enter skill stores or coordinators.");
         }
 
         internal static TResult Run<TResult>(Func<TResult> callback)
         {
             ThrowIfActive();
             _active = true;
-            try { return callback(); }
-            finally { _active = false; }
+            try
+            {
+                return callback();
+            }
+            finally
+            {
+                _active = false;
+            }
         }
 
         internal static async Task PublishAsync<TResult>(string id, TResult result,
@@ -271,11 +395,21 @@ namespace CoreAI.Ai
                 {
                     ThrowIfActive();
                     AsyncActive.Value = true;
-                    try { await publish(result, CancellationToken.None); return true; }
-                    finally { AsyncActive.Value = false; }
-                }, CancellationToken.None);
+                    try
+                    {
+                        await publish(arg1: result, arg2: CancellationToken.None);
+                        return true;
+                    }
+                    finally
+                    {
+                        AsyncActive.Value = false;
+                    }
+                }, cancellationToken: CancellationToken.None);
             }
-            catch (Exception ex) { throw new SkillStorePublicationException(id, ex); }
+            catch (Exception ex)
+            {
+                throw new SkillStorePublicationException(id: id, innerException: ex);
+            }
         }
 
         internal static void Publish<TResult>(string id, TResult result, Action<TResult> publish)
@@ -283,11 +417,15 @@ namespace CoreAI.Ai
             if (publish == null) return;
             try
             {
-                Run(() => { publish(result); return true; });
+                Run(() =>
+                {
+                    publish(obj: result);
+                    return true;
+                });
             }
             catch (Exception ex)
             {
-                throw new SkillStorePublicationException(id, ex);
+                throw new SkillStorePublicationException(id: id, innerException: ex);
             }
         }
     }
@@ -310,18 +448,18 @@ namespace CoreAI.Ai
 
         public static SkillStoreMutation<TResult> SaveRecord(SkillRecord record, TResult result)
         {
-            if (record == null) throw new ArgumentNullException(nameof(record));
-            return new SkillStoreMutation<TResult>(result, record, true, false);
+            if (record == null) throw new ArgumentNullException(paramName: nameof(record));
+            return new SkillStoreMutation<TResult>(result: result, record: record, save: true, delete: false);
         }
 
         public static SkillStoreMutation<TResult> DeleteRecord(TResult result)
         {
-            return new SkillStoreMutation<TResult>(result, null, false, true);
+            return new SkillStoreMutation<TResult>(result: result, record: null, save: false, delete: true);
         }
 
         public static SkillStoreMutation<TResult> NoChange(TResult result)
         {
-            return new SkillStoreMutation<TResult>(result, null, false, false);
+            return new SkillStoreMutation<TResult>(result: result, record: null, save: false, delete: false);
         }
     }
 
@@ -346,7 +484,7 @@ namespace CoreAI.Ai
             string id,
             Func<SkillRecord, SkillStoreMutation<TResult>> mutator)
         {
-            return MutateAndPublish(store, id, mutator, null);
+            return MutateAndPublish(store: store, id: id, mutator: mutator, publish: null);
         }
 
         /// <summary>
@@ -357,26 +495,20 @@ namespace CoreAI.Ai
             Func<SkillRecord, SkillStoreMutation<TResult>> mutator, Action<TResult> publish)
         {
             SkillStoreCallbackContext.ThrowIfActive();
-            if (store == null)
-            {
-                throw new ArgumentNullException(nameof(store));
-            }
+            if (store == null) throw new ArgumentNullException(paramName: nameof(store));
 
-            if (mutator == null)
-            {
-                throw new ArgumentNullException(nameof(mutator));
-            }
+            if (mutator == null) throw new ArgumentNullException(paramName: nameof(mutator));
 
             if (store is ICommittedSkillStore committed)
-            {
-                return committed.MutateAndPublish(id, mutator, publish);
-            }
+                return committed.MutateAndPublish(id: id, mutator: mutator, publish: publish);
 
             string skillId = (id ?? "").Trim();
-            if (skillId.Length == 0) throw new ArgumentException("Skill id must not be empty.", nameof(id));
+            if (skillId.Length == 0)
+                throw new ArgumentException(message: "Skill id must not be empty.", paramName: nameof(id));
             ConcurrentDictionary<string, SemaphoreSlim> gates = MutationLocks.GetValue(
-                store, _ => new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase));
-            SemaphoreSlim gate = gates.GetOrAdd(skillId, _ => new SemaphoreSlim(1, 1));
+                key: store,
+                _ => new ConcurrentDictionary<string, SemaphoreSlim>(comparer: StringComparer.OrdinalIgnoreCase));
+            SemaphoreSlim gate = gates.GetOrAdd(key: skillId, _ => new SemaphoreSlim(initialCount: 1, maxCount: 1));
 #if UNITY_WEBGL && !UNITY_EDITOR
             if (!gate.Wait(0)) throw new InvalidOperationException("Skill store is busy; retry after the current operation.");
 #else
@@ -386,35 +518,34 @@ namespace CoreAI.Ai
             {
                 if (store is IAtomicSkillStore atomic)
                 {
-                    TResult result = atomic.Mutate(skillId,
-                        current => SkillStoreCallbackContext.Run(() => mutator(current)));
-                    SkillStoreCallbackContext.Publish(skillId, result, publish);
+                    TResult result = atomic.Mutate(id: skillId,
+                        current => SkillStoreCallbackContext.Run(() => mutator(arg: current)));
+                    SkillStoreCallbackContext.Publish(id: skillId, result: result, publish: publish);
                     return result;
                 }
-                store.TryLoad(skillId, out SkillRecord current);
+
+                store.TryLoad(id: skillId, record: out SkillRecord current);
                 if (current != null)
-                {
-                    current = new SkillRecord(current.Id, current.Description, current.Instructions, current.ToolNames,
-                        current.Version, current.Sections);
-                }
-                SkillStoreMutation<TResult> mutation = SkillStoreCallbackContext.Run(() => mutator(current));
+                    current = new SkillRecord(id: current.Id, description: current.Description,
+                        instructions: current.Instructions, toolNames: current.ToolNames,
+                        version: current.Version, sections: current.Sections);
+                SkillStoreMutation<TResult> mutation = SkillStoreCallbackContext.Run(() => mutator(arg: current));
                 if (mutation == null)
-                {
-                    throw new InvalidOperationException("Skill store mutator returned null.");
-                }
+                    throw new InvalidOperationException(message: "Skill store mutator returned null.");
 
                 if (mutation.Delete)
                 {
-                    store.Delete(skillId);
+                    store.Delete(id: skillId);
                 }
                 else if (mutation.Save && mutation.Record != null)
                 {
-                    if (!string.Equals(mutation.Record.Id?.Trim(), skillId, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("A skill mutation cannot write a different key.");
-                    store.Save(mutation.Record);
+                    if (!string.Equals(a: mutation.Record.Id?.Trim(), b: skillId,
+                            comparisonType: StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException(message: "A skill mutation cannot write a different key.");
+                    store.Save(record: mutation.Record);
                 }
 
-                SkillStoreCallbackContext.Publish(skillId, mutation.Result, publish);
+                SkillStoreCallbackContext.Publish(id: skillId, result: mutation.Result, publish: publish);
                 return mutation.Result;
             }
             finally
@@ -469,9 +600,9 @@ namespace CoreAI.Ai
             Id = id ?? "";
             Description = description ?? "";
             Instructions = instructions ?? "";
-            ToolNames = toolNames != null ? new List<string>(toolNames) : new List<string>();
+            ToolNames = toolNames != null ? new List<string>(collection: toolNames) : new List<string>();
             Version = version;
-            Sections = sections != null ? new List<SkillSection>(sections) : new List<SkillSection>();
+            Sections = sections != null ? new List<SkillSection>(collection: sections) : new List<SkillSection>();
         }
     }
 }

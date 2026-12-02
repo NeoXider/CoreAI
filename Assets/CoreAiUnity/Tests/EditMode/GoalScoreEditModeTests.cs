@@ -18,7 +18,8 @@ namespace CoreAI.Tests.EditMode
     {
         private static BenchmarkCheckpoint Cp(string id, double weight, bool passed, bool mandatory = false)
         {
-            return new BenchmarkCheckpoint(id, id, weight, passed, mandatory);
+            return new BenchmarkCheckpoint(id: id, description: id, weight: weight, passed: passed,
+                mandatory: mandatory);
         }
 
         [Test]
@@ -26,14 +27,14 @@ namespace CoreAI.Tests.EditMode
         {
             List<BenchmarkCheckpoint> cps = new()
             {
-                Cp("a", 50, true),
-                Cp("b", 50, true)
+                Cp(id: "a", weight: 50, passed: true),
+                Cp(id: "b", weight: 50, passed: true)
             };
 
-            GoalScore score = GoalScore.Compute(cps);
+            GoalScore score = GoalScore.Compute(checkpoints: cps);
 
-            Assert.AreEqual(100, score.Base, 1e-6);
-            Assert.AreEqual(BenchmarkClassification.Pass, score.Classification);
+            Assert.AreEqual(expected: 100, actual: score.Base, delta: 1e-6);
+            Assert.AreEqual(expected: BenchmarkClassification.Pass, actual: score.Classification);
         }
 
         [Test]
@@ -42,55 +43,56 @@ namespace CoreAI.Tests.EditMode
             // Arbitrary weight scale (sums to 8, not 100) must still yield a 0..100 score.
             List<BenchmarkCheckpoint> cps = new()
             {
-                Cp("a", 6, true),
-                Cp("b", 2, false)
+                Cp(id: "a", weight: 6, passed: true),
+                Cp(id: "b", weight: 2, passed: false)
             };
 
-            GoalScore score = GoalScore.Compute(cps);
+            GoalScore score = GoalScore.Compute(checkpoints: cps);
 
-            Assert.AreEqual(75, score.Base, 1e-6);
-            Assert.AreEqual(BenchmarkClassification.Partial, score.Classification);
+            Assert.AreEqual(expected: 75, actual: score.Base, delta: 1e-6);
+            Assert.AreEqual(expected: BenchmarkClassification.Partial, actual: score.Classification);
         }
 
         [Test]
         public void Penalties_SubtractButNeverGoNegative()
         {
-            List<BenchmarkCheckpoint> cps = new() { Cp("a", 100, true) };
-            List<BenchmarkPenalty> penalties = new() { new BenchmarkPenalty("excess tools", 250) };
+            List<BenchmarkCheckpoint> cps = new() { Cp(id: "a", weight: 100, passed: true) };
+            List<BenchmarkPenalty> penalties = new() { new BenchmarkPenalty(reason: "excess tools", points: 250) };
 
-            GoalScore score = GoalScore.Compute(cps, penalties);
+            GoalScore score = GoalScore.Compute(checkpoints: cps, penalties: penalties);
 
-            Assert.AreEqual(0, score.Base, 1e-6);
-            Assert.AreEqual(BenchmarkClassification.Fail, score.Classification);
+            Assert.AreEqual(expected: 0, actual: score.Base, delta: 1e-6);
+            Assert.AreEqual(expected: BenchmarkClassification.Fail, actual: score.Classification);
         }
 
         [Test]
         public void HardCap_LimitsBase_WhenFinalAssertionFails()
         {
-            List<BenchmarkCheckpoint> cps = new() { Cp("a", 100, true) };
+            List<BenchmarkCheckpoint> cps = new() { Cp(id: "a", weight: 100, passed: true) };
 
-            GoalScore score = GoalScore.Compute(cps, hardCap: 60);
+            GoalScore score = GoalScore.Compute(checkpoints: cps, hardCap: 60);
 
-            Assert.AreEqual(60, score.Base, 1e-6);
-            Assert.AreEqual(BenchmarkClassification.Partial, score.Classification);
+            Assert.AreEqual(expected: 60, actual: score.Base, delta: 1e-6);
+            Assert.AreEqual(expected: BenchmarkClassification.Partial, actual: score.Classification);
         }
 
         [Test]
         public void Bonus_IsGated_OnNearPerfectBase()
         {
             // Base 80 (< 90 eligibility) must not receive any bonus.
-            List<BenchmarkCheckpoint> below = new() { Cp("a", 80, true), Cp("b", 20, false) };
-            GoalScore noBonus = GoalScore.Compute(below, rawBonus: 10);
-            Assert.AreEqual(80, noBonus.Base, 1e-6);
-            Assert.AreEqual(0, noBonus.Bonus, 1e-6);
-            Assert.AreEqual(80, noBonus.Total, 1e-6);
+            List<BenchmarkCheckpoint> below = new()
+                { Cp(id: "a", weight: 80, passed: true), Cp(id: "b", weight: 20, passed: false) };
+            GoalScore noBonus = GoalScore.Compute(checkpoints: below, rawBonus: 10);
+            Assert.AreEqual(expected: 80, actual: noBonus.Base, delta: 1e-6);
+            Assert.AreEqual(expected: 0, actual: noBonus.Bonus, delta: 1e-6);
+            Assert.AreEqual(expected: 80, actual: noBonus.Total, delta: 1e-6);
 
             // Base 100 is eligible; bonus is clamped to MaxBonus.
-            List<BenchmarkCheckpoint> perfect = new() { Cp("a", 100, true) };
-            GoalScore withBonus = GoalScore.Compute(perfect, rawBonus: 999);
-            Assert.AreEqual(100, withBonus.Base, 1e-6);
-            Assert.AreEqual(GoalScore.MaxBonus, withBonus.Bonus, 1e-6);
-            Assert.AreEqual(100 + GoalScore.MaxBonus, withBonus.Total, 1e-6);
+            List<BenchmarkCheckpoint> perfect = new() { Cp(id: "a", weight: 100, passed: true) };
+            GoalScore withBonus = GoalScore.Compute(checkpoints: perfect, rawBonus: 999);
+            Assert.AreEqual(expected: 100, actual: withBonus.Base, delta: 1e-6);
+            Assert.AreEqual(expected: GoalScore.MaxBonus, actual: withBonus.Bonus, delta: 1e-6);
+            Assert.AreEqual(expected: 100 + GoalScore.MaxBonus, actual: withBonus.Total, delta: 1e-6);
         }
 
         [Test]
@@ -99,57 +101,68 @@ namespace CoreAI.Tests.EditMode
             // 95/100 by weight, but the failed checkpoint is mandatory -> cannot be PASS.
             List<BenchmarkCheckpoint> cps = new()
             {
-                Cp("main", 95, true),
-                Cp("gate", 5, false, true)
+                Cp(id: "main", weight: 95, passed: true),
+                Cp(id: "gate", weight: 5, passed: false, mandatory: true)
             };
 
-            GoalScore score = GoalScore.Compute(cps);
+            GoalScore score = GoalScore.Compute(checkpoints: cps);
 
-            Assert.AreEqual(95, score.Base, 1e-6);
-            Assert.AreEqual(BenchmarkClassification.Partial, score.Classification);
+            Assert.AreEqual(expected: 95, actual: score.Base, delta: 1e-6);
+            Assert.AreEqual(expected: BenchmarkClassification.Partial, actual: score.Classification);
         }
 
-        [TestCase(false, 1)]
-        [TestCase(true, 1)]
-        [TestCase(true, 2)]
+        [TestCase(arg1: false, arg2: 1)]
+        [TestCase(arg1: true, arg2: 1)]
+        [TestCase(arg1: true, arg2: 2)]
         public void BenchmarkMandatoryGates_SurviveMeanAggregationAndReportImport(bool extreme, int repetitions)
         {
             BenchmarkReport report = new();
             for (int repetition = 1; repetition <= repetitions; repetition++)
             {
-                BenchmarkCheckpoint[] checkpoints = { Cp("main", 95, true), Cp("gate", 5, repetition > 1, true) };
-                report.Add(new ScenarioResult
+                BenchmarkCheckpoint[] checkpoints =
+                {
+                    Cp(id: "main", weight: 95, passed: true),
+                    Cp(id: "gate", weight: 5, passed: repetition > 1, mandatory: true)
+                };
+                report.Add(result: new ScenarioResult
                 {
                     ScenarioId = "gated", ScenarioName = "Gated scenario", Group = "G2", Extreme = extreme,
-                    Repetition = repetition, Checkpoints = checkpoints, Score = GoalScore.Compute(checkpoints)
+                    Repetition = repetition, Checkpoints = checkpoints,
+                    Score = GoalScore.Compute(checkpoints: checkpoints)
                 });
             }
 
-            string json = BenchmarkReportFormatter.ToJson(report);
-            BenchmarkReport restored = BenchmarkRunStore.ImportReport(json).ToReport();
+            string json = BenchmarkReportFormatter.ToJson(report: report);
+            BenchmarkReport restored = BenchmarkRunStore.ImportReport(json: json).ToReport();
             foreach (BenchmarkReport candidate in new[] { report, restored })
             {
-                Assert.AreEqual(repetitions == 1 ? 95 : 97.5, candidate.SuiteBaseScore, 1e-6);
-                Assert.AreEqual(BenchmarkClassification.Partial, candidate.Scenarios()[0].Classification);
-                Assert.AreEqual(0, candidate.PassCount);
-                Assert.AreEqual(0, candidate.PassRate);
-                Assert.AreEqual(1, candidate.PartialCount);
-                Assert.AreEqual(0, candidate.GroupBreakdown()[0].PassCount);
-                Assert.AreEqual(0, candidate.ExtremePassCount);
-                Assert.AreEqual(0, candidate.GroupBreakdown()[0].ExtremePassCount);
-                StringAssert.Contains("PASS 0 / PARTIAL 1 / FAIL 0", BenchmarkReportFormatter.ToMarkdown(candidate));
-                if (extreme) StringAssert.Contains("(0/1 pass)", BenchmarkReportFormatter.ToMarkdown(candidate));
-                JObject summary = JObject.Parse(BenchmarkReportFormatter.ToJson(candidate));
-                Assert.AreEqual(0, (int)summary["summary"]["pass"]);
-                Assert.AreEqual(0, (int)summary["summary"]["groups"]["G2"]["pass"]);
+                Assert.AreEqual(expected: repetitions == 1 ? 95 : 97.5, actual: candidate.SuiteBaseScore, delta: 1e-6);
+                Assert.AreEqual(expected: BenchmarkClassification.Partial,
+                    actual: candidate.Scenarios()[index: 0].Classification);
+                Assert.AreEqual(expected: 0, actual: candidate.PassCount);
+                Assert.AreEqual(expected: 0, actual: candidate.PassRate);
+                Assert.AreEqual(expected: 1, actual: candidate.PartialCount);
+                Assert.AreEqual(expected: 0, actual: candidate.GroupBreakdown()[index: 0].PassCount);
+                Assert.AreEqual(expected: 0, actual: candidate.ExtremePassCount);
+                Assert.AreEqual(expected: 0, actual: candidate.GroupBreakdown()[index: 0].ExtremePassCount);
+                StringAssert.Contains(expected: "PASS 0 / PARTIAL 1 / FAIL 0",
+                    actual: BenchmarkReportFormatter.ToMarkdown(report: candidate));
+                if (extreme)
+                    StringAssert.Contains(expected: "(0/1 pass)",
+                        actual: BenchmarkReportFormatter.ToMarkdown(report: candidate));
+                JObject summary = JObject.Parse(json: BenchmarkReportFormatter.ToJson(report: candidate));
+                Assert.AreEqual(expected: 0, actual: (int)summary[propertyName: "summary"][key: "pass"]);
+                Assert.AreEqual(expected: 0,
+                    actual: (int)summary[propertyName: "summary"][key: "groups"][key: "G2"][key: "pass"]);
             }
 
-            JObject fallback = JObject.Parse(json);
-            ((JObject)fallback["summary"]).Remove("extremeScenarios");
-            ((JObject)fallback["summary"]).Remove("groups");
-            ModelSummary model = ModelComparison.ParseSummaryJson(fallback.ToString());
-            Assert.AreEqual(0, model.ExtremePass, "Raw-row reconstruction must retain mandatory gates.");
-            Assert.AreEqual(1, model.Scenarios);
+            JObject fallback = JObject.Parse(json: json);
+            ((JObject)fallback[propertyName: "summary"]).Remove(propertyName: "extremeScenarios");
+            ((JObject)fallback[propertyName: "summary"]).Remove(propertyName: "groups");
+            ModelSummary model = ModelComparison.ParseSummaryJson(json: fallback.ToString());
+            Assert.AreEqual(expected: 0, actual: model.ExtremePass,
+                message: "Raw-row reconstruction must retain mandatory gates.");
+            Assert.AreEqual(expected: 1, actual: model.Scenarios);
         }
 
         [Test]
@@ -158,168 +171,193 @@ namespace CoreAI.Tests.EditMode
             BenchmarkReport report = new();
             foreach (int points in new[] { 80, 100 })
             {
-                BenchmarkCheckpoint[] checkpoints = { Cp("earned", points, true), Cp("missed", 100 - points, false) };
-                report.Add(new ScenarioResult
+                BenchmarkCheckpoint[] checkpoints =
                 {
-                    ScenarioId = "mean", Score = GoalScore.Compute(checkpoints), Checkpoints = checkpoints
+                    Cp(id: "earned", weight: points, passed: true),
+                    Cp(id: "missed", weight: 100 - points, passed: false)
+                };
+                report.Add(result: new ScenarioResult
+                {
+                    ScenarioId = "mean", Score = GoalScore.Compute(checkpoints: checkpoints), Checkpoints = checkpoints
                 });
             }
-            Assert.AreEqual(90, report.SuiteBaseScore);
-            Assert.AreEqual(1, report.PassCount, "Mandatory obligations survive; numeric classification still uses the mean.");
+
+            Assert.AreEqual(expected: 90, actual: report.SuiteBaseScore);
+            Assert.AreEqual(expected: 1, actual: report.PassCount,
+                message: "Mandatory obligations survive; numeric classification still uses the mean.");
         }
 
-        [TestCase(FailureAttribution.Model)]
-        [TestCase(FailureAttribution.Environment)]
-        [TestCase(FailureAttribution.Framework)]
-        public void BenchmarkExcludedDeadline_PreservesAttributionWithoutAffectingScoresOrRoleSpeed(FailureAttribution attribution)
+        [TestCase(arg: FailureAttribution.Model)]
+        [TestCase(arg: FailureAttribution.Environment)]
+        [TestCase(arg: FailureAttribution.Framework)]
+        public void BenchmarkExcludedDeadline_PreservesAttributionWithoutAffectingScoresOrRoleSpeed(
+            FailureAttribution attribution)
         {
-            BenchmarkCheckpoint[] measured = Enum.GetValues(typeof(BenchmarkDimension)).Cast<BenchmarkDimension>()
-                .Select(d => new BenchmarkCheckpoint(d.ToString(), d.ToString(), 10, true, dimension: d)).ToArray();
+            BenchmarkCheckpoint[] measured = Enum.GetValues(enumType: typeof(BenchmarkDimension))
+                .Cast<BenchmarkDimension>()
+                .Select(d => new BenchmarkCheckpoint(id: d.ToString(), description: d.ToString(), weight: 10,
+                    passed: true, dimension: d)).ToArray();
             BenchmarkReport report = new();
-            report.Add(new ScenarioResult
+            report.Add(result: new ScenarioResult
             {
-                ScenarioId = "measured", Group = "G2", Score = GoalScore.Compute(measured), Checkpoints = measured,
+                ScenarioId = "measured", Group = "G2", Score = GoalScore.Compute(checkpoints: measured),
+                Checkpoints = measured,
                 CompletionTokens = 10, GenerationMs = 1000
             });
-            double[] ratings = RoleFitness.Evaluate(report).Roles.Select(r => r.Rating).ToArray();
-            report.Add(new ScenarioResult
+            double[] ratings = RoleFitness.Evaluate(report: report).Roles.Select(r => r.Rating).ToArray();
+            report.Add(result: new ScenarioResult
             {
                 ScenarioId = "custom", Group = "G6", Extreme = true, ExcludeFromScoring = true,
                 Attribution = attribution, TimedOut = true, Failure = "scripted deadline", ToolCalls = 3,
                 CompletionTokens = 1000000, GenerationMs = 1,
-                Checkpoints = new[] { Cp("unrelated", 100, false, true) }
+                Checkpoints = new[] { Cp(id: "unrelated", weight: 100, passed: false, mandatory: true) }
             });
 
-            BenchmarkReport restored = BenchmarkRunStore.ImportReport(BenchmarkReportFormatter.ToJson(report)).ToReport();
+            BenchmarkReport restored =
+                BenchmarkRunStore.ImportReport(json: BenchmarkReportFormatter.ToJson(report: report)).ToReport();
             foreach (BenchmarkReport candidate in new[] { report, restored })
             {
-                Assert.AreEqual(attribution, candidate.Results[1].Attribution);
-                Assert.IsTrue(candidate.Results[1].ExcludeFromScoring);
-                Assert.AreEqual(2, candidate.Results.Count);
-                Assert.AreEqual(1, candidate.ScenarioCount);
-                Assert.AreEqual(100, candidate.SuiteBaseScore);
-                Assert.AreEqual(0, candidate.ExtremeScenarioCount);
-                Assert.AreEqual(1, candidate.GroupBreakdown().Count);
-                Assert.AreEqual(6, candidate.DimensionBreakdown().Count);
-                Assert.IsTrue(candidate.DimensionBreakdown().All(d => d.Score == 100));
-                CollectionAssert.AreEqual(ratings, RoleFitness.Evaluate(candidate).Roles.Select(r => r.Rating));
-                Assert.AreEqual(3, candidate.TotalToolCalls, "Unscored evidence must stay visible.");
+                Assert.AreEqual(expected: attribution, actual: candidate.Results[index: 1].Attribution);
+                Assert.IsTrue(condition: candidate.Results[index: 1].ExcludeFromScoring);
+                Assert.AreEqual(expected: 2, actual: candidate.Results.Count);
+                Assert.AreEqual(expected: 1, actual: candidate.ScenarioCount);
+                Assert.AreEqual(expected: 100, actual: candidate.SuiteBaseScore);
+                Assert.AreEqual(expected: 0, actual: candidate.ExtremeScenarioCount);
+                Assert.AreEqual(expected: 1, actual: candidate.GroupBreakdown().Count);
+                Assert.AreEqual(expected: 6, actual: candidate.DimensionBreakdown().Count);
+                Assert.IsTrue(condition: candidate.DimensionBreakdown().All(d => d.Score == 100));
+                CollectionAssert.AreEqual(expected: ratings,
+                    actual: RoleFitness.Evaluate(report: candidate).Roles.Select(r => r.Rating));
+                Assert.AreEqual(expected: 3, actual: candidate.TotalToolCalls,
+                    message: "Unscored evidence must stay visible.");
             }
 
-            JObject fallback = JObject.Parse(BenchmarkReportFormatter.ToJson(report));
-            ((JObject)fallback["summary"]).Remove("extremeScenarios");
-            ((JObject)fallback["summary"]).Remove("groups");
-            ModelSummary summary = ModelComparison.ParseSummaryJson(fallback.ToString());
-            Assert.AreEqual(1, summary.Scenarios);
-            Assert.AreEqual(0, summary.ExtremeScenarios);
-            Assert.AreEqual(1, summary.Groups.Count);
+            JObject fallback = JObject.Parse(json: BenchmarkReportFormatter.ToJson(report: report));
+            ((JObject)fallback[propertyName: "summary"]).Remove(propertyName: "extremeScenarios");
+            ((JObject)fallback[propertyName: "summary"]).Remove(propertyName: "groups");
+            ModelSummary summary = ModelComparison.ParseSummaryJson(json: fallback.ToString());
+            Assert.AreEqual(expected: 1, actual: summary.Scenarios);
+            Assert.AreEqual(expected: 0, actual: summary.ExtremeScenarios);
+            Assert.AreEqual(expected: 1, actual: summary.Groups.Count);
         }
 
         [Test]
         public void BenchmarkInterruptedAttempt_IsEvidenceWithoutFinalizationAndIsReplacedOnce()
         {
-            BenchmarkPlannedScenario[] plan = { new BenchmarkPlannedScenario { Id = "partial", Group = "G2", Repetition = 1 } };
+            BenchmarkPlannedScenario[] plan = { new() { Id = "partial", Group = "G2", Repetition = 1 } };
             BenchmarkTargetState state = new();
-            state.Merge(new ScenarioResult
+            state.Merge(result: new ScenarioResult
             {
                 ScenarioId = "partial", Group = "G2", Interrupted = true,
                 SessionTranscript = "partial answer", ToolTraceJsonl = "partial tool evidence", ToolCalls = 1
-            }, plan);
-            Assert.IsFalse(state.IsFinalized("partial", 1));
-            Assert.AreEqual(0, state.ToReport().ScenarioCount);
-            BenchmarkTargetState restored = BenchmarkRunStore.ImportReport(BenchmarkReportFormatter.ToJson(state.ToReport()));
-            Assert.IsFalse(restored.IsFinalized("partial", 1));
-            Assert.AreEqual("partial answer", restored.Results[0].SessionTranscript);
-            Assert.IsTrue(restored.Results[0].Interrupted);
-            StringAssert.Contains("INTERRUPTED", BenchmarkReportFormatter.ToMarkdown(state.ToReport()));
-            BenchmarkCheckpoint[] checkpoints = { Cp("done", 1, true) };
-            restored.Merge(new ScenarioResult
+            }, plan: plan);
+            Assert.IsFalse(condition: state.IsFinalized(id: "partial", repetition: 1));
+            Assert.AreEqual(expected: 0, actual: state.ToReport().ScenarioCount);
+            BenchmarkTargetState restored =
+                BenchmarkRunStore.ImportReport(json: BenchmarkReportFormatter.ToJson(report: state.ToReport()));
+            Assert.IsFalse(condition: restored.IsFinalized(id: "partial", repetition: 1));
+            Assert.AreEqual(expected: "partial answer", actual: restored.Results[index: 0].SessionTranscript);
+            Assert.IsTrue(condition: restored.Results[index: 0].Interrupted);
+            StringAssert.Contains(expected: "INTERRUPTED",
+                actual: BenchmarkReportFormatter.ToMarkdown(report: state.ToReport()));
+            BenchmarkCheckpoint[] checkpoints = { Cp(id: "done", weight: 1, passed: true) };
+            restored.Merge(result: new ScenarioResult
             {
-                ScenarioId = "partial", Group = "G2", Score = GoalScore.Compute(checkpoints), Checkpoints = checkpoints
-            }, plan);
-            Assert.AreEqual(1, restored.Results.Count);
-            Assert.IsTrue(restored.IsFinalized("partial", 1));
-            Assert.AreEqual(1, restored.ToReport().PassCount);
+                ScenarioId = "partial", Group = "G2", Score = GoalScore.Compute(checkpoints: checkpoints),
+                Checkpoints = checkpoints
+            }, plan: plan);
+            Assert.AreEqual(expected: 1, actual: restored.Results.Count);
+            Assert.IsTrue(condition: restored.IsFinalized(id: "partial", repetition: 1));
+            Assert.AreEqual(expected: 1, actual: restored.ToReport().PassCount);
         }
 
-        [TestCase(null, 120)]
-        [TestCase("NaN", 120)]
-        [TestCase("Infinity", 120)]
-        [TestCase("-10", 0)]
-        [TestCase("0", 0)]
-        [TestCase("23.5", 23.5)]
-        [TestCase("5000", 3600)]
+        [TestCase(arg1: null, arg2: 120)]
+        [TestCase(arg1: "NaN", arg2: 120)]
+        [TestCase(arg1: "Infinity", arg2: 120)]
+        [TestCase(arg1: "-10", arg2: 0)]
+        [TestCase(arg1: "0", arg2: 0)]
+        [TestCase(arg1: "23.5", arg2: 23.5)]
+        [TestCase(arg1: "5000", arg2: 3600)]
         public void BenchmarkStallThreshold_UsesFiniteNormalizedResumeIdentity(string raw, double expected)
         {
-            Assert.AreEqual(expected, BenchmarkProviderFailurePolicy.NormalizeStallSeconds(raw));
+            Assert.AreEqual(expected: expected,
+                actual: BenchmarkProviderFailurePolicy.NormalizeStallSeconds(value: raw));
             const string key = "COREAI_BENCHMARK_PROVIDER_STALL_SECONDS";
-            Assert.IsTrue(BenchmarkRunManifest.OptionMatches(key, raw, expected.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+            Assert.IsTrue(condition: BenchmarkRunManifest.OptionMatches(key: key, current: raw,
+                saved: expected.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)));
             double differentNormalizedThreshold = expected == 0 ? 1 : 0;
-            Assert.IsFalse(BenchmarkRunManifest.OptionMatches(key, raw, differentNormalizedThreshold.ToString(System.Globalization.CultureInfo.InvariantCulture)));
-            Assert.IsTrue(BenchmarkRunManifest.OptionMatches("COREAI_BENCHMARK_RETRIES", "0", "3"));
+            Assert.IsFalse(condition: BenchmarkRunManifest.OptionMatches(key: key, current: raw,
+                saved: differentNormalizedThreshold.ToString(
+                    provider: System.Globalization.CultureInfo.InvariantCulture)));
+            Assert.IsTrue(condition: BenchmarkRunManifest.OptionMatches(key: "COREAI_BENCHMARK_RETRIES", current: "0",
+                saved: "3"));
         }
 
         [Test]
         public void JudgeBlend_KeepsDeterministicAtLeastHalf()
         {
-            List<BenchmarkCheckpoint> cps = new() { Cp("a", 100, false) }; // deterministic = 0
+            List<BenchmarkCheckpoint> cps = new() { Cp(id: "a", weight: 100, passed: false) }; // deterministic = 0
             // Request 100% judge weight; it must be clamped to 0.5, so base = 0.5*0 + 0.5*80 = 40.
-            GoalScore score = GoalScore.Compute(cps, judgeScore: 80, judgeWeight: 1.0);
+            GoalScore score = GoalScore.Compute(checkpoints: cps, judgeScore: 80, judgeWeight: 1.0);
 
-            Assert.AreEqual(0.5, score.JudgeWeight, 1e-6);
-            Assert.AreEqual(40, score.Base, 1e-6);
+            Assert.AreEqual(expected: 0.5, actual: score.JudgeWeight, delta: 1e-6);
+            Assert.AreEqual(expected: 40, actual: score.Base, delta: 1e-6);
         }
 
         [Test]
         public void EmptyCheckpoints_YieldZero_NotCrash()
         {
-            GoalScore score = GoalScore.Compute(new List<BenchmarkCheckpoint>());
-            Assert.AreEqual(0, score.Base, 1e-6);
-            Assert.AreEqual(BenchmarkClassification.Fail, score.Classification);
+            GoalScore score = GoalScore.Compute(checkpoints: new List<BenchmarkCheckpoint>());
+            Assert.AreEqual(expected: 0, actual: score.Base, delta: 1e-6);
+            Assert.AreEqual(expected: BenchmarkClassification.Fail, actual: score.Classification);
         }
 
         [Test]
         public void Speed_DoesNotAddToScore()
         {
-            List<BenchmarkCheckpoint> perfect = new() { Cp("a", 100, true) };
+            List<BenchmarkCheckpoint> perfect = new() { Cp(id: "a", weight: 100, passed: true) };
             // A fast, cheap run (10% of both budgets) earns NO extra points for speed: efficiency is a
             // reported tok/s metric, not a score, so a merely-faster model cannot look "smarter".
-            GoalScore score = GoalScore.Compute(perfect, rawBonus: 0,
+            GoalScore score = GoalScore.Compute(checkpoints: perfect, rawBonus: 0,
                 actualTokens: 100, tokenBudget: 1000, actualMs: 1000, timeBudgetMs: 10000);
 
-            Assert.AreEqual(100, score.Base, 1e-6);
-            Assert.AreEqual(0, score.EfficiencyBonus, 1e-6, "speed must not add to the score");
-            Assert.AreEqual(0, score.Bonus, 1e-6, "with no correctness bonus, a fast run scores no bonus");
+            Assert.AreEqual(expected: 100, actual: score.Base, delta: 1e-6);
+            Assert.AreEqual(expected: 0, actual: score.EfficiencyBonus, delta: 1e-6,
+                message: "speed must not add to the score");
+            Assert.AreEqual(expected: 0, actual: score.Bonus, delta: 1e-6,
+                message: "with no correctness bonus, a fast run scores no bonus");
         }
 
         [Test]
         public void CorrectnessBonus_IsGatedOnBase_AndCappedAtMaxBonus()
         {
             // Below the bonus gate: a fast cheap run that did not solve earns nothing.
-            List<BenchmarkCheckpoint> below = new() { Cp("a", 80, true), Cp("b", 20, false) };
-            GoalScore gated = GoalScore.Compute(below, actualTokens: 1, tokenBudget: 1000,
+            List<BenchmarkCheckpoint> below = new()
+                { Cp(id: "a", weight: 80, passed: true), Cp(id: "b", weight: 20, passed: false) };
+            GoalScore gated = GoalScore.Compute(checkpoints: below, actualTokens: 1, tokenBudget: 1000,
                 actualMs: 1, timeBudgetMs: 10000);
-            Assert.AreEqual(0, gated.Bonus, 1e-6);
+            Assert.AreEqual(expected: 0, actual: gated.Bonus, delta: 1e-6);
 
             // The correctness bonus never exceeds MaxBonus (and speed adds nothing to it).
-            List<BenchmarkCheckpoint> perfect = new() { Cp("a", 100, true) };
-            GoalScore capped = GoalScore.Compute(perfect, rawBonus: 20,
+            List<BenchmarkCheckpoint> perfect = new() { Cp(id: "a", weight: 100, passed: true) };
+            GoalScore capped = GoalScore.Compute(checkpoints: perfect, rawBonus: 20,
                 actualTokens: 1, tokenBudget: 1000, actualMs: 1, timeBudgetMs: 10000);
-            Assert.AreEqual(GoalScore.MaxBonus, capped.Bonus, 1e-6);
+            Assert.AreEqual(expected: GoalScore.MaxBonus, actual: capped.Bonus, delta: 1e-6);
         }
 
         [Test]
         public void NonFiniteInputs_DoNotPoisonScore()
         {
-            List<BenchmarkCheckpoint> perfect = new() { Cp("a", 100, true) };
-            List<BenchmarkPenalty> nanPenalty = new() { new BenchmarkPenalty("x", double.NaN) };
+            List<BenchmarkCheckpoint> perfect = new() { Cp(id: "a", weight: 100, passed: true) };
+            List<BenchmarkPenalty> nanPenalty = new() { new BenchmarkPenalty(reason: "x", points: double.NaN) };
 
-            GoalScore score = GoalScore.Compute(perfect, nanPenalty, double.NaN,
+            GoalScore score = GoalScore.Compute(checkpoints: perfect, penalties: nanPenalty, rawBonus: double.NaN,
                 judgeScore: double.NaN, judgeWeight: 0.3,
                 actualTokens: double.NaN, tokenBudget: 1000, actualMs: double.PositiveInfinity, timeBudgetMs: 10000);
 
-            Assert.AreEqual(100, score.Base, 1e-6, "NaN judge/penalty must not move the base");
-            Assert.IsFalse(double.IsNaN(score.Total));
+            Assert.AreEqual(expected: 100, actual: score.Base, delta: 1e-6,
+                message: "NaN judge/penalty must not move the base");
+            Assert.IsFalse(condition: double.IsNaN(d: score.Total));
         }
     }
 }

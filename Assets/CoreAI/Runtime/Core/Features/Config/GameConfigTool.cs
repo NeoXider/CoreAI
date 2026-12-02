@@ -23,9 +23,9 @@ namespace CoreAI.Config
         public GameConfigTool(IGameConfigStore store, GameConfigPolicy policy, string roleId,
             ICoreAISettings settings = null)
         {
-            _store = store ?? throw new ArgumentNullException(nameof(store));
-            _policy = policy ?? throw new ArgumentNullException(nameof(policy));
-            _roleId = roleId ?? throw new ArgumentNullException(nameof(roleId));
+            _store = store ?? throw new ArgumentNullException(paramName: nameof(store));
+            _policy = policy ?? throw new ArgumentNullException(paramName: nameof(policy));
+            _roleId = roleId ?? throw new ArgumentNullException(paramName: nameof(roleId));
             _settings = settings;
         }
 
@@ -40,10 +40,11 @@ namespace CoreAI.Config
                 Name = "game_config",
                 Description =
                     "Read or modify game configuration. Use 'read' to get current config as JSON, or 'update' with modified JSON to apply changes. Readable keys: " +
-                    string.Join(", ", _policy.GetReadableKeys(_roleId)) + ". Writable keys: " +
-                    string.Join(", ", _policy.GetAllowedKeys(_roleId))
+                    string.Join(separator: ", ", value: _policy.GetReadableKeys(roleId: _roleId)) +
+                    ". Writable keys: " +
+                    string.Join(separator: ", ", value: _policy.GetAllowedKeys(roleId: _roleId))
             };
-            return AIFunctionFactory.Create(func, options);
+            return AIFunctionFactory.Create(method: func, options: options);
         }
 
         /// <summary>
@@ -53,28 +54,22 @@ namespace CoreAI.Config
         /// <param name="content">JSON object used by the <c>update</c> action.</param>
         /// <param name="cancellationToken">Cancellation token for future async stores.</param>
         public async Task<string> ExecuteAsync(
-            [Description("Action to perform: read or update.")]
+            [Description(description: "Action to perform: read or update.")]
             string action,
-            [Description("For 'update': modified JSON config. For 'read': ignored.")]
+            [Description(description: "For 'update': modified JSON config. For 'read': ignored.")]
             string? content = null,
             CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrEmpty(action))
-            {
-                return SerializeResult(new GameConfigResult
+            if (string.IsNullOrEmpty(value: action))
+                return SerializeResult(result: new GameConfigResult
                     { Success = false, Error = "Action is required. Use 'read' or 'update'." });
-            }
 
             if (_settings?.LogToolCalls ?? CoreAISettings.LogToolCalls)
-            {
-                Log.Instance.Info($"[Tool Call] game_config: action={action}", LogTag.Config);
-            }
+                Log.Instance.Info(message: $"[Tool Call] game_config: action={action}", tag: LogTag.Config);
 
             if ((_settings?.LogToolCallArguments ?? CoreAISettings.LogToolCallArguments) &&
-                !string.IsNullOrEmpty(content))
-            {
-                Log.Instance.Info($"  content length={content.Length}", LogTag.Config);
-            }
+                !string.IsNullOrEmpty(value: content))
+                Log.Instance.Info(message: $"  content length={content.Length}", tag: LogTag.Config);
 
             action = action.Trim().ToLowerInvariant();
 
@@ -83,13 +78,13 @@ namespace CoreAI.Config
                 switch (action)
                 {
                     case "read":
-                        return await ExecuteReadAsync(cancellationToken);
+                        return await ExecuteReadAsync(cancellationToken: cancellationToken);
 
                     case "update":
-                        return await ExecuteUpdateAsync(content, cancellationToken);
+                        return await ExecuteUpdateAsync(content: content, cancellationToken: cancellationToken);
 
                     default:
-                        return SerializeResult(new GameConfigResult
+                        return SerializeResult(result: new GameConfigResult
                         {
                             Success = false,
                             Error = $"Unknown action: '{action}'. Valid actions: read, update"
@@ -99,11 +94,9 @@ namespace CoreAI.Config
             catch (Exception ex)
             {
                 if (_settings?.LogToolCallResults ?? CoreAISettings.LogToolCallResults)
-                {
-                    Log.Instance.Error($"[Tool Call] game_config: FAILED - {ex.Message}", LogTag.Config);
-                }
+                    Log.Instance.Error(message: $"[Tool Call] game_config: FAILED - {ex.Message}", tag: LogTag.Config);
 
-                return SerializeResult(new GameConfigResult
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = false,
                     Error = $"GameConfigTool failed: {ex.Message}"
@@ -113,128 +106,109 @@ namespace CoreAI.Config
 
         private static string SerializeResult(GameConfigResult result)
         {
-            return JsonConvert.SerializeObject(result);
+            return JsonConvert.SerializeObject(value: result);
         }
 
         private async Task<string> ExecuteReadAsync(CancellationToken cancellationToken)
         {
-            string[] keys = _policy.GetReadableKeys(_roleId);
+            string[] keys = _policy.GetReadableKeys(roleId: _roleId);
             if (keys.Length == 0)
-            {
-                return SerializeResult(new GameConfigResult
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = false,
                     Error = $"Role '{_roleId}' has no allowed config keys."
                 });
-            }
 
             Dictionary<string, string> configs = new();
             foreach (string key in keys)
-            {
-                if (_store.TryLoad(key, out string json) && !string.IsNullOrEmpty(json))
-                {
-                    configs[key] = json;
-                }
-            }
+                if (_store.TryLoad(key: key, json: out string json) && !string.IsNullOrEmpty(value: json))
+                    configs[key: key] = json;
 
             if (configs.Count == 0)
-            {
-                return SerializeResult(new GameConfigResult
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = true,
                     Message = "No configs available for allowed keys.",
                     ConfigJson = "{}"
                 });
-            }
 
-            string combinedJson = CombineConfigsToJson(configs);
-            return SerializeResult(new GameConfigResult
+            string combinedJson = CombineConfigsToJson(configs: configs);
+            return SerializeResult(result: new GameConfigResult
             {
                 Success = true,
-                Message = $"Config read successfully for keys: {string.Join(", ", configs.Keys)}",
+                Message = $"Config read successfully for keys: {string.Join(separator: ", ", values: configs.Keys)}",
                 ConfigJson = combinedJson
             });
         }
 
         private async Task<string> ExecuteUpdateAsync(string? content, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrEmpty(content))
-            {
-                return SerializeResult(new GameConfigResult
+            if (string.IsNullOrEmpty(value: content))
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = false,
                     Error = "Content (JSON config) is required for update action."
                 });
-            }
 
             content = content.Trim();
-            if (!content.StartsWith("{") || !content.EndsWith("}"))
-            {
-                return SerializeResult(new GameConfigResult
+            if (!content.StartsWith(value: "{") || !content.EndsWith(value: "}"))
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = false,
                     Error = "Content must be a valid JSON object."
                 });
-            }
 
-            string[] allowedKeys = _policy.GetAllowedKeys(_roleId);
+            string[] allowedKeys = _policy.GetAllowedKeys(roleId: _roleId);
             if (allowedKeys.Length == 0)
-            {
-                return SerializeResult(new GameConfigResult
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = false,
                     Error = $"Role '{_roleId}' is not allowed to modify any config keys."
                 });
-            }
 
             string primarykey = allowedKeys[0];
 
-            if (_policy.TryApplyChanges(_roleId, content, out string[] appliedKeys, out string error))
-            {
-                return SerializeResult(new GameConfigResult
+            if (_policy.TryApplyChanges(roleId: _roleId, json: content, appliedKeys: out string[] appliedKeys,
+                    error: out string error))
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = true,
-                    Message = $"Config updated for keys: {string.Join(", ", appliedKeys)}",
+                    Message = $"Config updated for keys: {string.Join(separator: ", ", value: appliedKeys)}",
                     ConfigJson = content
                 });
-            }
 
             // WHY: TryApplyChanges returns false for TWO different outcomes. An empty error means "no
             // structured handler here, fall back to the raw save"; a non-empty error means the policy
             // REJECTED the payload. Ignoring the distinction pushed rejected JSON straight into the store,
             // bypassing validation, and still answered "Config updated".
-            if (!string.IsNullOrEmpty(error))
+            if (!string.IsNullOrEmpty(value: error))
             {
                 if (_settings?.LogToolCallResults ?? CoreAISettings.LogToolCallResults)
-                {
-                    Log.Instance.Warn($"[Tool Call] game_config: REJECTED - {error}", LogTag.Config);
-                }
+                    Log.Instance.Warn(message: $"[Tool Call] game_config: REJECTED - {error}", tag: LogTag.Config);
 
-                return SerializeResult(new GameConfigResult
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = false,
                     Error = error
                 });
             }
 
-            if (!_store.TrySave(primarykey, content))
+            if (!_store.TrySave(key: primarykey, json: content))
             {
                 // WHY: The result of TrySave was discarded, so the standard NullGameConfigStore fallback
                 // (TrySave always false) reported "Config updated" while nothing was persisted at all.
                 string saveError = $"Config store rejected the write for key: {primarykey}";
                 if (_settings?.LogToolCallResults ?? CoreAISettings.LogToolCallResults)
-                {
-                    Log.Instance.Warn($"[Tool Call] game_config: FAILED - {saveError}", LogTag.Config);
-                }
+                    Log.Instance.Warn(message: $"[Tool Call] game_config: FAILED - {saveError}", tag: LogTag.Config);
 
-                return SerializeResult(new GameConfigResult
+                return SerializeResult(result: new GameConfigResult
                 {
                     Success = false,
                     Error = saveError
                 });
             }
 
-            return SerializeResult(new GameConfigResult
+            return SerializeResult(result: new GameConfigResult
             {
                 Success = true,
                 Message = $"Config updated for key: {primarykey}",
@@ -248,21 +222,18 @@ namespace CoreAI.Config
         private static string CombineConfigsToJson(Dictionary<string, string> configs)
         {
             StringBuilder sb = new();
-            sb.Append("{");
+            sb.Append(value: "{");
             bool first = true;
             foreach (KeyValuePair<string, string> kvp in configs)
             {
-                if (!first)
-                {
-                    sb.Append(",");
-                }
+                if (!first) sb.Append(value: ",");
 
                 first = false;
                 // Stored values are already JSON payloads, so write them as raw object values.
-                sb.Append($"\"{kvp.Key}\":{kvp.Value}");
+                sb.Append(value: $"\"{kvp.Key}\":{kvp.Value}");
             }
 
-            sb.Append("}");
+            sb.Append(value: "}");
             return sb.ToString();
         }
 

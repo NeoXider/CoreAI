@@ -8,11 +8,13 @@ using CoreAI.Composition;
 using CoreAI.Infrastructure.Llm;
 using CoreAI.Infrastructure.Logging;
 using CoreAI.Infrastructure.World;
+using CoreAI.Localization;
 using CoreAI.Messaging;
 using CoreAI.Threading;
 using Cysharp.Threading.Tasks;
 using Microsoft.Extensions.AI;
 using UnityEngine;
+using VContainer;
 
 namespace CoreAI.Chat
 {
@@ -23,6 +25,7 @@ namespace CoreAI.Chat
     {
         /// <summary>Whether buffered and streaming results come from a truthful typed task implementation.</summary>
         public bool SupportsTaskResults => _orchestrator is IAiTaskResultService typed && typed.SupportsTaskResults;
+
         private readonly IAiOrchestrationService _orchestrator;
         private readonly AgentMemoryPolicy _memoryPolicy;
         private readonly ICoreAISettings _settings;
@@ -33,6 +36,126 @@ namespace CoreAI.Chat
         private readonly IActorIdentityProvider _actorIdentityProvider;
         private readonly IAgentMemoryScopeProvider _scopeProvider;
 
+        internal ICoreAiRoutingUiController RoutingController { get; set; }
+        internal CoreAI.ChatOverlay.IPlayerChatRoleStore PlayerRoleStore { get; set; }
+
+        internal (string Endpoint, bool? KeySent) DescribeChatRoute(AiTaskRequest request)
+        {
+            ICoreAiRoutingUiController routes = RoutingController ?? CoreAiRoutingUi.Controller;
+            if (routes is ICoreAiPlayerEndpointUiController playerEndpoints)
+            {
+                string endpointId = playerEndpoints.ResolveChatEndpointId(roleId: request.RoleId,
+                    explicitProfileId: request.RoutingProfileId);
+                foreach (LlmEndpointSnapshot snapshot in routes.GetEndpoints())
+                {
+                    LlmEndpointDescriptor endpoint = snapshot.Descriptor;
+                    if (endpoint?.EndpointId != endpointId) continue;
+                    return (endpoint.DescribeForChatFailure(), endpoint.Kind == LlmEndpointKind.HttpOpenAi
+                        ? (routes as ICoreAiCredentialUiController)?.HasKey(endpointId: endpointId)
+                        : null);
+                }
+            }
+
+            if (_settings == null) return ("", null);
+            CoreAiBackendStatus status = CoreAiBackend.Status;
+            bool? keySent = status.Mode == LlmExecutionMode.ClientOwnedApi && _settings is CoreAISettingsAsset asset
+                ? !string.IsNullOrEmpty(value: asset.ApiKey)
+                : null;
+            if (LlmProviderTemplateCatalog.IsLocalAddress(baseUrl: status.BaseUrl) &&
+                status.Mode is LlmExecutionMode.ClientOwnedApi or LlmExecutionMode.ClientLimited or LlmExecutionMode.ServerManagedApi)
+                return ("host default '" + status.Model + "' (" + status.BaseUrl + ")", keySent);
+            return status.Mode == LlmExecutionMode.Offline ? ("", null) : ("host default (" + status + ")", keySent);
+        }
+
+        internal static string PresentChatFailure((string Endpoint, bool? KeySent) route, LlmErrorCode code,
+            string detail, int? status = null, int? retryAfterSeconds = null, string body = null)
+        {
+            string message = LlmErrorPresentation.ForChatTurn(code: code, detail: detail, status: status,
+                retryAfterSeconds: retryAfterSeconds, body: body,
+                localEndpoint: LlmErrorPresentation.IsLocalEndpointDescription(endpoint: route.Endpoint));
+            return DescribeChatFailure(route: route, message: message, status: status);
+        }
+
+        internal static string DescribeChatFailure((string Endpoint, bool? KeySent) route, string message,
+            int? status = null)
+        {
+            return LlmErrorPresentation.WithEndpointContext(endpoint: route.Endpoint, message: message,
+                keySent: status.HasValue && (route.KeySent == true ||
+                    (status is 401 or 403 && !LlmErrorPresentation.IsLocalEndpointDescription(endpoint: route.Endpoint)))
+                    ? route.KeySent
+                    : null);
+        }
+
+        internal IReadOnlyList<string> PlayerChatRoles => _memoryPolicy?.GetPlayerChatRoles() ?? AgentMemoryPolicy.DefaultPlayerChatRoles;
+
+        internal string ResolveChatRole(string roleId, out string notice, bool playerSelection = false)
+        {
+            notice = "";
+            if (string.IsNullOrWhiteSpace(value: roleId)) return BuiltInAgentRoleIds.Agent;
+            if (!playerSelection && _memoryPolicy == null) return roleId;
+            foreach (string known in playerSelection ? PlayerChatRoles : _memoryPolicy.GetKnownRoleIds())
+                if (string.Equals(a: known, b: roleId, comparisonType: StringComparison.OrdinalIgnoreCase)) return known;
+            CoreAiLocalization localization = CoreAiLocalization.Current;
+            notice = localization.Format(
+                key: playerSelection ? CoreAiStringKeys.ChatRoleSelectedMissing
+                    : CoreAiStringKeys.ChatRoleConfiguredMissing,
+                fallback: playerSelection
+                    ? "The selected chat role '{0}' is no longer available. Using Agent."
+                    : "The configured chat role '{0}' is no longer available. Using Agent.",
+                arguments: roleId);
+            return BuiltInAgentRoleIds.Agent;
+        }
+
+        internal string DescribeChatSession(string roleId,
+            string surface = null)
+        {
+            CoreAiLocalization localization = CoreAiLocalization.Current;
+            string summary = localization.Get(key: CoreAiStringKeys.ChatSessionNew,
+                fallback: "New session: no previous conversation was restored.");
+            if (TryGetPersistedChatHistory(roleId: roleId, messages: out Ai.ChatMessage[] history))
+            {
+                int count = 0;
+                foreach (Ai.ChatMessage message in history)
+                    if (CoreAiChatPanel.ShouldRenderPersistedMessageForUi(message: message, showToolCallsInChat: false) &&
+                        !string.IsNullOrWhiteSpace(value: message.Content)) count++;
+                if (count > 0)
+                    summary = localization.Format(key: CoreAiStringKeys.ChatSessionRestored,
+                        fallback: "Earlier conversation restored: {0} messages.", arguments: count);
+            }
+
+            string label = string.IsNullOrWhiteSpace(value: surface)
+                ? localization.Get(key: CoreAiStringKeys.ChatSessionLabelFallback, fallback: "AI chat")
+                : surface;
+            return $"{label} ({roleId}). {summary}";
+        }
+
+        /// <summary>
+        /// Orchestrator mode for the chat turns of this service; <c>null</c> (the default) keeps every turn a
+        /// single-agent turn. When set and active, a chat turn (source tag <c>Chat</c>, the panel's and the
+        /// overlay's) becomes a lead turn that plans and delegates, and <see cref="StopAgent(string, ActorContext?)"/>
+        /// also stops that role's plans and clears their queues. <see cref="TryCreateFromScope"/> sets it from the
+        /// scope when the mode is registered.
+        /// </summary>
+        public Ai.SubAgents.OrchestratorChatDriver OrchestratorMode { get; set; }
+
+        private ICoreAiUsageTracker _usageTracker;
+
+        /// <summary>Replaceable measured usage source shared with player chat surfaces.</summary>
+        public ICoreAiUsageTracker UsageTracker
+        {
+            get => _usageTracker ?? CoreAiApiUsage.Tracker;
+            set => _usageTracker = value;
+        }
+
+        /// <summary>Runtime presentation defaults for panels using this service.</summary>
+        public CoreAiChatUsageOptions UsageDisplayOptions { get; set; } = new();
+
+        /// <summary>A detached usage/cost snapshot; safe for a host to expose through its own UI or Lua adapter.</summary>
+        public CoreAiUsageSnapshot GetUsageSnapshot()
+        {
+            return UsageTracker.GetSnapshot();
+        }
+
         public CoreAiChatService(
             IAiOrchestrationService orchestrator,
             AgentMemoryPolicy memoryPolicy = null,
@@ -42,8 +165,9 @@ namespace CoreAI.Chat
             ILlmClient llmClient = null,
             Vision.IAgentCameraService cameraService = null,
             IActorIdentityProvider actorIdentityProvider = null)
-            : this(orchestrator, memoryPolicy, settings, memoryStore, logger, llmClient, cameraService,
-                actorIdentityProvider, null)
+            : this(orchestrator: orchestrator, memoryPolicy: memoryPolicy, settings: settings, memoryStore: memoryStore,
+                logger: logger, llmClient: llmClient, cameraService: cameraService,
+                actorIdentityProvider: actorIdentityProvider, scopeProvider: null)
         {
         }
 
@@ -58,7 +182,7 @@ namespace CoreAI.Chat
             IActorIdentityProvider actorIdentityProvider,
             IAgentMemoryScopeProvider scopeProvider)
         {
-            _orchestrator = orchestrator ?? throw new ArgumentNullException(nameof(orchestrator));
+            _orchestrator = orchestrator ?? throw new ArgumentNullException(paramName: nameof(orchestrator));
             _memoryPolicy = memoryPolicy;
             _settings = settings;
             _memoryStore = memoryStore;
@@ -66,18 +190,14 @@ namespace CoreAI.Chat
             _llmClient = llmClient;
             _cameraService = cameraService;
             _actorIdentityProvider = actorIdentityProvider ??
-                                      CoreServicesInstaller.DefaultLocalHostIdentityProvider;
+                                     CoreServicesInstaller.DefaultLocalHostIdentityProvider;
             _scopeProvider = scopeProvider;
             if (_scopeProvider == null)
             {
                 if (memoryStore != null)
-                {
-                    _scopeProvider = AgentMemoryScopeKey.ResolveKnownProvider(memoryStore);
-                }
+                    _scopeProvider = AgentMemoryScopeKey.ResolveKnownProvider(candidate: memoryStore);
                 else
-                {
-                    _scopeProvider = AgentMemoryScopeKey.ResolveKnownProvider(orchestrator);
-                }
+                    _scopeProvider = AgentMemoryScopeKey.ResolveKnownProvider(candidate: orchestrator);
             }
         }
 
@@ -87,23 +207,21 @@ namespace CoreAI.Chat
         public static CoreAiChatService TryCreateFromScene()
         {
             CoreAILifetimeScope scope =
-                UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(FindObjectsInactive.Include);
-            return TryCreateFromScope(scope);
+                UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(
+                    findObjectsInactive: FindObjectsInactive.Include);
+            return TryCreateFromScope(scope: scope);
         }
 
         internal static CoreAiChatService TryCreateFromScope(CoreAILifetimeScope scope)
         {
-            if (scope?.Container == null)
-            {
-                return null;
-            }
+            if (scope?.Container == null) return null;
 
             try
             {
                 IAiOrchestrationService orchestrator =
-                    (IAiOrchestrationService)scope.Container.Resolve(typeof(IAiOrchestrationService));
+                    (IAiOrchestrationService)scope.Container.Resolve(type: typeof(IAiOrchestrationService));
                 IActorIdentityProvider actorIdentityProvider =
-                    (IActorIdentityProvider)scope.Container.Resolve(typeof(IActorIdentityProvider));
+                    (IActorIdentityProvider)scope.Container.Resolve(type: typeof(IActorIdentityProvider));
                 IAgentMemoryScopeProvider scopeProvider = null;
                 AgentMemoryPolicy policy = null;
                 ICoreAISettings settings = null;
@@ -115,62 +233,62 @@ namespace CoreAI.Chat
                 try
                 {
                     scopeProvider =
-                        (IAgentMemoryScopeProvider)scope.Container.Resolve(typeof(IAgentMemoryScopeProvider));
+                        (IAgentMemoryScopeProvider)scope.Container.Resolve(type: typeof(IAgentMemoryScopeProvider));
                 }
                 catch (Exception ex)
                 {
-                    GameLoggerUnscopedFallback.Instance.LogDebug(GameLogFeature.Core,
-                        $"[CoreAiChatService] Resolve IAgentMemoryScopeProvider (optional): {ex.Message}");
+                    GameLoggerUnscopedFallback.Instance.LogDebug(feature: GameLogFeature.Core,
+                        message: $"[CoreAiChatService] Resolve IAgentMemoryScopeProvider (optional): {ex.Message}");
                 }
 
                 try
                 {
-                    policy = (AgentMemoryPolicy)scope.Container.Resolve(typeof(AgentMemoryPolicy));
+                    policy = (AgentMemoryPolicy)scope.Container.Resolve(type: typeof(AgentMemoryPolicy));
                 }
                 catch (Exception ex)
                 {
-                    GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.Core,
-                        $"[CoreAiChatService] Resolve AgentMemoryPolicy: {ex.Message}");
+                    GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.Core,
+                        message: $"[CoreAiChatService] Resolve AgentMemoryPolicy: {ex.Message}");
                 }
 
                 try
                 {
-                    settings = (ICoreAISettings)scope.Container.Resolve(typeof(ICoreAISettings));
+                    settings = (ICoreAISettings)scope.Container.Resolve(type: typeof(ICoreAISettings));
                 }
                 catch (Exception ex)
                 {
-                    GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.Core,
-                        $"[CoreAiChatService] Resolve ICoreAISettings: {ex.Message}");
+                    GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.Core,
+                        message: $"[CoreAiChatService] Resolve ICoreAISettings: {ex.Message}");
                 }
 
                 try
                 {
-                    memStore = (IAgentMemoryStore)scope.Container.Resolve(typeof(IAgentMemoryStore));
+                    memStore = (IAgentMemoryStore)scope.Container.Resolve(type: typeof(IAgentMemoryStore));
                 }
                 catch (Exception ex)
                 {
-                    GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.Core,
-                        $"[CoreAiChatService] Resolve IAgentMemoryStore: {ex.Message}");
+                    GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.Core,
+                        message: $"[CoreAiChatService] Resolve IAgentMemoryStore: {ex.Message}");
                 }
 
                 try
                 {
-                    logger = (IGameLogger)scope.Container.Resolve(typeof(IGameLogger));
+                    logger = (IGameLogger)scope.Container.Resolve(type: typeof(IGameLogger));
                 }
                 catch (Exception ex)
                 {
-                    GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.Core,
-                        $"[CoreAiChatService] Resolve IGameLogger: {ex.Message}");
+                    GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.Core,
+                        message: $"[CoreAiChatService] Resolve IGameLogger: {ex.Message}");
                 }
 
                 try
                 {
-                    llmClient = (ILlmClient)scope.Container.Resolve(typeof(ILlmClient));
+                    llmClient = (ILlmClient)scope.Container.Resolve(type: typeof(ILlmClient));
                 }
                 catch (Exception ex)
                 {
-                    GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.Core,
-                        $"[CoreAiChatService] Resolve ILlmClient: {ex.Message}");
+                    GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.Core,
+                        message: $"[CoreAiChatService] Resolve ILlmClient: {ex.Message}");
                 }
 
                 // WHY: agent-vision is optional wiring (WorldCommandsInstaller.RegisterAgentVision registers
@@ -179,23 +297,48 @@ namespace CoreAI.Chat
                 try
                 {
                     cameraService =
-                        (Vision.IAgentCameraService)scope.Container.Resolve(typeof(Vision.IAgentCameraService));
+                        (Vision.IAgentCameraService)scope.Container.Resolve(type: typeof(Vision.IAgentCameraService));
                 }
                 catch (Exception ex)
                 {
                     // WHY: optional service — absent whenever the scene has no world executor; Debug, not Warning.
-                    GameLoggerUnscopedFallback.Instance.LogDebug(GameLogFeature.Core,
-                        $"[CoreAiChatService] Resolve IAgentCameraService (optional): {ex.Message}");
+                    GameLoggerUnscopedFallback.Instance.LogDebug(feature: GameLogFeature.Core,
+                        message: $"[CoreAiChatService] Resolve IAgentCameraService (optional): {ex.Message}");
                 }
 
-                return new CoreAiChatService(
-                    orchestrator, policy, settings, memStore, logger, llmClient, cameraService,
-                    actorIdentityProvider, scopeProvider);
+                CoreAiChatService service = new(
+                    orchestrator: orchestrator, memoryPolicy: policy, settings: settings, memoryStore: memStore,
+                    logger: logger, llmClient: llmClient, cameraService: cameraService,
+                    actorIdentityProvider: actorIdentityProvider, scopeProvider: scopeProvider);
+                if (scope.Container.TryResolve(resolved: out ICoreAiRoutingUiController routes))
+                    service.RoutingController = routes;
+                else if (scope.Container.TryResolve(resolved: out ILlmEndpointRegistry registry))
+                    service.RoutingController = new LlmEndpointRegistryUiController(registry: registry);
+                service.PlayerRoleStore = scope.Container.ResolveOrDefault<CoreAI.ChatOverlay.IPlayerChatRoleStore>();
+                service.OrchestratorMode = ResolveOrchestratorMode(scope: scope);
+                return service;
             }
             catch (Exception ex)
             {
-                GameLoggerUnscopedFallback.Instance.LogError(GameLogFeature.Core,
-                    $"[CoreAiChatService] Failed to create from scene: {ex}");
+                GameLoggerUnscopedFallback.Instance.LogError(feature: GameLogFeature.Core,
+                    message: $"[CoreAiChatService] Failed to create from scene: {ex}");
+                return null;
+            }
+        }
+
+        /// <summary>The scope's orchestrator mode driver, or <c>null</c> when the mode is not registered.</summary>
+        internal static Ai.SubAgents.OrchestratorChatDriver ResolveOrchestratorMode(CoreAILifetimeScope scope)
+        {
+            try
+            {
+                return scope?.Container?.Resolve(type: typeof(Ai.SubAgents.OrchestratorChatDriver))
+                    as Ai.SubAgents.OrchestratorChatDriver;
+            }
+            catch (Exception ex)
+            {
+                // WHY: optional service - registered only when orchestrator mode is enabled; Debug, not Warning.
+                GameLoggerUnscopedFallback.Instance.LogDebug(feature: GameLogFeature.Core,
+                    message: $"[CoreAiChatService] Resolve OrchestratorChatDriver (optional): {ex.Message}");
                 return null;
             }
         }
@@ -208,9 +351,9 @@ namespace CoreAI.Chat
             string roleId,
             CancellationToken ct = default)
         {
-            AiTaskRequest request = CreateTaskRequest(userText, roleId);
+            AiTaskRequest request = CreateTaskRequest(userText: userText, roleId: roleId);
 
-            return SendMessageAsync(request, ct);
+            return SendMessageAsync(request: request, ct: ct);
         }
 
         /// <summary>
@@ -226,7 +369,8 @@ namespace CoreAI.Chat
             string roleId,
             CancellationToken ct = default)
         {
-            return SendMessageAsync(CreateTaskRequest(userText, roleId, attachments), ct);
+            return SendMessageAsync(
+                request: CreateTaskRequest(userText: userText, roleId: roleId, attachments: attachments), ct: ct);
         }
 
         /// <summary>
@@ -248,8 +392,10 @@ namespace CoreAI.Chat
         /// </remarks>
         public System.Threading.Tasks.Task<string> SendMessageAsync(
             AiTaskRequest request,
-            CancellationToken ct = default) =>
-            SendMessageAsync(request, ct, CancellationToken.None);
+            CancellationToken ct = default)
+        {
+            return SendMessageAsync(request: request, ct: ct, deadlineToken: CancellationToken.None);
+        }
 
         /// <summary>
         /// <see cref="SendMessageAsync(AiTaskRequest, CancellationToken)"/> with a deadline the host runs on its own
@@ -261,15 +407,18 @@ namespace CoreAI.Chat
         public async System.Threading.Tasks.Task<string> SendMessageAsync(
             AiTaskRequest request,
             CancellationToken ct,
-            CancellationToken deadlineToken) =>
-            await SendMessageCoreAsync(request, token => _orchestrator.RunTaskAsync(request, token), ct,
-                deadlineToken) ?? "";
+            CancellationToken deadlineToken)
+        {
+            return await SendMessageCoreAsync(request: request,
+                (task, token) => _orchestrator.RunTaskAsync(task: task, cancellationToken: token), ct: ct,
+                hostDeadlineToken: deadlineToken) ?? "";
+        }
 
         /// <summary>Preserves typed task completion; a legacy string-only orchestrator is explicitly unsupported.</summary>
         public System.Threading.Tasks.Task<LlmCompletionResult> SendMessageResultAsync(
             AiTaskRequest request, CancellationToken ct = default)
         {
-            return SendMessageResultAsync(request, ct, CancellationToken.None);
+            return SendMessageResultAsync(request: request, ct: ct, deadlineToken: CancellationToken.None);
         }
 
         /// <summary>
@@ -280,26 +429,33 @@ namespace CoreAI.Chat
             AiTaskRequest request, CancellationToken ct, CancellationToken deadlineToken)
         {
             if (_orchestrator is not IAiTaskResultService typed || !typed.SupportsTaskResults)
-                throw new NotSupportedException("The orchestrator does not expose typed task results.");
-            return SendMessageCoreAsync(request, token => typed.RunTaskResultAsync(request, token), ct,
-                deadlineToken);
+                throw new NotSupportedException(message: "The orchestrator does not expose typed task results.");
+            return SendMessageCoreAsync(request: request,
+                (task, token) => typed.RunTaskResultAsync(task: task, cancellationToken: token), ct: ct,
+                hostDeadlineToken: deadlineToken);
         }
 
         private async System.Threading.Tasks.Task<TResult> SendMessageCoreAsync<TResult>(AiTaskRequest request,
-            Func<CancellationToken, System.Threading.Tasks.Task<TResult>> send, CancellationToken ct,
-            CancellationToken hostDeadlineToken)
+            Func<AiTaskRequest, CancellationToken, System.Threading.Tasks.Task<TResult>> send, CancellationToken ct,
+            CancellationToken hostDeadlineToken, bool leadTurn = false)
         {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
-            BindRequestActor(request);
+            BindRequestActor(request: request);
+            Ai.SubAgents.OrchestratorChatDriver driver = OrchestratorMode;
+            if (!leadTurn && driver != null && (request.IsSubAgentWake || driver.Applies(request: request)))
+                return await driver.RunAsync(request: request,
+                    (lead, token) => SendMessageCoreAsync(request: lead, send: send, ct: token,
+                        hostDeadlineToken: hostDeadlineToken, leadTurn: true), cancellationToken: ct,
+                    result => !(result is LlmCompletionResult completion && !completion.Ok));
+            if (!leadTurn && request.IsSubAgentWake) return default;
+
             string admittedActorId = request.ActorContext.Value.ActorId;
             string admittedRawTraceId = request.TraceId ?? "";
             string admittedTrimmedTraceId = admittedRawTraceId.Trim();
-            string admittedRoleId = string.IsNullOrWhiteSpace(request.RoleId)
-                ? BuiltInAgentRoleIds.Creator : request.RoleId.Trim();
+            string admittedRoleId = string.IsNullOrWhiteSpace(value: request.RoleId)
+                ? BuiltInAgentRoleIds.Agent
+                : request.RoleId.Trim();
             // WHY the caller's token alone goes into CallerCancellationToken: the orchestrator attributes a cancelled
             // turn by asking "did the caller stop it?" first (AiCancellationAttributionContext.Resolve), so a host
             // deadline merged into that token was counted as a user cancellation in the metrics. The idle deadline and
@@ -318,49 +474,48 @@ namespace CoreAI.Chat
             Action<LlmToolCallStarted> onToolStarted = null;
             Action<LlmToolCallCompleted> onToolCompleted = null;
             Action<LlmToolCallFailed> onToolFailed = null;
+            IDisposable progressSubscription = null;
             try
             {
                 timeoutSec = _settings?.LlmRequestTimeoutSeconds ?? 0f;
                 if (timeoutSec > 0)
                 {
                     idleCts = new CancellationTokenSource();
-                    deadlineToken = LinkDeadlines(idleCts.Token, hostDeadlineToken, out deadlineCts);
+                    deadlineToken = LinkDeadlines(idleToken: idleCts.Token, hostDeadlineToken: hostDeadlineToken,
+                        linked: out deadlineCts);
                     request.DeadlineCancellationToken = deadlineToken;
-                    timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct, deadlineToken);
+                    timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token1: ct, token2: deadlineToken);
                     effectiveCt = timeoutCts.Token;
-                    deadline = new IdleTimeoutDeadline(idleCts, timeoutSec);
+                    deadline = new IdleTimeoutDeadline(cts: idleCts, timeoutSec: timeoutSec, progress: request.Progress);
+                    // WHY: a lead turn waits on sub-agents without tool events of its own trace; its plan reports
+                    // progress on every task change, which re-arms the deadline the same way a tool event does.
+                    progressSubscription = request.Progress?.Subscribe(listener: deadline.Rearm);
 
                     // WHY: global events can belong to another actor or turn using the same role.
                     // Capture admission metadata so caller mutation cannot redirect deadline progress.
                     bool Matches(LlmToolCallInfo info)
                     {
-                        string eventRole = string.IsNullOrWhiteSpace(info.RoleId) ? null : info.RoleId.Trim();
-                        return string.Equals(info.ActorId, admittedActorId, StringComparison.Ordinal) &&
-                               (string.Equals(info.TraceId, admittedRawTraceId, StringComparison.Ordinal) ||
-                                string.Equals(info.TraceId, admittedTrimmedTraceId, StringComparison.Ordinal)) &&
-                               string.Equals(eventRole, admittedRoleId, StringComparison.Ordinal);
+                        string eventRole = string.IsNullOrWhiteSpace(value: info.RoleId) ? null : info.RoleId.Trim();
+                        return string.Equals(a: info.ActorId, b: admittedActorId,
+                                   comparisonType: StringComparison.Ordinal) &&
+                               (string.Equals(a: info.TraceId, b: admittedRawTraceId,
+                                    comparisonType: StringComparison.Ordinal) ||
+                                string.Equals(a: info.TraceId, b: admittedTrimmedTraceId,
+                                    comparisonType: StringComparison.Ordinal)) &&
+                               string.Equals(a: eventRole, b: admittedRoleId, comparisonType: StringComparison.Ordinal);
                     }
 
                     onToolStarted = evt =>
                     {
-                        if (Matches(evt.Info))
-                        {
-                            deadline.Rearm();
-                        }
+                        if (Matches(info: evt.Info)) deadline.Rearm();
                     };
                     onToolCompleted = evt =>
                     {
-                        if (Matches(evt.Info))
-                        {
-                            deadline.Rearm();
-                        }
+                        if (Matches(info: evt.Info)) deadline.Rearm();
                     };
                     onToolFailed = evt =>
                     {
-                        if (Matches(evt.Info))
-                        {
-                            deadline.Rearm();
-                        }
+                        if (Matches(info: evt.Info)) deadline.Rearm();
                     };
                     CoreAi.OnToolCallStarted += onToolStarted;
                     CoreAi.OnToolCallCompleted += onToolCompleted;
@@ -368,37 +523,30 @@ namespace CoreAI.Chat
                 }
                 else if (hostDeadlineToken.CanBeCanceled)
                 {
-                    timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct, hostDeadlineToken);
+                    timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token1: ct, token2: hostDeadlineToken);
                     effectiveCt = timeoutCts.Token;
                 }
 
-                TResult result = await send(effectiveCt);
+                TResult result = await send(arg1: request, arg2: effectiveCt);
                 // Orchestrator + LLM stack use ConfigureAwait(false); marshal to player loop for UI.
                 // WebGL player: see CoreAiWebGlUiThreadMarshaling (Editor WebGL keeps full switch).
-                await CoreAiWebGlUiThreadMarshaling.SwitchToMainThreadForUiOptional(CancellationToken.None);
+                await CoreAiWebGlUiThreadMarshaling.SwitchToMainThreadForUiOptional(
+                    cancellationToken: CancellationToken.None);
                 return result;
             }
-            catch (OperationCanceledException) when (IsDeadlineTimeout(deadlineToken, ct))
+            catch (OperationCanceledException) when (IsDeadlineTimeout(deadlineToken: deadlineToken, callerToken: ct))
             {
                 throw new LlmOperationTimeoutException();
             }
             finally
             {
-                if (onToolStarted != null)
-                {
-                    CoreAi.OnToolCallStarted -= onToolStarted;
-                }
+                if (onToolStarted != null) CoreAi.OnToolCallStarted -= onToolStarted;
 
-                if (onToolCompleted != null)
-                {
-                    CoreAi.OnToolCallCompleted -= onToolCompleted;
-                }
+                if (onToolCompleted != null) CoreAi.OnToolCallCompleted -= onToolCompleted;
 
-                if (onToolFailed != null)
-                {
-                    CoreAi.OnToolCallFailed -= onToolFailed;
-                }
+                if (onToolFailed != null) CoreAi.OnToolCallFailed -= onToolFailed;
 
+                progressSubscription?.Dispose();
                 deadline?.Dispose();
                 timeoutCts?.Dispose();
                 deadlineCts?.Dispose();
@@ -422,7 +570,7 @@ namespace CoreAI.Chat
                 return idleToken;
             }
 
-            linked = CancellationTokenSource.CreateLinkedTokenSource(idleToken, hostDeadlineToken);
+            linked = CancellationTokenSource.CreateLinkedTokenSource(token1: idleToken, token2: hostDeadlineToken);
             return linked.Token;
         }
 
@@ -444,9 +592,9 @@ namespace CoreAI.Chat
             string roleId,
             CancellationToken ct = default)
         {
-            AiTaskRequest request = CreateTaskRequest(userText, roleId);
+            AiTaskRequest request = CreateTaskRequest(userText: userText, roleId: roleId);
 
-            return SendMessageStreamingAsync(request, ct);
+            return SendMessageStreamingAsync(request: request, ct: ct);
         }
 
         /// <summary>
@@ -459,7 +607,8 @@ namespace CoreAI.Chat
             string roleId,
             CancellationToken ct = default)
         {
-            return SendMessageStreamingAsync(CreateTaskRequest(userText, roleId, attachments), ct);
+            return SendMessageStreamingAsync(
+                request: CreateTaskRequest(userText: userText, roleId: roleId, attachments: attachments), ct: ct);
         }
 
         internal AiTaskRequest CreateTaskRequest(
@@ -467,7 +616,8 @@ namespace CoreAI.Chat
             string roleId,
             IReadOnlyList<AiAttachment> attachments = null)
         {
-            ActorContext actorContext = BindActorContext(_actorIdentityProvider.GetActorContext(roleId), roleId);
+            ActorContext actorContext =
+                BindActorContext(actorContext: _actorIdentityProvider.GetActorContext(roleId: roleId), roleId: roleId);
             return new AiTaskRequest
             {
                 RoleId = roleId,
@@ -497,7 +647,7 @@ namespace CoreAI.Chat
             CancellationToken ct = default)
         {
             // WHY: Actor/scope admission happens before enumeration; the private iterator merges its enumerator token.
-            return SendMessageStreamingAsync(request, ct, CancellationToken.None);
+            return SendMessageStreamingAsync(request: request, ct: ct, deadlineToken: CancellationToken.None);
         }
 
         /// <summary>
@@ -509,13 +659,24 @@ namespace CoreAI.Chat
             CancellationToken ct,
             CancellationToken deadlineToken)
         {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
-            BindRequestActor(request);
-            return SendMessageStreamingCoreAsync(request.Clone(), ct, deadlineToken);
+            BindRequestActor(request: request);
+            Ai.SubAgents.OrchestratorChatDriver driver = OrchestratorMode;
+            if (driver != null && (request.IsSubAgentWake || driver.Applies(request: request)))
+                return driver.RunStreamingAsync(request: request.Clone(),
+                    (lead, token) =>
+                        SendMessageStreamingCoreAsync(request: lead, ct: token, deadlineToken: deadlineToken),
+                    cancellationToken: ct);
+            if (request.IsSubAgentWake) return EmptyWakeStream();
+
+            return SendMessageStreamingCoreAsync(request: request.Clone(), ct: ct, deadlineToken: deadlineToken);
+        }
+
+        private static async IAsyncEnumerable<LlmStreamChunk> EmptyWakeStream()
+        {
+            await System.Threading.Tasks.Task.CompletedTask;
+            yield break;
         }
 
         private async IAsyncEnumerable<LlmStreamChunk> SendMessageStreamingCoreAsync(
@@ -524,10 +685,7 @@ namespace CoreAI.Chat
             CancellationToken ct,
             CancellationToken deadlineToken)
         {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
             // WHY: same split as SendMessageCoreAsync - caller token alone, deadlines joined; see the comment there.
             request.CallerCancellationToken = ct;
@@ -541,25 +699,30 @@ namespace CoreAI.Chat
             CancellationToken anyDeadlineToken = deadlineToken;
             CancellationToken effectiveCt = ct;
             IAsyncEnumerator<LlmStreamChunk> streamEnumerator = null;
+            IDisposable progressSubscription = null;
             try
             {
                 timeoutSec = _settings?.LlmRequestTimeoutSeconds ?? 0f;
                 if (timeoutSec > 0)
                 {
                     idleCts = new CancellationTokenSource();
-                    anyDeadlineToken = LinkDeadlines(idleCts.Token, deadlineToken, out deadlineCts);
+                    anyDeadlineToken = LinkDeadlines(idleToken: idleCts.Token, hostDeadlineToken: deadlineToken,
+                        linked: out deadlineCts);
                     request.DeadlineCancellationToken = anyDeadlineToken;
-                    timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct, anyDeadlineToken);
+                    timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token1: ct, token2: anyDeadlineToken);
                     effectiveCt = timeoutCts.Token;
-                    deadline = new IdleTimeoutDeadline(idleCts, timeoutSec);
+                    deadline = new IdleTimeoutDeadline(cts: idleCts, timeoutSec: timeoutSec, progress: request.Progress);
+                    // WHY: a streaming lead is silent while a delegation runs; its plan's progress re-arms the window.
+                    progressSubscription = request.Progress?.Subscribe(listener: deadline.Rearm);
                 }
                 else if (deadlineToken.CanBeCanceled)
                 {
-                    timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct, deadlineToken);
+                    timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(token1: ct, token2: deadlineToken);
                     effectiveCt = timeoutCts.Token;
                 }
 
-                streamEnumerator = _orchestrator.RunStreamingAsync(request, effectiveCt).GetAsyncEnumerator(ct);
+                streamEnumerator = _orchestrator.RunStreamingAsync(task: request, cancellationToken: effectiveCt)
+                    .GetAsyncEnumerator(cancellationToken: ct);
                 try
                 {
                     while (true)
@@ -569,15 +732,13 @@ namespace CoreAI.Chat
                         {
                             hasNext = await streamEnumerator.MoveNextAsync();
                         }
-                        catch (OperationCanceledException) when (IsDeadlineTimeout(anyDeadlineToken, ct))
+                        catch (OperationCanceledException) when (IsDeadlineTimeout(deadlineToken: anyDeadlineToken,
+                                                                     callerToken: ct))
                         {
                             throw new LlmOperationTimeoutException();
                         }
 
-                        if (!hasNext)
-                        {
-                            break;
-                        }
+                        if (!hasNext) break;
 
                         LlmStreamChunk chunk = streamEnumerator.Current;
                         // WHY every failure code: an error chunk that arrives after the caller cancelled is the
@@ -586,22 +747,21 @@ namespace CoreAI.Chat
                         bool reportedCancelled = chunk != null && chunk.ErrorCode == LlmErrorCode.Cancelled;
                         bool reportedCallerStop = chunk != null &&
                                                   (chunk.ErrorCode != LlmErrorCode.None ||
-                                                   !string.IsNullOrEmpty(chunk.Error)) &&
-                                                  LlmCancellation.IsReportedCallerStop(chunk.ErrorCode, ct);
+                                                   !string.IsNullOrEmpty(value: chunk.Error)) &&
+                                                  LlmCancellation.IsReportedCallerStop(reported: chunk.ErrorCode,
+                                                      callerToken: ct);
                         if (reportedCancelled || reportedCallerStop)
                         {
-                            if (IsDeadlineTimeout(anyDeadlineToken, ct))
-                            {
+                            if (IsDeadlineTimeout(deadlineToken: anyDeadlineToken, callerToken: ct))
                                 throw new LlmOperationTimeoutException();
-                            }
 
                             // WHY the text follows the code: the chunk's own text describes the fault it
                             // carried, not the stop it is reported as.
                             throw new OperationCanceledException(
-                                reportedCancelled && !string.IsNullOrEmpty(chunk.Error)
+                                message: reportedCancelled && !string.IsNullOrEmpty(value: chunk.Error)
                                     ? chunk.Error
                                     : LlmCancellation.CancelledErrorText,
-                                effectiveCt);
+                                token: effectiveCt);
                         }
 
                         deadline?.Rearm();
@@ -610,14 +770,12 @@ namespace CoreAI.Chat
                 }
                 finally
                 {
-                    if (streamEnumerator != null)
-                    {
-                        await streamEnumerator.DisposeAsync();
-                    }
+                    if (streamEnumerator != null) await streamEnumerator.DisposeAsync();
                 }
             }
             finally
             {
+                progressSubscription?.Dispose();
                 deadline?.Dispose();
                 timeoutCts?.Dispose();
                 deadlineCts?.Dispose();
@@ -627,36 +785,41 @@ namespace CoreAI.Chat
 
         /// <summary>
         /// Gives the chat agent <paramref name="roleId"/> the runtime <c>camera</c> tool when
-        /// <paramref name="enabled"/> is true and the agent-vision service is available. Idempotent and
-        /// silently degrades (returns false) when disabled, when no vision service was resolved, or when the
-        /// role already has the tool. Vision-capable models can then see and refine their own work; text-only
-        /// models never call it. See <see cref="CoreAiChatCameraTools"/>.
+        /// <paramref name="enabled"/> is true, the configured model can receive images (<see cref="IsVisionEnabled"/>,
+        /// the same verdict that gates <see cref="AskWithCameraAsync(string,string,string,int,int,CancellationToken)"/>)
+        /// and the agent-vision service is available. Idempotent and silently degrades (returns false) when
+        /// disabled, when the model is text-only, when no vision service was resolved, or when the role already has
+        /// the tool. See <see cref="CoreAiChatCameraTools"/>.
         /// </summary>
         public bool TryEnsureCameraToolForRole(string roleId, bool enabled)
         {
-            return CoreAiChatCameraTools.TryAttachCameraTool(_memoryPolicy, _cameraService, roleId, enabled);
+            return CoreAiChatCameraTools.TryAttachCameraTool(policy: _memoryPolicy, cameraService: _cameraService,
+                roleId: roleId, enabled: enabled,
+                visionEnabled: enabled && IsVisionEnabled(roleId: roleId));
         }
 
         /// <summary>Clears the stored chat history for the selected agent role.</summary>
         public void ClearHistory(string roleId)
         {
-            ClearContext(roleId, true, false);
+            ClearContext(roleId: roleId, clearChatHistory: true, clearLongTermMemory: false);
         }
 
         /// <summary>Clears selected actor-owned memory without changing another actor's context.</summary>
         public void ClearContext(string roleId, bool clearChatHistory, bool clearLongTermMemory)
         {
-            ClearContext(roleId, clearChatHistory, clearLongTermMemory, null);
+            ClearContext(roleId: roleId, clearChatHistory: clearChatHistory, clearLongTermMemory: clearLongTermMemory,
+                actorContext: null);
         }
 
         /// <summary>Clears selected actor-owned memory without changing another actor's context.</summary>
         public void ClearContext(string roleId, bool clearChatHistory, bool clearLongTermMemory,
             ActorContext? actorContext)
         {
-            ActorContext actor = BindActorContext(actorContext, roleId);
-            using (AgentMemoryActorScope.Enter(actor))
+            ActorContext actor = BindActorContext(actorContext: actorContext, roleId: roleId);
+            using (AgentMemoryActorScope.Enter(actorContext: actor))
             {
-                CoreAi.ClearContextStores(_memoryStore, null, roleId, clearChatHistory, clearLongTermMemory);
+                CoreAi.ClearContextStores(memoryStore: _memoryStore, summaryStore: null, roleId: roleId,
+                    clearChatHistory: clearChatHistory, clearLongTermMemory: clearLongTermMemory);
             }
         }
 
@@ -665,29 +828,24 @@ namespace CoreAI.Chat
         /// </summary>
         public bool TryGetPersistedChatHistory(string roleId, out Ai.ChatMessage[] messages, int maxMessages = 0)
         {
-            return TryGetPersistedChatHistory(roleId, out messages, maxMessages, null);
+            return TryGetPersistedChatHistory(roleId: roleId, messages: out messages, maxMessages: maxMessages,
+                actorContext: null);
         }
 
         public bool TryGetPersistedChatHistory(string roleId, out Ai.ChatMessage[] messages, int maxMessages,
             ActorContext? actorContext)
         {
             messages = Array.Empty<Ai.ChatMessage>();
-            if (_memoryStore == null || string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (_memoryStore == null || string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             Ai.ChatMessage[] raw;
-            ActorContext actor = BindActorContext(actorContext, roleId);
-            using (AgentMemoryActorScope.Enter(actor))
+            ActorContext actor = BindActorContext(actorContext: actorContext, roleId: roleId);
+            using (AgentMemoryActorScope.Enter(actorContext: actor))
             {
-                raw = _memoryStore.GetChatHistory(roleId.Trim(), maxMessages);
+                raw = _memoryStore.GetChatHistory(roleId: roleId.Trim(), maxMessages: maxMessages);
             }
 
-            if (raw == null || raw.Length == 0)
-            {
-                return false;
-            }
+            if (raw == null || raw.Length == 0) return false;
 
             messages = raw;
             return true;
@@ -696,39 +854,61 @@ namespace CoreAI.Chat
         /// <summary>Requests cancellation of active work for the selected agent role.</summary>
         public void StopAgent(string roleId)
         {
-            StopAgent(roleId, null);
+            StopAgent(roleId: roleId, actorContext: null);
         }
 
         /// <summary>Requests cancellation of active work for the selected agent role.</summary>
         public void StopAgent(string roleId, ActorContext? actorContext)
         {
-            if (_orchestrator is IActorAiTaskCancellation actorCancellation)
-            {
-                actorCancellation.CancelActorTasks(ResolveActor(actorContext, roleId), roleId);
-            }
+            ActorContext actor = ResolveActor(actorContext: actorContext, roleId: roleId);
+            // WHY first: Stop from the panel or the overlay ends the role's plans and clears their queues before the
+            // queue cancels the lead's request, so no queued instruction starts in between.
+            OrchestratorMode?.Stop(roleId: roleId, actor: actor);
+            if (_orchestrator is IActorScopedAiTaskCancellation actorCancellation)
+                actorCancellation.CancelActorScope(actorContext: actor, roleId: roleId,
+                    cancellationScope: actor.SessionId);
             else
+                _logger?.LogWarning(feature: GameLogFeature.Core,
+                    message: "[CoreAiChatService] Chat-scope cancellation is unsupported by this orchestrator.");
+        }
+
+        /// <summary>
+        /// Compacts the conversation the chat holds with <paramref name="roleId"/> now (what <c>/compact</c> runs): the
+        /// history since the last summary becomes one frozen summary, steered by <paramref name="instruction"/> when it
+        /// is not empty. Works while automatic compaction is off.
+        /// </summary>
+        public System.Threading.Tasks.Task<ConversationCompactionResult> CompactConversationAsync(string roleId,
+            string instruction = "", ActorContext? actorContext = null, CancellationToken ct = default)
+        {
+            string role = string.IsNullOrWhiteSpace(value: roleId) ? CoreAiChatOptions.DefaultRoleId : roleId.Trim();
+            ActorContext actor = BindActorContext(actorContext: actorContext, roleId: role);
+            return _orchestrator.CompactConversationAsync(request: new ConversationCompactionRequest
             {
-                _logger?.LogWarning(GameLogFeature.Core,
-                    "[CoreAiChatService] Actor-specific cancellation is unsupported by this orchestrator.");
-            }
+                RoleId = role,
+                Instruction = instruction ?? "",
+                ActorContext = actor,
+                SourceTag = "Chat"
+            }, cancellationToken: ct);
         }
 
         internal ActorContext BindActorContext(ActorContext? actorContext, string roleId)
         {
-            ActorContext resolved = ResolveActor(actorContext, roleId);
+            ActorContext resolved = ResolveActor(actorContext: actorContext, roleId: roleId);
             resolved.AssertTrusted();
-            return AgentMemoryScopeKey.CaptureKnownActorScope(resolved, _scopeProvider, roleId);
+            return AgentMemoryScopeKey.CaptureKnownActorScope(actor: resolved, provider: _scopeProvider,
+                roleId: roleId);
         }
 
         private ActorContext ResolveActor(ActorContext? actorContext, string roleId)
         {
-            return actorContext ?? _actorIdentityProvider.GetActorContext(roleId);
+            return actorContext ?? _actorIdentityProvider.GetActorContext(roleId: roleId);
         }
 
         private void BindRequestActor(AiTaskRequest request)
         {
-            request.ActorContext = BindActorContext(request.ActorContext, request.RoleId);
-            if (string.IsNullOrWhiteSpace(request.TraceId)) request.TraceId = Guid.NewGuid().ToString("N");
+            request.ActorContext = BindActorContext(actorContext: request.ActorContext, roleId: request.RoleId);
+            if (string.IsNullOrWhiteSpace(value: request.TraceId))
+                request.TraceId = Guid.NewGuid().ToString(format: "N");
         }
 
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -790,20 +970,12 @@ namespace CoreAI.Chat
                 return false;
             }
 #endif
-            if (!uiFallback)
-            {
-                return false;
-            }
+            if (!uiFallback) return false;
 
             if (_memoryPolicy != null)
-            {
-                return _memoryPolicy.IsStreamingEnabled(roleId, _settings);
-            }
+                return _memoryPolicy.IsStreamingEnabled(roleId: roleId, globalFallback: _settings);
 
-            if (_settings != null)
-            {
-                return _settings.EnableStreaming;
-            }
+            if (_settings != null) return _settings.EnableStreaming;
 
             return CoreAISettings.EnableStreaming;
         }
@@ -824,26 +996,19 @@ namespace CoreAI.Chat
                 return false;
             }
 #endif
-            if (uiOverride == false)
-            {
-                return false;
-            }
+            if (uiOverride == false) return false;
 
             if (_memoryPolicy != null)
-            {
-                return _memoryPolicy.IsStreamingEnabled(roleId, _settings);
-            }
+                return _memoryPolicy.IsStreamingEnabled(roleId: roleId, globalFallback: _settings);
 
-            if (_settings != null)
-            {
-                return _settings.EnableStreaming;
-            }
+            if (_settings != null) return _settings.EnableStreaming;
 
             return CoreAISettings.EnableStreaming;
         }
 
         /// <summary>
-        /// Sends a chat turn using streaming when enabled, otherwise falls back to buffered completion.
+        /// Sends a chat turn using streaming when enabled, otherwise falls back to buffered completion. A failed turn
+        /// throws (see <see cref="LlmTurnFailure"/>) instead of returning a partial or an error text as the reply.
         /// </summary>
         public async System.Threading.Tasks.Task<string> SendMessageSmartAsync(
             string userText,
@@ -852,29 +1017,8 @@ namespace CoreAI.Chat
             bool? uiStreamingOverride = null,
             CancellationToken ct = default)
         {
-            if (IsStreamingEnabled(roleId, uiStreamingOverride))
-            {
-                StringBuilder sb = new();
-                await foreach (LlmStreamChunk chunk in SendMessageStreamingAsync(userText, roleId, ct))
-                {
-                    onChunk?.Invoke(chunk);
-                    if (!string.IsNullOrEmpty(chunk.Text))
-                    {
-                        sb.Append(chunk.Text);
-                    }
-                }
-
-                return sb.ToString();
-            }
-
-            string full = await SendMessageAsync(userText, roleId, ct);
-            if (onChunk != null && !string.IsNullOrEmpty(full))
-            {
-                onChunk(new LlmStreamChunk { Text = full });
-                onChunk(new LlmStreamChunk { IsDone = true });
-            }
-
-            return full;
+            return await SendMessageSmartAsync(request: CreateTaskRequest(userText: userText, roleId: roleId),
+                onChunk: onChunk, uiStreamingOverride: uiStreamingOverride, ct: ct);
         }
 
         /// <summary>
@@ -889,12 +1033,22 @@ namespace CoreAI.Chat
             bool? uiStreamingOverride = null,
             CancellationToken ct = default)
         {
-            return SendMessageSmartAsync(CreateTaskRequest(userText, roleId, attachments), onChunk,
-                uiStreamingOverride, ct);
+            return SendMessageSmartAsync(
+                request: CreateTaskRequest(userText: userText, roleId: roleId, attachments: attachments),
+                onChunk: onChunk,
+                uiStreamingOverride: uiStreamingOverride, ct: ct);
         }
 
         /// <summary>
         /// Sends a prepared AI task using streaming when enabled, otherwise falls back to buffered completion.
+        /// <para>
+        /// The reply text is never a failure: a stream that reports an error (a terminal chunk with
+        /// <see cref="LlmStreamChunk.Error"/> or an error code) throws the exception <c>CoreAi.StreamAsync</c>
+        /// throws, after <paramref name="onChunk"/> saw that chunk, and a failed buffered turn throws the same way
+        /// when the orchestrator reports typed results (every built-in composition does). A stopped turn throws
+        /// <see cref="OperationCanceledException"/>. <see cref="SendMessageSmartResultAsync"/> returns the failure
+        /// as a result instead.
+        /// </para>
         /// </summary>
         public async System.Threading.Tasks.Task<string> SendMessageSmartAsync(
             AiTaskRequest request,
@@ -902,54 +1056,117 @@ namespace CoreAI.Chat
             bool? uiStreamingOverride = null,
             CancellationToken ct = default)
         {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
-            if (IsStreamingEnabled(request.RoleId, uiStreamingOverride))
+            if (IsStreamingEnabled(roleId: request.RoleId, uiOverride: uiStreamingOverride))
             {
                 StringBuilder sb = new();
-                await foreach (LlmStreamChunk chunk in SendMessageStreamingAsync(request, ct))
+                await foreach (LlmStreamChunk chunk in SendMessageStreamingAsync(request: request, ct: ct))
                 {
-                    onChunk?.Invoke(chunk);
-                    if (!string.IsNullOrEmpty(chunk.Text))
-                    {
-                        sb.Append(chunk.Text);
-                    }
+                    onChunk?.Invoke(obj: chunk);
+                    LlmTurnFailure.ThrowIfFailed(chunk: chunk, operation: SmartAskOperation);
+                    if (!string.IsNullOrEmpty(value: chunk.Text)) sb.Append(value: chunk.Text);
                 }
 
                 return sb.ToString();
             }
 
-            string full = await SendMessageAsync(request, ct);
-            if (onChunk != null && !string.IsNullOrEmpty(full))
+            string full = SupportsTaskResults
+                ? LlmTurnFailure.ContentOrThrow(result: await SendMessageResultAsync(request: request, ct: ct),
+                    operation: SmartAskOperation)
+                : await SendMessageAsync(request: request, ct: ct);
+            if (onChunk != null && !string.IsNullOrEmpty(value: full))
             {
-                onChunk(new LlmStreamChunk { Text = full });
-                onChunk(new LlmStreamChunk { IsDone = true });
+                onChunk(obj: new LlmStreamChunk { Text = full });
+                onChunk(obj: new LlmStreamChunk { IsDone = true });
             }
 
             return full;
         }
 
-        // ===== Vision / multimodal (P2) =====
-
         /// <summary>
-        /// Whether the configured model can receive images. Reads
-        /// <see cref="CoreAISettingsAsset.IsVisionEnabled"/> when settings are a
-        /// <see cref="CoreAISettingsAsset"/>, otherwise infers from <see cref="VisionCapability"/> using the
-        /// model name where exposed. Both the camera send path and any gated vision-tool registration check
-        /// this; when it is <c>false</c> no image is attached and vision tools are omitted.
+        /// <see cref="SendMessageSmartAsync(AiTaskRequest, Action{LlmStreamChunk}, bool?, CancellationToken)"/> that
+        /// returns the outcome as <see cref="LlmCompletionResult"/>: <c>Ok = false</c> with the error category, HTTP
+        /// status and the text streamed so far for a failed turn, instead of an exception. A stopped turn still
+        /// throws <see cref="OperationCanceledException"/>, as <see cref="SendMessageResultAsync(AiTaskRequest, CancellationToken)"/>
+        /// does. The buffered path needs an orchestrator with typed results (<see cref="SupportsTaskResults"/>);
+        /// the streaming path does not.
         /// </summary>
-        public bool IsVisionEnabled()
+        public async System.Threading.Tasks.Task<LlmCompletionResult> SendMessageSmartResultAsync(
+            AiTaskRequest request,
+            Action<LlmStreamChunk> onChunk = null,
+            bool? uiStreamingOverride = null,
+            CancellationToken ct = default)
         {
-            if (_settings is CoreAISettingsAsset asset)
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
+
+            if (!IsStreamingEnabled(roleId: request.RoleId, uiOverride: uiStreamingOverride))
             {
-                return asset.IsVisionEnabled;
+                LlmCompletionResult buffered = await SendMessageResultAsync(request: request, ct: ct);
+                if (onChunk != null && buffered != null && buffered.Ok &&
+                    !string.IsNullOrEmpty(value: buffered.Content))
+                {
+                    onChunk(obj: new LlmStreamChunk { Text = buffered.Content });
+                    onChunk(obj: new LlmStreamChunk { IsDone = true });
+                }
+
+                return buffered ?? new LlmCompletionResult
+                {
+                    Ok = false,
+                    Error = "No completion was returned.",
+                    ErrorCode = LlmErrorCode.EmptyResponse
+                };
             }
 
-            CoreAISettingsAsset inst = CoreAISettingsAsset.Instance;
-            return inst != null && inst.IsVisionEnabled;
+            StringBuilder text = new();
+            StringBuilder reasoning = new();
+            LlmStreamChunk last = null;
+            await foreach (LlmStreamChunk chunk in SendMessageStreamingAsync(request: request, ct: ct))
+            {
+                onChunk?.Invoke(obj: chunk);
+                if (chunk == null) continue;
+
+                if (LlmTurnFailure.IsFailure(chunk: chunk))
+                    return LlmTurnFailure.ToFailedResult(chunk: chunk, partialContent: text.ToString());
+
+                text.Append(value: chunk.Text ?? "");
+                reasoning.Append(value: chunk.ReasoningText ?? "");
+                last = chunk;
+            }
+
+            return new LlmCompletionResult
+            {
+                Ok = true,
+                Content = text.ToString(),
+                ReasoningContent = reasoning.ToString(),
+                Model = last?.Model ?? "",
+                PromptTokens = last?.PromptTokens,
+                LastRoundtripPromptTokens = last?.LastRoundtripPromptTokens,
+                CompletionTokens = last?.CompletionTokens,
+                TotalTokens = last?.TotalTokens,
+                ReasoningTokens = last?.ReasoningTokens,
+                CacheReadTokens = last?.CacheReadTokens ?? 0,
+                CacheWriteTokens = last?.CacheWriteTokens ?? 0,
+                ExecutedToolCalls = last?.ExecutedToolCalls ?? Array.Empty<LlmToolCallTrace>()
+            };
+        }
+
+        private const string SmartAskOperation = "CoreAi.SmartAskAsync";
+
+        // ===== Vision / multimodal (P2) =====
+
+        /// <summary>Whether the built-in Agent's current route accepts images.</summary>
+        public bool IsVisionEnabled() => IsVisionEnabled(roleId: BuiltInAgentRoleIds.Agent);
+
+        /// <summary>Returns the image-input verdict for the role's current route or default backend.</summary>
+        public bool IsVisionEnabled(string roleId)
+        {
+            LlmRoleRouteSnapshot route = (_llmClient as ILlmRequestRouteSource)?.CaptureRequestRoute(
+                roleId: roleId, routingProfileId: "");
+            if (route?.IsRouted == true) return route.SupportsVision == true;
+            if (_settings is CoreAISettingsAsset asset) return asset.IsVisionEnabled;
+
+            return _settings == null && CoreAISettingsAsset.Instance?.IsVisionEnabled == true;
         }
 
         /// <summary>
@@ -973,7 +1190,8 @@ namespace CoreAI.Chat
             int height = 512,
             CancellationToken ct = default)
         {
-            return AskWithCameraInternalAsync(prompt, cameraName, null, roleId, width, height, ct);
+            return AskWithCameraInternalAsync(prompt: prompt, cameraName: cameraName, camera: null, roleId: roleId,
+                width: width, height: height, ct: ct);
         }
 
         /// <summary>
@@ -988,12 +1206,10 @@ namespace CoreAI.Chat
             int height = 512,
             CancellationToken ct = default)
         {
-            if (camera == null)
-            {
-                throw new ArgumentNullException(nameof(camera));
-            }
+            if (camera == null) throw new ArgumentNullException(paramName: nameof(camera));
 
-            return AskWithCameraInternalAsync(prompt, null, camera, roleId, width, height, ct);
+            return AskWithCameraInternalAsync(prompt: prompt, cameraName: null, camera: camera, roleId: roleId,
+                width: width, height: height, ct: ct);
         }
 
         private async System.Threading.Tasks.Task<string> AskWithCameraInternalAsync(
@@ -1005,26 +1221,22 @@ namespace CoreAI.Chat
             int height,
             CancellationToken ct)
         {
-            if (!IsVisionEnabled())
-            {
+            if (!IsVisionEnabled(roleId: roleId))
                 throw new InvalidOperationException(
-                    "CoreAiChatService.AskWithCameraAsync: the configured model is text-only " +
-                    "(VisionSupport=Off or the model name is not vision-capable). " +
-                    "Gate camera sends on IsVisionEnabled() and fall back to AskAsync for text-only models.");
-            }
+                    message: "CoreAiChatService.AskWithCameraAsync: the configured model is text-only " +
+                             "(VisionSupport=Off or the model name is not vision-capable). " +
+                             "Gate camera sends on IsVisionEnabled() and fall back to AskAsync for text-only models.");
 
-            await UniTask.SwitchToMainThread(ct);
+            await UniTask.SwitchToMainThread(cancellationToken: ct);
             DataContent image;
             try
             {
-                Camera targetCam = camera != null ? camera : CameraLlmTool.ResolveCamera(cameraName);
+                Camera targetCam = camera != null ? camera : CameraLlmTool.ResolveCamera(cameraName: cameraName);
                 if (targetCam == null)
-                {
                     throw new InvalidOperationException(
-                        $"CoreAiChatService.AskWithCameraAsync: no camera matching '{cameraName}' was found.");
-                }
+                        message: $"CoreAiChatService.AskWithCameraAsync: no camera matching '{cameraName}' was found.");
 
-                image = CameraLlmTool.CaptureCameraImageContent(targetCam, width, height);
+                image = CameraLlmTool.CaptureCameraImageContent(targetCam: targetCam, width: width, height: height);
             }
             finally
             {
@@ -1035,14 +1247,14 @@ namespace CoreAI.Chat
 #endif
             }
 
-            return await SendUserImageMessageAsync(prompt, image, roleId, ct);
+            return await SendUserImageMessageAsync(prompt: prompt, image: image, roleId: roleId, ct: ct);
         }
 
         /// <summary>
         /// Legacy path: sends a separate one-shot USER message with the image carried by a camera result JSON that
         /// still has a base64 <c>dataUri</c> (extracted via <see cref="CameraLlmTool.TryExtractImageContentFromResult"/>)
         /// plus <paramref name="followUpPrompt"/>. Returns <c>null</c> when the JSON carries no usable image (today's
-        /// <c>capture_camera</c> summary has none: its frame reaches the model automatically inside the turn) or
+        /// <c>camera_capture</c> summary has none: its frame reaches the model automatically inside the turn) or
         /// vision is disabled. For an image you already hold, use
         /// <see cref="AskWithImageFollowUpAsync(string, AiAttachment, string, CancellationToken)"/>.
         /// </summary>
@@ -1052,17 +1264,13 @@ namespace CoreAI.Chat
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken ct = default)
         {
-            if (!IsVisionEnabled())
-            {
-                return null;
-            }
+            if (!IsVisionEnabled(roleId: roleId)) return null;
 
-            if (!CameraLlmTool.TryExtractImageContentFromResult(captureCameraResultJson, out DataContent image))
-            {
+            if (!CameraLlmTool.TryExtractImageContentFromResult(toolResultJson: captureCameraResultJson,
+                    imageContent: out DataContent image))
                 return null;
-            }
 
-            return await SendUserImageMessageAsync(followUpPrompt, image, roleId, ct);
+            return await SendUserImageMessageAsync(prompt: followUpPrompt, image: image, roleId: roleId, ct: ct);
         }
 
         /// <summary>
@@ -1079,25 +1287,19 @@ namespace CoreAI.Chat
             string roleId = BuiltInAgentRoleIds.SmartChat,
             CancellationToken ct = default)
         {
-            if (image == null)
-            {
-                throw new ArgumentNullException(nameof(image));
-            }
+            if (image == null) throw new ArgumentNullException(paramName: nameof(image));
 
             if (image.Category != AiAttachmentCategory.Image)
-            {
                 throw new ArgumentException(
+                    message:
                     $"AskWithImageFollowUpAsync needs an image attachment; '{image.ResolvedMediaType}' is not a " +
-                    "supported image type.", nameof(image));
-            }
+                    "supported image type.", paramName: nameof(image));
 
-            if (!IsVisionEnabled())
-            {
-                return null;
-            }
+            if (!IsVisionEnabled(roleId: roleId)) return null;
 
-            return await SendUserImageMessageAsync(followUpPrompt, AiUserMessageBuilder.BuildImageContent(image),
-                roleId, ct);
+            return await SendUserImageMessageAsync(prompt: followUpPrompt,
+                image: AiUserMessageBuilder.BuildImageContent(attachment: image),
+                roleId: roleId, ct: ct);
         }
 
         /// <summary>
@@ -1113,21 +1315,19 @@ namespace CoreAI.Chat
             CancellationToken ct)
         {
             if (_llmClient == null)
-            {
                 throw new InvalidOperationException(
-                    "CoreAiChatService: ILlmClient was not resolved; the vision send path is unavailable. " +
-                    "Ensure CoreAILifetimeScope.RegisterLlmPipeline() ran before resolving the chat service.");
-            }
+                    message: "CoreAiChatService: ILlmClient was not resolved; the vision send path is unavailable. " +
+                             "Ensure CoreAILifetimeScope.RegisterLlmPipeline() ran before resolving the chat service.");
 
-            Microsoft.Extensions.AI.ChatMessage userMessage = new(ChatRole.User, new List<AIContent>
+            Microsoft.Extensions.AI.ChatMessage userMessage = new(role: ChatRole.User, contents: new List<AIContent>
             {
-                new TextContent(prompt ?? ""),
+                new TextContent(text: prompt ?? ""),
                 image
             });
 
             LlmCompletionRequest request = new()
             {
-                AgentRoleId = string.IsNullOrWhiteSpace(roleId) ? BuiltInAgentRoleIds.SmartChat : roleId,
+                AgentRoleId = string.IsNullOrWhiteSpace(value: roleId) ? BuiltInAgentRoleIds.SmartChat : roleId,
                 SystemPrompt = "",
                 UserPayload = "",
                 ChatHistory = new List<Microsoft.Extensions.AI.ChatMessage> { userMessage },
@@ -1144,24 +1344,17 @@ namespace CoreAI.Chat
                 {
                     timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     timerHandle = timeoutCts.CancelAfterSlim(
-                        TimeSpan.FromSeconds(timeoutSec), DelayType.Realtime);
+                        delayTimeSpan: TimeSpan.FromSeconds(value: timeoutSec), delayType: DelayType.Realtime);
                     effectiveCt = timeoutCts.Token;
                 }
 
-                LlmCompletionResult result = await _llmClient.CompleteAsync(request, effectiveCt);
-                await CoreAiWebGlUiThreadMarshaling.SwitchToMainThreadForUiOptional(CancellationToken.None);
-                if (result == null)
-                {
-                    return "";
-                }
+                LlmCompletionResult result =
+                    await _llmClient.CompleteAsync(request: request, cancellationToken: effectiveCt);
+                await CoreAiWebGlUiThreadMarshaling.SwitchToMainThreadForUiOptional(
+                    cancellationToken: CancellationToken.None);
+                if (result == null) return "";
 
-                if (!result.Ok)
-                {
-                    throw new InvalidOperationException(
-                        $"CoreAiChatService vision request failed: {result.Error}");
-                }
-
-                return result.Content ?? "";
+                return LlmTurnFailure.ContentOrThrow(result: result, operation: "CoreAiChatService vision request");
             }
             catch (OperationCanceledException) when (timeoutSec > 0f && !ct.IsCancellationRequested)
             {
@@ -1182,7 +1375,7 @@ namespace CoreAI.Chat
         /// </summary>
         /// <remarks>
         /// Each <see cref="Rearm"/> disposes the previous timer and starts a fresh
-        /// <c>CancelAfterSlim</c> realtime player-loop timer for the full idle window. A lock serializes
+        /// realtime player-loop timer for the full idle window. A lock serializes
         /// timer replacement with disposal; a failed re-arm is ignored so it cannot break the turn.
         /// </remarks>
         internal sealed class IdleTimeoutDeadline : IDisposable
@@ -1192,18 +1385,22 @@ namespace CoreAI.Chat
             /// the real-time player-loop timer, so a test can drive the idle window from a virtual clock
             /// rather than wall time. Null means production behaviour; whoever sets it must reset it.
             /// </summary>
-            internal static Func<CancellationTokenSource, TimeSpan, IDisposable> SchedulerOverride;
+            internal static Func<Action, TimeSpan, IDisposable> SchedulerOverride;
 
             private readonly CancellationTokenSource _cts;
             private readonly TimeSpan _window;
+            private readonly LlmRequestProgress _progress;
             private readonly object _gate = new();
             private IDisposable _handle;
+            private bool _disposed;
+            private long _generation;
 
-            public IdleTimeoutDeadline(CancellationTokenSource cts, float timeoutSec)
+            public IdleTimeoutDeadline(CancellationTokenSource cts, float timeoutSec, LlmRequestProgress progress)
             {
                 _cts = cts;
-                _window = TimeSpan.FromSeconds(timeoutSec);
-                _handle = Schedule();
+                _window = TimeSpan.FromSeconds(value: timeoutSec);
+                _progress = progress;
+                if (_progress?.IsIdleDeadlineSuspended != true) _handle = Schedule();
             }
 
             public void Rearm()
@@ -1212,8 +1409,10 @@ namespace CoreAI.Chat
                 {
                     lock (_gate)
                     {
+                        if (_disposed) return;
+                        Interlocked.Increment(location: ref _generation);
                         _handle?.Dispose();
-                        _handle = Schedule();
+                        _handle = _progress?.IsIdleDeadlineSuspended == true ? null : Schedule();
                     }
                 }
                 catch
@@ -1226,16 +1425,47 @@ namespace CoreAI.Chat
             {
                 lock (_gate)
                 {
+                    _disposed = true;
+                    Interlocked.Increment(location: ref _generation);
                     _handle?.Dispose();
+                    _handle = null;
                 }
             }
 
             private IDisposable Schedule()
             {
-                Func<CancellationTokenSource, TimeSpan, IDisposable> scheduler = SchedulerOverride;
+                long generation = Interlocked.Read(location: ref _generation);
+                long revision = _progress?.IdleRevision ?? 0;
+                Action callback = () => OnDue(generation: generation, revision: revision);
+                Func<Action, TimeSpan, IDisposable> scheduler = SchedulerOverride;
                 return scheduler != null
-                    ? scheduler(_cts, _window)
-                    : _cts.CancelAfterSlim(_window, DelayType.Realtime);
+                    ? scheduler(arg1: callback, arg2: _window)
+                    : PlayerLoopTimer.StartNew(interval: _window, periodic: false, delayType: DelayType.Realtime,
+                        playerLoopTiming: PlayerLoopTiming.Update, cancellationToken: CancellationToken.None,
+                        timerCallback: state => ((Action)state)(), state: callback);
+            }
+
+            private void OnDue(long generation, long revision)
+            {
+                if (_progress == null) TryExpire(generation: generation);
+                else _progress.TryExpireIdleDeadline(revision: revision, expire: () => TryExpire(generation: generation));
+            }
+
+            private bool TryExpire(long generation)
+            {
+                if (Interlocked.Read(location: ref _generation) != generation) return false;
+                try
+                {
+                    _cts.Cancel();
+                }
+                catch (ObjectDisposedException)
+                {
+                }
+                catch (AggregateException)
+                {
+                }
+
+                return true;
             }
         }
     }

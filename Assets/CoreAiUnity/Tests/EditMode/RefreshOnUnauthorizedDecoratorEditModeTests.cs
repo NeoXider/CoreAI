@@ -24,9 +24,9 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task CompleteAsync_AuthExpiredThenRefresh_OK_SecondAttemptSucceeds()
         {
-            ServerManagedAuthorization.SetRefresher(new AlwaysOkRefresher());
+            ServerManagedAuthorization.SetRefresher(refresher: new AlwaysOkRefresher());
             AuthExpiredThenOkClient inner = new();
-            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner);
+            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner: inner);
 
             LlmCompletionRequest request = new()
             {
@@ -35,90 +35,97 @@ namespace CoreAI.Tests.EditMode
                 UserPayload = "u"
             };
 
-            LlmCompletionResult result = await sut.CompleteAsync(request, CancellationToken.None);
+            LlmCompletionResult result =
+                await sut.CompleteAsync(request: request, cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("after-refresh", result.Content);
-            Assert.AreEqual(2, inner.CompleteCalls);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "after-refresh", actual: result.Content);
+            Assert.AreEqual(expected: 2, actual: inner.CompleteCalls);
         }
 
         [Test]
         public async Task CompleteAsync_HeaderScopeSpansAuthRetry_ButNotLaterInvocationWithSameRequest()
         {
-            ScopeAwareAuthClient inner = new("lesson-a");
-            ServerManagedAuthorization.SetRefresher(new RotatingLessonRefresher(inner, "lesson-b"));
-            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner);
+            ScopeAwareAuthClient inner = new(currentLesson: "lesson-a");
+            ServerManagedAuthorization.SetRefresher(
+                refresher: new RotatingLessonRefresher(client: inner, nextLesson: "lesson-b"));
+            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner: inner);
             LlmCompletionRequest request = new() { AgentRoleId = "Teacher" };
 
-            LlmCompletionResult first = await sut.CompleteAsync(request, CancellationToken.None);
+            LlmCompletionResult first =
+                await sut.CompleteAsync(request: request, cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(first.Ok);
-            CollectionAssert.AreEqual(new[] { "lesson-a", "lesson-a" }, inner.CompleteLessons);
-            Assert.AreEqual(1, inner.ScopeCount);
+            Assert.IsTrue(condition: first.Ok);
+            CollectionAssert.AreEqual(expected: new[] { "lesson-a", "lesson-a" }, actual: inner.CompleteLessons);
+            Assert.AreEqual(expected: 1, actual: inner.ScopeCount);
 
             inner.CurrentLesson = "lesson-c";
-            LlmCompletionResult second = await sut.CompleteAsync(request, CancellationToken.None);
+            LlmCompletionResult second =
+                await sut.CompleteAsync(request: request, cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(second.Ok);
-            CollectionAssert.AreEqual(new[] { "lesson-a", "lesson-a", "lesson-c" }, inner.CompleteLessons);
-            Assert.AreEqual(2, inner.ScopeCount,
-                "A later invocation must take a fresh snapshot even when it reuses the request object.");
+            Assert.IsTrue(condition: second.Ok);
+            CollectionAssert.AreEqual(expected: new[] { "lesson-a", "lesson-a", "lesson-c" },
+                actual: inner.CompleteLessons);
+            Assert.AreEqual(expected: 2, actual: inner.ScopeCount,
+                message: "A later invocation must take a fresh snapshot even when it reuses the request object.");
         }
 
         [Test]
         public async Task CompleteStreamingAsync_HealthyStream_ForwardsEveryChunkExactlyOnce()
         {
             ScriptedStreamingClient inner = new("alpha", "beta", "gamma");
-            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner);
+            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner: inner);
 
             List<string> seen = new();
             await foreach (LlmStreamChunk chunk in sut.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "X" }, CancellationToken.None))
-            {
-                seen.Add(chunk.Text);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "X" },
+                               cancellationToken: CancellationToken.None))
+                seen.Add(item: chunk.Text);
 
-            CollectionAssert.AreEqual(new[] { "alpha", "beta", "gamma" }, seen);
+            CollectionAssert.AreEqual(expected: new[] { "alpha", "beta", "gamma" }, actual: seen);
         }
 
         [Test]
         public async Task CompleteStreamingAsync_EmptyStream_YieldsNothing()
         {
             ScriptedStreamingClient inner = new();
-            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner);
+            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner: inner);
 
             List<LlmStreamChunk> seen = new();
             await foreach (LlmStreamChunk chunk in sut.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "X" }, CancellationToken.None))
-            {
-                seen.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "X" },
+                               cancellationToken: CancellationToken.None))
+                seen.Add(item: chunk);
 
-            Assert.IsEmpty(seen);
+            Assert.IsEmpty(collection: seen);
         }
 
         [Test]
         public async Task CompleteStreamingAsync_HeaderScopeSpansAuthRetry_ButNotLaterInvocationWithSameRequest()
         {
-            ScopeAwareAuthClient inner = new("lesson-a");
-            ServerManagedAuthorization.SetRefresher(new RotatingLessonRefresher(inner, "lesson-b"));
-            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner);
+            ScopeAwareAuthClient inner = new(currentLesson: "lesson-a");
+            ServerManagedAuthorization.SetRefresher(
+                refresher: new RotatingLessonRefresher(client: inner, nextLesson: "lesson-b"));
+            ILlmClient sut = new RefreshOnUnauthorizedDecorator(inner: inner);
             LlmCompletionRequest request = new() { AgentRoleId = "Teacher" };
 
-            await foreach (LlmStreamChunk _ in sut.CompleteStreamingAsync(request, CancellationToken.None))
+            await foreach (LlmStreamChunk _ in sut.CompleteStreamingAsync(request: request,
+                               cancellationToken: CancellationToken.None))
             {
             }
 
-            CollectionAssert.AreEqual(new[] { "lesson-a", "lesson-a" }, inner.StreamLessons);
-            Assert.AreEqual(1, inner.ScopeCount);
+            CollectionAssert.AreEqual(expected: new[] { "lesson-a", "lesson-a" }, actual: inner.StreamLessons);
+            Assert.AreEqual(expected: 1, actual: inner.ScopeCount);
 
             inner.CurrentLesson = "lesson-c";
-            await foreach (LlmStreamChunk _ in sut.CompleteStreamingAsync(request, CancellationToken.None))
+            await foreach (LlmStreamChunk _ in sut.CompleteStreamingAsync(request: request,
+                               cancellationToken: CancellationToken.None))
             {
             }
 
-            CollectionAssert.AreEqual(new[] { "lesson-a", "lesson-a", "lesson-c" }, inner.StreamLessons);
-            Assert.AreEqual(2, inner.ScopeCount);
+            CollectionAssert.AreEqual(expected: new[] { "lesson-a", "lesson-a", "lesson-c" },
+                actual: inner.StreamLessons);
+            Assert.AreEqual(expected: 2, actual: inner.ScopeCount);
         }
 
         private sealed class ScriptedStreamingClient : ILlmClient
@@ -133,7 +140,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -153,7 +160,7 @@ namespace CoreAI.Tests.EditMode
         {
             public Task<bool> RefreshAsync(CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(true);
+                return Task.FromResult(result: true);
             }
         }
 
@@ -171,7 +178,7 @@ namespace CoreAI.Tests.EditMode
             public Task<bool> RefreshAsync(CancellationToken cancellationToken = default)
             {
                 _client.CurrentLesson = _nextLesson;
-                return Task.FromResult(true);
+                return Task.FromResult(result: true);
             }
         }
 
@@ -205,16 +212,16 @@ namespace CoreAI.Tests.EditMode
                 }
 
                 _depth++;
-                return new Scope(this, previous);
+                return new Scope(owner: this, previous: previous);
             }
 
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                CompleteLessons.Add(_activeLesson);
+                CompleteLessons.Add(item: _activeLesson);
                 _completeCalls++;
-                return Task.FromResult(_completeCalls == 1
+                return Task.FromResult(result: _completeCalls == 1
                     ? new LlmCompletionResult { Ok = false, ErrorCode = LlmErrorCode.AuthExpired }
                     : new LlmCompletionResult { Ok = true, Content = "ok" });
             }
@@ -224,7 +231,7 @@ namespace CoreAI.Tests.EditMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken cancellationToken = default)
             {
-                StreamLessons.Add(_activeLesson);
+                StreamLessons.Add(item: _activeLesson);
                 _streamCalls++;
                 await Task.Yield();
                 if (_streamCalls == 1)
@@ -273,16 +280,14 @@ namespace CoreAI.Tests.EditMode
             {
                 CompleteCalls++;
                 if (CompleteCalls == 1)
-                {
-                    return Task.FromResult(new LlmCompletionResult
+                    return Task.FromResult(result: new LlmCompletionResult
                     {
                         Ok = false,
                         Error = "401",
                         ErrorCode = LlmErrorCode.AuthExpired
                     });
-                }
 
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = true,
                     Content = "after-refresh"

@@ -72,7 +72,21 @@ namespace CoreAI.Ai
         /// quota (<see cref="QuotaExceeded"/>) nor a provider rate limit (<see cref="RateLimited"/>) is
         /// involved — the backend was never asked. Never retried, never used to switch backends.
         /// </summary>
-        ClientLimitExceeded = 14
+        ClientLimitExceeded = 14,
+
+        /// <summary>
+        /// The configured backend cannot run in this build: the host selected an LLM mode whose module is not
+        /// compiled in (for example an HTTP API without the <c>COREAI_LLM</c> scripting define). A configuration
+        /// fault, not a provider fault: the request never left the process, a replay returns the same answer,
+        /// and the error text names the fix. Never retried, never used to switch backends.
+        /// </summary>
+        NotConfigured = 15,
+
+        /// <summary>The model used the allowed tool-call rounds without completing the turn.</summary>
+        ToolLoopLimit = 16,
+
+        /// <summary>The provider rejected the completed tool results for length and the tool loop could not continue.</summary>
+        ToolResultDeliveryFailed = 17
     }
 
     /// <summary>Identifies the budget that expired without parsing provider error text.</summary>
@@ -80,10 +94,13 @@ namespace CoreAI.Ai
     {
         /// <summary>No specific timeout budget was recorded.</summary>
         None = 0,
+
         /// <summary>The total request deadline expired.</summary>
         TotalDeadline = 1,
+
         /// <summary>The provider produced no generation delta during the response-wait window.</summary>
         ResponseWait = 2,
+
         /// <summary>The transport timed out independently of generation budgets.</summary>
         Transport = 3
     }
@@ -100,7 +117,8 @@ namespace CoreAI.Ai
             int? httpStatus = null,
             int? retryAfterSeconds = null,
             string providerErrorBody = null)
-            : this(message, errorCode, LlmTimeoutKind.None, httpStatus, retryAfterSeconds, providerErrorBody)
+            : this(message: message, errorCode: errorCode, timeoutKind: LlmTimeoutKind.None, httpStatus: httpStatus,
+                retryAfterSeconds: retryAfterSeconds, providerErrorBody: providerErrorBody)
         {
         }
 
@@ -112,13 +130,24 @@ namespace CoreAI.Ai
             int? httpStatus = null,
             int? retryAfterSeconds = null,
             string providerErrorBody = null)
-            : base(message ?? "")
+            : base(message: message ?? "")
         {
             ErrorCode = errorCode;
             TimeoutKind = timeoutKind;
             HttpStatus = httpStatus;
             RetryAfterSeconds = retryAfterSeconds;
             ProviderErrorBody = providerErrorBody ?? "";
+        }
+
+        internal LlmClientException(LlmClientException cause, LlmErrorCode errorCode)
+            : base(message: cause.Message, innerException: cause)
+        {
+            ErrorCode = errorCode;
+            TimeoutKind = cause.TimeoutKind;
+            HttpStatus = cause.HttpStatus;
+            RetryAfterSeconds = cause.RetryAfterSeconds;
+            ProviderErrorBody = cause.ProviderErrorBody;
+            IsLocalEndpoint = cause.IsLocalEndpoint;
         }
 
         /// <summary>The budget that expired, when known.</summary>
@@ -135,6 +164,8 @@ namespace CoreAI.Ai
 
         /// <summary>Raw provider error body, intended for diagnostics only.</summary>
         public string ProviderErrorBody { get; }
+
+        internal bool IsLocalEndpoint { get; set; }
     }
 
     /// <summary>
@@ -146,7 +177,7 @@ namespace CoreAI.Ai
     public sealed class LlmOperationTimeoutException : OperationCanceledException
     {
         public LlmOperationTimeoutException()
-            : base("LLM request timed out.")
+            : base(message: "LLM request timed out.")
         {
         }
     }
@@ -188,24 +219,15 @@ namespace CoreAI.Ai
             // cause. Reading the fault instead of the token made the layers disagree - one presented a
             // provider error, the next counted an outage, a third retried - about a request nobody was
             // waiting for.
-            if (callerToken.IsCancellationRequested)
-            {
-                return LlmErrorCode.Cancelled;
-            }
+            if (callerToken.IsCancellationRequested) return LlmErrorCode.Cancelled;
 
-            if (exception == null)
-            {
-                return LlmErrorCode.None;
-            }
+            if (exception == null) return LlmErrorCode.None;
 
-            if (FindTimeout(exception) != null)
-            {
-                return LlmErrorCode.Timeout;
-            }
+            if (FindTimeout(exception: exception) != null) return LlmErrorCode.Timeout;
 
             // WHY the InnerException chain is NOT walked here: while the token is alive, a transport error
             // with a nested TaskCanceledException is a failure, and reading it as a stop hid real outages.
-            return IsCancellationLike(exception) ? LlmErrorCode.Cancelled : LlmErrorCode.None;
+            return IsCancellationLike(exception: exception) ? LlmErrorCode.Cancelled : LlmErrorCode.None;
         }
 
         /// <summary>
@@ -222,15 +244,16 @@ namespace CoreAI.Ai
             string source)
         {
             return new OperationCanceledException(
+                message:
                 $"The request was cancelled by the caller; {source} then failed with {fault?.GetType().Name ?? "an unknown fault"}.",
-                fault,
-                callerToken);
+                innerException: fault,
+                token: callerToken);
         }
 
         /// <summary>Retains transport failures even when caller cancellation wraps the provider exception.</summary>
         public static bool IsTransportFailure(Exception exception)
         {
-            LlmClientException provider = LlmCancellation.FindClientException(exception);
+            LlmClientException provider = FindClientException(exception: exception);
             if (provider != null && provider.ErrorCode != LlmErrorCode.Cancelled &&
                 provider.ErrorCode != LlmErrorCode.EmptyResponse &&
                 provider.TimeoutKind != LlmTimeoutKind.TotalDeadline) return true;
@@ -238,11 +261,11 @@ namespace CoreAI.Ai
             {
                 if (current is System.IO.IOException || current is System.Net.Http.HttpRequestException) return true;
                 if (current is AggregateException aggregate)
-                {
                     foreach (Exception inner in aggregate.InnerExceptions)
-                        if (IsTransportFailure(inner)) return true;
-                }
+                        if (IsTransportFailure(exception: inner))
+                            return true;
             }
+
             return false;
         }
 
@@ -262,22 +285,14 @@ namespace CoreAI.Ai
         {
             for (Exception current = exception; current != null; current = current.InnerException)
             {
-                if (current is LlmClientException typed)
-                {
-                    return typed;
-                }
+                if (current is LlmClientException typed) return typed;
 
                 if (current is AggregateException aggregate)
-                {
                     foreach (Exception inner in aggregate.InnerExceptions)
                     {
-                        LlmClientException found = FindClientException(inner);
-                        if (found != null)
-                        {
-                            return found;
-                        }
+                        LlmClientException found = FindClientException(exception: inner);
+                        if (found != null) return found;
                     }
-                }
             }
 
             return null;
@@ -298,7 +313,8 @@ namespace CoreAI.Ai
             CancellationToken callerToken,
             CancellationToken deadlineToken)
         {
-            return ApplyDeadline(Classify(exception, callerToken), callerToken, deadlineToken);
+            return ApplyDeadline(code: Classify(exception: exception, callerToken: callerToken),
+                callerToken: callerToken, deadlineToken: deadlineToken);
         }
 
         /// <summary>
@@ -332,7 +348,7 @@ namespace CoreAI.Ai
         {
             LlmErrorCode failure = reported == LlmErrorCode.None ? LlmErrorCode.ProviderError : reported;
             return reported != LlmErrorCode.Cancelled &&
-                   ClassifyCode(failure, callerToken) == LlmErrorCode.Cancelled;
+                   ClassifyCode(code: failure, callerToken: callerToken) == LlmErrorCode.Cancelled;
         }
 
         /// <summary>
@@ -346,7 +362,8 @@ namespace CoreAI.Ai
             CancellationToken callerToken,
             CancellationToken deadlineToken)
         {
-            return ApplyDeadline(ClassifyCode(code, callerToken), callerToken, deadlineToken);
+            return ApplyDeadline(code: ClassifyCode(code: code, callerToken: callerToken), callerToken: callerToken,
+                deadlineToken: deadlineToken);
         }
 
         private static LlmErrorCode ApplyDeadline(
@@ -364,7 +381,7 @@ namespace CoreAI.Ai
         /// <summary>True when <see cref="Classify(Exception, CancellationToken)"/> reports <see cref="LlmErrorCode.Timeout"/>.</summary>
         public static bool IsTimeout(Exception exception, CancellationToken callerToken)
         {
-            return Classify(exception, callerToken) == LlmErrorCode.Timeout;
+            return Classify(exception: exception, callerToken: callerToken) == LlmErrorCode.Timeout;
         }
 
         /// <summary>
@@ -373,7 +390,7 @@ namespace CoreAI.Ai
         /// </summary>
         public static bool IsCancellation(Exception exception, CancellationToken callerToken)
         {
-            return Classify(exception, callerToken) == LlmErrorCode.Cancelled;
+            return Classify(exception: exception, callerToken: callerToken) == LlmErrorCode.Cancelled;
         }
 
         /// <summary>
@@ -389,11 +406,8 @@ namespace CoreAI.Ai
                 case AggregateException aggregate:
                     foreach (Exception inner in aggregate.InnerExceptions)
                     {
-                        LlmOperationTimeoutException found = FindTimeout(inner);
-                        if (found != null)
-                        {
-                            return found;
-                        }
+                        LlmOperationTimeoutException found = FindTimeout(exception: inner);
+                        if (found != null) return found;
                     }
 
                     return null;
@@ -410,12 +424,8 @@ namespace CoreAI.Ai
                     return true;
                 case AggregateException aggregate:
                     foreach (Exception inner in aggregate.InnerExceptions)
-                    {
-                        if (IsCancellationLike(inner))
-                        {
+                        if (IsCancellationLike(exception: inner))
                             return true;
-                        }
-                    }
 
                     return false;
                 default:
@@ -429,40 +439,110 @@ namespace CoreAI.Ai
     {
         /// <summary>MEAI request option carrying this observer without adding a model-visible field.</summary>
         public const string MetadataKey = "coreai.provider_response_state";
+
         private int _responseObserved;
         private int _retrySuppressed;
         private int _timeoutKind;
 
         /// <summary>True once the current provider attempt opened successfully or produced output.</summary>
-        public bool ResponseObserved => Volatile.Read(ref _responseObserved) != 0;
+        public bool ResponseObserved => Volatile.Read(location: ref _responseObserved) != 0;
 
         /// <summary>Starts an attempt without inheriting an earlier attempt's HTTP-success evidence.</summary>
         public void ResetAttempt()
         {
-            Volatile.Write(ref _responseObserved, 0);
-            Volatile.Write(ref _retrySuppressed, 0);
-            Volatile.Write(ref _timeoutKind, 0);
+            Volatile.Write(location: ref _responseObserved, value: 0);
+            Volatile.Write(location: ref _retrySuppressed, value: 0);
+            Volatile.Write(location: ref _timeoutKind, value: 0);
         }
 
         /// <summary>True when the request's own deadline expired and replay would restart its budget.</summary>
-        public bool RetrySuppressed => Volatile.Read(ref _retrySuppressed) != 0;
+        public bool RetrySuppressed => Volatile.Read(location: ref _retrySuppressed) != 0;
 
         /// <summary>Preserves deadline expiry across adapters that translate exceptions into terminal chunks.</summary>
-        public void SuppressRetries() => Volatile.Write(ref _retrySuppressed, 1);
+        public void SuppressRetries()
+        {
+            Volatile.Write(location: ref _retrySuppressed, value: 1);
+        }
 
         /// <summary>The expired request budget, retained when adapters map exceptions into chunks.</summary>
-        public LlmTimeoutKind TimeoutKind => (LlmTimeoutKind)Volatile.Read(ref _timeoutKind);
+        public LlmTimeoutKind TimeoutKind => (LlmTimeoutKind)Volatile.Read(location: ref _timeoutKind);
 
         /// <summary>Records the budget that ended the current provider attempt.</summary>
-        public void RecordTimeout(LlmTimeoutKind kind) => Volatile.Write(ref _timeoutKind, (int)kind);
+        public void RecordTimeout(LlmTimeoutKind kind)
+        {
+            Volatile.Write(location: ref _timeoutKind, value: (int)kind);
+        }
 
         /// <summary>Records a successful response or generated delta on this attempt.</summary>
-        public void RecordResponse() => Volatile.Write(ref _responseObserved, 1);
+        public void RecordResponse()
+        {
+            Volatile.Write(location: ref _responseObserved, value: 1);
+        }
+    }
+
+    /// <summary>Declaration-only provider tools captured for one admitted role request.</summary>
+    public sealed class LlmToolSchemaSnapshot
+    {
+        /// <summary>Copies the ordered provider declarations and their JSON schemas.</summary>
+        public LlmToolSchemaSnapshot(IReadOnlyList<Microsoft.Extensions.AI.AIFunctionDeclaration> declarations,
+            LlmToolChoiceMode toolMode, string requiredToolName = "")
+        {
+            if (declarations == null) throw new ArgumentNullException(nameof(declarations));
+            Microsoft.Extensions.AI.AIFunctionDeclaration[] copy =
+                new Microsoft.Extensions.AI.AIFunctionDeclaration[declarations.Count];
+            ILlmTool[] budgetTools = new ILlmTool[copy.Length];
+            for (int index = 0; index < copy.Length; index++)
+            {
+                Microsoft.Extensions.AI.AIFunctionDeclaration declaration = declarations[index];
+                copy[index] = Microsoft.Extensions.AI.AIFunctionFactory.CreateDeclaration(
+                    declaration.Name, declaration.Description, declaration.JsonSchema.Clone(),
+                    declaration.ReturnJsonSchema?.Clone());
+                budgetTools[index] = new DeclarationMetadata(copy[index]);
+            }
+            Declarations = Array.AsReadOnly(copy);
+            BudgetTools = Array.AsReadOnly(budgetTools);
+            ToolMode = toolMode;
+            RequiredToolName = requiredToolName ?? "";
+        }
+
+        /// <summary>Ordered, detached provider declarations. An empty list is an explicit tool-free request.</summary>
+        public IReadOnlyList<Microsoft.Extensions.AI.AIFunctionDeclaration> Declarations { get; }
+
+        /// <summary>The originating request's tool selection mode.</summary>
+        public LlmToolChoiceMode ToolMode { get; }
+
+        /// <summary>The originating request's required tool name, if any.</summary>
+        public string RequiredToolName { get; }
+
+        internal IReadOnlyList<ILlmTool> BudgetTools { get; }
+
+        private sealed class DeclarationMetadata : ILlmTool
+        {
+            internal DeclarationMetadata(Microsoft.Extensions.AI.AIFunctionDeclaration declaration)
+            {
+                Name = declaration.Name;
+                Description = declaration.Description;
+                ParametersSchema = declaration.JsonSchema.GetRawText();
+            }
+
+            public string Name { get; }
+            public string Description { get; }
+            public string ParametersSchema { get; }
+            public bool AllowDuplicates => false;
+        }
     }
 
     /// <summary>Input for one <see cref="ILlmClient.CompleteAsync"/> call: role, prompts, tracing.</summary>
     public sealed class LlmCompletionRequest
     {
+        /// <summary>Chat-message metadata that marks the start of the request's volatile prompt tail.</summary>
+        public const string VolatilePromptKey = "coreai.prompt.volatile";
+
+        /// <summary>Endpoint captured by routing for usage attribution.</summary>
+        public string ResolvedEndpointId { get; set; } = "";
+
+        public string ResolvedModel { get; set; } = "";
+
         /// <summary>Optional request-local provider response observer for diagnostics and benchmark attribution.</summary>
         public LlmProviderResponseState ProviderResponseState { get; set; }
 
@@ -472,8 +552,26 @@ namespace CoreAI.Ai
         /// <summary>Role id for backend routing and system prompt selection.</summary>
         public string AgentRoleId { get; set; } = "";
 
+        internal string RoutingRoleId { get; set; }
+
+        internal string EffectiveRoutingRoleId => RoutingRoleId ?? AgentRoleId;
+
         /// <summary>System instruction for the model.</summary>
         public string SystemPrompt { get; set; } = "";
+
+        /// <summary>
+        /// Names in <see cref="Tools"/> that only this request carries (Team controls, a host's per-request tools); they
+        /// render after the role's tools (<see cref="AiToolOrder.Of"/>), so they never move the shared start.
+        /// </summary>
+        public IReadOnlyList<string> RequestToolNames { get; set; } = System.Array.Empty<string>();
+
+        /// <summary>What the requesting agent may call (<see cref="ILlmToolCallGate"/>); null lets every tool run.</summary>
+        public ILlmToolCallGate ToolCallGate { get; set; }
+
+        internal SubAgents.LeadModVerification ModVerification { get; set; }
+        /// <summary>Active sub-agent allowance. Budget-aware adapters reserve before each provider dispatch.</summary>
+        public SubAgents.SubAgentTokenBudget SubAgentTokenBudget { get; internal set; }
+        internal bool ReviewModErrors { get; set; }
 
         /// <summary>Optional user-facing payload when <see cref="ChatHistory"/> is absent or supplementary.</summary>
         public string UserPayload { get; set; } = "";
@@ -502,8 +600,13 @@ namespace CoreAI.Ai
         /// <summary>Short backend label after role routing (LLM logs).</summary>
         public string RoutingProfileId { get; set; } = "";
 
+        internal LlmRoleRouteSnapshot CapturedRoute { get; set; }
+
         /// <summary>Context budget in tokens (default 128K; routing may override).</summary>
         public int ContextWindowTokens { get; set; } = CoreAISettings.DefaultContextWindowTokens;
+
+        /// <summary>Estimator for tool result delivery on this request.</summary>
+        public ITokenEstimator ToolLoopTokenEstimator { get; set; }
 
         /// <summary>Optional max completion tokens for the model.</summary>
         public int? MaxOutputTokens { get; set; }
@@ -535,6 +638,9 @@ namespace CoreAI.Ai
 
         /// <summary>Reasoning controls inherited from the call or agent.</summary>
         public LlmReasoningOptions? Reasoning { get; set; }
+
+        /// <summary>Thinking override from the route that will serve this request, if configured.</summary>
+        public LlmReasoningEffort RouteReasoningEffort { get; set; }
 
         /// <summary>Sampling controls inherited from the call or agent.</summary>
         public LlmSamplingOptions Sampling { get; set; }
@@ -568,6 +674,40 @@ namespace CoreAI.Ai
         /// </summary>
         public LlmToolChoiceMode ForcedToolMode { get; set; } = LlmToolChoiceMode.Auto;
 
+        /// <summary>When tool choice is None, keep filtered declarations in the provider payload.</summary>
+        internal bool PreserveToolDefinitions { get; set; }
+
+        /// <summary>Observes the normal request's first admitted provider tool declarations.</summary>
+        public Action<LlmToolSchemaSnapshot> ToolSchemaCaptured { get; set; }
+
+        /// <summary>Replays the supplied declarations with tool execution disabled.</summary>
+        public LlmToolSchemaSnapshot ToolSchemaOverride { get; set; }
+
+        internal LlmToolChoiceMode EffectiveToolMode => ToolSchemaOverride == null
+            ? ForcedToolMode : LlmToolChoiceMode.None;
+
+        /// <summary>
+        /// With <see cref="ForcedToolMode"/> = <see cref="LlmToolChoiceMode.None"/>: still send the definitions of
+        /// <see cref="Tools"/> (with the provider's "no tool calls" choice) instead of leaving them out. The
+        /// orchestrator's summarizing request sets it, so its prompt starts with the same tool list as the
+        /// conversation's own requests and the provider can serve that prefix from its cache. A client that cannot
+        /// keep the definitions leaves them out, as for any tools-off request; nothing is executed either way.
+        /// </summary>
+        public bool KeepToolDefinitions { get; set; }
+
+        /// <summary>
+        /// Share of <see cref="ContextWindowTokens"/> one roundtrip of the request's tool loop may reach before the loop
+        /// compacts its older tool exchanges; 0 uses <see cref="ICoreAISettings.ConversationCompactionTriggerRatio"/>.
+        /// The orchestrator sets the role's own.
+        /// </summary>
+        public float CompactionTriggerRatio { get; set; }
+
+        /// <summary>
+        /// False when the role compacts nothing automatically (<see cref="AgentMemoryPolicy.RoleMemoryConfig.UseLlmContextCompaction"/>):
+        /// the tool loop then trims at its threshold instead of summarizing.
+        /// </summary>
+        public bool AutoCompaction { get; set; } = true;
+
         /// <summary>
         /// Tool name to require when <see cref="ForcedToolMode"/> is
         /// <see cref="LlmToolChoiceMode.RequireSpecific"/>. Must match an <see cref="ILlmTool.Name"/>
@@ -592,6 +732,38 @@ namespace CoreAI.Ai
         /// </para>
         /// </summary>
         public bool? AllowTextShapedToolCallsOnNativeEndpoint { get; set; }
+
+        /// <summary>
+        /// Optional "still working" signal (from <see cref="AiTaskRequest.Progress"/>): each report re-arms the idle
+        /// window of <see cref="CoreAI.Infrastructure.Llm.TimeoutLlmClientDecorator"/>. <c>null</c> keeps the plain deadline.
+        /// </summary>
+        public LlmRequestProgress Progress { get; set; }
+
+        /// <summary>
+        /// Lines the player sends while this request runs (from <see cref="AiTaskRequest.Inbox"/>); <c>null</c> takes
+        /// none. Both tool loops append them as user messages after a tool batch's results and before the next model
+        /// request, and run one more round when a line is waiting after a final answer.
+        /// </summary>
+        public LlmTurnInbox Inbox { get; set; }
+
+        /// <summary>
+        /// The registry of background tool jobs this request's tools start jobs in; null (the default) runs every tool
+        /// in the foreground. Set by the orchestrator together with <see cref="ToolJobOwner"/>.
+        /// </summary>
+        public ToolJobRegistry ToolJobs { get; set; }
+
+        /// <summary>The agent this request's background jobs belong to (<see cref="AgentSessionMember"/>).</summary>
+        public AgentSessionMember ToolJobOwner { get; set; }
+
+        /// <summary>
+        /// The journal every HTTP request of this call is recorded in (<see cref="CoreAI.Diagnostics.AgentRequestJournal"/>);
+        /// null records nothing. Set by the orchestrator; the host client attaches it to its chat options
+        /// (<see cref="CoreAI.Diagnostics.AgentRequestJournalScope.Attach"/>).
+        /// </summary>
+        public CoreAI.Diagnostics.AgentRequestJournal RequestJournal { get; set; }
+
+        /// <summary>The session member this request runs as, set by the orchestrator whether or not jobs run.</summary>
+        public AgentSessionMember AgentMember { get; set; }
     }
 
     /// <summary>
@@ -604,12 +776,20 @@ namespace CoreAI.Ai
     {
         /// <summary>Constructs a trace entry for one observed tool call.</summary>
         public LlmToolCallTrace(string name, bool success, double durationMs, string source, string detail = "")
+            : this(name: name, success: success, durationMs: durationMs, source: source, detail: detail,
+                deliveredDetail: null)
+        {
+        }
+
+        private LlmToolCallTrace(string name, bool success, double durationMs, string source, string detail,
+            string deliveredDetail)
         {
             Name = name ?? "";
             Success = success;
             DurationMs = durationMs;
             Source = source ?? "";
             Detail = detail ?? "";
+            DeliveredDetail = deliveredDetail;
         }
 
         /// <summary>
@@ -625,11 +805,23 @@ namespace CoreAI.Ai
         /// <summary>Wall-clock execution time in milliseconds.</summary>
         public double DurationMs { get; }
 
-        /// <summary>How this call was discovered: <c>native</c> (FunctionCallContent), <c>text</c> (extracted JSON), or <c>duplicate</c> / <c>missing</c>.</summary>
+        /// <summary>
+        /// How this call was discovered: <c>native</c> (FunctionCallContent), <c>text</c> (extracted JSON), or
+        /// <c>duplicate</c> / <c>missing</c>; <c>refused</c> when the agent's call-time gate refused it (its
+        /// <see cref="Detail"/> is the refusal code).
+        /// </summary>
         public string Source { get; }
 
-        /// <summary>Tool result or failure detail for UI fallback, diagnostics, and durable tool-result memory.</summary>
+        /// <summary>Original tool result or execution failure detail for UI and diagnostics.</summary>
         public string Detail { get; }
+
+        internal string DeliveredDetail { get; }
+
+        internal LlmToolCallTrace WithDeliveredDetail(string text)
+        {
+            return new LlmToolCallTrace(name: Name, success: Success, durationMs: DurationMs, source: Source,
+                detail: Detail, deliveredDetail: text);
+        }
     }
 
     /// <summary>Model completion: text, error state, optional usage.</summary>
@@ -644,6 +836,9 @@ namespace CoreAI.Ai
         /// promoted into this field, including when the provider returns empty content.
         /// </summary>
         public string Content { get; set; } = "";
+
+        /// <summary>The final assistant message when <see cref="Content"/> joins several streamed messages.</summary>
+        public string FinalAssistantContent { get; set; }
 
         /// <summary>
         /// Hidden model reasoning for this completion (provider <c>reasoning_content</c> and/or
@@ -668,6 +863,8 @@ namespace CoreAI.Ai
 
         /// <summary>Raw provider error body, intended for diagnostics only.</summary>
         public string ProviderErrorBody { get; set; } = "";
+
+        internal bool IsLocalEndpoint { get; set; }
 
         /// <summary>Model identifier used by the provider when known.</summary>
         public string Model { get; set; } = "";
@@ -715,12 +912,14 @@ namespace CoreAI.Ai
             {
                 Ok = false,
                 Content = Content,
+                FinalAssistantContent = FinalAssistantContent,
                 ReasoningContent = ReasoningContent,
                 Error = error ?? "",
                 ErrorCode = errorCode,
                 HttpStatus = HttpStatus,
                 RetryAfterSeconds = RetryAfterSeconds,
                 ProviderErrorBody = ProviderErrorBody,
+                IsLocalEndpoint = IsLocalEndpoint,
                 Model = Model,
                 PromptTokens = PromptTokens,
                 LastRoundtripPromptTokens = LastRoundtripPromptTokens,
@@ -765,6 +964,18 @@ namespace CoreAI.Ai
         public bool StartsNewMessage { get; set; }
 
         /// <summary>
+        /// A completed tool batch precedes any text in this chunk. Streaming adapters that set this marker
+        /// for every batch may deliver all tool traces in the terminal chunk.
+        /// </summary>
+        public bool EndsToolBatch { get; set; }
+
+        /// <summary>
+        /// Optional terminal metadata: the complete assistant message after the last tool result.
+        /// Use an empty string when there was no such message. Null leaves message selection to the consumer.
+        /// </summary>
+        public string FinalAssistantContent { get; set; }
+
+        /// <summary>
         /// Hidden reasoning delta (provider <c>reasoning_content</c> or inline <c>&lt;think&gt;</c>
         /// spans). Never part of <see cref="Text"/>: consumers that only read <see cref="Text"/>
         /// keep a clean visible answer, while UIs may accumulate this into an ephemeral "thinking"
@@ -784,6 +995,11 @@ namespace CoreAI.Ai
 
         /// <summary>HTTP status code when the failure came from an HTTP backend.</summary>
         public int? HttpStatus { get; set; }
+
+        /// <summary>Sanitized provider details for player presentation and retry classification.</summary>
+        public string ProviderErrorBody { get; set; } = "";
+
+        internal bool IsLocalEndpoint { get; set; }
 
         /// <summary>Provider hint for when the request may be retried.</summary>
         public int? RetryAfterSeconds { get; set; }
@@ -828,6 +1044,20 @@ namespace CoreAI.Ai
         /// </summary>
         public bool GenerationInProgress { get; set; }
 
+        /// <summary>
+        /// Name of the tool whose call the model is composing right now: its arguments are streaming and
+        /// nothing displayable arrives meanwhile (a long script, for example). Empty on every other chunk.
+        /// Set together with <see cref="GenerationInProgress"/>, so a consumer that knows only the liveness
+        /// signal keeps waiting as before. Never persisted to history, memory, or notes.
+        /// </summary>
+        public string ComposingToolName { get; set; } = "";
+
+        /// <summary>
+        /// Argument characters of the tool calls composed so far in the current model response; 0 on every
+        /// chunk that is not a composing signal. Starts again from 0 with the next response of the turn.
+        /// </summary>
+        public int ComposingToolCharacters { get; set; }
+
 
         /// <summary>
         /// When <c>true</c> with <see cref="BufferedStreamingNoToolBinding"/>, host UI should show a short
@@ -851,12 +1081,16 @@ namespace CoreAI.Ai
             {
                 Text = Text,
                 StartsNewMessage = StartsNewMessage,
+                EndsToolBatch = EndsToolBatch,
+                FinalAssistantContent = FinalAssistantContent,
                 ReasoningText = ReasoningText,
                 IsDone = IsDone,
                 Error = error,
                 ErrorCode = errorCode,
                 HttpStatus = HttpStatus,
                 RetryAfterSeconds = RetryAfterSeconds,
+                ProviderErrorBody = ProviderErrorBody,
+                IsLocalEndpoint = IsLocalEndpoint,
                 Model = Model,
                 PromptTokens = PromptTokens,
                 LastRoundtripPromptTokens = LastRoundtripPromptTokens,
@@ -867,6 +1101,8 @@ namespace CoreAI.Ai
                 CacheWriteTokens = CacheWriteTokens,
                 ExecutedToolCalls = ExecutedToolCalls,
                 GenerationInProgress = GenerationInProgress,
+                ComposingToolName = ComposingToolName,
+                ComposingToolCharacters = ComposingToolCharacters,
                 BufferedStreamingUseToolProgressHint = BufferedStreamingUseToolProgressHint,
                 BufferedStreamingNoToolBinding = BufferedStreamingNoToolBinding
             };
@@ -878,6 +1114,9 @@ namespace CoreAI.Ai
     /// </summary>
     public interface ILlmClient
     {
+        /// <summary>Whether this client enforces a finite output ceiling and reserves before every provider call.</summary>
+        virtual bool SupportsSubAgentTokenBudget => false;
+
         /// <summary>Resolves request defaults for diagnostics before sending the request.</summary>
         virtual void ResolveRequestSettings(LlmCompletionRequest request)
         {
@@ -905,7 +1144,7 @@ namespace CoreAI.Ai
         /// </summary>
         virtual bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
         {
-            return SupportsNativeToolCallingForRole(agentRoleId);
+            return SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
         }
 
         /// <summary>
@@ -940,7 +1179,7 @@ namespace CoreAI.Ai
             [System.Runtime.CompilerServices.EnumeratorCancellation]
             CancellationToken cancellationToken = default)
         {
-            LlmCompletionResult result = await CompleteAsync(request, cancellationToken);
+            LlmCompletionResult result = await CompleteAsync(request: request, cancellationToken: cancellationToken);
             if (result == null)
             {
                 yield return new LlmStreamChunk
@@ -955,6 +1194,7 @@ namespace CoreAI.Ai
             yield return new LlmStreamChunk
             {
                 Text = result.Content ?? "",
+                FinalAssistantContent = result.FinalAssistantContent,
                 ReasoningText = result.ReasoningContent ?? "",
                 IsDone = true,
                 Error = result.Error,
@@ -963,6 +1203,8 @@ namespace CoreAI.Ai
                     : result.ErrorCode,
                 HttpStatus = result.HttpStatus,
                 RetryAfterSeconds = result.RetryAfterSeconds,
+                ProviderErrorBody = result.ProviderErrorBody,
+                IsLocalEndpoint = result.IsLocalEndpoint,
                 PromptTokens = result.PromptTokens,
                 LastRoundtripPromptTokens = result.LastRoundtripPromptTokens,
                 CompletionTokens = result.CompletionTokens,
@@ -976,6 +1218,11 @@ namespace CoreAI.Ai
         }
     }
 
+    internal interface ILlmRequestRouteSource
+    {
+        LlmRoleRouteSnapshot CaptureRequestRoute(string roleId, string routingProfileId);
+    }
+
     internal interface ILlmRequestHeaderScope
     {
         IDisposable BeginRequestHeaders(LlmCompletionRequest request);
@@ -985,7 +1232,7 @@ namespace CoreAI.Ai
     {
         internal static IDisposable Begin(ILlmClient client, LlmCompletionRequest request)
         {
-            return (client as ILlmRequestHeaderScope)?.BeginRequestHeaders(request);
+            return (client as ILlmRequestHeaderScope)?.BeginRequestHeaders(request: request);
         }
     }
 }

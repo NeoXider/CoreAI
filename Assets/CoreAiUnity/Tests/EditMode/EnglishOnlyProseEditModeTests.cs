@@ -51,7 +51,7 @@ namespace CoreAI.Tests.EditMode
             "CoreAIMirror",
             "CoreAIHub",
             "CoreAIBenchmark",
-            "CoreAI.Demos",
+            "CoreAI.Demos"
         };
 
         /// <summary>
@@ -60,21 +60,21 @@ namespace CoreAI.Tests.EditMode
         /// reason and it is required - an entry without one is how an allowlist becomes a place to
         /// hide. Test data does not belong here; under <c>Tests/</c> quoted non-Latin needs no entry.
         /// </summary>
-        private static readonly Dictionary<string, string> QuotedNonLatin = new(StringComparer.Ordinal)
+        private static readonly Dictionary<string, string> QuotedNonLatin = new(comparer: StringComparer.Ordinal)
         {
-            ["CoreAiUnity/Runtime/Source/Features/Chat/CoreAiChatPanel.cs"] =
+            [key: "CoreAiUnity/Runtime/Source/Features/Chat/CoreAiChatPanel.cs"] =
                 "two WHYs quote the exact text a learner read when a defect fired: the two messages " +
                 "fused at a lost boundary, and the teacher answer that lost its last character without " +
                 "Flush. The sample IS the evidence - translated, it would only be a description of one",
-            ["CoreAiUnity/Runtime/Source/Features/Llm/Infrastructure/MeaiLlmClient.cs"] =
+            [key: "CoreAiUnity/Runtime/Source/Features/Llm/Infrastructure/MeaiLlmClient.cs"] =
                 "the same fused-message sample, quoted at the site that raises the boundary flag",
-            ["CoreAI.Demos/QwenDemo/SpellcraftDemo.cs"] =
+            [key: "CoreAI.Demos/QwenDemo/SpellcraftDemo.cs"] =
                 "the Russian words ARE the demo. It shows a 0.8B model holding an explicit RU/EN alias " +
                 "table - молния maps to storm, огонь to fire - so the prompt, the tool description and " +
                 "the preset spells have to carry both languages. Translate them and the demo stops " +
                 "demonstrating anything",
-            ["CoreAI.Demos/QwenDemo/GenieDemo.cs"] =
-                "same demo pair: the preset wishes are the Russian input a small model has to understand",
+            [key: "CoreAI.Demos/QwenDemo/GenieDemo.cs"] =
+                "same demo pair: the preset wishes are the Russian input a small model has to understand"
         };
 
         [Test]
@@ -85,45 +85,37 @@ namespace CoreAI.Tests.EditMode
 
             foreach (string file in ShippedSourceFiles())
             {
-                string relative = ToRelative(file);
-                bool isTest = relative.Contains("/Tests/", StringComparison.Ordinal);
-                bool evidenceAllowed = QuotedNonLatin.ContainsKey(relative);
-                string[] lines = File.ReadAllLines(file, Encoding.UTF8);
+                string relative = ToRelative(absolute: file);
+                bool isTest = relative.Contains(value: "/Tests/", comparisonType: StringComparison.Ordinal);
+                bool evidenceAllowed = QuotedNonLatin.ContainsKey(key: relative);
+                string[] lines = File.ReadAllLines(path: file, encoding: Encoding.UTF8);
 
                 for (int index = 0; index < lines.Length; index++)
                 {
                     string line = lines[index];
-                    if (!ContainsCyrillic(line))
-                    {
-                        continue;
-                    }
+                    if (!ContainsCyrillic(text: line)) continue;
 
                     string where = $"{relative}:{index + 1}: {line.Trim()}";
-                    if (!ContainsCyrillicOnlyInsideQuotes(line))
-                    {
-                        unquoted.Add(where);
-                    }
-                    else if (!isTest && !evidenceAllowed)
-                    {
-                        unlistedRuntimeStrings.Add(where);
-                    }
+                    if (!ContainsCyrillicOnlyInsideQuotes(line: line))
+                        unquoted.Add(item: where);
+                    else if (!isTest && !evidenceAllowed) unlistedRuntimeStrings.Add(item: where);
                 }
             }
 
             Assert.IsEmpty(
-                unquoted,
-                "Unquoted Cyrillic is prose - a doc comment, a WHY, a section banner, an assertion " +
-                "message - and CoreAI ships to people who do not read it. Translate these lines. This " +
-                "tier holds in tests too: whoever a test fails on reads its message.\n" +
-                string.Join("\n", unquoted));
+                collection: unquoted,
+                message: "Unquoted Cyrillic is prose - a doc comment, a WHY, a section banner, an assertion " +
+                         "message - and CoreAI ships to people who do not read it. Translate these lines. This " +
+                         "tier holds in tests too: whoever a test fails on reads its message.\n" +
+                         string.Join(separator: "\n", values: unquoted));
 
             Assert.IsEmpty(
-                unlistedRuntimeStrings,
-                "A non-Latin string outside Tests/ is text a consumer can read - a log line, an " +
-                "exception message - so translate it. The one exception is a verbatim sample of " +
-                "observed output quoted as the evidence a WHY rests on; if that is what this is, add " +
-                "the file to QuotedNonLatin with the reason.\n" +
-                string.Join("\n", unlistedRuntimeStrings));
+                collection: unlistedRuntimeStrings,
+                message: "A non-Latin string outside Tests/ is text a consumer can read - a log line, an " +
+                         "exception message - so translate it. The one exception is a verbatim sample of " +
+                         "observed output quoted as the evidence a WHY rests on; if that is what this is, add " +
+                         "the file to QuotedNonLatin with the reason.\n" +
+                         string.Join(separator: "\n", values: unlistedRuntimeStrings));
         }
 
         [Test]
@@ -132,10 +124,12 @@ namespace CoreAI.Tests.EditMode
             // WHY: an allowlist entry for a deleted or renamed file is a hole nobody can see. It stops
             // excusing anything, so it looks harmless, right up until a new file lands at that path.
             List<string> stale = QuotedNonLatin.Keys
-                .Where(relative => !File.Exists(Path.Combine(Application.dataPath, relative)))
+                .Where(relative => !File.Exists(path: Path.Combine(path1: Application.dataPath, path2: relative)))
                 .ToList();
 
-            Assert.IsEmpty(stale, "Allowlist entries point at files that no longer exist: " + string.Join(", ", stale));
+            Assert.IsEmpty(collection: stale,
+                message: "Allowlist entries point at files that no longer exist: " +
+                         string.Join(separator: ", ", values: stale));
         }
 
         [Test]
@@ -147,24 +141,18 @@ namespace CoreAI.Tests.EditMode
             List<string> unused = new();
             foreach (string relative in QuotedNonLatin.Keys)
             {
-                string absolute = Path.Combine(Application.dataPath, relative);
-                if (!File.Exists(absolute))
-                {
-                    continue;
-                }
+                string absolute = Path.Combine(path1: Application.dataPath, path2: relative);
+                if (!File.Exists(path: absolute)) continue;
 
-                bool excusesALine = File.ReadLines(absolute, Encoding.UTF8)
-                    .Any(line => ContainsCyrillic(line) && ContainsCyrillicOnlyInsideQuotes(line));
-                if (!excusesALine)
-                {
-                    unused.Add(relative);
-                }
+                bool excusesALine = File.ReadLines(path: absolute, encoding: Encoding.UTF8)
+                    .Any(line => ContainsCyrillic(text: line) && ContainsCyrillicOnlyInsideQuotes(line: line));
+                if (!excusesALine) unused.Add(item: relative);
             }
 
             Assert.IsEmpty(
-                unused,
-                "These files no longer quote a non-Latin sample, so their allowlist entries excuse " +
-                "nothing and should be deleted: " + string.Join(", ", unused));
+                collection: unused,
+                message: "These files no longer quote a non-Latin sample, so their allowlist entries excuse " +
+                         "nothing and should be deleted: " + string.Join(separator: ", ", values: unused));
         }
 
         [Test]
@@ -174,34 +162,30 @@ namespace CoreAI.Tests.EditMode
             // lets test data through. Left in place it would read like a rule, and the next person
             // would add one for every fixture with a Russian string, which is 25 files and climbing.
             List<string> tests = QuotedNonLatin.Keys
-                .Where(relative => relative.Contains("/Tests/", StringComparison.Ordinal))
+                .Where(relative => relative.Contains(value: "/Tests/", comparisonType: StringComparison.Ordinal))
                 .ToList();
 
             Assert.IsEmpty(
-                tests,
-                "Quoted non-Latin under Tests/ is data and needs no entry; delete these: " +
-                string.Join(", ", tests));
+                collection: tests,
+                message: "Quoted non-Latin under Tests/ is data and needs no entry; delete these: " +
+                         string.Join(separator: ", ", values: tests));
         }
 
         private static IEnumerable<string> ShippedSourceFiles()
         {
             foreach (string package in PackageRoots)
             {
-                string root = Path.Combine(Application.dataPath, package);
-                if (!Directory.Exists(root))
-                {
-                    continue;
-                }
+                string root = Path.Combine(path1: Application.dataPath, path2: package);
+                if (!Directory.Exists(path: root)) continue;
 
-                foreach (string file in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
+                foreach (string file in Directory.EnumerateFiles(path: root, searchPattern: "*.cs",
+                             searchOption: SearchOption.AllDirectories))
                 {
                     // Generated build output (obj/, bin/) is not source and is not shipped.
-                    string normalised = file.Replace('\\', '/');
-                    if (normalised.Contains("/obj/", StringComparison.Ordinal) ||
-                        normalised.Contains("/bin/", StringComparison.Ordinal))
-                    {
+                    string normalised = file.Replace(oldChar: '\\', newChar: '/');
+                    if (normalised.Contains(value: "/obj/", comparisonType: StringComparison.Ordinal) ||
+                        normalised.Contains(value: "/bin/", comparisonType: StringComparison.Ordinal))
                         continue;
-                    }
 
                     yield return file;
                 }
@@ -210,22 +194,18 @@ namespace CoreAI.Tests.EditMode
 
         private static string ToRelative(string absolute)
         {
-            string assets = Application.dataPath.Replace('\\', '/').TrimEnd('/') + "/";
-            string normalised = absolute.Replace('\\', '/');
-            return normalised.StartsWith(assets, StringComparison.Ordinal)
-                ? normalised.Substring(assets.Length)
+            string assets = Application.dataPath.Replace(oldChar: '\\', newChar: '/').TrimEnd(trimChar: '/') + "/";
+            string normalised = absolute.Replace(oldChar: '\\', newChar: '/');
+            return normalised.StartsWith(value: assets, comparisonType: StringComparison.Ordinal)
+                ? normalised.Substring(startIndex: assets.Length)
                 : normalised;
         }
 
         private static bool ContainsCyrillic(string text)
         {
             foreach (char symbol in text)
-            {
                 if (symbol >= CyrillicFirst && symbol <= CyrillicLast)
-                {
                     return true;
-                }
-            }
 
             return false;
         }
@@ -249,7 +229,7 @@ namespace CoreAI.Tests.EditMode
 
             for (int index = 0; index < line.Length; index++)
             {
-                char symbol = line[index];
+                char symbol = line[index: index];
 
                 if (escaped)
                 {
@@ -274,16 +254,13 @@ namespace CoreAI.Tests.EditMode
                 // Matched as the whole bounded shape rather than by toggling on every apostrophe,
                 // because English prose is full of apostrophes ("don't", "the model's") and toggling
                 // on those would silently swallow the rest of a Russian comment.
-                if (!insideLiteral && TryMeasureCharLiteral(line, index, out int literalLength))
+                if (!insideLiteral && TryMeasureCharLiteral(line: line, start: index, length: out int literalLength))
                 {
                     index += literalLength - 1;
                     continue;
                 }
 
-                if (!insideLiteral && symbol >= CyrillicFirst && symbol <= CyrillicLast)
-                {
-                    sawCyrillicOutside = true;
-                }
+                if (!insideLiteral && symbol >= CyrillicFirst && symbol <= CyrillicLast) sawCyrillicOutside = true;
             }
 
             // Unbalanced quotes mean the scanner lost track (a verbatim string spanning lines, say),
@@ -299,30 +276,21 @@ namespace CoreAI.Tests.EditMode
         private static bool TryMeasureCharLiteral(string line, int start, out int length)
         {
             length = 0;
-            if (line[start] != '\'' || start + 2 >= line.Length)
-            {
-                return false;
-            }
+            if (line[index: start] != '\'' || start + 2 >= line.Length) return false;
 
             int cursor = start + 1;
-            if (line[cursor] == '\\')
+            if (line[index: cursor] == '\\')
             {
                 cursor++;
                 // An escape runs to the closing quote: \n is one character, \u0400 is five.
-                while (cursor < line.Length && line[cursor] != '\'')
-                {
-                    cursor++;
-                }
+                while (cursor < line.Length && line[index: cursor] != '\'') cursor++;
             }
             else
             {
                 cursor++;
             }
 
-            if (cursor >= line.Length || line[cursor] != '\'')
-            {
-                return false;
-            }
+            if (cursor >= line.Length || line[index: cursor] != '\'') return false;
 
             length = cursor - start + 1;
             return true;

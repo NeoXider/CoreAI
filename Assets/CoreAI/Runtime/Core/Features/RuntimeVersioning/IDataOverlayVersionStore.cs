@@ -29,6 +29,6 @@ namespace CoreAI.Ai
 
         IReadOnlyList<string> GetKnownKeys();
 
-        string BuildProgrammerPromptSection(string overlayKey);
+        string BuildAgentPromptSection(string overlayKey);
     }
 }

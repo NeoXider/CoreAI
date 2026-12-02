@@ -18,6 +18,7 @@ namespace CoreAI.Benchmarking
         public bool NativeToolCalling { get; set; }
         public bool Streaming { get; set; }
         public int MaxParallelToolCalls { get; set; }
+
         /// <summary>The explicit sampling temperature; null means the provider/model default.</summary>
         public float? Temperature { get; set; }
 
@@ -30,10 +31,13 @@ namespace CoreAI.Benchmarking
         public int Repetitions { get; set; } = 1;
         public string UnityVersion { get; set; } = string.Empty;
         public string SuiteVersion { get; set; } = string.Empty;
+
         /// <summary>Normalized inactivity ceiling used for deadline attribution; null for older reports.</summary>
         public double? ProviderStallSeconds { get; set; }
+
         /// <summary>Process segments; a crashed segment's duration is a checkpointed lower bound.</summary>
         public List<BenchmarkRunSegment> Segments { get; set; } = new();
+
         public bool Resumed => Segments.Count > 1;
         public double TotalWallSeconds => Segments.Sum(s => s.WallSeconds);
     }
@@ -48,46 +52,49 @@ namespace CoreAI.Benchmarking
     {
         public BenchmarkRunMetadata Metadata { get; set; } = new();
         public List<ScenarioResult> Results { get; } = new();
+
         /// <summary>Legacy aggregate trace retained separately because old reports do not identify each call's result row.</summary>
         public string PreservedToolTraceJsonl { get; set; } = "";
+
         /// <summary>Original aggregate values and their reconstruction baseline preserve legacy rounding for unchanged contributions.</summary>
         public string OriginalSummaryJson { get; set; } = "";
+
         public string BaselineSummaryJson { get; set; } = "";
 
         /// <summary>Keeps original aggregate numbers whenever their underlying reconstructed contribution has not changed.</summary>
         public string PreserveSummary(string outputJson)
         {
-            if (string.IsNullOrEmpty(OriginalSummaryJson) || string.IsNullOrEmpty(BaselineSummaryJson)) return outputJson;
-            JObject original = BenchmarkJson.ParseObject(OriginalSummaryJson);
-            JObject baseline = BenchmarkJson.ParseObject(BaselineSummaryJson);
-            JObject output = BenchmarkJson.ParseObject(outputJson);
-            JObject current = (JObject)output["summary"];
-            PreserveUnchanged(current, baseline, original);
+            if (string.IsNullOrEmpty(value: OriginalSummaryJson) || string.IsNullOrEmpty(value: BaselineSummaryJson))
+                return outputJson;
+            JObject original = BenchmarkJson.ParseObject(json: OriginalSummaryJson);
+            JObject baseline = BenchmarkJson.ParseObject(json: BaselineSummaryJson);
+            JObject output = BenchmarkJson.ParseObject(json: outputJson);
+            JObject current = (JObject)output[propertyName: "summary"];
+            PreserveUnchanged(current: current, baseline: baseline, original: original);
             const string prefix = "\"summary\":";
-            int start = outputJson.IndexOf(prefix, StringComparison.Ordinal) + prefix.Length;
-            int end = outputJson.IndexOf(",\"results\":", start, StringComparison.Ordinal);
-            return outputJson.Substring(0, start) + current.ToString(Formatting.None) + outputJson.Substring(end);
+            int start = outputJson.IndexOf(value: prefix, comparisonType: StringComparison.Ordinal) + prefix.Length;
+            int end = outputJson.IndexOf(value: ",\"results\":", startIndex: start,
+                comparisonType: StringComparison.Ordinal);
+            return outputJson.Substring(startIndex: 0, length: start) + current.ToString(formatting: Formatting.None) +
+                   outputJson.Substring(startIndex: end);
         }
 
         private static void PreserveUnchanged(JObject current, JObject baseline, JObject original)
         {
             foreach (JProperty property in current.Properties().ToArray())
             {
-                JToken before = baseline[property.Name];
-                JToken saved = original[property.Name];
+                JToken before = baseline[propertyName: property.Name];
+                JToken saved = original[propertyName: property.Name];
                 if (before == null || saved == null) continue;
                 if (property.Value is JObject child && before is JObject beforeChild && saved is JObject savedChild)
-                    PreserveUnchanged(child, beforeChild, savedChild);
-                else if (JToken.DeepEquals(property.Value, before)) property.Value = saved.DeepClone();
+                    PreserveUnchanged(current: child, baseline: beforeChild, original: savedChild);
+                else if (JToken.DeepEquals(t1: property.Value, t2: before)) property.Value = saved.DeepClone();
             }
         }
 
         public void Add(ScenarioResult result)
         {
-            if (result != null)
-            {
-                Results.Add(result);
-            }
+            if (result != null) Results.Add(item: result);
         }
 
         /// <summary>
@@ -99,9 +106,9 @@ namespace CoreAI.Benchmarking
         /// </summary>
         private IEnumerable<ScenarioResult> GradedResults =>
             Results.Where(r => !r.ExcludeFromScoring && !r.Interrupted
-                               && r.Attribution != FailureAttribution.Environment
-                               && r.Attribution != FailureAttribution.Framework
-                               && r.Attribution != FailureAttribution.NotGraded);
+                                                     && r.Attribution != FailureAttribution.Environment
+                                                     && r.Attribution != FailureAttribution.Framework
+                                                     && r.Attribution != FailureAttribution.NotGraded);
 
         /// <summary>
         /// One row per distinct scenario that produced a real model measurement, aggregated across
@@ -116,7 +123,7 @@ namespace CoreAI.Benchmarking
                 double meanBase = group.Average(r => r.Score.Base);
                 double meanBonus = group.Average(r => r.Score.Bonus);
                 ScenarioResult any = group.First();
-                summaries.Add(new ScenarioSummary
+                summaries.Add(item: new ScenarioSummary
                 {
                     ScenarioId = group.Key,
                     Name = any.ScenarioName,
@@ -126,7 +133,7 @@ namespace CoreAI.Benchmarking
                     MeanBase = meanBase,
                     MeanBonus = meanBonus,
                     Spread = group.Max(r => r.Score.Base) - group.Min(r => r.Score.Base),
-                    Classification = Classify(meanBase, group.All(r =>
+                    Classification = Classify(meanBase: meanBase, mandatoryGatesPassed: group.All(r =>
                         !r.Checkpoints.Any(cp => cp.Mandatory && !cp.Passed)))
                 });
             }
@@ -136,10 +143,7 @@ namespace CoreAI.Benchmarking
 
         private static BenchmarkClassification Classify(double meanBase, bool mandatoryGatesPassed)
         {
-            if (meanBase >= GoalScore.PassBase && mandatoryGatesPassed)
-            {
-                return BenchmarkClassification.Pass;
-            }
+            if (meanBase >= GoalScore.PassBase && mandatoryGatesPassed) return BenchmarkClassification.Pass;
 
             return meanBase >= GoalScore.PartialBase
                 ? BenchmarkClassification.Partial
@@ -160,10 +164,17 @@ namespace CoreAI.Benchmarking
         public int ScenarioCount => Scenarios().Count;
 
         /// <summary>
+        /// False when no result measured the model (every one was Environment, Framework, NotGraded, excluded or
+        /// interrupted). Such a run has no score: <see cref="SuiteBaseScore"/> reads 0 only because the mean of
+        /// nothing is reported as 0, so renderers show it unrated instead of as a model that scored zero.
+        /// </summary>
+        public bool HasGradedScenarios => GradedResults.Any();
+
+        /// <summary>
         /// Regular-tier score: mean of the per-scenario mean base over the graded scenarios that are not
         /// extreme. 0 when the run graded none.
         /// </summary>
-        public double RegularBaseScore => MeanOf(Scenarios().Where(s => !s.Extreme));
+        public double RegularBaseScore => MeanOf(scenarios: Scenarios().Where(s => !s.Extreme));
 
         /// <summary>Number of distinct graded regular-tier scenarios behind <see cref="RegularBaseScore"/>.</summary>
         public int RegularScenarioCount => Scenarios().Count(s => !s.Extreme);
@@ -173,7 +184,7 @@ namespace CoreAI.Benchmarking
         /// the same repetition averaging and Environment/Framework/NotGraded exclusions as the suite score.
         /// 0 when the run graded none; check <see cref="HasExtreme"/> before showing it.
         /// </summary>
-        public double ExtremeBaseScore => MeanOf(Scenarios().Where(s => s.Extreme));
+        public double ExtremeBaseScore => MeanOf(scenarios: Scenarios().Where(s => s.Extreme));
 
         /// <summary>Number of distinct graded extreme scenarios behind <see cref="ExtremeBaseScore"/>.</summary>
         public int ExtremeScenarioCount => Scenarios().Count(s => s.Extreme);
@@ -190,8 +201,8 @@ namespace CoreAI.Benchmarking
         {
             return Scenarios()
                 .Where(s => s.Extreme)
-                .OrderBy(s => s.Group, StringComparer.Ordinal)
-                .ThenBy(s => s.ScenarioId, StringComparer.Ordinal)
+                .OrderBy(s => s.Group, comparer: StringComparer.Ordinal)
+                .ThenBy(s => s.ScenarioId, comparer: StringComparer.Ordinal)
                 .ToList();
         }
 
@@ -228,6 +239,9 @@ namespace CoreAI.Benchmarking
 
         public int FrameworkFailures => Results.Count(r => r.Attribution == FailureAttribution.Framework);
         public int EnvironmentFailures => Results.Count(r => r.Attribution == FailureAttribution.Environment);
+
+        /// <summary>Results kept out of the score for any reason: the complement of the graded results.</summary>
+        public int UngradedResults => Results.Count - GradedResults.Count();
 
         public long TotalTokens => Results.Sum(r => (long)r.TotalTokens);
         public long TotalPromptTokens => Results.Sum(r => (long)r.PromptTokens);
@@ -296,7 +310,7 @@ namespace CoreAI.Benchmarking
         private double MeanGraded(Func<ScenarioResult, double> selector)
         {
             List<ScenarioResult> graded = GradedResults.ToList();
-            return graded.Count == 0 ? 0 : graded.Average(selector);
+            return graded.Count == 0 ? 0 : graded.Average(selector: selector);
         }
 
         /// <summary>
@@ -319,54 +333,49 @@ namespace CoreAI.Benchmarking
                     Dictionary<BenchmarkDimension, double[]> acc = new(); // [0]=earned, [1]=total
                     foreach (BenchmarkCheckpoint cp in r.Checkpoints)
                     {
-                        if (!acc.TryGetValue(cp.Dimension, out double[] cell))
+                        if (!acc.TryGetValue(key: cp.Dimension, value: out double[] cell))
                         {
                             cell = new double[2];
-                            acc[cp.Dimension] = cell;
+                            acc[key: cp.Dimension] = cell;
                         }
 
                         cell[1] += cp.Weight;
-                        if (cp.Passed)
-                        {
-                            cell[0] += cp.Weight;
-                        }
+                        if (cp.Passed) cell[0] += cp.Weight;
                     }
 
                     foreach (KeyValuePair<BenchmarkDimension, double[]> kv in acc)
                     {
                         double s = kv.Value[1] > 0 ? kv.Value[0] / kv.Value[1] * 100.0 : 0;
-                        if (!repScores.TryGetValue(kv.Key, out List<double> reps))
+                        if (!repScores.TryGetValue(key: kv.Key, value: out List<double> reps))
                         {
                             reps = new List<double>();
-                            repScores[kv.Key] = reps;
+                            repScores[key: kv.Key] = reps;
                         }
 
-                        reps.Add(s);
+                        reps.Add(item: s);
                     }
                 }
 
                 foreach (KeyValuePair<BenchmarkDimension, List<double>> kv in repScores)
                 {
-                    if (!perScenario.TryGetValue(kv.Key, out List<double> list))
+                    if (!perScenario.TryGetValue(key: kv.Key, value: out List<double> list))
                     {
                         list = new List<double>();
-                        perScenario[kv.Key] = list;
+                        perScenario[key: kv.Key] = list;
                     }
 
-                    list.Add(kv.Value.Average()); // average across this scenario's repetitions
+                    list.Add(item: kv.Value.Average()); // average across this scenario's repetitions
                 }
             }
 
             List<DimensionScore> result = new();
             foreach (KeyValuePair<BenchmarkDimension, List<double>> kv in perScenario)
-            {
-                result.Add(new DimensionScore
+                result.Add(item: new DimensionScore
                 {
                     Dimension = kv.Key,
                     Score = kv.Value.Average(), // average across scenarios — each scenario counts once
                     Checkpoints = kv.Value.Count // scenarios contributing to this dimension
                 });
-            }
 
             return result.OrderBy(d => (int)d.Dimension).ToList();
         }
@@ -394,24 +403,26 @@ namespace CoreAI.Benchmarking
                     PassCount = g.Count(s => s.Classification == BenchmarkClassification.Pass),
                     Count = g.Count(),
                     RegularCount = g.Count(s => !s.Extreme),
-                    RegularMeanBase = MeanOf(g.Where(s => !s.Extreme)),
+                    RegularMeanBase = MeanOf(scenarios: g.Where(s => !s.Extreme)),
                     ExtremeCount = g.Count(s => s.Extreme),
-                    ExtremeMeanBase = MeanOf(g.Where(s => s.Extreme)),
+                    ExtremeMeanBase = MeanOf(scenarios: g.Where(s => s.Extreme)),
                     ExtremePassCount = g.Count(s => s.Extreme && s.Classification == BenchmarkClassification.Pass)
                 })
-                .OrderBy(g => g.Group, StringComparer.Ordinal)
+                .OrderBy(g => g.Group, comparer: StringComparer.Ordinal)
                 .ToList();
-            if (string.IsNullOrEmpty(OriginalSummaryJson)) return groups;
-            JObject original = BenchmarkJson.ParseObject(OriginalSummaryJson);
+            if (string.IsNullOrEmpty(value: OriginalSummaryJson)) return groups;
+            JObject original = BenchmarkJson.ParseObject(json: OriginalSummaryJson);
             foreach (GroupScore group in groups)
             {
-                if (Results.Any(result => result.Group == group.Group && string.IsNullOrEmpty(result.ImportedJson))) continue;
-                JObject saved = original["groups"]?[group.Group] as JObject;
+                if (Results.Any(result =>
+                        result.Group == group.Group && string.IsNullOrEmpty(value: result.ImportedJson))) continue;
+                JObject saved = original[propertyName: "groups"]?[group.Group] as JObject;
                 if (saved == null) continue;
-                group.MeanBase = (double?)saved["meanBase"] ?? group.MeanBase;
-                group.RegularMeanBase = (double?)saved["regularBase"] ?? group.RegularMeanBase;
-                group.ExtremeMeanBase = (double?)saved["extremeBase"] ?? group.ExtremeMeanBase;
+                group.MeanBase = (double?)saved[propertyName: "meanBase"] ?? group.MeanBase;
+                group.RegularMeanBase = (double?)saved[propertyName: "regularBase"] ?? group.RegularMeanBase;
+                group.ExtremeMeanBase = (double?)saved[propertyName: "extremeBase"] ?? group.ExtremeMeanBase;
             }
+
             return groups;
         }
 
@@ -420,9 +431,7 @@ namespace CoreAI.Benchmarking
         {
             Dictionary<string, double> means = new();
             foreach (IGrouping<string, ScenarioResult> group in GradedResults.GroupBy(r => r.ScenarioId))
-            {
-                means[group.Key] = group.Average(r => r.Score.Base);
-            }
+                means[key: group.Key] = group.Average(r => r.Score.Base);
 
             return means;
         }

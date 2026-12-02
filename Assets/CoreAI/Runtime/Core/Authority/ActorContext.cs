@@ -9,8 +9,10 @@ namespace CoreAI.Authority
     /// </summary>
     public sealed class ActorGrantSet
     {
-        private static readonly ActorGrantSet EmptyValue = new(false, new HashSet<string>(StringComparer.Ordinal));
-        private static readonly ActorGrantSet UnrestrictedValue = new(true, null);
+        private static readonly ActorGrantSet EmptyValue = new(isUnrestricted: false,
+            grants: new HashSet<string>(comparer: StringComparer.Ordinal));
+
+        private static readonly ActorGrantSet UnrestrictedValue = new(isUnrestricted: true, grants: null);
 
         private readonly HashSet<string> _grants;
         private readonly bool _isUnrestricted;
@@ -33,34 +35,27 @@ namespace CoreAI.Authority
         /// <summary>Creates an immutable grant set from abstract grant identifiers.</summary>
         public static ActorGrantSet Create(IEnumerable<string> grants)
         {
-            if (grants == null)
-            {
-                throw new ArgumentNullException(nameof(grants));
-            }
+            if (grants == null) throw new ArgumentNullException(paramName: nameof(grants));
 
-            HashSet<string> copy = new(StringComparer.Ordinal);
+            HashSet<string> copy = new(comparer: StringComparer.Ordinal);
             foreach (string grant in grants)
             {
-                if (string.IsNullOrWhiteSpace(grant))
-                {
-                    throw new ArgumentException("Grant identifiers must be non-empty strings.", nameof(grants));
-                }
+                if (string.IsNullOrWhiteSpace(value: grant))
+                    throw new ArgumentException(message: "Grant identifiers must be non-empty strings.",
+                        paramName: nameof(grants));
 
-                copy.Add(grant.Trim());
+                copy.Add(item: grant.Trim());
             }
 
-            return copy.Count == 0 ? None : new ActorGrantSet(false, copy);
+            return copy.Count == 0 ? None : new ActorGrantSet(isUnrestricted: false, grants: copy);
         }
 
         /// <summary>Returns whether the set contains the supplied abstract grant.</summary>
         public bool Contains(string grant)
         {
-            if (string.IsNullOrWhiteSpace(grant))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: grant)) return false;
 
-            return _isUnrestricted || _grants.Contains(grant.Trim());
+            return _isUnrestricted || _grants.Contains(item: grant.Trim());
         }
 
         /// <summary>
@@ -68,29 +63,17 @@ namespace CoreAI.Authority
         /// </summary>
         public ActorGrantSet NarrowTo(ActorGrantSet restriction)
         {
-            if (restriction == null)
-            {
-                throw new ArgumentNullException(nameof(restriction));
-            }
+            if (restriction == null) throw new ArgumentNullException(paramName: nameof(restriction));
 
-            if (_isUnrestricted)
-            {
-                return restriction;
-            }
+            if (_isUnrestricted) return restriction;
 
-            if (restriction._isUnrestricted)
-            {
-                return this;
-            }
+            if (restriction._isUnrestricted) return this;
 
-            if (_grants.Count == 0 || restriction._grants.Count == 0)
-            {
-                return None;
-            }
+            if (_grants.Count == 0 || restriction._grants.Count == 0) return None;
 
-            HashSet<string> intersection = new(_grants, StringComparer.Ordinal);
-            intersection.IntersectWith(restriction._grants);
-            return intersection.Count == 0 ? None : new ActorGrantSet(false, intersection);
+            HashSet<string> intersection = new(collection: _grants, comparer: StringComparer.Ordinal);
+            intersection.IntersectWith(other: restriction._grants);
+            return intersection.Count == 0 ? None : new ActorGrantSet(isUnrestricted: false, grants: intersection);
         }
 
         /// <summary>
@@ -98,7 +81,7 @@ namespace CoreAI.Authority
         /// </summary>
         public ActorGrantSet NarrowTo(IEnumerable<string> restriction)
         {
-            return NarrowTo(Create(restriction));
+            return NarrowTo(restriction: Create(grants: restriction));
         }
     }
 
@@ -111,6 +94,7 @@ namespace CoreAI.Authority
     public readonly struct ActorContext
     {
         private readonly string _actorId;
+        private readonly string _attributionId;
         private readonly ActorGrantSet _grants;
         private readonly AgentMemoryScope _memoryScope;
         private readonly bool _hasBoundMemoryScope;
@@ -126,13 +110,15 @@ namespace CoreAI.Authority
             string worldId,
             ActorGrantSet grants,
             AgentMemoryScope memoryScope,
-            bool hasBoundMemoryScope = false)
+            bool hasBoundMemoryScope = false,
+            string attributionId = null)
         {
-            _actorId = RequireId(actorId, nameof(actorId));
-            _sessionId = RequireId(sessionId, nameof(sessionId));
-            _roleId = string.IsNullOrWhiteSpace(roleId) ? BuiltInAgentRoleIds.Creator : roleId.Trim();
+            _actorId = RequireId(value: actorId, parameterName: nameof(actorId));
+            _attributionId = attributionId;
+            _sessionId = RequireId(value: sessionId, parameterName: nameof(sessionId));
+            _roleId = string.IsNullOrWhiteSpace(value: roleId) ? BuiltInAgentRoleIds.Agent : roleId.Trim();
             _worldId = worldId?.Trim() ?? "";
-            _grants = grants ?? throw new ArgumentNullException(nameof(grants));
+            _grants = grants ?? throw new ArgumentNullException(paramName: nameof(grants));
             _memoryScope = memoryScope;
             _hasBoundMemoryScope = hasBoundMemoryScope;
             _trusted = true;
@@ -140,6 +126,9 @@ namespace CoreAI.Authority
 
         /// <summary>Durable identity used for memory, quotas, ownership, and audit.</summary>
         public string ActorId => _actorId ?? "";
+
+        /// <summary>Actor label used for audit records, including a mod-owned agent acting under this identity.</summary>
+        public string AttributionId => _attributionId ?? ActorId;
 
         /// <summary>Connection identity used only for cancellation.</summary>
         public string SessionId => _sessionId ?? "";
@@ -163,18 +152,28 @@ namespace CoreAI.Authority
 
         internal bool HasBoundMemoryScope => _hasBoundMemoryScope;
 
+        internal ActorContext ForModAgent(string originTag, string worldId, string roleId, AgentMemoryScope memoryScope)
+        {
+            AssertTrusted();
+            return new ActorContext(actorId: ActorId, sessionId: SessionId, roleId: roleId, worldId: worldId,
+                grants: Grants, memoryScope: memoryScope, hasBoundMemoryScope: true, attributionId: originTag);
+        }
+
         internal ActorContext BindMemoryScope(AgentMemoryScope scope)
         {
             AssertTrusted();
-            return new ActorContext(ActorId, SessionId, RoleId, WorldId, Grants, scope, true);
+            return new ActorContext(actorId: ActorId, sessionId: SessionId, roleId: RoleId, worldId: WorldId,
+                grants: Grants, memoryScope: scope, hasBoundMemoryScope: true, attributionId: _attributionId);
         }
 
         /// <summary>Creates a copy whose grants are intersected with a narrower set.</summary>
         public ActorContext NarrowGrants(ActorGrantSet restriction)
         {
             AssertTrusted();
-            ActorGrantSet narrowed = _grants.NarrowTo(restriction);
-            return new ActorContext(ActorId, SessionId, RoleId, WorldId, narrowed, MemoryScope, HasBoundMemoryScope);
+            ActorGrantSet narrowed = _grants.NarrowTo(restriction: restriction);
+            return new ActorContext(actorId: ActorId, sessionId: SessionId, roleId: RoleId, worldId: WorldId,
+                grants: narrowed, memoryScope: MemoryScope, hasBoundMemoryScope: HasBoundMemoryScope,
+                attributionId: _attributionId);
         }
 
         internal static ActorContext IssueRestricted(
@@ -185,18 +184,14 @@ namespace CoreAI.Authority
             ActorGrantSet grants,
             AgentMemoryScope memoryScope)
         {
-            if (grants == null)
-            {
-                throw new ArgumentNullException(nameof(grants));
-            }
+            if (grants == null) throw new ArgumentNullException(paramName: nameof(grants));
 
             if (grants.IsUnrestricted)
-            {
                 throw new InvalidOperationException(
-                    "Unrestricted actor contexts require a host composition capability.");
-            }
+                    message: "Unrestricted actor contexts require a host composition capability.");
 
-            return new ActorContext(actorId, sessionId, roleId, worldId, grants, memoryScope);
+            return new ActorContext(actorId: actorId, sessionId: sessionId, roleId: roleId, worldId: worldId,
+                grants: grants, memoryScope: memoryScope);
         }
 
         internal static ActorContext IssueForComposition(
@@ -207,30 +202,27 @@ namespace CoreAI.Authority
             string worldId,
             AgentMemoryScope memoryScope)
         {
-            ActorIdentityComposition.AssertIssuanceCapability(issuanceCapability);
+            ActorIdentityComposition.AssertIssuanceCapability(issuanceCapability: issuanceCapability);
             return new ActorContext(
-                actorId,
-                sessionId,
-                roleId,
-                worldId,
-                ActorGrantSet.Unrestricted,
-                memoryScope);
+                actorId: actorId,
+                sessionId: sessionId,
+                roleId: roleId,
+                worldId: worldId,
+                grants: ActorGrantSet.Unrestricted,
+                memoryScope: memoryScope);
         }
 
         internal void AssertTrusted()
         {
             if (!_trusted)
-            {
-                throw new InvalidOperationException("Actor context was not issued by an identity provider.");
-            }
+                throw new InvalidOperationException(message: "Actor context was not issued by an identity provider.");
         }
 
         private static string RequireId(string value, string parameterName)
         {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                throw new ArgumentException("Actor and session identifiers must be non-empty strings.", parameterName);
-            }
+            if (string.IsNullOrWhiteSpace(value: value))
+                throw new ArgumentException(message: "Actor and session identifiers must be non-empty strings.",
+                    paramName: parameterName);
 
             return value.Trim();
         }

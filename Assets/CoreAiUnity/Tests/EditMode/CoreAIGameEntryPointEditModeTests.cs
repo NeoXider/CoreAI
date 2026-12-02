@@ -34,14 +34,15 @@ namespace CoreAI.Tests.EditMode
             StubOrchestrator orchestrator = new();
             AgentMemoryPolicy policy = new();
             StubMemoryStore memoryStore = new();
-            CoreAIGameEntryPoint entryPoint = new(logger, orchestrator, policy, memoryStore);
+            CoreAIGameEntryPoint entryPoint = new(logger: logger, orchestrator: orchestrator, policy: policy,
+                memoryStore: memoryStore);
 
             entryPoint.Start();
 
-            Assert.AreSame(orchestrator, CoreAIAgent.Orchestrator);
-            Assert.AreSame(policy, CoreAIAgent.Policy);
-            Assert.AreSame(memoryStore, CoreAIAgent.MemoryStore);
-            Assert.AreEqual(0, logger.WarnCount);
+            Assert.AreSame(expected: orchestrator, actual: CoreAIAgent.Orchestrator);
+            Assert.AreSame(expected: policy, actual: CoreAIAgent.Policy);
+            Assert.AreSame(expected: memoryStore, actual: CoreAIAgent.MemoryStore);
+            Assert.AreEqual(expected: 0, actual: logger.WarnCount);
             entryPoint.Dispose();
         }
 
@@ -52,24 +53,28 @@ namespace CoreAI.Tests.EditMode
             StubOrchestrator orchestrator1 = new();
             AgentMemoryPolicy policy1 = new();
             StubMemoryStore memoryStore1 = new();
-            CoreAIGameEntryPoint first = new(logger1, orchestrator1, policy1, memoryStore1);
+            CoreAIGameEntryPoint first = new(logger: logger1, orchestrator: orchestrator1, policy: policy1,
+                memoryStore: memoryStore1);
 
             TestLogger logger2 = new();
             StubOrchestrator orchestrator2 = new();
             AgentMemoryPolicy policy2 = new();
             StubMemoryStore memoryStore2 = new();
-            CoreAIGameEntryPoint second = new(logger2, orchestrator2, policy2, memoryStore2);
+            CoreAIGameEntryPoint second = new(logger: logger2, orchestrator: orchestrator2, policy: policy2,
+                memoryStore: memoryStore2);
 
             first.Start();
             second.Start();
 
-            Assert.AreSame(orchestrator1, CoreAIAgent.Orchestrator);
-            Assert.AreSame(policy1, CoreAIAgent.Policy);
-            Assert.AreSame(memoryStore1, CoreAIAgent.MemoryStore);
+            Assert.AreSame(expected: orchestrator1, actual: CoreAIAgent.Orchestrator);
+            Assert.AreSame(expected: policy1, actual: CoreAIAgent.Policy);
+            Assert.AreSame(expected: memoryStore1, actual: CoreAIAgent.MemoryStore);
             // Duplicate-start is reported via Debug (not Warn) to keep the console quiet
             // when additive scenes / tests legitimately spin up a second LifetimeScope.
-            Assert.AreEqual(1, logger2.DebugCount, "Duplicate start should be reported exactly once via Debug.");
-            Assert.AreEqual(0, logger2.WarnCount, "Duplicate start must not emit a Warning.");
+            Assert.AreEqual(expected: 1, actual: logger2.DebugCount,
+                message: "Duplicate start should be reported exactly once via Debug.");
+            Assert.AreEqual(expected: 0, actual: logger2.WarnCount,
+                message: "Duplicate start must not emit a Warning.");
 
             first.Dispose();
             second.Dispose();
@@ -80,9 +85,10 @@ namespace CoreAI.Tests.EditMode
         {
             TestLogger logger1 = new();
             StubOrchestrator orchestrator1 = new();
-            CoreAIGameEntryPoint first = new(logger1, orchestrator1, new AgentMemoryPolicy(), new StubMemoryStore());
+            CoreAIGameEntryPoint first = new(logger: logger1, orchestrator: orchestrator1,
+                policy: new AgentMemoryPolicy(), memoryStore: new StubMemoryStore());
             first.Start();
-            Assert.AreSame(orchestrator1, CoreAIAgent.Orchestrator);
+            Assert.AreSame(expected: orchestrator1, actual: CoreAIAgent.Orchestrator);
 
             // Simulates the SubsystemRegistration hook (Enter Play Mode without Domain Reload):
             // the stale _isInitialized guard is cleared alongside the facade.
@@ -91,13 +97,14 @@ namespace CoreAI.Tests.EditMode
 
             TestLogger logger2 = new();
             StubOrchestrator orchestrator2 = new();
-            CoreAIGameEntryPoint second = new(logger2, orchestrator2, new AgentMemoryPolicy(), new StubMemoryStore());
+            CoreAIGameEntryPoint second = new(logger: logger2, orchestrator: orchestrator2,
+                policy: new AgentMemoryPolicy(), memoryStore: new StubMemoryStore());
             second.Start();
 
-            Assert.AreSame(orchestrator2, CoreAIAgent.Orchestrator,
-                "After the guard is reset a new entry point must become owner and re-initialize the facade.");
-            Assert.AreEqual(0, logger2.DebugCount,
-                "The fresh entry point must initialize as owner, not report a duplicate start.");
+            Assert.AreSame(expected: orchestrator2, actual: CoreAIAgent.Orchestrator,
+                message: "After the guard is reset a new entry point must become owner and re-initialize the facade.");
+            Assert.AreEqual(expected: 0, actual: logger2.DebugCount,
+                message: "The fresh entry point must initialize as owner, not report a duplicate start.");
 
             first.Dispose();
             second.Dispose();
@@ -131,7 +138,7 @@ namespace CoreAI.Tests.EditMode
         {
             public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(

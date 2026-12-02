@@ -23,13 +23,14 @@ namespace CoreAI.Tests.EditMode
     public sealed class PrReviewPersistenceEditModeTests
     {
         private string _root;
-        private readonly List<AuditLogWriter> _writers = new List<AuditLogWriter>();
+        private readonly List<AuditLogWriter> _writers = new();
 
         [SetUp]
         public void SetUp()
         {
-            _root = Path.Combine(Application.temporaryCachePath, "PrReviewPersistence_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_root);
+            _root = Path.Combine(path1: Application.temporaryCachePath,
+                path2: "PrReviewPersistence_" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: _root);
         }
 
         [TearDown]
@@ -40,65 +41,73 @@ namespace CoreAI.Tests.EditMode
                 writer.SimulateWriteFailureForTesting = null;
                 writer.Dispose();
             }
+
             _writers.Clear();
-            if (Directory.Exists(_root)) Directory.Delete(_root, true);
+            if (Directory.Exists(path: _root)) Directory.Delete(path: _root, recursive: true);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public async Task MEM001_ReadMigrationWaitsForReceiptAndRetainsRefusedGeneration(bool transaction)
         {
             const string role = "teacher";
             const string original = "{\"Summary\":\"legacy fact\"}";
-            string legacy = Path.Combine(_root, role + ".json");
-            string canonical = Path.Combine(_root, AgentMemoryFileKey.FileStem(role) + ".json");
-            File.WriteAllText(legacy, original);
+            string legacy = Path.Combine(path1: _root, path2: role + ".json");
+            string canonical = Path.Combine(path1: _root, path2: AgentMemoryFileKey.FileStem(roleId: role) + ".json");
+            File.WriteAllText(path: legacy, contents: original);
             int pendingBefore = FileConversationSummaryStore.PendingConfirmationCount;
             int confirmations = 0;
             bool recovery = false;
-            TaskCompletionSource<bool> entered = new TaskCompletionSource<bool>();
-            TaskCompletionSource<bool> receipt = new TaskCompletionSource<bool>();
-            FileConversationSummaryStore store = new FileConversationSummaryStore(_root,
+            TaskCompletionSource<bool> entered = new();
+            TaskCompletionSource<bool> receipt = new();
+            FileConversationSummaryStore store = new(rootDirectory: _root,
                 afterWriteAsync: token =>
                 {
-                    Assert.IsFalse(token.CanBeCanceled, "An already committed migration must confirm independently of caller cancellation.");
+                    Assert.IsFalse(condition: token.CanBeCanceled,
+                        message: "An already committed migration must confirm independently of caller cancellation.");
                     confirmations++;
-                    entered.TrySetResult(true);
-                    return recovery ? Task.FromResult(true) : receipt.Task;
+                    entered.TrySetResult(result: true);
+                    return recovery ? Task.FromResult(result: true) : receipt.Task;
                 });
-            Task<string> operation = ReadSummary(store, role, transaction);
+            Task<string> operation = ReadSummary(store: store, role: role, transaction: transaction);
             try
             {
                 Task first = await Task.WhenAny(entered.Task, operation);
-                Assert.AreSame(entered.Task, first, "A read that copies and renames storage must enter the supplied receipt hook.");
-                Assert.IsFalse(operation.IsCompleted, "Migration cannot report success while its receipt remains pending.");
-                Assert.IsTrue(File.Exists(canonical));
-                Assert.IsFalse(File.Exists(legacy));
-                Assert.AreEqual(original, File.ReadAllText(canonical));
-                Assert.AreEqual(original, File.ReadAllText(legacy + ".legacy"));
-                receipt.TrySetResult(false);
-                Exception refusal = await Capture(operation);
-                Assert.IsInstanceOf<IOException>(refusal, "A refused receipt must remain an observable failed read/open.");
-                Assert.AreEqual(1, confirmations);
-                Assert.AreEqual(pendingBefore + 1, FileConversationSummaryStore.PendingConfirmationCount);
+                Assert.AreSame(expected: entered.Task, actual: first,
+                    message: "A read that copies and renames storage must enter the supplied receipt hook.");
+                Assert.IsFalse(condition: operation.IsCompleted,
+                    message: "Migration cannot report success while its receipt remains pending.");
+                Assert.IsTrue(condition: File.Exists(path: canonical));
+                Assert.IsFalse(condition: File.Exists(path: legacy));
+                Assert.AreEqual(expected: original, actual: File.ReadAllText(path: canonical));
+                Assert.AreEqual(expected: original, actual: File.ReadAllText(path: legacy + ".legacy"));
+                receipt.TrySetResult(result: false);
+                Exception refusal = await Capture(task: operation);
+                Assert.IsInstanceOf<IOException>(actual: refusal,
+                    message: "A refused receipt must remain an observable failed read/open.");
+                Assert.AreEqual(expected: 1, actual: confirmations);
+                Assert.AreEqual(expected: pendingBefore + 1,
+                    actual: FileConversationSummaryStore.PendingConfirmationCount);
                 store.Dispose();
 
                 recovery = true;
-                using FileConversationSummaryStore peer = new FileConversationSummaryStore(_root);
-                Assert.AreEqual("legacy fact", await ReadSummary(peer, role, transaction));
-                Assert.GreaterOrEqual(confirmations, 2, "A new peer must confirm the retained mutation rather than forget it.");
-                Assert.AreEqual(pendingBefore, FileConversationSummaryStore.PendingConfirmationCount);
-                Assert.AreEqual(original, File.ReadAllText(legacy + ".legacy"));
-                Assert.AreEqual(original, File.ReadAllText(canonical));
+                using FileConversationSummaryStore peer = new(rootDirectory: _root);
+                Assert.AreEqual(expected: "legacy fact",
+                    actual: await ReadSummary(store: peer, role: role, transaction: transaction));
+                Assert.GreaterOrEqual(arg1: confirmations, arg2: 2,
+                    message: "A new peer must confirm the retained mutation rather than forget it.");
+                Assert.AreEqual(expected: pendingBefore, actual: FileConversationSummaryStore.PendingConfirmationCount);
+                Assert.AreEqual(expected: original, actual: File.ReadAllText(path: legacy + ".legacy"));
+                Assert.AreEqual(expected: original, actual: File.ReadAllText(path: canonical));
             }
             finally
             {
                 recovery = true;
-                receipt.TrySetResult(true);
-                await Capture(operation);
+                receipt.TrySetResult(result: true);
+                await Capture(task: operation);
                 store.Dispose();
-                using FileConversationSummaryStore cleanup = new FileConversationSummaryStore(_root);
-                await cleanup.LoadSummaryAsync(role);
+                using FileConversationSummaryStore cleanup = new(rootDirectory: _root);
+                await cleanup.LoadSummaryAsync(roleId: role);
             }
         }
 
@@ -106,180 +115,238 @@ namespace CoreAI.Tests.EditMode
         public async Task MEM001_CanonicalReadDoesNotInventAWriteReceipt()
         {
             const string role = "teacher";
-            string canonical = Path.Combine(_root, AgentMemoryFileKey.FileStem(role) + ".json");
-            File.WriteAllText(canonical, "{\"RoleId\":\"teacher\",\"Summary\":\"already canonical\"}");
+            string canonical = Path.Combine(path1: _root, path2: AgentMemoryFileKey.FileStem(roleId: role) + ".json");
+            File.WriteAllText(path: canonical, contents: "{\"RoleId\":\"teacher\",\"Summary\":\"already canonical\"}");
             int calls = 0;
-            using FileConversationSummaryStore store = new FileConversationSummaryStore(_root,
-                afterWriteAsync: token => { calls++; return Task.FromResult(false); });
-            Assert.AreEqual("already canonical", await store.LoadSummaryAsync(role));
-            Assert.AreEqual(0, calls, "A read without a mutation needs no persistence acknowledgement.");
-            Assert.AreEqual(1, Directory.EnumerateFiles(_root).Count());
+            using FileConversationSummaryStore store = new(rootDirectory: _root,
+                afterWriteAsync: token =>
+                {
+                    calls++;
+                    return Task.FromResult(result: false);
+                });
+            Assert.AreEqual(expected: "already canonical", actual: await store.LoadSummaryAsync(roleId: role));
+            Assert.AreEqual(expected: 0, actual: calls,
+                message: "A read without a mutation needs no persistence acknowledgement.");
+            Assert.AreEqual(expected: 1, actual: Directory.EnumerateFiles(path: _root).Count());
         }
 
         private static async Task<string> ReadSummary(FileConversationSummaryStore store, string role, bool transaction)
         {
-            if (!transaction) return await store.LoadSummaryAsync(role);
-            using ConversationSummaryTransaction snapshot = await store.OpenSummaryTransactionAsync(role);
+            if (!transaction) return await store.LoadSummaryAsync(roleId: role);
+            using ConversationSummaryTransaction snapshot = await store.OpenSummaryTransactionAsync(roleId: role);
             return snapshot.Summary;
         }
 
 #if COREAI_LLM
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public async Task AUD001_ValidPostMarshalToolSnapshotDoesNotPoisonFlushOrDisposal(bool disposeFlush)
         {
-            CoreAI.Composition.GlobalMessagePipeMinimalBootstrap.EnsureInitializedForLlmDiagnostics();
-            AuditLogWriter writer = NewWriter(_root);
+            Composition.GlobalMessagePipeMinimalBootstrap.EnsureInitializedForLlmDiagnostics();
+            AuditLogWriter writer = NewWriter(folder: _root);
             writer.SimulateWriteFailureForTesting = () => true;
-            RecordingForwarder audit = new RecordingForwarder(writer);
-            string fullResult = new string('a', 1999) + char.ConvertFromUtf32(0x1F600) + "z";
-            Assert.IsTrue(IsWellFormedUnicode(fullResult));
-            CoreAISettingsOptions settings = new CoreAISettingsOptions
+            RecordingForwarder audit = new(target: writer);
+            string fullResult = new string(c: 'a', count: 1999) + char.ConvertFromUtf32(utf32: 0x1F600) + "z";
+            Assert.IsTrue(condition: IsWellFormedUnicode(text: fullResult));
+            CoreAISettingsOptions settings = new()
             {
                 LogToolCallResults = true, LogToolCalls = false, LogToolCallArguments = false,
                 LogMeaiToolCallingSteps = false, MaxToolResultChars = 8000, DefaultToolTimeoutMs = 0
             };
             int invocations = 0;
-            DelegateLlmTool tool = new DelegateLlmTool("boundary_result", "Return valid Unicode.",
-                (Func<string>)(() => { invocations++; return fullResult; }));
-            MeaiLlmClient client = new MeaiLlmClient(new OneToolChatClient(),
-                GameLoggerUnscopedFallback.Instance, settings, true);
-            writer.Record(Healthy("before"));
-            using (ToolCallAuditInterceptor interceptor = new ToolCallAuditInterceptor(audit))
+            DelegateLlmTool tool = new(name: "boundary_result", description: "Return valid Unicode.",
+                action: (Func<string>)(() =>
+                {
+                    invocations++;
+                    return fullResult;
+                }));
+            MeaiLlmClient client = new(innerClient: new OneToolChatClient(),
+                logger: GameLoggerUnscopedFallback.Instance, settings: settings, supportsNativeToolCalling: true);
+            writer.Record(entry: Healthy(trace: "before"));
+            using (ToolCallAuditInterceptor interceptor = new(auditLog: audit))
             {
-                LlmCompletionResult completion = await client.CompleteAsync(new LlmCompletionRequest
+                LlmCompletionResult completion = await client.CompleteAsync(request: new LlmCompletionRequest
                 {
                     ActorId = "actor-a", AgentRoleId = "builder", TraceId = "unicode-tool",
                     UserPayload = "Produce the boundary result.", Tools = new[] { tool }
                 });
-                Assert.IsTrue(completion.Ok, completion.Error);
+                Assert.IsTrue(condition: completion.Ok, message: completion.Error);
             }
-            Assert.AreEqual(1, invocations);
-            Assert.AreEqual(1, audit.Entries.Count);
-            Assert.AreEqual("unicode-tool", audit.Entries.Single().TraceId);
-            Assert.AreEqual("actor-a", audit.Entries.Single().Actor);
-            Assert.IsNotEmpty(audit.Entries.Single().ResultDetail,
-                "The policy's post-marshalling diagnostic must actually enter the interceptor.");
-            writer.Record(Healthy("after"));
+
+            Assert.AreEqual(expected: 1, actual: invocations);
+            Assert.AreEqual(expected: 1, actual: audit.Entries.Count);
+            Assert.AreEqual(expected: "unicode-tool", actual: audit.Entries.Single().TraceId);
+            Assert.AreEqual(expected: "actor-a", actual: audit.Entries.Single().Actor);
+            Assert.IsNotEmpty(aString: audit.Entries.Single().ResultDetail,
+                message: "The policy's post-marshalling diagnostic must actually enter the interceptor.");
+            writer.Record(entry: Healthy(trace: "after"));
             writer.FlushForTesting();
-            Assert.IsFalse(File.Exists(writer.FilePath), "The controlled pre-write refusal must leave the batch pending.");
+            Assert.IsFalse(condition: File.Exists(path: writer.FilePath),
+                message: "The controlled pre-write refusal must leave the batch pending.");
             writer.SimulateWriteFailureForTesting = null;
             if (disposeFlush)
             {
                 writer.Dispose();
-                AuditLogWriter peer = NewWriter(_root);
-                peer.Record(Healthy("next"));
+                AuditLogWriter peer = NewWriter(folder: _root);
+                peer.Record(entry: Healthy(trace: "next"));
                 peer.FlushForTesting();
             }
             else
             {
                 writer.FlushForTesting();
                 writer.FlushForTesting();
-                writer.Record(Healthy("next"));
+                writer.Record(entry: Healthy(trace: "next"));
                 writer.FlushForTesting();
             }
 
-            List<AuditEntry> persisted = AuditLogVerifier.ReadAll(writer.FilePath);
-            CollectionAssert.AreEqual(new[] { "before", "unicode-tool", "after", "next" },
-                persisted.Select(entry => entry.TraceId).ToArray(),
-                "A normal tool diagnostic cannot repeatedly hold healthy accepted entries behind its batch.");
-            Assert.AreEqual(4, persisted.Select(entry => entry.TraceId).Distinct().Count());
-            Assert.AreEqual(0, writer.DroppedCount);
-            Assert.IsTrue(IsWellFormedUnicode(persisted.Single(entry => entry.TraceId == "unicode-tool").ResultDetail));
-            AuditVerifyResult verified = AuditLogVerifier.Verify(writer.FilePath);
-            Assert.IsTrue(verified.Ok, verified.Error);
-            Assert.AreEqual(4, verified.LineCount);
+            List<AuditEntry> persisted = AuditLogVerifier.ReadAll(filePath: writer.FilePath);
+            CollectionAssert.AreEqual(expected: new[] { "before", "unicode-tool", "after", "next" },
+                actual: persisted.Select(entry => entry.TraceId).ToArray(),
+                message: "A normal tool diagnostic cannot repeatedly hold healthy accepted entries behind its batch.");
+            Assert.AreEqual(expected: 4, actual: persisted.Select(entry => entry.TraceId).Distinct().Count());
+            Assert.AreEqual(expected: 0, actual: writer.DroppedCount);
+            Assert.IsTrue(
+                condition: IsWellFormedUnicode(text: persisted.Single(entry => entry.TraceId == "unicode-tool")
+                    .ResultDetail));
+            AuditVerifyResult verified = AuditLogVerifier.Verify(filePath: writer.FilePath);
+            Assert.IsTrue(condition: verified.Ok, message: verified.Error);
+            Assert.AreEqual(expected: 4, actual: verified.LineCount);
         }
 
         private sealed class RecordingForwarder : IAuditLog
         {
             private readonly IAuditLog _target;
-            internal readonly List<AuditEntry> Entries = new List<AuditEntry>();
-            internal RecordingForwarder(IAuditLog target) { _target = target; }
-            public void Record(AuditEntry entry) { Entries.Add(entry); _target.Record(entry); }
+            internal readonly List<AuditEntry> Entries = new();
+
+            internal RecordingForwarder(IAuditLog target)
+            {
+                _target = target;
+            }
+
+            public void Record(AuditEntry entry)
+            {
+                Entries.Add(item: entry);
+                _target.Record(entry: entry);
+            }
         }
 
         private sealed class OneToolChatClient : MEAI.IChatClient
         {
             private int _calls;
+
             public Task<MEAI.ChatResponse> GetResponseAsync(IEnumerable<MEAI.ChatMessage> messages,
                 MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
             {
                 _calls++;
                 MEAI.ChatMessage response = _calls == 1
-                    ? new MEAI.ChatMessage(MEAI.ChatRole.Assistant, new List<MEAI.AIContent>
-                        { new MEAI.FunctionCallContent("boundary-call", "boundary_result", new Dictionary<string, object>()) })
-                    : new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "done");
-                return Task.FromResult(new MEAI.ChatResponse(response));
+                    ? new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, contents: new List<MEAI.AIContent>
+                    {
+                        new MEAI.FunctionCallContent(callId: "boundary-call", name: "boundary_result",
+                            arguments: new Dictionary<string, object>())
+                    })
+                    : new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, content: "done");
+                return Task.FromResult(result: new MEAI.ChatResponse(message: response));
             }
-            public IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<MEAI.ChatMessage> messages,
-                MEAI.ChatOptions options = null, CancellationToken cancellationToken = default) =>
-                throw new NotSupportedException("This fixture drives the production buffered native tool loop.");
-            public object GetService(Type type, object key = null) => null;
-            public void Dispose() { }
+
+            public IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
+                IEnumerable<MEAI.ChatMessage> messages,
+                MEAI.ChatOptions options = null, CancellationToken cancellationToken = default)
+            {
+                throw new NotSupportedException(
+                    message: "This fixture drives the production buffered native tool loop.");
+            }
+
+            public object GetService(Type type, object key = null)
+            {
+                return null;
+            }
+
+            public void Dispose()
+            {
+            }
         }
 #endif
 
-        [TestCase("split")]
-        [TestCase("pair")]
-        [TestCase("ascii")]
+        [TestCase(arg: "split")]
+        [TestCase(arg: "pair")]
+        [TestCase(arg: "ascii")]
         public async Task AUD002_LogClippingPreservesUnicodeInMessageScriptAndToolSurface(string boundary)
         {
-            string prefix = boundary == "split" ? "a" + char.ConvertFromUtf32(0x1F600)
-                : boundary == "pair" ? char.ConvertFromUtf32(0x1F600) : "ab";
-            string original = prefix + new string('x', 20);
-            LuaLogService logs = new LuaLogService(maximumMessageCharacters: 16,
+            string prefix = boundary == "split" ? "a" + char.ConvertFromUtf32(utf32: 0x1F600)
+                : boundary == "pair" ? char.ConvertFromUtf32(utf32: 0x1F600) : "ab";
+            string original = prefix + new string(c: 'x', count: 20);
+            LuaLogService logs = new(maximumMessageCharacters: 16,
                 maximumRetainedCharacters: 1024, mirrorErrorsToUnityConsole: false);
-            logs.Append(new LuaLogEntry { ModId = "m", Message = original, ScriptName = original,
-                Level = LuaLogLevel.Print });
-            IReadOnlyList<LuaLogEntry> returned = logs.Query(new LuaLogQuery { ModId = "m", MaxCount = 10 });
-            Assert.AreEqual(1, returned.Count);
-            LuaLogEntry entry = returned[0];
-            Assert.AreEqual("m", entry.ModId);
-            Assert.IsTrue(IsWellFormedUnicode(entry.Message), "Clipping a valid message must not create a lone surrogate.");
-            Assert.IsTrue(IsWellFormedUnicode(entry.ScriptName), "Script-name clipping has the same Unicode contract.");
-            Assert.LessOrEqual(entry.Message.Length, 16);
-            Assert.LessOrEqual(entry.ScriptName.Length, 16);
-            StringAssert.EndsWith("...[truncated]", entry.Message);
-            StringAssert.EndsWith("...[truncated]", entry.ScriptName);
-            if (boundary == "split") Assert.AreEqual("a...[truncated]", entry.Message);
-            else Assert.AreEqual(prefix + "...[truncated]", entry.Message);
+            logs.Append(entry: new LuaLogEntry
+            {
+                ModId = "m", Message = original, ScriptName = original,
+                Level = LuaLogLevel.Print
+            });
+            IReadOnlyList<LuaLogEntry> returned = logs.Query(query: new LuaLogQuery { ModId = "m", MaxCount = 10 });
+            Assert.AreEqual(expected: 1, actual: returned.Count);
+            LuaLogEntry entry = returned[index: 0];
+            Assert.AreEqual(expected: "m", actual: entry.ModId);
+            Assert.IsTrue(condition: IsWellFormedUnicode(text: entry.Message),
+                message: "Clipping a valid message must not create a lone surrogate.");
+            Assert.IsTrue(condition: IsWellFormedUnicode(text: entry.ScriptName),
+                message: "Script-name clipping has the same Unicode contract.");
+            Assert.LessOrEqual(arg1: entry.Message.Length, arg2: 16);
+            Assert.LessOrEqual(arg1: entry.ScriptName.Length, arg2: 16);
+            StringAssert.EndsWith(expected: "...[truncated]", actual: entry.Message);
+            StringAssert.EndsWith(expected: "...[truncated]", actual: entry.ScriptName);
+            if (boundary == "split") Assert.AreEqual(expected: "a...[truncated]", actual: entry.Message);
+            else Assert.AreEqual(expected: prefix + "...[truncated]", actual: entry.Message);
             string snapshot = entry.Message;
             entry.Message = "caller mutation";
-            Assert.AreEqual(snapshot, logs.Query(new LuaLogQuery { ModId = "m", MaxCount = 10 })[0].Message);
-            UTF8Encoding strict = new UTF8Encoding(false, true);
-            string formatted = LuaLogFormatter.ToPromptText(logs.Query(new LuaLogQuery { ModId = "m", MaxCount = 10 }), 6000);
-            Assert.DoesNotThrow(() => strict.GetBytes(formatted));
-            string json = await new GetModLogsLlmTool(logs).ExecuteAsync(mod_id: "m");
-            Assert.DoesNotThrow(() => strict.GetBytes(json));
-            Assert.LessOrEqual(logs.RetainedCharacters, 1024);
+            Assert.AreEqual(expected: snapshot,
+                actual: logs.Query(query: new LuaLogQuery { ModId = "m", MaxCount = 10 })[index: 0].Message);
+            UTF8Encoding strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            string formatted =
+                LuaLogFormatter.ToPromptText(entries: logs.Query(query: new LuaLogQuery { ModId = "m", MaxCount = 10 }),
+                    maxChars: 6000);
+            Assert.DoesNotThrow(() => strict.GetBytes(s: formatted));
+            string json = await new GetModLogsLlmTool(logService: logs).ExecuteAsync(mod_id: "m");
+            Assert.DoesNotThrow(() => strict.GetBytes(s: json));
+            Assert.LessOrEqual(arg1: logs.RetainedCharacters, arg2: 1024);
         }
 
         private AuditLogWriter NewWriter(string folder)
         {
-            AuditLogWriter writer = new AuditLogWriter(folder,
-                new AuditLogWriterOptions { DiagnosticSink = (level, message) => { } });
-            _writers.Add(writer);
+            AuditLogWriter writer = new(folder: folder,
+                options: new AuditLogWriterOptions { DiagnosticSink = (level, message) => { } });
+            _writers.Add(item: writer);
             return writer;
         }
 
-        private static AuditEntry Healthy(string trace) => AuditEntry.ForToolCall(0, trace, "healthy-actor",
-            "model", "prompt", "healthy", "{}", "allowed", "ok", "healthy detail", 0);
+        private static AuditEntry Healthy(string trace)
+        {
+            return AuditEntry.ForToolCall(seq: 0, traceId: trace, actor: "healthy-actor",
+                model: "model", promptHash: "prompt", toolName: "healthy", args: "{}", policyDecision: "allowed",
+                result: "ok", resultDetail: "healthy detail", durationMs: 0);
+        }
 
         private static async Task<Exception> Capture(Task task)
         {
-            try { await task; return null; }
-            catch (Exception exception) { return exception; }
+            try
+            {
+                await task;
+                return null;
+            }
+            catch (Exception exception)
+            {
+                return exception;
+            }
         }
 
         private static bool IsWellFormedUnicode(string text)
         {
             for (int index = 0; index < text.Length; index++)
             {
-                if (char.IsLowSurrogate(text[index])) return false;
-                if (!char.IsHighSurrogate(text[index])) continue;
-                if (index + 1 >= text.Length || !char.IsLowSurrogate(text[++index])) return false;
+                if (char.IsLowSurrogate(c: text[index: index])) return false;
+                if (!char.IsHighSurrogate(c: text[index: index])) continue;
+                if (index + 1 >= text.Length || !char.IsLowSurrogate(c: text[index: ++index])) return false;
             }
+
             return true;
         }
     }

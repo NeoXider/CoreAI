@@ -18,40 +18,56 @@ namespace CoreAI.Tests.EditMode
     {
         [Test]
         public void NoneMode_NeverInterpretsProse(
-            [Values(true, false)] bool native,
-            [Values(true, false)] bool? fallback)
+            [Values(arg1: true, arg2: false)]
+            bool native,
+            [Values(arg1: true, arg2: false)]
+            bool? fallback)
         {
-            Assert.IsFalse(LlmToolChannelPolicy.InterpretsProse(native, fallback, LlmToolChoiceMode.None));
+            Assert.IsFalse(condition: LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: native,
+                explicitNativeFallback: fallback, toolMode: LlmToolChoiceMode.None));
         }
 
         [Test]
         public void TextEndpoint_InterpretsProse_InEveryToolModeExceptNone(
-            [Values(LlmToolChoiceMode.Auto, LlmToolChoiceMode.RequireAny, LlmToolChoiceMode.RequireSpecific)] LlmToolChoiceMode mode)
+            [Values(arg1: LlmToolChoiceMode.Auto, arg2: LlmToolChoiceMode.RequireAny,
+                arg3: LlmToolChoiceMode.RequireSpecific)]
+            LlmToolChoiceMode mode)
         {
-            Assert.IsTrue(LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: false, explicitNativeFallback: null, toolMode: mode));
-            Assert.IsTrue(LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: false, explicitNativeFallback: false, toolMode: mode));
+            Assert.IsTrue(condition: LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: false,
+                explicitNativeFallback: null, toolMode: mode));
+            Assert.IsTrue(condition: LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: false,
+                explicitNativeFallback: false, toolMode: mode));
         }
 
         [Test]
         public void NativeEndpoint_WithoutExplicitFallback_NeverInterpretsProse(
-            [Values(LlmToolChoiceMode.Auto, LlmToolChoiceMode.RequireAny, LlmToolChoiceMode.RequireSpecific)] LlmToolChoiceMode mode)
+            [Values(arg1: LlmToolChoiceMode.Auto, arg2: LlmToolChoiceMode.RequireAny,
+                arg3: LlmToolChoiceMode.RequireSpecific)]
+            LlmToolChoiceMode mode)
         {
-            Assert.IsFalse(LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: true, explicitNativeFallback: null, toolMode: mode));
-            Assert.IsFalse(LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: true, explicitNativeFallback: false, toolMode: mode));
+            Assert.IsFalse(condition: LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: true,
+                explicitNativeFallback: null, toolMode: mode));
+            Assert.IsFalse(condition: LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: true,
+                explicitNativeFallback: false, toolMode: mode));
         }
 
         [Test]
         public void NativeEndpoint_WithExplicitFallback_InterpretsProse_InEveryToolModeExceptNone(
-            [Values(LlmToolChoiceMode.Auto, LlmToolChoiceMode.RequireAny, LlmToolChoiceMode.RequireSpecific)] LlmToolChoiceMode mode)
+            [Values(arg1: LlmToolChoiceMode.Auto, arg2: LlmToolChoiceMode.RequireAny,
+                arg3: LlmToolChoiceMode.RequireSpecific)]
+            LlmToolChoiceMode mode)
         {
-            Assert.IsTrue(LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: true, explicitNativeFallback: true, toolMode: mode));
+            Assert.IsTrue(condition: LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: true,
+                explicitNativeFallback: true, toolMode: mode));
         }
 
         [Test]
         public void DefaultToolMode_IsAuto()
         {
-            Assert.IsTrue(LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: false, explicitNativeFallback: null));
-            Assert.IsFalse(LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: true, explicitNativeFallback: null));
+            Assert.IsTrue(condition: LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: false,
+                explicitNativeFallback: null));
+            Assert.IsFalse(condition: LlmToolChannelPolicy.InterpretsProse(supportsNativeToolCalling: true,
+                explicitNativeFallback: null));
         }
     }
 }

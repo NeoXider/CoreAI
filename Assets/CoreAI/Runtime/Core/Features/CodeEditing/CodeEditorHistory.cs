@@ -31,10 +31,11 @@ namespace CoreAI.CodeEditing
         private long _lastPushTimestampMs;
         private long _retainedCharacters;
 
-        public CodeEditorHistory(long coalesceIntervalMs = DefaultCoalesceIntervalMs, int depthLimit = DefaultDepthLimit)
+        public CodeEditorHistory(long coalesceIntervalMs = DefaultCoalesceIntervalMs,
+            int depthLimit = DefaultDepthLimit)
         {
-            _coalesceIntervalMs = Math.Max(0, coalesceIntervalMs);
-            _depthLimit = Math.Max(1, depthLimit);
+            _coalesceIntervalMs = Math.Max(val1: 0, val2: coalesceIntervalMs);
+            _depthLimit = Math.Max(val1: 1, val2: depthLimit);
         }
 
         public int Count => _undo.Count;
@@ -42,21 +43,26 @@ namespace CoreAI.CodeEditing
         public bool CanUndo => _undo.Count > 1;
         public bool CanRedo => _redo.Count > 0;
         public long RetainedCharacterCount => _retainedCharacters;
-        public string CurrentText => _undo.Count > 0 ? _undo[_undo.Count - 1].Text : null;
+        public string CurrentText => _undo.Count > 0 ? _undo[index: _undo.Count - 1].Text : null;
 
-        public void Push(string text, int caretIndex, long timestampMs, bool forceNewEntry = false, int anchorIndex = -1)
+        public void Push(string text, int caretIndex, long timestampMs, bool forceNewEntry = false,
+            int anchorIndex = -1)
         {
-            text = ValidateText(text);
-            CodeEditorSnapshot snapshot = new(text, caretIndex, anchorIndex);
+            text = ValidateText(text: text);
+            CodeEditorSnapshot snapshot = new(text: text, caretIndex: caretIndex, anchorIndex: anchorIndex);
             ClearRedo();
             if (!forceNewEntry && _lastWasPush && _undo.Count > 0 &&
                 timestampMs >= _lastPushTimestampMs && timestampMs - _lastPushTimestampMs < _coalesceIntervalMs &&
-                !CrossesNewlineBoundary(_undo[_undo.Count - 1].Text, text))
+                !CrossesNewlineBoundary(previous: _undo[index: _undo.Count - 1].Text, current: text))
             {
-                _retainedCharacters -= _undo[_undo.Count - 1].Text.Length;
-                _undo[_undo.Count - 1] = snapshot;
+                _retainedCharacters -= _undo[index: _undo.Count - 1].Text.Length;
+                _undo[index: _undo.Count - 1] = snapshot;
             }
-            else _undo.Add(snapshot);
+            else
+            {
+                _undo.Add(item: snapshot);
+            }
+
             _retainedCharacters += text.Length;
             TrimToLimits();
             _lastWasPush = !forceNewEntry;
@@ -66,11 +72,16 @@ namespace CoreAI.CodeEditing
 
         public void AmendTop(string text, int caretIndex)
         {
-            text = ValidateText(text);
-            if (_undo.Count == 0) { Push(text, caretIndex, _lastPushTimestampMs, true); return; }
+            text = ValidateText(text: text);
+            if (_undo.Count == 0)
+            {
+                Push(text: text, caretIndex: caretIndex, timestampMs: _lastPushTimestampMs, forceNewEntry: true);
+                return;
+            }
+
             ClearRedo();
-            _retainedCharacters -= _undo[_undo.Count - 1].Text.Length;
-            _undo[_undo.Count - 1] = new CodeEditorSnapshot(text, caretIndex);
+            _retainedCharacters -= _undo[index: _undo.Count - 1].Text.Length;
+            _undo[index: _undo.Count - 1] = new CodeEditorSnapshot(text: text, caretIndex: caretIndex);
             _retainedCharacters += text.Length;
             TrimToLimits();
             Version++;
@@ -79,23 +90,24 @@ namespace CoreAI.CodeEditing
         public CodeEditorSnapshot? Undo(string currentText, int currentCaret, int currentAnchor = -1)
         {
             if (!CanUndo) return null;
-            currentText = ValidateText(currentText);
-            _retainedCharacters -= _undo[_undo.Count - 1].Text.Length;
-            _undo.RemoveAt(_undo.Count - 1);
-            _redo.Add(new CodeEditorSnapshot(currentText, currentCaret, currentAnchor));
+            currentText = ValidateText(text: currentText);
+            _retainedCharacters -= _undo[index: _undo.Count - 1].Text.Length;
+            _undo.RemoveAt(index: _undo.Count - 1);
+            _redo.Add(item: new CodeEditorSnapshot(text: currentText, caretIndex: currentCaret,
+                anchorIndex: currentAnchor));
             _retainedCharacters += currentText.Length;
             TrimToLimits();
             _lastWasPush = false;
             Version++;
-            return _undo[_undo.Count - 1];
+            return _undo[index: _undo.Count - 1];
         }
 
         public CodeEditorSnapshot? Redo()
         {
             if (_redo.Count == 0) return null;
-            CodeEditorSnapshot snapshot = _redo[_redo.Count - 1];
-            _redo.RemoveAt(_redo.Count - 1);
-            _undo.Add(snapshot);
+            CodeEditorSnapshot snapshot = _redo[index: _redo.Count - 1];
+            _redo.RemoveAt(index: _redo.Count - 1);
+            _undo.Add(item: snapshot);
             TrimToLimits();
             _lastWasPush = false;
             Version++;
@@ -125,8 +137,8 @@ namespace CoreAI.CodeEditing
                 // Keep the current snapshot; prune the oldest undo or farthest redo first.
                 List<CodeEditorSnapshot> oldest = _undo.Count > 1 ? _undo : _redo;
                 if (oldest.Count == 0) break;
-                _retainedCharacters -= oldest[0].Text.Length;
-                oldest.RemoveAt(0);
+                _retainedCharacters -= oldest[index: 0].Text.Length;
+                oldest.RemoveAt(index: 0);
             }
         }
 
@@ -134,16 +146,22 @@ namespace CoreAI.CodeEditing
         {
             text ??= "";
             if (text.Length > CodeEditorLimits.MaximumDocumentCharacters)
-                throw new ArgumentException("The document exceeds the configured editor limit.", nameof(text));
+                throw new ArgumentException(message: "The document exceeds the configured editor limit.",
+                    paramName: nameof(text));
             return text;
         }
 
-        private static bool CrossesNewlineBoundary(string previous, string current) => CountNewlines(previous) != CountNewlines(current);
+        private static bool CrossesNewlineBoundary(string previous, string current)
+        {
+            return CountNewlines(text: previous) != CountNewlines(text: current);
+        }
 
         private static int CountNewlines(string text)
         {
             int count = 0;
-            foreach (char character in text ?? "") if (character == '\n') count++;
+            foreach (char character in text ?? "")
+                if (character == '\n')
+                    count++;
             return count;
         }
     }

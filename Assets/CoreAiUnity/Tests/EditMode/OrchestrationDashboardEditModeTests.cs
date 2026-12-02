@@ -19,17 +19,14 @@ namespace CoreAI.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _go = new GameObject("CoreAi.OrchestrationDashboard.Test");
+            _go = new GameObject(name: "CoreAi.OrchestrationDashboard.Test");
             _dashboard = _go.AddComponent<OrchestrationDashboard>();
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (_go != null)
-            {
-                Object.DestroyImmediate(_go);
-            }
+            if (_go != null) Object.DestroyImmediate(obj: _go);
         }
 
         [Test]
@@ -41,13 +38,13 @@ namespace CoreAI.Tests.EditMode
             // Covers both legacy and new Input System branches controlled by project symbols.
             // This is intentionally a smoke test for startup robustness, not input behavior.
             MethodInfo update = typeof(OrchestrationDashboard).GetMethod(
-                "Update",
-                BindingFlags.Instance | BindingFlags.NonPublic);
+                name: "Update",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
 
-            Assert.IsNotNull(update, "OrchestrationDashboard must declare a private Update method.");
+            Assert.IsNotNull(anObject: update, message: "OrchestrationDashboard must declare a private Update method.");
 
-            Assert.DoesNotThrow(() => update.Invoke(_dashboard, null),
-                "Update must tolerate any Active Input Handling configuration without throwing.");
+            Assert.DoesNotThrow(() => update.Invoke(obj: _dashboard, parameters: null),
+                message: "Update must tolerate any Active Input Handling configuration without throwing.");
         }
     }
 }

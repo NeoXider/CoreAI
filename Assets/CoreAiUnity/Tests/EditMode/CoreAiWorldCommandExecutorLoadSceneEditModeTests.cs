@@ -18,38 +18,38 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void TryExecute_LoadScene_SceneNotInBuildSettings_FailsWithoutChangingActiveScene()
         {
-            CoreAiWorldCommandExecutor executor = new(GameLoggerUnscopedFallback.Instance);
+            CoreAiWorldCommandExecutor executor = new(logger: GameLoggerUnscopedFallback.Instance);
             string activeSceneBefore = SceneManager.GetActiveScene().name;
 
-            string json = JsonUtility.ToJson(CoreAiWorldCommandEnvelope.LoadScene(
-                "NoSuchScene_CoreAiAudit2026GapTest"));
-            bool executed = executor.TryExecute(new ApplyAiGameCommand
+            string json = JsonUtility.ToJson(obj: CoreAiWorldCommandEnvelope.LoadScene(
+                sceneName: "NoSuchScene_CoreAiAudit2026GapTest"));
+            bool executed = executor.TryExecute(cmd: new ApplyAiGameCommand
             {
                 CommandTypeId = AiGameCommandTypeIds.WorldCommand,
                 JsonPayload = json,
                 SourceTaskHint = "editmode_load_scene_missing"
             });
 
-            Assert.IsFalse(executed,
-                "load_scene must fail when the requested scene is missing from Build Settings.");
-            Assert.AreEqual(activeSceneBefore, SceneManager.GetActiveScene().name,
-                "A rejected load_scene must never change the active scene.");
+            Assert.IsFalse(condition: executed,
+                message: "load_scene must fail when the requested scene is missing from Build Settings.");
+            Assert.AreEqual(expected: activeSceneBefore, actual: SceneManager.GetActiveScene().name,
+                message: "A rejected load_scene must never change the active scene.");
         }
 
         [Test]
         public void TryExecute_LoadScene_EmptySceneName_Fails()
         {
-            CoreAiWorldCommandExecutor executor = new(GameLoggerUnscopedFallback.Instance);
+            CoreAiWorldCommandExecutor executor = new(logger: GameLoggerUnscopedFallback.Instance);
 
-            string json = JsonUtility.ToJson(CoreAiWorldCommandEnvelope.LoadScene(""));
-            bool executed = executor.TryExecute(new ApplyAiGameCommand
+            string json = JsonUtility.ToJson(obj: CoreAiWorldCommandEnvelope.LoadScene(sceneName: ""));
+            bool executed = executor.TryExecute(cmd: new ApplyAiGameCommand
             {
                 CommandTypeId = AiGameCommandTypeIds.WorldCommand,
                 JsonPayload = json,
                 SourceTaskHint = "editmode_load_scene_empty"
             });
 
-            Assert.IsFalse(executed, "load_scene with an empty scene name must fail.");
+            Assert.IsFalse(condition: executed, message: "load_scene with an empty scene name must fail.");
         }
 
         /// <summary>
@@ -61,23 +61,23 @@ namespace CoreAI.Tests.EditMode
         public void TryExecute_LoadScene_NonEmptyWhitelist_RejectsSceneNotOnList()
         {
             CoreAiWorldCommandExecutor executor = new(
-                GameLoggerUnscopedFallback.Instance,
-                null,
-                new[] { "OnlyThisSceneIsAllowed" });
+                logger: GameLoggerUnscopedFallback.Instance,
+                prefabRegistry: null,
+                allowedScenes: new[] { "OnlyThisSceneIsAllowed" });
             string activeSceneBefore = SceneManager.GetActiveScene().name;
 
-            string json = JsonUtility.ToJson(CoreAiWorldCommandEnvelope.LoadScene("SomeOtherScene"));
-            bool executed = executor.TryExecute(new ApplyAiGameCommand
+            string json = JsonUtility.ToJson(obj: CoreAiWorldCommandEnvelope.LoadScene(sceneName: "SomeOtherScene"));
+            bool executed = executor.TryExecute(cmd: new ApplyAiGameCommand
             {
                 CommandTypeId = AiGameCommandTypeIds.WorldCommand,
                 JsonPayload = json,
                 SourceTaskHint = "editmode_load_scene_whitelist_reject"
             });
 
-            Assert.IsFalse(executed,
-                "A scene not on a configured non-empty whitelist must be rejected.");
-            Assert.AreEqual(activeSceneBefore, SceneManager.GetActiveScene().name,
-                "A whitelist-rejected load_scene must never change the active scene.");
+            Assert.IsFalse(condition: executed,
+                message: "A scene not on a configured non-empty whitelist must be rejected.");
+            Assert.AreEqual(expected: activeSceneBefore, actual: SceneManager.GetActiveScene().name,
+                message: "A whitelist-rejected load_scene must never change the active scene.");
         }
 
         /// <summary>
@@ -91,14 +91,14 @@ namespace CoreAI.Tests.EditMode
         public void TryExecute_LoadScene_EmptyWhitelist_IsPermissive_MissingSceneStillFailsOnBuildSettings()
         {
             CoreAiWorldCommandExecutor executor = new(
-                GameLoggerUnscopedFallback.Instance,
-                null,
-                System.Array.Empty<string>());
+                logger: GameLoggerUnscopedFallback.Instance,
+                prefabRegistry: null,
+                allowedScenes: System.Array.Empty<string>());
             string activeSceneBefore = SceneManager.GetActiveScene().name;
 
-            string json = JsonUtility.ToJson(CoreAiWorldCommandEnvelope.LoadScene(
-                "NoSuchScene_CoreAiEmptyWhitelistTest"));
-            bool executed = executor.TryExecute(new ApplyAiGameCommand
+            string json = JsonUtility.ToJson(obj: CoreAiWorldCommandEnvelope.LoadScene(
+                sceneName: "NoSuchScene_CoreAiEmptyWhitelistTest"));
+            bool executed = executor.TryExecute(cmd: new ApplyAiGameCommand
             {
                 CommandTypeId = AiGameCommandTypeIds.WorldCommand,
                 JsonPayload = json,
@@ -106,9 +106,9 @@ namespace CoreAI.Tests.EditMode
             });
 
             // Still false, but for the Build-Settings reason — the empty whitelist added no restriction.
-            Assert.IsFalse(executed,
-                "A missing scene fails on the Build Settings gate even with an empty (permissive) whitelist.");
-            Assert.AreEqual(activeSceneBefore, SceneManager.GetActiveScene().name);
+            Assert.IsFalse(condition: executed,
+                message: "A missing scene fails on the Build Settings gate even with an empty (permissive) whitelist.");
+            Assert.AreEqual(expected: activeSceneBefore, actual: SceneManager.GetActiveScene().name);
         }
     }
 }

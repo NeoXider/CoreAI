@@ -20,10 +20,7 @@ namespace CoreAI.Infrastructure.Logging
         /// <inheritdoc />
         public bool ShouldLog(GameLogFeature feature, GameLogLevel level)
         {
-            if (feature == GameLogFeature.None)
-            {
-                return false;
-            }
+            if (feature == GameLogFeature.None) return false;
 
             return (EnabledFeatures & feature) != 0 && level >= MinimumLevel;
         }

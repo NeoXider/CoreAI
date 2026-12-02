@@ -21,36 +21,31 @@ namespace CoreAI.Core.Tests.EditMode
         {
             Type contract = typeof(ILlmClient);
             List<MethodInfo> virtualMembers = contract
-                .GetMethods(BindingFlags.Public | BindingFlags.Instance)
+                .GetMethods(bindingAttr: BindingFlags.Public | BindingFlags.Instance)
                 .Where(m => !m.IsAbstract)
                 .ToList();
 
-            Assert.IsNotEmpty(virtualMembers, "ILlmClient declares no virtual members - test target is stale.");
+            Assert.IsNotEmpty(collection: virtualMembers,
+                message: "ILlmClient declares no virtual members - test target is stale.");
 
             List<Type> decorators = contract.Assembly.GetTypes()
-                .Where(t => t.IsClass && !t.IsAbstract && contract.IsAssignableFrom(t))
+                .Where(t => t.IsClass && !t.IsAbstract && contract.IsAssignableFrom(c: t))
                 .Where(t => t.GetConstructors()
                     .Any(c => c.GetParameters().Any(p => p.ParameterType == contract)))
-                .OrderBy(t => t.FullName, StringComparer.Ordinal)
+                .OrderBy(t => t.FullName, comparer: StringComparer.Ordinal)
                 .ToList();
 
             Assert.GreaterOrEqual(
-                decorators.Count, 5,
-                "Decorator discovery found too few ILlmClient wrappers - the detection heuristic is stale.");
+                arg1: decorators.Count, arg2: 5,
+                message: "Decorator discovery found too few ILlmClient wrappers - the detection heuristic is stale.");
 
             List<string> gaps = new();
             foreach (Type decorator in decorators)
-            {
-                foreach (MethodInfo member in virtualMembers)
-                {
-                    if (!DeclaresOwnImplementation(decorator, member))
-                    {
-                        gaps.Add($"{decorator.FullName} does not override {Describe(member)}");
-                    }
-                }
-            }
+            foreach (MethodInfo member in virtualMembers)
+                if (!DeclaresOwnImplementation(decorator: decorator, member: member))
+                    gaps.Add(item: $"{decorator.FullName} does not override {Describe(member: member)}");
 
-            Assert.IsEmpty(gaps, string.Join(Environment.NewLine, gaps));
+            Assert.IsEmpty(collection: gaps, message: string.Join(separator: Environment.NewLine, values: gaps));
         }
 
         private static bool DeclaresOwnImplementation(Type decorator, MethodInfo member)
@@ -59,18 +54,18 @@ namespace CoreAI.Core.Tests.EditMode
             const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic |
                                        BindingFlags.Instance | BindingFlags.DeclaredOnly;
 
-            if (decorator.GetMethod(member.Name, flags, null, signature, null) != null)
-            {
-                return true;
-            }
+            if (decorator.GetMethod(name: member.Name, bindingAttr: flags, binder: null, types: signature,
+                    modifiers: null) != null) return true;
 
             string explicitName = $"{member.DeclaringType?.FullName}.{member.Name}";
-            return decorator.GetMethod(explicitName, flags, null, signature, null) != null;
+            return decorator.GetMethod(name: explicitName, bindingAttr: flags, binder: null, types: signature,
+                modifiers: null) != null;
         }
 
         private static string Describe(MethodInfo member)
         {
-            return $"{member.Name}({string.Join(", ", member.GetParameters().Select(p => p.ParameterType.Name))})";
+            return
+                $"{member.Name}({string.Join(separator: ", ", values: member.GetParameters().Select(p => p.ParameterType.Name))})";
         }
     }
 }

@@ -13,14 +13,11 @@ namespace CoreAI.Audit
 
         public static string Compute(string input)
         {
-            if (string.IsNullOrEmpty(input))
-            {
-                return "";
-            }
+            if (string.IsNullOrEmpty(value: input)) return "";
 
             using SHA256 sha = SHA256.Create();
-            byte[] data = sha.ComputeHash(Encoding.UTF8.GetBytes(input));
-            return ByteArrayToHex(data);
+            byte[] data = sha.ComputeHash(buffer: Encoding.UTF8.GetBytes(s: input));
+            return ByteArrayToHex(bytes: data);
         }
 
         /// <summary>
@@ -39,59 +36,51 @@ namespace CoreAI.Audit
         /// </summary>
         public static string ComputeParts(IReadOnlyList<string> parts)
         {
-            if (parts == null)
-            {
-                return "";
-            }
+            if (parts == null) return "";
 
             long total = 0;
-            for (int i = 0; i < parts.Count; i++)
-            {
-                total += parts[i]?.Length ?? 0;
-            }
+            for (int i = 0; i < parts.Count; i++) total += parts[index: i]?.Length ?? 0;
 
-            if (total == 0)
-            {
-                return "";
-            }
+            if (total == 0) return "";
 
-            char[] chars = ArrayPool<char>.Shared.Rent(ChunkChars);
-            byte[] bytes = ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetMaxByteCount(ChunkChars));
+            char[] chars = ArrayPool<char>.Shared.Rent(minimumLength: ChunkChars);
+            byte[] bytes =
+                ArrayPool<byte>.Shared.Rent(minimumLength: Encoding.UTF8.GetMaxByteCount(charCount: ChunkChars));
             try
             {
                 using SHA256 sha = SHA256.Create();
                 Encoder encoder = Encoding.UTF8.GetEncoder();
                 for (int i = 0; i < parts.Count; i++)
                 {
-                    string part = parts[i];
-                    if (string.IsNullOrEmpty(part))
-                    {
-                        continue;
-                    }
+                    string part = parts[index: i];
+                    if (string.IsNullOrEmpty(value: part)) continue;
 
                     for (int offset = 0; offset < part.Length; offset += ChunkChars)
                     {
-                        int count = Math.Min(ChunkChars, part.Length - offset);
-                        part.CopyTo(offset, chars, 0, count);
-                        int written = encoder.GetBytes(chars, 0, count, bytes, 0, false);
-                        sha.TransformBlock(bytes, 0, written, null, 0);
+                        int count = Math.Min(val1: ChunkChars, val2: part.Length - offset);
+                        part.CopyTo(sourceIndex: offset, destination: chars, destinationIndex: 0, count: count);
+                        int written = encoder.GetBytes(chars: chars, charIndex: 0, charCount: count, bytes: bytes,
+                            byteIndex: 0, flush: false);
+                        sha.TransformBlock(inputBuffer: bytes, inputOffset: 0, inputCount: written, outputBuffer: null,
+                            outputOffset: 0);
                     }
                 }
 
-                int tail = encoder.GetBytes(chars, 0, 0, bytes, 0, true);
-                sha.TransformFinalBlock(bytes, 0, tail);
-                return ByteArrayToHex(sha.Hash);
+                int tail = encoder.GetBytes(chars: chars, charIndex: 0, charCount: 0, bytes: bytes, byteIndex: 0,
+                    flush: true);
+                sha.TransformFinalBlock(inputBuffer: bytes, inputOffset: 0, inputCount: tail);
+                return ByteArrayToHex(bytes: sha.Hash);
             }
             finally
             {
-                ArrayPool<char>.Shared.Return(chars);
-                ArrayPool<byte>.Shared.Return(bytes);
+                ArrayPool<char>.Shared.Return(array: chars);
+                ArrayPool<byte>.Shared.Return(array: bytes);
             }
         }
 
         public static string Chain(string prevHash, string jsonLine)
         {
-            return Compute(prevHash + jsonLine);
+            return Compute(input: prevHash + jsonLine);
         }
 
         /// <summary>
@@ -102,14 +91,11 @@ namespace CoreAI.Audit
         /// </summary>
         public static string ComputeHmac(string key, string input)
         {
-            if (string.IsNullOrEmpty(input))
-            {
-                return "";
-            }
+            if (string.IsNullOrEmpty(value: input)) return "";
 
-            using HMACSHA256 hmac = new(Encoding.UTF8.GetBytes(key ?? ""));
-            byte[] data = hmac.ComputeHash(Encoding.UTF8.GetBytes(input));
-            return ByteArrayToHex(data);
+            using HMACSHA256 hmac = new(key: Encoding.UTF8.GetBytes(s: key ?? ""));
+            byte[] data = hmac.ComputeHash(buffer: Encoding.UTF8.GetBytes(s: input));
+            return ByteArrayToHex(bytes: data);
         }
 
         /// <summary>
@@ -119,7 +105,7 @@ namespace CoreAI.Audit
         /// </summary>
         public static string HmacChain(string key, string prevHash, string jsonLine)
         {
-            return ComputeHmac(key, prevHash + jsonLine);
+            return ComputeHmac(key: key, input: prevHash + jsonLine);
         }
 
         /// <summary>Lowercase hex of <paramref name="bytes"/>; one string, no per-byte formatting.</summary>
@@ -129,11 +115,11 @@ namespace CoreAI.Audit
             for (int i = 0; i < bytes.Length; i++)
             {
                 int val = bytes[i];
-                result[i * 2] = HexChar(val >> 4);
-                result[i * 2 + 1] = HexChar(val & 0x0F);
+                result[i * 2] = HexChar(nibble: val >> 4);
+                result[i * 2 + 1] = HexChar(nibble: val & 0x0F);
             }
 
-            return new string(result);
+            return new string(value: result);
         }
 
         private static char HexChar(int nibble)

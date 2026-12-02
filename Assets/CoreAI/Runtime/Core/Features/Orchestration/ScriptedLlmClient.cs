@@ -16,7 +16,7 @@ namespace CoreAI.Ai
         /// <summary>Adds a rule that matches when system or user text contains the marker.</summary>
         public ScriptedLlmClient WhenContextContains(string marker, string reply)
         {
-            _rules.Add(new ScriptedLlmRule(marker, reply));
+            _rules.Add(item: new ScriptedLlmRule(marker: marker, reply: reply));
             return this;
         }
 
@@ -32,8 +32,8 @@ namespace CoreAI.Ai
             LlmCompletionRequest request,
             CancellationToken cancellationToken = default)
         {
-            string reply = ResolveReply(request);
-            return Task.FromResult(new LlmCompletionResult
+            string reply = ResolveReply(request: request);
+            return Task.FromResult(result: new LlmCompletionResult
             {
                 Ok = true,
                 Content = reply,
@@ -47,11 +47,12 @@ namespace CoreAI.Ai
             [EnumeratorCancellation]
             CancellationToken cancellationToken = default)
         {
-            string reply = ResolveReply(request);
-            if (!string.IsNullOrEmpty(reply))
+            string reply = ResolveReply(request: request);
+            if (!string.IsNullOrEmpty(value: reply))
             {
                 yield return new LlmStreamChunk { Text = reply, Model = "scripted" };
-                await Task.Delay(0, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(millisecondsDelay: 0, cancellationToken: cancellationToken)
+                    .ConfigureAwait(continueOnCapturedContext: false);
             }
 
             yield return new LlmStreamChunk { IsDone = true, Model = "scripted" };
@@ -61,12 +62,8 @@ namespace CoreAI.Ai
         {
             string haystack = (request?.SystemPrompt ?? "") + "\n" + (request?.UserPayload ?? "");
             foreach (ScriptedLlmRule rule in _rules)
-            {
-                if (rule.Matches(haystack))
-                {
+                if (rule.Matches(value: haystack))
                     return rule.Reply;
-                }
-            }
 
             return _fallback;
         }
@@ -85,8 +82,8 @@ namespace CoreAI.Ai
 
             public bool Matches(string value)
             {
-                return string.IsNullOrEmpty(_marker) ||
-                       (value ?? "").Contains(_marker, System.StringComparison.Ordinal);
+                return string.IsNullOrEmpty(value: _marker) ||
+                       (value ?? "").Contains(value: _marker, comparisonType: System.StringComparison.Ordinal);
             }
         }
     }

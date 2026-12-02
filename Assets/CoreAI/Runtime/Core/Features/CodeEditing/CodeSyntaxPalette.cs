@@ -1,10 +1,19 @@
 namespace CoreAI.CodeEditing
 {
-    public interface ISyntaxHighlighter { string[] Highlight(string[] lines); }
+    public interface ISyntaxHighlighter
+    {
+        string[] Highlight(string[] lines);
+    }
+
     public sealed class CodeSyntaxPalette
     {
         public static readonly CodeSyntaxPalette Dark = new();
-        public static CodeSyntaxPalette Load(string language) => Dark;
+
+        public static CodeSyntaxPalette Load(string language)
+        {
+            return Dark;
+        }
+
         public string Comment { get; set; } = "#8A929E";
         public string String { get; set; } = "#98C379";
         public string Number { get; set; } = "#D19A66";

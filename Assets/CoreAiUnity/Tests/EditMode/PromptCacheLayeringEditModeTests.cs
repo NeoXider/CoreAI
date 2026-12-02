@@ -26,21 +26,21 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy secondPolicy = BuildPolicy();
 
             AiOrchestrator first = BuildOrchestrator(
-                firstLlm,
-                firstPolicy,
-                new TestMemoryStore(
-                    "Student A remembers fractions.",
-                    new ChatMessage("user", "Student A earlier question."),
-                    new ChatMessage("assistant", "Student A earlier answer.")));
+                llm: firstLlm,
+                policy: firstPolicy,
+                memoryStore: new TestMemoryStore(
+                    memory: "Student A remembers fractions.",
+                    new ChatMessage(role: "user", content: "Student A earlier question."),
+                    new ChatMessage(role: "assistant", content: "Student A earlier answer.")));
             AiOrchestrator second = BuildOrchestrator(
-                secondLlm,
-                secondPolicy,
-                new TestMemoryStore(
-                    "Student B remembers geometry.",
-                    new ChatMessage("user", "Student B earlier question."),
-                    new ChatMessage("assistant", "Student B earlier answer.")));
+                llm: secondLlm,
+                policy: secondPolicy,
+                memoryStore: new TestMemoryStore(
+                    memory: "Student B remembers geometry.",
+                    new ChatMessage(role: "user", content: "Student B earlier question."),
+                    new ChatMessage(role: "assistant", content: "Student B earlier answer.")));
 
-            await first.RunTaskAsync(new AiTaskRequest
+            await first.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = RoleId,
                 RequestSystemInstructions = "Adapt explanations for Student A.",
@@ -52,7 +52,7 @@ namespace CoreAI.Tests.EditMode
                 MaxOutputTokens = 111,
                 MaxToolCallRoundtrips = 3
             });
-            await second.RunTaskAsync(new AiTaskRequest
+            await second.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = RoleId,
                 RequestSystemInstructions = "Adapt explanations for Student B.",
@@ -67,48 +67,53 @@ namespace CoreAI.Tests.EditMode
 
             LlmCompletionRequest firstRequest = firstLlm.LastRequest;
             LlmCompletionRequest secondRequest = secondLlm.LastRequest;
-            Assert.IsNotNull(firstRequest);
-            Assert.IsNotNull(secondRequest);
-            Assert.AreEqual(firstRequest.SystemPrompt, secondRequest.SystemPrompt,
-                "Per-student state or request tool filtering changed the provider-cache prefix.");
-            StringAssert.Contains("Universal shared rules.", firstRequest.SystemPrompt);
-            StringAssert.Contains("Stable teacher role instructions.", firstRequest.SystemPrompt);
-            StringAssert.Contains("Role tool definitions:", firstRequest.SystemPrompt);
-            StringAssert.Contains("tool_alpha", firstRequest.SystemPrompt);
-            StringAssert.Contains("alpha_field", firstRequest.SystemPrompt);
-            StringAssert.Contains("tool_beta", firstRequest.SystemPrompt);
-            StringAssert.Contains("beta_field", firstRequest.SystemPrompt);
-            StringAssert.DoesNotContain("Student A", firstRequest.SystemPrompt);
-            StringAssert.DoesNotContain("Student B", firstRequest.SystemPrompt);
-            StringAssert.DoesNotContain("world-a", firstRequest.SystemPrompt);
-            StringAssert.DoesNotContain("world-b", firstRequest.SystemPrompt);
-            StringAssert.DoesNotContain("Student A earlier question.", firstRequest.SystemPrompt);
-            StringAssert.DoesNotContain("Student B earlier question.", firstRequest.SystemPrompt);
-            StringAssert.DoesNotContain("## Tool Availability (current request)", firstRequest.SystemPrompt);
+            Assert.IsNotNull(anObject: firstRequest);
+            Assert.IsNotNull(anObject: secondRequest);
+            Assert.AreEqual(expected: firstRequest.SystemPrompt, actual: secondRequest.SystemPrompt,
+                message: "Per-student state or request tool filtering changed the provider-cache prefix.");
+            StringAssert.Contains(expected: "Universal shared rules.", actual: firstRequest.SystemPrompt);
+            StringAssert.Contains(expected: "Stable teacher role instructions.", actual: firstRequest.SystemPrompt);
+            StringAssert.Contains(expected: "Role tool definitions:", actual: firstRequest.SystemPrompt);
+            StringAssert.Contains(expected: "tool_alpha", actual: firstRequest.SystemPrompt);
+            StringAssert.Contains(expected: "alpha_field", actual: firstRequest.SystemPrompt);
+            StringAssert.Contains(expected: "tool_beta", actual: firstRequest.SystemPrompt);
+            StringAssert.Contains(expected: "beta_field", actual: firstRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "Student A", actual: firstRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "Student B", actual: firstRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "world-a", actual: firstRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "world-b", actual: firstRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "Student A earlier question.", actual: firstRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "Student B earlier question.", actual: firstRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "## Tool Availability (current request)",
+                actual: firstRequest.SystemPrompt);
 
             AssertOrderedTail(
-                firstRequest,
-                "Adapt explanations for Student A.",
-                "Student A remembers fractions.",
-                "tool_alpha",
-                "tool_beta",
-                "world-a");
+                request: firstRequest,
+                requestInstructions: "Adapt explanations for Student A.",
+                memory: "Student A remembers fractions.",
+                availableTool: "tool_alpha",
+                unavailableTool: "tool_beta",
+                worldState: "world-a");
             AssertOrderedTail(
-                secondRequest,
-                "Adapt explanations for Student B.",
-                "Student B remembers geometry.",
-                "tool_beta",
-                "tool_alpha",
-                "world-b");
+                request: secondRequest,
+                requestInstructions: "Adapt explanations for Student B.",
+                memory: "Student B remembers geometry.",
+                availableTool: "tool_beta",
+                unavailableTool: "tool_alpha",
+                worldState: "world-b");
 
-            CollectionAssert.AreEqual(new[] { "tool_alpha" }, firstRequest.Tools.Select(tool => tool.Name));
-            CollectionAssert.AreEqual(new[] { "tool_beta" }, secondRequest.Tools.Select(tool => tool.Name));
-            StringAssert.Contains("Student A earlier question.", firstRequest.ChatHistory[0].Text);
-            StringAssert.Contains("Student B earlier question.", secondRequest.ChatHistory[0].Text);
-            Assert.AreEqual(111, firstRequest.MaxOutputTokens);
-            Assert.AreEqual(222, secondRequest.MaxOutputTokens);
-            Assert.AreEqual(3, firstRequest.MaxToolCallRoundtrips);
-            Assert.AreEqual(7, secondRequest.MaxToolCallRoundtrips);
+            CollectionAssert.AreEqual(expected: new[] { "tool_alpha" },
+                actual: firstRequest.Tools.Select(tool => tool.Name));
+            CollectionAssert.AreEqual(expected: new[] { "tool_beta" },
+                actual: secondRequest.Tools.Select(tool => tool.Name));
+            StringAssert.Contains(expected: "Student A earlier question.",
+                actual: firstRequest.ChatHistory[index: 0].Text);
+            StringAssert.Contains(expected: "Student B earlier question.",
+                actual: secondRequest.ChatHistory[index: 0].Text);
+            Assert.AreEqual(expected: 111, actual: firstRequest.MaxOutputTokens);
+            Assert.AreEqual(expected: 222, actual: secondRequest.MaxOutputTokens);
+            Assert.AreEqual(expected: 3, actual: firstRequest.MaxToolCallRoundtrips);
+            Assert.AreEqual(expected: 7, actual: secondRequest.MaxToolCallRoundtrips);
         }
 
         [Test]
@@ -117,11 +122,11 @@ namespace CoreAI.Tests.EditMode
             CapturingLlmClient llm = new() { SupportsNativeToolCalling = true };
             AgentMemoryPolicy policy = BuildPolicy();
             AiOrchestrator orchestrator = BuildOrchestrator(
-                llm,
-                policy,
-                new TestMemoryStore("Student C remembers equations."));
+                llm: llm,
+                policy: policy,
+                memoryStore: new TestMemoryStore(memory: "Student C remembers equations."));
 
-            await orchestrator.RunTaskAsync(new AiTaskRequest
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = RoleId,
                 RequestSystemInstructions = "Use the current lesson pace.",
@@ -137,18 +142,19 @@ namespace CoreAI.Tests.EditMode
             // only — a second hand-written schema in it diverged from the native one and doubled the
             // tokens. The prefix stays byte-stable: it depends on the role and the channel, not on the
             // per-request filter below.
-            StringAssert.Contains("## Tool Contract", llm.LastRequest.SystemPrompt);
-            StringAssert.DoesNotContain("Role tool definitions:", llm.LastRequest.SystemPrompt);
-            StringAssert.DoesNotContain("alpha_field", llm.LastRequest.SystemPrompt);
-            StringAssert.DoesNotContain("beta_field", llm.LastRequest.SystemPrompt);
-            CollectionAssert.AreEqual(new[] { "tool_beta" }, llm.LastRequest.Tools.Select(tool => tool.Name));
+            StringAssert.Contains(expected: "## Tool Contract", actual: llm.LastRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "Role tool definitions:", actual: llm.LastRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "alpha_field", actual: llm.LastRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "beta_field", actual: llm.LastRequest.SystemPrompt);
+            CollectionAssert.AreEqual(expected: new[] { "tool_beta" },
+                actual: llm.LastRequest.Tools.Select(tool => tool.Name));
             AssertOrderedTail(
-                llm.LastRequest,
-                "Use the current lesson pace.",
-                "Student C remembers equations.",
-                "tool_beta",
-                "tool_alpha",
-                "world-c");
+                request: llm.LastRequest,
+                requestInstructions: "Use the current lesson pace.",
+                memory: "Student C remembers equations.",
+                availableTool: "tool_beta",
+                unavailableTool: "tool_alpha",
+                worldState: "world-c");
         }
 
         [Test]
@@ -156,9 +162,10 @@ namespace CoreAI.Tests.EditMode
         {
             CapturingLlmClient llm = new();
             AgentMemoryPolicy policy = BuildPolicy();
-            AiOrchestrator orchestrator = BuildOrchestrator(llm, policy, new TestMemoryStore(""));
+            AiOrchestrator orchestrator =
+                BuildOrchestrator(llm: llm, policy: policy, memoryStore: new TestMemoryStore(memory: ""));
 
-            await orchestrator.RunTaskAsync(new AiTaskRequest
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = RoleId,
                 SystemPrompt = "Legacy request role override.",
@@ -166,13 +173,15 @@ namespace CoreAI.Tests.EditMode
                 Hint = "Explain fractions."
             });
 
-            StringAssert.Contains("Universal shared rules.", llm.LastRequest.SystemPrompt);
-            StringAssert.Contains("Legacy request role override.", llm.LastRequest.SystemPrompt);
-            StringAssert.DoesNotContain("Stable teacher role instructions.", llm.LastRequest.SystemPrompt);
-            StringAssert.DoesNotContain("Current student guidance.", llm.LastRequest.SystemPrompt);
-            Assert.IsTrue(llm.LastRequest.ChatHistory.Any(message =>
+            StringAssert.Contains(expected: "Universal shared rules.", actual: llm.LastRequest.SystemPrompt);
+            StringAssert.Contains(expected: "Legacy request role override.", actual: llm.LastRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "Stable teacher role instructions.",
+                actual: llm.LastRequest.SystemPrompt);
+            StringAssert.DoesNotContain(expected: "Current student guidance.", actual: llm.LastRequest.SystemPrompt);
+            Assert.IsTrue(condition: llm.LastRequest.ChatHistory.Any(message =>
                 message.Role == ChatRole.System &&
-                (message.Text ?? "").Contains("Current student guidance.", StringComparison.Ordinal)));
+                (message.Text ?? "").Contains(value: "Current student guidance.",
+                    comparisonType: StringComparison.Ordinal)));
         }
 
         [Test]
@@ -182,59 +191,63 @@ namespace CoreAI.Tests.EditMode
             JObject propertiesDescending = new();
             for (int i = 0; i < 48; i++)
             {
-                string name = "property_" + i.ToString("D2");
-                propertiesAscending.Add(name, new JObject
+                string name = "property_" + i.ToString(format: "D2");
+                propertiesAscending.Add(propertyName: name, value: new JObject
                 {
-                    ["type"] = "string",
-                    ["description"] = new string((char)('a' + i % 26), 24)
+                    [propertyName: "type"] = "string",
+                    [propertyName: "description"] = new string(c: (char)('a' + i % 26), count: 24)
                 });
             }
 
             foreach (JProperty property in propertiesAscending.Properties().Reverse())
-            {
-                propertiesDescending.Add(property.Name, property.Value.DeepClone());
-            }
+                propertiesDescending.Add(propertyName: property.Name, value: property.Value.DeepClone());
 
             JObject firstSchema = new()
             {
-                ["type"] = "object",
-                ["required"] = new JArray("property_47"),
-                ["properties"] = propertiesAscending
+                [propertyName: "type"] = "object",
+                [propertyName: "required"] = new JArray(content: "property_47"),
+                [propertyName: "properties"] = propertiesAscending
             };
             JObject secondSchema = new()
             {
-                ["properties"] = propertiesDescending,
-                ["required"] = new JArray("property_47"),
-                ["type"] = "object"
+                [propertyName: "properties"] = propertiesDescending,
+                [propertyName: "required"] = new JArray(content: "property_47"),
+                [propertyName: "type"] = "object"
             };
             TestSettings settings = new();
 
             string first = AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                "stable",
-                new ILlmTool[] { new StubTool("large_tool", firstSchema.ToString()) },
-                settings);
+                system: "stable",
+                roleTools: new ILlmTool[] { new StubTool(name: "large_tool", schema: firstSchema.ToString()) },
+                settings: settings);
             string second = AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                "stable",
-                new ILlmTool[] { new StubTool("large_tool", secondSchema.ToString()) },
-                settings);
+                system: "stable",
+                roleTools: new ILlmTool[] { new StubTool(name: "large_tool", schema: secondSchema.ToString()) },
+                settings: settings);
 
-            string firstJson = ExtractSchemaJson(first);
-            string secondJson = ExtractSchemaJson(second);
-            Assert.Greater(firstJson.Length, 800, "Fixture must cross the former truncation boundary.");
-            Assert.AreEqual(firstJson, secondJson, "Object key order must not change shared-prefix bytes.");
-            JObject parsed = JObject.Parse(firstJson);
-            Assert.AreEqual("property_47", parsed["required"]?[0]?.Value<string>());
-            Assert.AreEqual("string", parsed["properties"]?["property_47"]?["type"]?.Value<string>());
+            string firstJson = ExtractSchemaJson(contract: first);
+            string secondJson = ExtractSchemaJson(contract: second);
+            Assert.Greater(arg1: firstJson.Length, arg2: 800,
+                message: "Fixture must cross the former truncation boundary.");
+            Assert.AreEqual(expected: firstJson, actual: secondJson,
+                message: "Object key order must not change shared-prefix bytes.");
+            JObject parsed = JObject.Parse(json: firstJson);
+            Assert.AreEqual(expected: "property_47",
+                actual: parsed[propertyName: "required"]?[0]?.Value<string>());
+            Assert.AreEqual(expected: "string",
+                actual: parsed[propertyName: "properties"]?["property_47"]?["type"]?.Value<string>());
         }
 
         private static string ExtractSchemaJson(string contract)
         {
             const string marker = "  schema: ";
-            int start = contract.IndexOf(marker, StringComparison.Ordinal);
-            Assert.GreaterOrEqual(start, 0);
+            int start = contract.IndexOf(value: marker, comparisonType: StringComparison.Ordinal);
+            Assert.GreaterOrEqual(arg1: start, arg2: 0);
             start += marker.Length;
-            int end = contract.IndexOf('\n', start);
-            return (end < 0 ? contract.Substring(start) : contract.Substring(start, end - start)).TrimEnd('\r');
+            int end = contract.IndexOf(value: '\n', startIndex: start);
+            return (end < 0
+                ? contract.Substring(startIndex: start)
+                : contract.Substring(startIndex: start, length: end - start)).TrimEnd(trimChar: '\r');
         }
 
         private static void AssertOrderedTail(
@@ -245,39 +258,39 @@ namespace CoreAI.Tests.EditMode
             string unavailableTool,
             string worldState)
         {
-            Assert.IsNotNull(request.ChatHistory);
-            Assert.GreaterOrEqual(request.ChatHistory.Count, 4);
+            Assert.IsNotNull(anObject: request.ChatHistory);
+            Assert.GreaterOrEqual(arg1: request.ChatHistory.Count, arg2: 4);
             Microsoft.Extensions.AI.ChatMessage[] tail = request.ChatHistory
-                .Skip(request.ChatHistory.Count - 4)
+                .Skip(count: request.ChatHistory.Count - 4)
                 .ToArray();
-            Assert.IsTrue(tail.All(message => message.Role == ChatRole.System));
+            Assert.IsTrue(condition: tail.All(message => message.Role == ChatRole.System));
 
-            StringAssert.StartsWith("## Request System Instructions", tail[0].Text);
-            StringAssert.Contains(requestInstructions, tail[0].Text);
-            StringAssert.StartsWith("## Memory", tail[1].Text);
-            StringAssert.Contains(memory, tail[1].Text);
-            StringAssert.StartsWith("## Tool Availability (current request)", tail[2].Text);
-            StringAssert.Contains("Available tools:", tail[2].Text);
-            StringAssert.Contains("- " + availableTool, tail[2].Text);
-            StringAssert.Contains("Required tool: '" + availableTool + "'.", tail[2].Text);
-            StringAssert.DoesNotContain("- " + unavailableTool, tail[2].Text);
-            StringAssert.StartsWith("## World State", tail[3].Text);
-            StringAssert.Contains(worldState, tail[3].Text);
+            StringAssert.StartsWith(expected: "## Request System Instructions", actual: tail[0].Text);
+            StringAssert.Contains(expected: requestInstructions, actual: tail[0].Text);
+            StringAssert.StartsWith(expected: "## Memory", actual: tail[1].Text);
+            StringAssert.Contains(expected: memory, actual: tail[1].Text);
+            StringAssert.StartsWith(expected: "## Tool Availability (current request)", actual: tail[2].Text);
+            StringAssert.Contains(expected: "Available tools:", actual: tail[2].Text);
+            StringAssert.Contains(expected: "- " + availableTool, actual: tail[2].Text);
+            StringAssert.Contains(expected: "Required tool: '" + availableTool + "'.", actual: tail[2].Text);
+            StringAssert.DoesNotContain(expected: "- " + unavailableTool, actual: tail[2].Text);
+            StringAssert.StartsWith(expected: "## World State", actual: tail[3].Text);
+            StringAssert.Contains(expected: worldState, actual: tail[3].Text);
         }
 
         private static AgentMemoryPolicy BuildPolicy()
         {
             AgentMemoryPolicy policy = new();
-            policy.SetToolsForRole(RoleId, new ILlmTool[]
+            policy.SetToolsForRole(roleId: RoleId, tools: new ILlmTool[]
             {
                 new StubTool(
-                    "tool_beta",
-                    "{\"type\":\"object\",\"properties\":{\"beta_field\":{\"type\":\"string\"}}}"),
+                    name: "tool_beta",
+                    schema: "{\"type\":\"object\",\"properties\":{\"beta_field\":{\"type\":\"string\"}}}"),
                 new StubTool(
-                    "tool_alpha",
-                    "{\"type\":\"object\",\"properties\":{\"alpha_field\":{\"type\":\"string\"}}}")
+                    name: "tool_alpha",
+                    schema: "{\"type\":\"object\",\"properties\":{\"alpha_field\":{\"type\":\"string\"}}}")
             });
-            policy.SetRuntimeContextProvider(RoleId, new StudentWorldContextProvider());
+            policy.SetRuntimeContextProvider(roleId: RoleId, provider: new StudentWorldContextProvider());
             return policy;
         }
 
@@ -288,23 +301,23 @@ namespace CoreAI.Tests.EditMode
         {
             TestSettings settings = new();
             return new AiOrchestrator(
-                new TestAuthority(),
-                llm,
-                new TestSink(),
-                new TestTelemetry(),
-                new AiPromptComposer(
-                    new StaticSystemPromptProvider(),
-                    new NullUserPromptProvider(),
-                    null,
-                    null,
-                    policy,
-                    settings),
-                memoryStore,
-                policy,
-                null,
-                null,
-                settings,
-                new LocalActorIdentityProvider("prompt-cache-test"));
+                authority: new TestAuthority(),
+                llm: llm,
+                commandSink: new TestSink(),
+                telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(
+                    systemPrompts: new StaticSystemPromptProvider(),
+                    userTemplates: new NullUserPromptProvider(),
+                    luaScriptVersions: null,
+                    dataOverlayVersions: null,
+                    memoryPolicy: policy,
+                    settings: settings),
+                memoryStore: memoryStore,
+                memoryPolicy: policy,
+                structuredPolicy: null,
+                metrics: null,
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "prompt-cache-test"));
         }
 
         private sealed class StubTool : ILlmTool
@@ -332,7 +345,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 LastRequest = request;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
         }
 

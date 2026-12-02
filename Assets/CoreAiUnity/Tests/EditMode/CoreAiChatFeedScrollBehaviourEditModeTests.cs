@@ -17,7 +17,7 @@ namespace CoreAI.Tests.EditMode
     /// does not move the feed, and under <see cref="ChatScrollAnchor.KeepPosition"/> an answer that lands below
     /// the edge is announced as unread while the feed stays put.
     /// </summary>
-    [Category("Chat")]
+    [Category(name: "Chat")]
     public sealed class CoreAiChatFeedScrollBehaviourEditModeTests
     {
         private const double LayoutTimeoutSeconds = 5;
@@ -39,9 +39,15 @@ namespace CoreAI.Tests.EditMode
                 BindUI();
             }
 
-            public void RequestScrollToBottom() => ScrollToBottom();
+            public void RequestScrollToBottom()
+            {
+                ScrollToBottom();
+            }
 
-            public void ReapplyTurnAnchor() => ScrollToTurnAnchor();
+            public void ReapplyTurnAnchor()
+            {
+                ScrollToTurnAnchor();
+            }
         }
 
         private FeedHostWindow _window;
@@ -54,15 +60,9 @@ namespace CoreAI.Tests.EditMode
         [TearDown]
         public void TearDown()
         {
-            if (_host != null)
-            {
-                Object.DestroyImmediate(_host);
-            }
+            if (_host != null) Object.DestroyImmediate(obj: _host);
 
-            if (_window != null)
-            {
-                _window.Close();
-            }
+            if (_window != null) _window.Close();
 
             _host = null;
             _window = null;
@@ -71,14 +71,12 @@ namespace CoreAI.Tests.EditMode
         private IEnumerator Arrange(ChatScrollAnchor anchor, int filler = 30)
         {
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
-            {
                 // WHY: an editor window panel needs a graphics device to lay out; -nographics batch runs skip.
-                Assert.Ignore("Needs a graphics device (editor window layout); run without -nographics.");
-            }
+                Assert.Ignore(message: "Needs a graphics device (editor window layout); run without -nographics.");
 
             _window = ScriptableObject.CreateInstance<FeedHostWindow>();
-            _window.position = new Rect(0, 0, 600, 600);
-            _window.Show();
+            _window.position = new Rect(x: 0, y: 0, width: 600, height: 600);
+            EditorWindowTestShow.Show(window: _window);
             VisualElement root = new() { name = "coreai-chat-root" };
             root.style.height = 400;
             _feed = new ScrollView { name = "coreai-chat-scroll" };
@@ -86,97 +84,95 @@ namespace CoreAI.Tests.EditMode
             _feed.style.flexShrink = 0;
             for (int i = 0; i < filler; i++)
             {
-                Label line = new($"line {i}");
+                Label line = new(text: $"line {i}");
                 line.style.height = 40;
                 line.style.flexShrink = 0;
-                _feed.Add(line);
+                _feed.Add(child: line);
             }
 
             _button = new Button { name = CoreAiChatScrollToLatest.ButtonName };
             _badge = new Label { name = CoreAiChatScrollToLatest.BadgeName };
-            root.Add(_feed);
-            root.Add(_button);
-            root.Add(_badge);
-            _window.rootVisualElement.Add(root);
+            root.Add(child: _feed);
+            root.Add(child: _button);
+            root.Add(child: _badge);
+            _window.rootVisualElement.Add(child: root);
 
-            _host = new GameObject("CoreAiChatFeedScroll_Test");
-            _host.SetActive(false);
+            _host = new GameObject(name: "CoreAiChatFeedScroll_Test");
+            _host.SetActive(value: false);
             _panel = _host.AddComponent<FeedProbePanel>();
             _panel.Anchor = anchor;
-            _panel.Bind(root);
+            _panel.Bind(root: root);
 
             double deadline = EditorApplication.timeSinceStartup + LayoutTimeoutSeconds;
             while (_feed.verticalScroller.highValue <= 1f && EditorApplication.timeSinceStartup < deadline)
-            {
                 yield return null;
-            }
 
-            Assert.Greater(_feed.verticalScroller.highValue, 100f, "Stand: the feed must overflow its viewport.");
+            Assert.Greater(arg1: _feed.verticalScroller.highValue, arg2: 100f,
+                message: "Stand: the feed must overflow its viewport.");
         }
 
         private static IEnumerator Wait(double seconds)
         {
             double until = EditorApplication.timeSinceStartup + seconds;
-            while (EditorApplication.timeSinceStartup < until)
-            {
-                yield return null;
-            }
+            while (EditorApplication.timeSinceStartup < until) yield return null;
         }
 
         [UnityTest]
         public IEnumerator ReaderScrollDuringBottomSettle_IsNotUndone()
         {
-            yield return Arrange(ChatScrollAnchor.KeepPosition);
+            yield return Arrange(anchor: ChatScrollAnchor.KeepPosition);
 
             _panel.RequestScrollToBottom();
             float readerPosition = 60f;
             _feed.verticalScroller.value = readerPosition;
-            yield return Wait(SettleChainSeconds);
+            yield return Wait(seconds: SettleChainSeconds);
 
-            Assert.AreEqual(readerPosition, _feed.verticalScroller.value, 1f,
-                "The 80/200/500 ms tail of ScrollToBottom must not drag the reader back down.");
+            Assert.AreEqual(expected: readerPosition, actual: _feed.verticalScroller.value, delta: 1f,
+                message: "The 80/200/500 ms tail of ScrollToBottom must not drag the reader back down.");
         }
 
         [UnityTest]
         public IEnumerator AssistantMessageStart_AnchorReappliedAfterReaderScrolledUp_DoesNotMove()
         {
-            yield return Arrange(ChatScrollAnchor.AssistantMessageStart);
-            _panel.AddMessage(LongText(12), false);
-            yield return Wait(SettleChainSeconds);
+            yield return Arrange(anchor: ChatScrollAnchor.AssistantMessageStart);
+            _panel.AddMessage(text: LongText(lines: 12), isUser: false);
+            yield return Wait(seconds: SettleChainSeconds);
 
             float readerPosition = 40f;
             _feed.verticalScroller.value = readerPosition;
             yield return null;
             _panel.ReapplyTurnAnchor();
-            yield return Wait(SettleChainSeconds);
+            yield return Wait(seconds: SettleChainSeconds);
 
-            Assert.AreEqual(readerPosition, _feed.verticalScroller.value, 1f,
-                "A markdown swap or card rebuild after the reader scrolled up must leave the view alone.");
+            Assert.AreEqual(expected: readerPosition, actual: _feed.verticalScroller.value, delta: 1f,
+                message: "A markdown swap or card rebuild after the reader scrolled up must leave the view alone.");
         }
 
         [UnityTest]
         public IEnumerator KeepPosition_AnswerBelowTheEdge_StaysPut_AndCountsAsUnread()
         {
-            yield return Arrange(ChatScrollAnchor.KeepPosition);
+            yield return Arrange(anchor: ChatScrollAnchor.KeepPosition);
             _feed.verticalScroller.value = _feed.verticalScroller.highValue;
-            yield return Wait(0.2);
+            yield return Wait(seconds: 0.2);
             float bottomBefore = _feed.verticalScroller.value;
 
-            _panel.AddMessage(LongText(10), false);
-            yield return Wait(SettleChainSeconds);
+            _panel.AddMessage(text: LongText(lines: 10), isUser: false);
+            yield return Wait(seconds: SettleChainSeconds);
 
-            Assert.AreEqual(bottomBefore, _feed.verticalScroller.value, 1f, "KeepPosition: the feed does not move.");
-            Assert.AreEqual(1, _panel.UnreadMessageCount, "The answer landed below the edge: one unread message.");
-            Assert.IsTrue(_button.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName));
-            Assert.IsTrue(_badge.ClassListContains(CoreAiChatScrollToLatest.VisibleClassName));
+            Assert.AreEqual(expected: bottomBefore, actual: _feed.verticalScroller.value, delta: 1f,
+                message: "KeepPosition: the feed does not move.");
+            Assert.AreEqual(expected: 1, actual: _panel.UnreadMessageCount,
+                message: "The answer landed below the edge: one unread message.");
+            Assert.IsTrue(condition: _button.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName));
+            Assert.IsTrue(condition: _badge.ClassListContains(cls: CoreAiChatScrollToLatest.VisibleClassName));
         }
 
         [UnityTest]
         public IEnumerator FollowIfAtBottom_ReaderReturnsExactlyToTheBottom_FollowsAgain()
         {
-            yield return Arrange(ChatScrollAnchor.FollowIfAtBottom);
+            yield return Arrange(anchor: ChatScrollAnchor.FollowIfAtBottom);
             _panel.RequestScrollToBottom();
-            yield return Wait(SettleChainSeconds);
+            yield return Wait(seconds: SettleChainSeconds);
             float bottom = _feed.verticalScroller.highValue;
 
             _feed.verticalScroller.value = 60f;
@@ -184,10 +180,11 @@ namespace CoreAI.Tests.EditMode
             _feed.verticalScroller.value = bottom;
             yield return null;
 
-            _panel.AddMessage(LongText(10), false);
-            yield return Wait(SettleChainSeconds);
+            _panel.AddMessage(text: LongText(lines: 10), isUser: false);
+            yield return Wait(seconds: SettleChainSeconds);
 
-            Assert.Greater(_feed.verticalScroller.value, bottom + 1f,
+            Assert.Greater(arg1: _feed.verticalScroller.value, arg2: bottom + 1f,
+                message:
                 "The reader came back onto the very bottom the panel once set: the hold is released, the feed follows.");
         }
 
@@ -195,9 +192,7 @@ namespace CoreAI.Tests.EditMode
         {
             StringBuilder builder = new();
             for (int i = 0; i < lines; i++)
-            {
-                builder.AppendLine($"Assistant line {i} with enough words to take a whole row of the feed.");
-            }
+                builder.AppendLine(value: $"Assistant line {i} with enough words to take a whole row of the feed.");
 
             return builder.ToString();
         }

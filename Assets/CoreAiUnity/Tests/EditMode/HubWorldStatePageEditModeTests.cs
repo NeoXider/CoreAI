@@ -9,28 +9,28 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void WorldStatePage_WithoutManager_StillRendersItsContent()
         {
-            WorldStateHubPage page = new(null);
+            WorldStateHubPage page = new(manager: null);
 
             VisualElement content = page.CreatePageContent() as VisualElement;
 
-            Assert.IsNotNull(content, "A null world-state manager must not break the World tab.");
-            Label status = content.Q<Label>("coreai-hub-worldstate-status");
-            Assert.IsNotNull(status);
-            Assert.AreEqual("Has saved state: No", status.text);
+            Assert.IsNotNull(anObject: content, message: "A null world-state manager must not break the World tab.");
+            Label status = content.Q<Label>(name: "coreai-hub-worldstate-status");
+            Assert.IsNotNull(anObject: status);
+            StringAssert.Contains(expected: "AI object storage is unavailable", actual: status.text);
         }
 
         [Test]
         public void WorldStatePage_WithoutManager_ActionButtonsAreNoOps()
         {
-            WorldStateHubPage page = new(null);
+            WorldStateHubPage page = new(manager: null);
             VisualElement content = (VisualElement)page.CreatePageContent();
 
-            Assert.IsNotNull(content.Q<Button>("coreai-hub-worldstate-reset"));
-            Assert.IsNotNull(content.Q<Button>("coreai-hub-worldstate-save"));
+            Assert.IsNotNull(anObject: content.Q<Button>(name: "coreai-hub-worldstate-reset"));
+            Assert.IsNotNull(anObject: content.Q<Button>(name: "coreai-hub-worldstate-save"));
             Assert.DoesNotThrow(() =>
             {
-                Invoke(page, "OnResetClicked");
-                Invoke(page, "OnSaveClicked");
+                Invoke(target: page, method: "OnResetClicked");
+                Invoke(target: page, method: "OnSaveClicked");
                 page.OnDestroyed();
             });
         }
@@ -38,8 +38,9 @@ namespace CoreAI.Tests.EditMode
         private static void Invoke(object target, string method)
         {
             target.GetType()
-                .GetMethod(method, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
-                .Invoke(target, null);
+                .GetMethod(name: method,
+                    bindingAttr: System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(obj: target, parameters: null);
         }
     }
 }

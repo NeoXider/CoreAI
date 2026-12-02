@@ -32,10 +32,10 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 CompleteAsyncCalls++;
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = true,
-                    Content = string.Concat(_parts),
+                    Content = string.Concat(values: _parts),
                     Model = "test-model",
                     PromptTokens = 10,
                     CompletionTokens = 5,
@@ -72,7 +72,7 @@ namespace CoreAI.Tests.EditMode
             }
         }
 
-        private sealed class FakeRegistry : ILlmClientRegistry
+        internal sealed class FakeRegistry : ILlmClientRegistry
         {
             private readonly Dictionary<string, ILlmClient> _byRole = new();
             private readonly Dictionary<string, string> _profileByRole = new();
@@ -86,14 +86,14 @@ namespace CoreAI.Tests.EditMode
 
             public void Register(string roleId, ILlmClient client)
             {
-                _byRole[roleId] = client;
-                _profileByRole[roleId] = roleId + "Profile";
-                _modeByRole[roleId] = LlmExecutionMode.ClientOwnedApi;
+                _byRole[key: roleId] = client;
+                _profileByRole[key: roleId] = roleId + "Profile";
+                _modeByRole[key: roleId] = LlmExecutionMode.ClientOwnedApi;
             }
 
             public ILlmClient ResolveClientForRole(string roleId)
             {
-                return _byRole.TryGetValue(roleId, out ILlmClient c) ? c : _fallback;
+                return _byRole.TryGetValue(key: roleId, value: out ILlmClient c) ? c : _fallback;
             }
 
             public int ResolveContextWindowForRole(string roleId)
@@ -103,12 +103,14 @@ namespace CoreAI.Tests.EditMode
 
             public LlmExecutionMode ResolveExecutionModeForRole(string roleId)
             {
-                return _modeByRole.TryGetValue(roleId, out LlmExecutionMode mode) ? mode : LlmExecutionMode.Auto;
+                return _modeByRole.TryGetValue(key: roleId, value: out LlmExecutionMode mode)
+                    ? mode
+                    : LlmExecutionMode.Auto;
             }
 
             public string ResolveProfileIdForRole(string roleId)
             {
-                return _profileByRole.TryGetValue(roleId, out string profileId) ? profileId : "fallback";
+                return _profileByRole.TryGetValue(key: roleId, value: out string profileId) ? profileId : "fallback";
             }
 
             /// <summary>Every route-health report, in order: (profile, code, error). Successes report None.</summary>
@@ -116,7 +118,7 @@ namespace CoreAI.Tests.EditMode
 
             public void ReportRouteFailure(string profileId, long generation, LlmErrorCode errorCode, string error)
             {
-                HealthReports.Add((profileId, errorCode, error));
+                HealthReports.Add(item: (profileId, errorCode, error));
             }
         }
 
@@ -126,7 +128,7 @@ namespace CoreAI.Tests.EditMode
 
             public void Publish(T message)
             {
-                Messages.Add(message);
+                Messages.Add(item: message);
             }
         }
 
@@ -143,7 +145,7 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromException<LlmCompletionResult>(_ex);
+                return Task.FromException<LlmCompletionResult>(exception: _ex);
             }
         }
 
@@ -164,10 +166,10 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult
+                return Task.FromResult(result: new LlmCompletionResult
                 {
                     Ok = true,
-                    Content = string.Concat(_parts),
+                    Content = string.Concat(values: _parts),
                     Model = "local-model"
                 });
             }
@@ -191,101 +193,110 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteAsync_NoServerUsage_PublishesEstimatedNonZeroUsage()
         {
             NoUsageMockLlm inner = new("Hello from the local model, a fairly long answer.");
-            FakeRegistry registry = new(inner);
+            FakeRegistry registry = new(fallback: inner);
             CapturingPublisher<LlmUsageReported> usage = new();
-            RoutingLlmClient routing = new(registry, null, null, null, usage);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: null, usageReportedPublisher: usage);
 
             LlmCompletionRequest request = new()
             {
                 AgentRoleId = "X",
                 TraceId = "trace-est",
-                SystemPrompt = new string('s', 400),
-                UserPayload = new string('u', 200)
+                SystemPrompt = new string(c: 's', count: 400),
+                UserPayload = new string(c: 'u', count: 200)
             };
 
-            LlmCompletionResult result = await routing.CompleteAsync(request);
+            LlmCompletionResult result = await routing.CompleteAsync(request: request);
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual(1, usage.Messages.Count,
-                "A completion without server usage must still publish an estimated LlmUsageReported");
-            LlmUsageReported reported = usage.Messages[0];
-            Assert.Greater(reported.PromptTokens ?? 0, 0, "Estimated prompt tokens must be non-zero");
-            Assert.Greater(reported.CompletionTokens ?? 0, 0, "Estimated completion tokens must be non-zero");
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: 1, actual: usage.Messages.Count,
+                message: "A completion without server usage must still publish an estimated LlmUsageReported");
+            LlmUsageReported reported = usage.Messages[index: 0];
+            Assert.Greater(arg1: reported.PromptTokens ?? 0, arg2: 0,
+                message: "Estimated prompt tokens must be non-zero");
+            Assert.Greater(arg1: reported.CompletionTokens ?? 0, arg2: 0,
+                message: "Estimated completion tokens must be non-zero");
             Assert.AreEqual(
-                (reported.PromptTokens ?? 0) + (reported.CompletionTokens ?? 0),
-                reported.TotalTokens ?? 0);
+                expected: (reported.PromptTokens ?? 0) + (reported.CompletionTokens ?? 0),
+                actual: reported.TotalTokens ?? 0);
             // ~4 chars/token: 600 prompt chars => 150 tokens.
-            Assert.AreEqual(150, reported.PromptTokens);
+            Assert.AreEqual(expected: 150, actual: reported.PromptTokens);
         }
 
         [Test]
         public async Task Streaming_NoServerUsageOnFinalChunk_PublishesEstimatedNonZeroUsage()
         {
             NoUsageMockLlm inner = new("Hello ", "streamed ", "world, quite a few tokens here.");
-            FakeRegistry registry = new(inner);
+            FakeRegistry registry = new(fallback: inner);
             CapturingPublisher<LlmUsageReported> usage = new();
-            RoutingLlmClient routing = new(registry, null, null, null, usage);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: null, usageReportedPublisher: usage);
 
             LlmCompletionRequest request = new()
             {
                 AgentRoleId = "X",
                 TraceId = "trace-est-stream",
-                UserPayload = new string('u', 120)
+                UserPayload = new string(c: 'u', count: 120)
             };
 
-            await foreach (LlmStreamChunk _ in routing.CompleteStreamingAsync(request))
+            await foreach (LlmStreamChunk _ in routing.CompleteStreamingAsync(request: request))
             {
             }
 
-            Assert.AreEqual(1, usage.Messages.Count,
-                "A stream without server usage must still publish an estimated LlmUsageReported");
-            LlmUsageReported reported = usage.Messages[0];
-            Assert.IsTrue(reported.Streaming);
-            Assert.IsTrue(reported.Success);
-            Assert.Greater(reported.PromptTokens ?? 0, 0, "Estimated prompt tokens must be non-zero");
-            Assert.Greater(reported.CompletionTokens ?? 0, 0, "Estimated completion tokens must be non-zero");
-            Assert.AreEqual("local-model", reported.Model);
+            Assert.AreEqual(expected: 1, actual: usage.Messages.Count,
+                message: "A stream without server usage must still publish an estimated LlmUsageReported");
+            LlmUsageReported reported = usage.Messages[index: 0];
+            Assert.IsTrue(condition: reported.Streaming);
+            Assert.IsTrue(condition: reported.Success);
+            Assert.Greater(arg1: reported.PromptTokens ?? 0, arg2: 0,
+                message: "Estimated prompt tokens must be non-zero");
+            Assert.Greater(arg1: reported.CompletionTokens ?? 0, arg2: 0,
+                message: "Estimated completion tokens must be non-zero");
+            Assert.AreEqual(expected: "local-model", actual: reported.Model);
         }
 
         [Test]
         public async Task CompleteAsync_ServerUsagePresent_IsNotOverriddenByEstimate()
         {
             StreamingMockLlm inner = new("ok");
-            FakeRegistry registry = new(inner);
+            FakeRegistry registry = new(fallback: inner);
             CapturingPublisher<LlmUsageReported> usage = new();
-            RoutingLlmClient routing = new(registry, null, null, null, usage);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: null, usageReportedPublisher: usage);
 
-            await routing.CompleteAsync(new LlmCompletionRequest
+            await routing.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "X",
-                UserPayload = new string('u', 4000)
+                UserPayload = new string(c: 'u', count: 4000)
             });
 
-            Assert.AreEqual(1, usage.Messages.Count);
-            Assert.AreEqual(10, usage.Messages[0].PromptTokens, "Server-reported usage must win over the estimate");
-            Assert.AreEqual(15, usage.Messages[0].TotalTokens);
+            Assert.AreEqual(expected: 1, actual: usage.Messages.Count);
+            Assert.AreEqual(expected: 10, actual: usage.Messages[index: 0].PromptTokens,
+                message: "Server-reported usage must win over the estimate");
+            Assert.AreEqual(expected: 15, actual: usage.Messages[index: 0].TotalTokens);
         }
 
         [Test]
         public async Task CompleteAsync_LlmOperationTimeoutException_PublishesTimeout()
         {
-            ThrowingLlm inner = new(new LlmOperationTimeoutException());
-            FakeRegistry registry = new(inner);
+            ThrowingLlm inner = new(ex: new LlmOperationTimeoutException());
+            FakeRegistry registry = new(fallback: inner);
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(registry, null, null, completed, null);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
             try
             {
-                await routing.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" });
-                Assert.Fail("expected throw");
+                await routing.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" });
+                Assert.Fail(message: "expected throw");
             }
             catch (LlmOperationTimeoutException)
             {
             }
 
-            Assert.AreEqual(1, completed.Messages.Count);
-            Assert.IsFalse(completed.Messages[0].Success);
-            Assert.AreEqual(LlmErrorCode.Timeout, completed.Messages[0].ErrorCode);
+            Assert.AreEqual(expected: 1, actual: completed.Messages.Count);
+            Assert.IsFalse(condition: completed.Messages[index: 0].Success);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: completed.Messages[index: 0].ErrorCode);
         }
 
         [Test]
@@ -293,22 +304,23 @@ namespace CoreAI.Tests.EditMode
         {
             using CancellationTokenSource cts = new();
             cts.Cancel();
-            ThrowingLlm inner = new(new OperationCanceledException(cts.Token));
-            FakeRegistry registry = new(inner);
+            ThrowingLlm inner = new(ex: new OperationCanceledException(token: cts.Token));
+            FakeRegistry registry = new(fallback: inner);
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(registry, null, null, completed, null);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
             try
             {
-                await routing.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" });
-                Assert.Fail("expected throw");
+                await routing.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" });
+                Assert.Fail(message: "expected throw");
             }
             catch (OperationCanceledException)
             {
             }
 
-            Assert.AreEqual(1, completed.Messages.Count);
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode);
+            Assert.AreEqual(expected: 1, actual: completed.Messages.Count);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode);
         }
 
         [Test]
@@ -316,23 +328,24 @@ namespace CoreAI.Tests.EditMode
         {
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            ThrowingLlm inner = new(new LlmOperationTimeoutException());
+            ThrowingLlm inner = new(ex: new LlmOperationTimeoutException());
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(new FakeRegistry(inner), null, null, completed, null);
+            RoutingLlmClient routing = new(registry: new FakeRegistry(fallback: inner), backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
             try
             {
-                await routing.CompleteAsync(new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" },
-                    caller.Token);
-                Assert.Fail("expected throw");
+                await routing.CompleteAsync(request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" },
+                    cancellationToken: caller.Token);
+                Assert.Fail(message: "expected throw");
             }
             catch (OperationCanceledException)
             {
             }
 
-            Assert.AreEqual(1, completed.Messages.Count);
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode,
-                "The caller stopped the request; a timer that raced the stop does not make it a timeout.");
+            Assert.AreEqual(expected: 1, actual: completed.Messages.Count);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode,
+                message: "The caller stopped the request; a timer that raced the stop does not make it a timeout.");
         }
 
         [Test]
@@ -340,39 +353,42 @@ namespace CoreAI.Tests.EditMode
         {
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            FixedResultLlm inner = new(new LlmCompletionResult
+            FixedResultLlm inner = new(result: new LlmCompletionResult
             {
                 Ok = false,
                 Error = "timed out",
                 ErrorCode = LlmErrorCode.Timeout
             });
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(new FakeRegistry(inner), null, null, completed, null);
+            RoutingLlmClient routing = new(registry: new FakeRegistry(fallback: inner), backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
             LlmCompletionResult result = await routing.CompleteAsync(
-                new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" }, caller.Token);
+                request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" },
+                cancellationToken: caller.Token);
 
-            Assert.AreEqual(LlmErrorCode.Cancelled, result.ErrorCode);
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: result.ErrorCode);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode);
         }
 
         [Test]
         public async Task CompleteAsync_TimeoutResultWithLiveCaller_StaysTimeout()
         {
-            FixedResultLlm inner = new(new LlmCompletionResult
+            FixedResultLlm inner = new(result: new LlmCompletionResult
             {
                 Ok = false,
                 Error = "timed out",
                 ErrorCode = LlmErrorCode.Timeout
             });
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(new FakeRegistry(inner), null, null, completed, null);
+            RoutingLlmClient routing = new(registry: new FakeRegistry(fallback: inner), backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
             LlmCompletionResult result = await routing.CompleteAsync(
-                new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" });
+                request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" });
 
-            Assert.AreEqual(LlmErrorCode.Timeout, result.ErrorCode);
-            Assert.AreEqual(LlmErrorCode.Timeout, completed.Messages[0].ErrorCode);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: result.ErrorCode);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: completed.Messages[index: 0].ErrorCode);
         }
 
         [Test]
@@ -380,70 +396,78 @@ namespace CoreAI.Tests.EditMode
         {
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            FixedResultLlm inner = new(null, new LlmStreamChunk
+            FixedResultLlm inner = new(result: null, chunk: new LlmStreamChunk
             {
                 IsDone = true,
                 Error = "LLM request timed out.",
                 ErrorCode = LlmErrorCode.Timeout
             });
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(new FakeRegistry(inner), null, null, completed, null);
+            RoutingLlmClient routing = new(registry: new FakeRegistry(fallback: inner), backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" }, caller.Token))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" },
+                               cancellationToken: caller.Token))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreEqual(LlmErrorCode.Cancelled, chunks[0].ErrorCode);
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: chunks[index: 0].ErrorCode);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode);
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task ThrownFaultAfterCallerCancelled_PublishesCancelled_AndDoesNotDegradeRouteHealth(bool streaming)
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
+        public async Task ThrownFaultAfterCallerCancelled_PublishesCancelled_AndDoesNotDegradeRouteHealth(
+            bool streaming)
         {
             // WHY: a typed transient fault (a 503 the teardown provoked) after the caller cancelled used to be
             // published under its own code and marked the endpoint degraded on a request nobody was waiting for.
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            LlmClientException fault = new("HTTP 503", LlmErrorCode.BackendUnavailable, 503);
-            FakeRegistry registry = new(new ThrowingLlm(fault));
-            registry.Register("X", new ThrowingLlm(fault));
+            LlmClientException fault = new(message: "HTTP 503", errorCode: LlmErrorCode.BackendUnavailable,
+                httpStatus: 503);
+            FakeRegistry registry = new(fallback: new ThrowingLlm(ex: fault));
+            registry.Register(roleId: "X", client: new ThrowingLlm(ex: fault));
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(registry, null, null, completed, null);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
-            Exception thrown = await CaptureAsync(() => Run(routing, streaming, caller.Token));
+            Exception thrown =
+                await CaptureAsync(() => Run(routing: routing, streaming: streaming, token: caller.Token));
 
-            Assert.AreSame(fault, thrown, "The routing client publishes and rethrows unchanged.");
-            Assert.AreEqual(1, completed.Messages.Count);
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, completed.Messages[0].Error);
-            Assert.IsEmpty(registry.HealthReports, "A transient fault after the stop says nothing about the endpoint.");
+            Assert.AreSame(expected: fault, actual: thrown,
+                message: "The routing client publishes and rethrows unchanged.");
+            Assert.AreEqual(expected: 1, actual: completed.Messages.Count);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: completed.Messages[index: 0].Error);
+            Assert.IsEmpty(collection: registry.HealthReports,
+                message: "A transient fault after the stop says nothing about the endpoint.");
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task UntypedFaultAfterCallerCancelled_PublishesCancelled(bool streaming)
         {
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            FakeRegistry registry = new(new ThrowingLlm(new InvalidOperationException("socket disposed")));
+            FakeRegistry registry =
+                new(fallback: new ThrowingLlm(ex: new InvalidOperationException(message: "socket disposed")));
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(registry, null, null, completed, null);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
-            await CaptureAsync(() => Run(routing, streaming, caller.Token));
+            await CaptureAsync(() => Run(routing: routing, streaming: streaming, token: caller.Token));
 
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode);
-            Assert.IsEmpty(registry.HealthReports);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode);
+            Assert.IsEmpty(collection: registry.HealthReports);
         }
 
-        [TestCase(LlmErrorCode.AuthExpired, 401, true)]
-        [TestCase(LlmErrorCode.PaymentRequired, 402, true)]
-        [TestCase(LlmErrorCode.AuthExpired, 401, false)]
-        [TestCase(LlmErrorCode.PaymentRequired, 402, false)]
+        [TestCase(arg1: LlmErrorCode.AuthExpired, arg2: 401, arg3: true)]
+        [TestCase(arg1: LlmErrorCode.PaymentRequired, arg2: 402, arg3: true)]
+        [TestCase(arg1: LlmErrorCode.AuthExpired, arg2: 401, arg3: false)]
+        [TestCase(arg1: LlmErrorCode.PaymentRequired, arg2: 402, arg3: false)]
         public async Task PermanentRefusalWrappedInCancellation_StillDegradesRouteHealth(
             LlmErrorCode refusalCode, int status, bool streaming)
         {
@@ -452,20 +476,25 @@ namespace CoreAI.Tests.EditMode
             // exhausted balance, and the next request would be refused the same way - health must learn it.
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            LlmClientException refusal = new($"HTTP {status}", refusalCode, status);
-            OperationCanceledException wrapped = LlmCancellation.WrapAsCancellation(refusal, caller.Token, "the primary");
-            FakeRegistry registry = new(new ThrowingLlm(wrapped));
-            registry.Register("X", new ThrowingLlm(wrapped));
+            LlmClientException refusal = new(message: $"HTTP {status}", errorCode: refusalCode, httpStatus: status);
+            OperationCanceledException wrapped =
+                LlmCancellation.WrapAsCancellation(fault: refusal, callerToken: caller.Token, source: "the primary");
+            FakeRegistry registry = new(fallback: new ThrowingLlm(ex: wrapped));
+            registry.Register(roleId: "X", client: new ThrowingLlm(ex: wrapped));
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(registry, null, null, completed, null);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
-            Exception thrown = await CaptureAsync(() => Run(routing, streaming, caller.Token));
+            Exception thrown =
+                await CaptureAsync(() => Run(routing: routing, streaming: streaming, token: caller.Token));
 
-            Assert.AreSame(wrapped, thrown);
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode, "The caller sees the stop.");
-            Assert.AreEqual(1, registry.HealthReports.Count);
-            Assert.AreEqual("XProfile", registry.HealthReports[0].ProfileId);
-            Assert.AreEqual(refusalCode, registry.HealthReports[0].Code, "Endpoint health sees the refusal.");
+            Assert.AreSame(expected: wrapped, actual: thrown);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode,
+                message: "The caller sees the stop.");
+            Assert.AreEqual(expected: 1, actual: registry.HealthReports.Count);
+            Assert.AreEqual(expected: "XProfile", actual: registry.HealthReports[index: 0].ProfileId);
+            Assert.AreEqual(expected: refusalCode, actual: registry.HealthReports[index: 0].Code,
+                message: "Endpoint health sees the refusal.");
         }
 
         [Test]
@@ -474,32 +503,35 @@ namespace CoreAI.Tests.EditMode
             using CancellationTokenSource caller = new();
             caller.Cancel();
             OperationCanceledException wrapped = LlmCancellation.WrapAsCancellation(
-                new LlmClientException("HTTP 503", LlmErrorCode.BackendUnavailable, 503), caller.Token, "the primary");
-            FakeRegistry registry = new(new ThrowingLlm(wrapped));
-            registry.Register("X", new ThrowingLlm(wrapped));
-            RoutingLlmClient routing = new(registry, null, null, null, null);
+                fault: new LlmClientException(message: "HTTP 503", errorCode: LlmErrorCode.BackendUnavailable,
+                    httpStatus: 503), callerToken: caller.Token, source: "the primary");
+            FakeRegistry registry = new(fallback: new ThrowingLlm(ex: wrapped));
+            registry.Register(roleId: "X", client: new ThrowingLlm(ex: wrapped));
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: null, usageReportedPublisher: null);
 
-            await CaptureAsync(() => Run(routing, false, caller.Token));
+            await CaptureAsync(() => Run(routing: routing, streaming: false, token: caller.Token));
 
-            Assert.IsEmpty(registry.HealthReports);
+            Assert.IsEmpty(collection: registry.HealthReports);
         }
 
-        [TestCase(LlmErrorCode.PaymentRequired, 402)]
-        [TestCase(LlmErrorCode.AuthExpired, 401)]
-        [TestCase(LlmErrorCode.BackendUnavailable, 503)]
+        [TestCase(arg1: LlmErrorCode.PaymentRequired, arg2: 402)]
+        [TestCase(arg1: LlmErrorCode.AuthExpired, arg2: 401)]
+        [TestCase(arg1: LlmErrorCode.BackendUnavailable, arg2: 503)]
         public async Task EndpointLevelFailureWithLiveCaller_DegradesRouteHealth(LlmErrorCode code, int status)
         {
-            LlmClientException fault = new($"HTTP {status}", code, status);
-            FakeRegistry registry = new(new ThrowingLlm(fault));
-            registry.Register("X", new ThrowingLlm(fault));
+            LlmClientException fault = new(message: $"HTTP {status}", errorCode: code, httpStatus: status);
+            FakeRegistry registry = new(fallback: new ThrowingLlm(ex: fault));
+            registry.Register(roleId: "X", client: new ThrowingLlm(ex: fault));
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(registry, null, null, completed, null);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
-            await CaptureAsync(() => Run(routing, false, CancellationToken.None));
+            await CaptureAsync(() => Run(routing: routing, streaming: false, token: CancellationToken.None));
 
-            Assert.AreEqual(code, completed.Messages[0].ErrorCode);
-            Assert.AreEqual(1, registry.HealthReports.Count);
-            Assert.AreEqual(code, registry.HealthReports[0].Code);
+            Assert.AreEqual(expected: code, actual: completed.Messages[index: 0].ErrorCode);
+            Assert.AreEqual(expected: 1, actual: registry.HealthReports.Count);
+            Assert.AreEqual(expected: code, actual: registry.HealthReports[index: 0].Code);
         }
 
         [Test]
@@ -509,18 +541,22 @@ namespace CoreAI.Tests.EditMode
             // and the Error text must agree with the rewritten code.
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            LlmCompletionResult inner = new() { Ok = false, Error = "timed out", ErrorCode = LlmErrorCode.Timeout, HttpStatus = 504 };
-            RoutingLlmClient routing = new(new FakeRegistry(new FixedResultLlm(inner)), null, null, null, null);
+            LlmCompletionResult inner = new()
+                { Ok = false, Error = "timed out", ErrorCode = LlmErrorCode.Timeout, HttpStatus = 504 };
+            RoutingLlmClient routing = new(registry: new FakeRegistry(fallback: new FixedResultLlm(result: inner)),
+                backendSelectedPublisher: null, requestStartedPublisher: null, requestCompletedPublisher: null,
+                usageReportedPublisher: null);
 
             LlmCompletionResult result = await routing.CompleteAsync(
-                new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" }, caller.Token);
+                request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" },
+                cancellationToken: caller.Token);
 
-            Assert.AreNotSame(inner, result);
-            Assert.AreEqual(LlmErrorCode.Timeout, inner.ErrorCode);
-            Assert.AreEqual("timed out", inner.Error);
-            Assert.AreEqual(LlmErrorCode.Cancelled, result.ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, result.Error);
-            Assert.AreEqual(504, result.HttpStatus, "Everything else is carried over.");
+            Assert.AreNotSame(expected: inner, actual: result);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: inner.ErrorCode);
+            Assert.AreEqual(expected: "timed out", actual: inner.Error);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: result.ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: result.Error);
+            Assert.AreEqual(expected: 504, actual: result.HttpStatus, message: "Everything else is carried over.");
         }
 
         [Test]
@@ -528,43 +564,46 @@ namespace CoreAI.Tests.EditMode
         {
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            LlmStreamChunk inner = new() { IsDone = true, Error = "LLM request timed out.", ErrorCode = LlmErrorCode.Timeout, Model = "m" };
-            RoutingLlmClient routing = new(new FakeRegistry(new FixedResultLlm(null, inner)), null, null, null, null);
+            LlmStreamChunk inner = new()
+                { IsDone = true, Error = "LLM request timed out.", ErrorCode = LlmErrorCode.Timeout, Model = "m" };
+            RoutingLlmClient routing =
+                new(registry: new FakeRegistry(fallback: new FixedResultLlm(result: null, chunk: inner)),
+                    backendSelectedPublisher: null, requestStartedPublisher: null, requestCompletedPublisher: null,
+                    usageReportedPublisher: null);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" }, caller.Token))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" },
+                               cancellationToken: caller.Token))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreNotSame(inner, chunks[0]);
-            Assert.AreEqual(LlmErrorCode.Timeout, inner.ErrorCode);
-            Assert.AreEqual("LLM request timed out.", inner.Error);
-            Assert.AreEqual(LlmErrorCode.Cancelled, chunks[0].ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, chunks[0].Error);
-            Assert.AreEqual("m", chunks[0].Model, "Everything else is carried over.");
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreNotSame(expected: inner, actual: chunks[index: 0]);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: inner.ErrorCode);
+            Assert.AreEqual(expected: "LLM request timed out.", actual: inner.Error);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: chunks[index: 0].ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: chunks[index: 0].Error);
+            Assert.AreEqual(expected: "m", actual: chunks[index: 0].Model, message: "Everything else is carried over.");
         }
 
         [Test]
         public async Task FailureChunkWithLiveCaller_IsPassedThroughUnchanged()
         {
-            LlmStreamChunk inner = new() { IsDone = true, Error = "HTTP 503", ErrorCode = LlmErrorCode.BackendUnavailable };
-            FakeRegistry registry = new(new FixedResultLlm(null, inner));
-            registry.Register("X", new FixedResultLlm(null, inner));
-            RoutingLlmClient routing = new(registry, null, null, null, null);
+            LlmStreamChunk inner = new()
+                { IsDone = true, Error = "HTTP 503", ErrorCode = LlmErrorCode.BackendUnavailable };
+            FakeRegistry registry = new(fallback: new FixedResultLlm(result: null, chunk: inner));
+            registry.Register(roleId: "X", client: new FixedResultLlm(result: null, chunk: inner));
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: null, usageReportedPublisher: null);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" }))
+                chunks.Add(item: chunk);
 
-            Assert.AreSame(inner, chunks[0], "No rewrite, no copy.");
-            Assert.AreEqual(1, registry.HealthReports.Count);
-            Assert.AreEqual(LlmErrorCode.BackendUnavailable, registry.HealthReports[0].Code);
+            Assert.AreSame(expected: inner, actual: chunks[index: 0], message: "No rewrite, no copy.");
+            Assert.AreEqual(expected: 1, actual: registry.HealthReports.Count);
+            Assert.AreEqual(expected: LlmErrorCode.BackendUnavailable, actual: registry.HealthReports[index: 0].Code);
         }
 
         [Test]
@@ -572,25 +611,28 @@ namespace CoreAI.Tests.EditMode
         {
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            LlmStreamChunk inner = new() { IsDone = true, Error = "HTTP 503", ErrorCode = LlmErrorCode.BackendUnavailable };
-            FakeRegistry registry = new(new FixedResultLlm(null, inner));
-            registry.Register("X", new FixedResultLlm(null, inner));
-            RoutingLlmClient routing = new(registry, null, null, null, null);
+            LlmStreamChunk inner = new()
+                { IsDone = true, Error = "HTTP 503", ErrorCode = LlmErrorCode.BackendUnavailable };
+            FakeRegistry registry = new(fallback: new FixedResultLlm(result: null, chunk: inner));
+            registry.Register(roleId: "X", client: new FixedResultLlm(result: null, chunk: inner));
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: null, usageReportedPublisher: null);
 
             await foreach (LlmStreamChunk _ in routing.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" }, caller.Token))
+                               request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" },
+                               cancellationToken: caller.Token))
             {
             }
 
-            Assert.IsEmpty(registry.HealthReports);
+            Assert.IsEmpty(collection: registry.HealthReports);
         }
 
-        [TestCase(LlmErrorCode.ProviderError, false)]
-        [TestCase(LlmErrorCode.BackendUnavailable, false)]
-        [TestCase(LlmErrorCode.AuthExpired, false)]
-        [TestCase(LlmErrorCode.ProviderError, true)]
-        [TestCase(LlmErrorCode.BackendUnavailable, true)]
-        [TestCase(LlmErrorCode.AuthExpired, true)]
+        [TestCase(arg1: LlmErrorCode.ProviderError, arg2: false)]
+        [TestCase(arg1: LlmErrorCode.BackendUnavailable, arg2: false)]
+        [TestCase(arg1: LlmErrorCode.AuthExpired, arg2: false)]
+        [TestCase(arg1: LlmErrorCode.ProviderError, arg2: true)]
+        [TestCase(arg1: LlmErrorCode.BackendUnavailable, arg2: true)]
+        [TestCase(arg1: LlmErrorCode.AuthExpired, arg2: true)]
         public async Task FailureReturnedAfterCallerCancelled_IsPublishedAsCancelled_RouteHealthJudgesTheRawCode(
             LlmErrorCode code,
             bool streaming)
@@ -600,13 +642,16 @@ namespace CoreAI.Tests.EditMode
             // endpoint reported: a permanent refusal is a fact about the endpoint, a transient one is not.
             using CancellationTokenSource caller = new();
             caller.Cancel();
-            LlmCompletionResult innerResult = new() { Ok = false, Error = "HTTP refusal", ErrorCode = code, HttpStatus = 499 };
-            LlmStreamChunk innerChunk = new() { IsDone = true, Error = "HTTP refusal", ErrorCode = code, HttpStatus = 499 };
-            FixedResultLlm inner = new(innerResult, innerChunk);
-            FakeRegistry registry = new(inner);
-            registry.Register("X", inner);
+            LlmCompletionResult innerResult = new()
+                { Ok = false, Error = "HTTP refusal", ErrorCode = code, HttpStatus = 499 };
+            LlmStreamChunk innerChunk = new()
+                { IsDone = true, Error = "HTTP refusal", ErrorCode = code, HttpStatus = 499 };
+            FixedResultLlm inner = new(result: innerResult, chunk: innerChunk);
+            FakeRegistry registry = new(fallback: inner);
+            registry.Register(roleId: "X", client: inner);
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(registry, null, null, completed, null);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
             LlmCompletionRequest request = new() { AgentRoleId = "X", UserPayload = "y" };
 
             LlmErrorCode seenCode;
@@ -615,42 +660,45 @@ namespace CoreAI.Tests.EditMode
             if (streaming)
             {
                 List<LlmStreamChunk> chunks = new();
-                await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(request, caller.Token))
-                {
-                    chunks.Add(chunk);
-                }
+                await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(request: request,
+                                   cancellationToken: caller.Token))
+                    chunks.Add(item: chunk);
 
-                Assert.AreEqual(1, chunks.Count);
-                seenCode = chunks[0].ErrorCode;
-                seenError = chunks[0].Error;
-                seenStatus = chunks[0].HttpStatus;
+                Assert.AreEqual(expected: 1, actual: chunks.Count);
+                seenCode = chunks[index: 0].ErrorCode;
+                seenError = chunks[index: 0].Error;
+                seenStatus = chunks[index: 0].HttpStatus;
             }
             else
             {
-                LlmCompletionResult result = await routing.CompleteAsync(request, caller.Token);
+                LlmCompletionResult result =
+                    await routing.CompleteAsync(request: request, cancellationToken: caller.Token);
                 seenCode = result.ErrorCode;
                 seenError = result.Error;
                 seenStatus = result.HttpStatus;
             }
 
-            Assert.AreEqual(LlmErrorCode.Cancelled, seenCode, "The caller sees the stop.");
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, seenError, "The text follows the code.");
-            Assert.AreEqual(499, seenStatus, "Everything else is carried over.");
-            Assert.AreEqual(code, innerResult.ErrorCode, "The inner instances are not mutated.");
-            Assert.AreEqual(code, innerChunk.ErrorCode);
-            Assert.AreEqual(1, completed.Messages.Count);
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, completed.Messages[0].Error);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: seenCode, message: "The caller sees the stop.");
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: seenError,
+                message: "The text follows the code.");
+            Assert.AreEqual(expected: 499, actual: seenStatus, message: "Everything else is carried over.");
+            Assert.AreEqual(expected: code, actual: innerResult.ErrorCode,
+                message: "The inner instances are not mutated.");
+            Assert.AreEqual(expected: code, actual: innerChunk.ErrorCode);
+            Assert.AreEqual(expected: 1, actual: completed.Messages.Count);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: completed.Messages[index: 0].Error);
             if (code == LlmErrorCode.AuthExpired)
             {
-                Assert.AreEqual(1, registry.HealthReports.Count, "A permanent refusal still reaches route health.");
-                Assert.AreEqual("XProfile", registry.HealthReports[0].ProfileId);
-                Assert.AreEqual(LlmErrorCode.AuthExpired, registry.HealthReports[0].Code);
+                Assert.AreEqual(expected: 1, actual: registry.HealthReports.Count,
+                    message: "A permanent refusal still reaches route health.");
+                Assert.AreEqual(expected: "XProfile", actual: registry.HealthReports[index: 0].ProfileId);
+                Assert.AreEqual(expected: LlmErrorCode.AuthExpired, actual: registry.HealthReports[index: 0].Code);
             }
             else
             {
-                Assert.IsEmpty(registry.HealthReports,
-                    "A transient failure after the stop says nothing about the endpoint.");
+                Assert.IsEmpty(collection: registry.HealthReports,
+                    message: "A transient failure after the stop says nothing about the endpoint.");
             }
         }
 
@@ -660,22 +708,22 @@ namespace CoreAI.Tests.EditMode
             using CancellationTokenSource caller = new();
             caller.Cancel();
             LlmStreamChunk inner = new() { IsDone = true, Error = "socket closed" };
-            FakeRegistry registry = new(new FixedResultLlm(null, inner));
+            FakeRegistry registry = new(fallback: new FixedResultLlm(result: null, chunk: inner));
             CapturingPublisher<LlmRequestCompleted> completed = new();
-            RoutingLlmClient routing = new(registry, null, null, completed, null);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: null,
+                requestStartedPublisher: null, requestCompletedPublisher: completed, usageReportedPublisher: null);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" }, caller.Token))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "X", UserPayload = "y" },
+                               cancellationToken: caller.Token))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreEqual(LlmErrorCode.Cancelled, chunks[0].ErrorCode);
-            Assert.AreEqual(LlmCancellation.CancelledErrorText, chunks[0].Error);
-            Assert.AreEqual(LlmErrorCode.Cancelled, completed.Messages[0].ErrorCode);
-            Assert.IsEmpty(registry.HealthReports);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: chunks[index: 0].ErrorCode);
+            Assert.AreEqual(expected: LlmCancellation.CancelledErrorText, actual: chunks[index: 0].Error);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: completed.Messages[index: 0].ErrorCode);
+            Assert.IsEmpty(collection: registry.HealthReports);
         }
 
         private static async Task Run(RoutingLlmClient routing, bool streaming, CancellationToken token)
@@ -683,14 +731,15 @@ namespace CoreAI.Tests.EditMode
             LlmCompletionRequest request = new() { AgentRoleId = "X", UserPayload = "y" };
             if (streaming)
             {
-                await foreach (LlmStreamChunk _ in routing.CompleteStreamingAsync(request, token))
+                await foreach (LlmStreamChunk _ in routing.CompleteStreamingAsync(request: request,
+                                   cancellationToken: token))
                 {
                 }
 
                 return;
             }
 
-            await routing.CompleteAsync(request, token);
+            await routing.CompleteAsync(request: request, cancellationToken: token);
         }
 
         private static async Task<Exception> CaptureAsync(Func<Task> action)
@@ -706,7 +755,7 @@ namespace CoreAI.Tests.EditMode
                 return ex;
             }
 
-            Assert.Fail("Expected an exception.");
+            Assert.Fail(message: "Expected an exception.");
             return null;
         }
 
@@ -726,12 +775,13 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(_result);
+                return Task.FromResult(result: _result);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
                 LlmCompletionRequest request,
-                [EnumeratorCancellation] CancellationToken cancellationToken = default)
+                [EnumeratorCancellation]
+                CancellationToken cancellationToken = default)
             {
                 await Task.Yield();
                 yield return _chunk;
@@ -748,78 +798,77 @@ namespace CoreAI.Tests.EditMode
             StreamingMockLlm fastClient = new("Hel", "lo");
             StreamingMockLlm defaultClient = new("De", "fault");
 
-            FakeRegistry registry = new(defaultClient);
-            registry.Register("FastRole", fastClient);
+            FakeRegistry registry = new(fallback: defaultClient);
+            registry.Register(roleId: "FastRole", client: fastClient);
 
-            RoutingLlmClient routing = new(registry);
+            RoutingLlmClient routing = new(registry: registry);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "FastRole", UserPayload = "hi" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "FastRole", UserPayload = "hi" }))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, fastClient.StreamingCalls, "The router must call streaming on the inner client");
-            Assert.AreEqual(0, fastClient.CompleteAsyncCalls, "CompleteAsync must not be called");
-            Assert.AreEqual(0, defaultClient.StreamingCalls, "The fallback client must not be involved");
+            Assert.AreEqual(expected: 1, actual: fastClient.StreamingCalls,
+                message: "The router must call streaming on the inner client");
+            Assert.AreEqual(expected: 0, actual: fastClient.CompleteAsyncCalls,
+                message: "CompleteAsync must not be called");
+            Assert.AreEqual(expected: 0, actual: defaultClient.StreamingCalls,
+                message: "The fallback client must not be involved");
 
             // 2 text chunks + 1 terminal
-            Assert.AreEqual(3, chunks.Count);
-            Assert.AreEqual("Hel", chunks[0].Text);
-            Assert.AreEqual("lo", chunks[1].Text);
-            Assert.IsTrue(chunks[2].IsDone);
+            Assert.AreEqual(expected: 3, actual: chunks.Count);
+            Assert.AreEqual(expected: "Hel", actual: chunks[index: 0].Text);
+            Assert.AreEqual(expected: "lo", actual: chunks[index: 1].Text);
+            Assert.IsTrue(condition: chunks[index: 2].IsDone);
         }
 
         [Test]
         public async Task Streaming_UsesFallbackClient_ForUnknownRole()
         {
             StreamingMockLlm fallback = new("A", "B", "C");
-            FakeRegistry registry = new(fallback);
+            FakeRegistry registry = new(fallback: fallback);
 
-            RoutingLlmClient routing = new(registry);
+            RoutingLlmClient routing = new(registry: registry);
 
             List<LlmStreamChunk> chunks = new();
             await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(
-                               new LlmCompletionRequest { AgentRoleId = "UnknownRole", UserPayload = "hi" }))
-            {
-                chunks.Add(chunk);
-            }
+                               request: new LlmCompletionRequest { AgentRoleId = "UnknownRole", UserPayload = "hi" }))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, fallback.StreamingCalls);
-            Assert.AreEqual(4, chunks.Count, "3 text chunks + 1 terminal");
+            Assert.AreEqual(expected: 1, actual: fallback.StreamingCalls);
+            Assert.AreEqual(expected: 4, actual: chunks.Count, message: "3 text chunks + 1 terminal");
         }
 
         [Test]
         public async Task Streaming_NullRequest_YieldsErrorChunk()
         {
             StreamingMockLlm fallback = new("ignored");
-            FakeRegistry registry = new(fallback);
-            RoutingLlmClient routing = new(registry);
+            FakeRegistry registry = new(fallback: fallback);
+            RoutingLlmClient routing = new(registry: registry);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(null))
-            {
-                chunks.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in routing.CompleteStreamingAsync(request: null))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.IsTrue(chunks[0].IsDone);
-            StringAssert.Contains("null", chunks[0].Error);
-            Assert.AreEqual(0, fallback.StreamingCalls, "A null request must not reach the inner client");
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.IsTrue(condition: chunks[index: 0].IsDone);
+            StringAssert.Contains(expected: "null", actual: chunks[index: 0].Error);
+            Assert.AreEqual(expected: 0, actual: fallback.StreamingCalls,
+                message: "A null request must not reach the inner client");
         }
 
         [Test]
         public async Task CompleteAsync_PublishesRoutingEvents()
         {
             StreamingMockLlm roleClient = new("ok");
-            FakeRegistry registry = new(new StreamingMockLlm("fallback"));
-            registry.Register("Merchant", roleClient);
+            FakeRegistry registry = new(fallback: new StreamingMockLlm("fallback"));
+            registry.Register(roleId: "Merchant", client: roleClient);
             CapturingPublisher<LlmBackendSelected> selected = new();
             CapturingPublisher<LlmRequestStarted> started = new();
             CapturingPublisher<LlmRequestCompleted> completed = new();
             CapturingPublisher<LlmUsageReported> usage = new();
-            RoutingLlmClient routing = new(registry, selected, started, completed, usage);
+            RoutingLlmClient routing = new(registry: registry, backendSelectedPublisher: selected,
+                requestStartedPublisher: started, requestCompletedPublisher: completed, usageReportedPublisher: usage);
 
             LlmCompletionRequest request = new()
             {
@@ -828,21 +877,22 @@ namespace CoreAI.Tests.EditMode
                 UserPayload = "hello"
             };
 
-            LlmCompletionResult result = await routing.CompleteAsync(request);
+            LlmCompletionResult result = await routing.CompleteAsync(request: request);
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("MerchantProfile", request.RoutingProfileId);
-            Assert.AreEqual(4096, request.ContextWindowTokens);
-            Assert.AreEqual(1, selected.Messages.Count);
-            Assert.AreEqual(1, started.Messages.Count);
-            Assert.AreEqual(1, completed.Messages.Count);
-            Assert.AreEqual(1, usage.Messages.Count);
-            Assert.AreEqual(LlmExecutionMode.ClientOwnedApi, selected.Messages[0].ExecutionMode);
-            Assert.IsTrue(completed.Messages[0].Success);
-            Assert.AreEqual(15, usage.Messages[0].TotalTokens);
-            Assert.AreEqual(8, usage.Messages[0].CacheReadTokens);
-            Assert.AreEqual(4, usage.Messages[0].CacheWriteTokens);
-            Assert.AreEqual("test-model", usage.Messages[0].Model);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "MerchantProfile", actual: request.RoutingProfileId);
+            Assert.AreEqual(expected: 4096, actual: request.ContextWindowTokens);
+            Assert.AreEqual(expected: 1, actual: selected.Messages.Count);
+            Assert.AreEqual(expected: 1, actual: started.Messages.Count);
+            Assert.AreEqual(expected: 1, actual: completed.Messages.Count);
+            Assert.AreEqual(expected: 1, actual: usage.Messages.Count);
+            Assert.AreEqual(expected: LlmExecutionMode.ClientOwnedApi,
+                actual: selected.Messages[index: 0].ExecutionMode);
+            Assert.IsTrue(condition: completed.Messages[index: 0].Success);
+            Assert.AreEqual(expected: 15, actual: usage.Messages[index: 0].TotalTokens);
+            Assert.AreEqual(expected: 8, actual: usage.Messages[index: 0].CacheReadTokens);
+            Assert.AreEqual(expected: 4, actual: usage.Messages[index: 0].CacheWriteTokens);
+            Assert.AreEqual(expected: "test-model", actual: usage.Messages[index: 0].Model);
         }
     }
 }

@@ -123,7 +123,7 @@ namespace CoreAI.Tests.PlayMode.Scenarios.Complex
             ListSink sink = new();
 
             AgentMemoryPolicy policy = new();
-            AgentBuilder builder = new AgentBuilder(BuiltInAgentRoleIds.Merchant)
+            AgentBuilder builder = new AgentBuilder("Merchant")
                 .WithMode(AgentMode.ToolsAndChat)
                 .WithChatHistory()
                 .WithMemory()
@@ -207,7 +207,7 @@ namespace CoreAI.Tests.PlayMode.Scenarios.Complex
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Merchant,
+                RoleId = "Merchant",
                 Hint = hint,
                 SourceTag = "BehaviorScenario",
                 ForcedToolMode = forcedToolMode,
@@ -235,7 +235,7 @@ namespace CoreAI.Tests.PlayMode.Scenarios.Complex
             Debug.Log(
                 $"[MerchantScenario] Player gold: {economy.PlayerGold}; Player items: {string.Join(",", economy.PlayerInventory)}");
 
-            if (store.TryLoad(BuiltInAgentRoleIds.Merchant, out AgentMemoryState mem) &&
+            if (store.TryLoad("Merchant", out AgentMemoryState mem) &&
                 !string.IsNullOrWhiteSpace(mem.Memory))
             {
                 Debug.Log($"[MerchantScenario] Memory snapshot: {mem.Memory}");

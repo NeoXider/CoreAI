@@ -29,21 +29,15 @@ namespace CoreAI.Ai
             SkillSet skill,
             bool persistToDisk = true)
         {
-            if (store == null || string.IsNullOrWhiteSpace(roleId) || skill == null)
-            {
-                return false;
-            }
+            if (store == null || string.IsNullOrWhiteSpace(value: roleId) || skill == null) return false;
 
-            string payload = ReadSkillLlmTool.BuildSkillPayloadJson(skill);
-            if (string.IsNullOrEmpty(payload))
-            {
-                return false;
-            }
+            string payload = ReadSkillLlmTool.BuildSkillPayloadJson(skill: skill);
+            if (string.IsNullOrEmpty(value: payload)) return false;
 
             // Mirror what the agent would see after calling read_skill itself, so the model treats it as a
             // loaded skill. Stored as the "tool" role: replayed to the model, hidden from the visible chat.
             string message = $"read_skill(\"{skill.Name}\") [preloaded by host]: {payload}";
-            store.AppendChatMessage(roleId, "tool", message, persistToDisk);
+            store.AppendChatMessage(roleId: roleId, role: "tool", content: message, persistToDisk: persistToDisk);
             return true;
         }
     }

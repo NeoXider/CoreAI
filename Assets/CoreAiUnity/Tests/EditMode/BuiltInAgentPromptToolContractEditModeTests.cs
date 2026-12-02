@@ -35,7 +35,7 @@ namespace CoreAI.Tests.EditMode
         /// <summary>Tool names CoreAI ships, as each tool spells its own <c>Name</c>.</summary>
         private static readonly string[] ShippedToolNames =
         {
-            "call_skill_tool", "camera", "camera_tool", "check_compatibility", "component_command",
+            "call_skill_tool", "camera", "check_compatibility", "component_command",
             "execute_lua", "game_config", "game_state", "get_inventory", "list_autosaves",
             "manage_mods", "manage_skills", "memory", "read_skill", "save_world", "scene_tool",
             "wait", "world_command"
@@ -44,17 +44,16 @@ namespace CoreAI.Tests.EditMode
         private static IEnumerable<(string Role, string Text)> BuiltInPrompts()
         {
             Type texts = typeof(SkillSet).Assembly
-                .GetType("CoreAI.Ai.BuiltInAgentSystemPromptTexts", throwOnError: false);
-            Assert.IsNotNull(texts, "BuiltInAgentSystemPromptTexts must exist — the prompts moved.");
+                .GetType(name: "CoreAI.Ai.BuiltInAgentSystemPromptTexts", throwOnError: false);
+            Assert.IsNotNull(anObject: texts, message: "BuiltInAgentSystemPromptTexts must exist — the prompts moved.");
 
-            foreach (FieldInfo field in texts.GetFields(
-                         BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static))
-            {
+            // WHY the example prompts too: a game that registers an example role sends that prompt, and its tool
+            // names must be real just the same.
+            foreach (Type holder in new[] { texts, typeof(ExampleAgentRolePrompts) })
+            foreach (FieldInfo field in holder.GetFields(
+                         bindingAttr: BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static))
                 if (field.IsLiteral && field.FieldType == typeof(string))
-                {
                     yield return (field.Name, (string)field.GetRawConstantValue());
-                }
-            }
         }
 
         [Test]
@@ -62,13 +61,11 @@ namespace CoreAI.Tests.EditMode
         {
             List<(string Role, string Text)> prompts = BuiltInPrompts().ToList();
 
-            Assert.GreaterOrEqual(prompts.Count, 8,
-                "the built-in roles are the product surface; finding fewer means the reflection broke " +
-                "and every assertion below would pass vacuously");
+            Assert.GreaterOrEqual(arg1: prompts.Count, arg2: 6,
+                message: "the built-in roles are the product surface; finding fewer means the reflection broke " +
+                         "and every assertion below would pass vacuously");
             foreach ((string role, string text) in prompts)
-            {
-                Assert.IsNotEmpty(text, role + " has an empty system prompt");
-            }
+                Assert.IsNotEmpty(aString: text, message: role + " has an empty system prompt");
         }
 
         [Test]
@@ -80,33 +77,25 @@ namespace CoreAI.Tests.EditMode
             List<string> problems = new();
 
             foreach ((string role, string text) in BuiltInPrompts())
-            {
-                foreach (string candidate in ToolsThePromptTellsTheModelToCall(text))
-                {
-                    if (!ShippedToolNames.Contains(candidate, StringComparer.Ordinal))
-                    {
-                        problems.Add($"{role}: prompt names '{candidate}', which is not a shipped tool");
-                    }
-                }
-            }
+            foreach (string candidate in ToolsThePromptTellsTheModelToCall(text: text))
+                if (!ShippedToolNames.Contains(value: candidate, comparer: StringComparer.Ordinal))
+                    problems.Add(item: $"{role}: prompt names '{candidate}', which is not a shipped tool");
 
-            Assert.IsEmpty(problems, string.Join("\n", problems));
+            Assert.IsEmpty(collection: problems, message: string.Join(separator: "\n", values: problems));
         }
 
         [Test]
-        public void ProgrammerPromptNamesItsCoreTools()
+        public void AgentPromptNamesItsCoreTools()
         {
             // The negative twin of the check above: it would pass on a prompt that named NO tools at
             // all, so at least one role must be pinned to the tools it genuinely depends on.
-            string programmer = BuiltInPrompts()
-                .First(p => p.Role.Equals("Programmer", StringComparison.Ordinal)).Text;
+            string agent = BuiltInPrompts()
+                .First(p => p.Role.Equals(value: "Agent", comparisonType: StringComparison.Ordinal)).Text;
 
             foreach (string required in new[] { "execute_lua", "manage_mods", "read_skill" })
-            {
-                StringAssert.Contains(required, programmer,
-                    "the Programmer cannot do its job without " + required +
-                    "; if the prompt stopped naming it, the model stops calling it");
-            }
+                StringAssert.Contains(expected: required, actual: agent,
+                    message: "the Agent cannot do its job without " + required +
+                             "; if the prompt stopped naming it, the model stops calling it");
         }
 
         [Test]
@@ -115,19 +104,15 @@ namespace CoreAI.Tests.EditMode
             // WHY pinned: the memory tool is bound only when a host wires IAgentMemoryStore. A prompt
             // that promises memory in a composition without a store leaves the model calling something
             // that is stripped without execution — the exact silent no-op seen live on 2026-09-05.
-            HashSet<string> promising = new(StringComparer.Ordinal);
+            HashSet<string> promising = new(comparer: StringComparer.Ordinal);
             foreach ((string role, string text) in BuiltInPrompts())
-            {
-                if (text.Contains("memory tool", StringComparison.Ordinal) ||
-                    text.Contains("the memory tool", StringComparison.Ordinal))
-                {
-                    promising.Add(role);
-                }
-            }
+                if (text.Contains(value: "memory tool", comparisonType: StringComparison.Ordinal) ||
+                    text.Contains(value: "the memory tool", comparisonType: StringComparison.Ordinal))
+                    promising.Add(item: role);
 
-            CollectionAssert.AreEquivalent(new[] { "SmartChat", "Merchant" }, promising.ToArray(),
-                "only the conversational roles should promise memory; a new role promising it must " +
-                "come with a wired store, or its calls vanish silently");
+            CollectionAssert.AreEquivalent(expected: new[] { "SmartChat" }, actual: promising.ToArray(),
+                message: "only the conversational roles should promise memory; a new role promising it must " +
+                         "come with a wired store, or its calls vanish silently");
         }
 
         /// <summary>
@@ -150,16 +135,10 @@ namespace CoreAI.Tests.EditMode
                 + @"|`?([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`?\s+tool\b";
 
             foreach (System.Text.RegularExpressions.Match match in
-                     System.Text.RegularExpressions.Regex.Matches(text ?? "", Pattern))
-            {
+                     System.Text.RegularExpressions.Regex.Matches(input: text ?? "", pattern: Pattern))
                 for (int group = 1; group < match.Groups.Count; group++)
-                {
-                    if (match.Groups[group].Success)
-                    {
-                        yield return match.Groups[group].Value;
-                    }
-                }
-            }
+                    if (match.Groups[groupnum: group].Success)
+                        yield return match.Groups[groupnum: group].Value;
         }
     }
 }

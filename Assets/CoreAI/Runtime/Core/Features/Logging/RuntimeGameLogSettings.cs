@@ -15,13 +15,14 @@ namespace CoreAI.Infrastructure.Logging
 
         /// <summary>Initializes runtime settings from the unconfigured defaults.</summary>
         public RuntimeGameLogSettings()
-            : this(GameLogDefaults.EnabledFeatures, GameLogDefaults.MinimumLevel)
+            : this(enabledFeatures: GameLogDefaults.EnabledFeatures, minimumLevel: GameLogDefaults.MinimumLevel)
         {
         }
 
         /// <summary>Initializes runtime settings from an explicit mask and level.</summary>
         public RuntimeGameLogSettings(GameLogFeature enabledFeatures, GameLogLevel minimumLevel)
-            : this(enabledFeatures, minimumLevel, true, true)
+            : this(enabledFeatures: enabledFeatures, minimumLevel: minimumLevel, includeCoreAiPrefix: true,
+                includeFeaturePrefix: true)
         {
         }
 
@@ -41,71 +42,63 @@ namespace CoreAI.Infrastructure.Logging
         /// <summary>Categories currently allowed through the filter.</summary>
         public GameLogFeature EnabledFeatures
         {
-            get => (GameLogFeature)Volatile.Read(ref _enabledFeatures);
-            set => Volatile.Write(ref _enabledFeatures, (int)value);
+            get => (GameLogFeature)Volatile.Read(location: ref _enabledFeatures);
+            set => Volatile.Write(location: ref _enabledFeatures, value: (int)value);
         }
 
         /// <summary>Lowest level currently allowed through the filter.</summary>
         public GameLogLevel MinimumLevel
         {
-            get => (GameLogLevel)Volatile.Read(ref _minimumLevel);
-            set => Volatile.Write(ref _minimumLevel, (int)value);
+            get => (GameLogLevel)Volatile.Read(location: ref _minimumLevel);
+            set => Volatile.Write(location: ref _minimumLevel, value: (int)value);
         }
 
         /// <inheritdoc />
         public bool IncludeCoreAiPrefix
         {
-            get => Volatile.Read(ref _includeCoreAiPrefix) != 0;
-            set => Volatile.Write(ref _includeCoreAiPrefix, value ? 1 : 0);
+            get => Volatile.Read(location: ref _includeCoreAiPrefix) != 0;
+            set => Volatile.Write(location: ref _includeCoreAiPrefix, value: value ? 1 : 0);
         }
 
         /// <inheritdoc />
         public bool IncludeFeaturePrefix
         {
-            get => Volatile.Read(ref _includeFeaturePrefix) != 0;
-            set => Volatile.Write(ref _includeFeaturePrefix, value ? 1 : 0);
+            get => Volatile.Read(location: ref _includeFeaturePrefix) != 0;
+            set => Volatile.Write(location: ref _includeFeaturePrefix, value: value ? 1 : 0);
         }
 
         /// <summary>Turns a single category on or off without disturbing the others.</summary>
         public void SetFeatureEnabled(GameLogFeature feature, bool enabled)
         {
             int mask = (int)feature;
-            if (mask == 0)
-            {
-                return;
-            }
+            if (mask == 0) return;
 
             int current;
             int updated;
             do
             {
-                current = Volatile.Read(ref _enabledFeatures);
+                current = Volatile.Read(location: ref _enabledFeatures);
                 updated = enabled ? current | mask : current & ~mask;
-                if (updated == current)
-                {
-                    return;
-                }
-            } while (Interlocked.CompareExchange(ref _enabledFeatures, updated, current) != current);
+                if (updated == current) return;
+            } while (Interlocked.CompareExchange(location1: ref _enabledFeatures, value: updated, comparand: current) !=
+                     current);
         }
 
         /// <summary>Reports whether every bit of the supplied category is currently enabled.</summary>
         public bool IsFeatureEnabled(GameLogFeature feature)
         {
             int mask = (int)feature;
-            return mask != 0 && (Volatile.Read(ref _enabledFeatures) & mask) == mask;
+            return mask != 0 && (Volatile.Read(location: ref _enabledFeatures) & mask) == mask;
         }
 
         /// <inheritdoc />
         public bool ShouldLog(GameLogFeature feature, GameLogLevel level)
         {
-            if (feature == GameLogFeature.None)
-            {
-                return false;
-            }
+            if (feature == GameLogFeature.None) return false;
 
             // WHY: Both fields are read once so a concurrent filter change cannot mix old mask with new level.
-            int features = Volatile.Read(ref _enabledFeatures);
-            int minimum = Volatile.Read(ref _minimumLevel);
+            int features = Volatile.Read(location: ref _enabledFeatures);
+            int minimum = Volatile.Read(location: ref _minimumLevel);
             return (features & (int)feature) != 0 && (int)level >= minimum;
         }
 

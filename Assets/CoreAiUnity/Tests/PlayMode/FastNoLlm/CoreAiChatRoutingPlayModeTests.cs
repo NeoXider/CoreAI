@@ -19,30 +19,29 @@ namespace CoreAI.Tests.PlayMode
         {
             FakeController controller = new();
             CoreAiRoutingUi.Controller = controller;
-            GameObject gameObject = new("CoreAiChatRoutingPlayModeTest");
-            gameObject.SetActive(false);
+            GameObject gameObject = new(name: "CoreAiChatRoutingPlayModeTest");
+            gameObject.SetActive(value: false);
             try
             {
                 PanelHarness panel = gameObject.AddComponent<PanelHarness>();
                 VisualElement header = new();
-                Label title = new("Chat");
-                header.Add(title);
-                panel.InitializeRoutingHeader(title);
+                Label title = new(text: "Chat");
+                header.Add(child: title);
+                panel.InitializeRoutingHeader(title: title);
 
                 yield return null;
 
-                DropdownField selector = header.Q<DropdownField>(className: "coreai-chat-api-dropdown");
-                Assert.IsNotNull(selector);
-                Assert.AreEqual(DisplayStyle.None, selector.style.display.value);
+                Assert.IsNotNull(anObject: header.Q<Button>(className: "coreai-chat-api-toggle"));
+                Assert.IsNull(anObject: header.Q(name: "coreai-anchored-menu"));
 
-                AiTaskRequest request = panel.CreateRequest("hello", "SmartChat");
-                Assert.AreEqual("profile-fast", request.RoutingProfileId);
-                Assert.AreEqual("SmartChat", request.RoleId);
+                AiTaskRequest request = panel.CreateRequest(text: "hello", roleId: "SmartChat");
+                Assert.AreEqual(expected: "profile-fast", actual: request.RoutingProfileId);
+                Assert.AreEqual(expected: "SmartChat", actual: request.RoleId);
             }
             finally
             {
                 CoreAiRoutingUi.Controller = null;
-                UnityEngine.Object.Destroy(gameObject);
+                UnityEngine.Object.Destroy(obj: gameObject);
             }
         }
 
@@ -56,7 +55,7 @@ namespace CoreAI.Tests.PlayMode
 
             public AiTaskRequest CreateRequest(string text, string roleId)
             {
-                return BuildAiTaskRequest(text, roleId);
+                return BuildAiTaskRequest(userText: text, roleId: roleId);
             }
         }
 
@@ -90,7 +89,7 @@ namespace CoreAI.Tests.PlayMode
             public CoreAiRoutingUiResult AssignProfileToRole(string roleId, string profileId)
             {
                 Changed?.Invoke();
-                return new CoreAiRoutingUiResult(true);
+                return new CoreAiRoutingUiResult(ok: true);
             }
 
             public Task<CoreAiRoutingUiResult> SaveEndpointAsync(
@@ -98,14 +97,14 @@ namespace CoreAI.Tests.PlayMode
                 string sessionApiKey,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new CoreAiRoutingUiResult(true));
+                return Task.FromResult(result: new CoreAiRoutingUiResult(ok: true));
             }
 
             public Task<CoreAiRoutingUiResult> RemoveEndpointAsync(
                 string endpointId,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new CoreAiRoutingUiResult(true));
+                return Task.FromResult(result: new CoreAiRoutingUiResult(ok: true));
             }
         }
     }

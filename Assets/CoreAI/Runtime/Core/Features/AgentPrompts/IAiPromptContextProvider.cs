@@ -1,8 +1,13 @@
+using CoreAI.Authority;
+
 namespace CoreAI.Ai
 {
-    /// <summary>
-    /// Adds per-request runtime context to an agent prompt without mutating the static role configuration.
-    /// </summary>
+    internal interface IProjectSkillSource
+    {
+        ILiveSkillCatalog GetProjectSkills(ActorContext actor);
+    }
+
+    /// <summary>Adds per-request runtime context without mutating the static role configuration.</summary>
     public interface IAiPromptContextProvider
     {
         /// <summary>

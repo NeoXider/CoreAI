@@ -9,16 +9,38 @@ namespace CoreAI.Ai
     {
         /// <inheritdoc />
         public Task<LuaScriptVersionRecord> GetSnapshotAsync(string key, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult(TryGetSnapshot(key, out LuaScriptVersionRecord snapshot) ? snapshot : null); }
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(result: TryGetSnapshot(scriptKey: key, snapshot: out LuaScriptVersionRecord snapshot)
+                ? snapshot
+                : null);
+        }
+
         /// <inheritdoc />
         public Task<IReadOnlyList<string>> GetKnownKeysAsync(CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult(GetKnownKeys()); }
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(result: GetKnownKeys());
+        }
+
         /// <inheritdoc />
-        public Task SeedOriginalAsync(string key, string source, bool overwriteExistingOriginal = false, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); SeedOriginal(key, source, overwriteExistingOriginal); return Task.CompletedTask; }
+        public Task SeedOriginalAsync(string key, string source, bool overwriteExistingOriginal = false,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            SeedOriginal(scriptKey: key, originalLuaSource: source,
+                overwriteExistingOriginal: overwriteExistingOriginal);
+            return Task.CompletedTask;
+        }
+
         /// <inheritdoc />
-        public Task RecordSuccessfulExecutionAsync(string key, string source, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); RecordSuccessfulExecution(key, source); return Task.CompletedTask; }
+        public Task RecordSuccessfulExecutionAsync(string key, string source,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RecordSuccessfulExecution(scriptKey: key, executedLuaSource: source);
+            return Task.CompletedTask;
+        }
 
         public bool TryGetSnapshot(string scriptKey, out LuaScriptVersionRecord snapshot)
         {
@@ -51,7 +73,7 @@ namespace CoreAI.Ai
             return System.Array.Empty<string>();
         }
 
-        public string BuildProgrammerPromptSection(string scriptKey)
+        public string BuildAgentPromptSection(string scriptKey)
         {
             return "";
         }

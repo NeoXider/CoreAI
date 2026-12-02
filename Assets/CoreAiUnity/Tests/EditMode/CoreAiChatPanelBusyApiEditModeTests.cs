@@ -1,6 +1,7 @@
 using CoreAI.Ai;
 using CoreAI.Authority;
 using CoreAI.Chat;
+using Cysharp.Threading.Tasks;
 using NUnit.Framework;
 using System.Collections;
 using System.Collections.Generic;
@@ -17,25 +18,61 @@ namespace CoreAI.Tests.EditMode
     /// Covers the v2.4.0 public busy contract on <see cref="CoreAiChatPanel"/>:
     /// <c>IsBusy</c>, <c>BusyStateChanged</c>, <c>CurrentTurnGeneration</c>, <c>ToolRoundStarted</c>
     /// and <c>ResetBusyStateWithoutCancellation</c>.
-    /// External hosts (RedoSchool's submit-unlock gate) used to read the private flags via
+    /// External hosts (a consumer's submit-unlock gate) used to read the private flags via
     /// reflection - these tests pin the contract so we never silently regress it.
     /// </summary>
     [TestFixture]
     public sealed class CoreAiChatPanelBusyApiEditModeTests
     {
+        private sealed class HeldToolDisplayPanel : CoreAiChatPanel
+        {
+            public readonly UniTaskCompletionSource Dispatch = new();
+            protected override UniTask SwitchToToolDisplayThreadAsync() => Dispatch.Task;
+        }
+
+        [Test]
+        public async Task RoleSwitch_DropsDelayedToolLineAndRecoveryResult()
+        {
+            using PanelCtx ctx = NewPanel(holdToolDisplay: true);
+            HeldToolDisplayPanel panel = (HeldToolDisplayPanel)ctx.Panel;
+            panel.SetRuntimeOptions(options: new CoreAiChatOptions
+                { RoleId = BuiltInAgentRoleIds.Agent, WelcomeMessage = "", ShowToolCallsInChat = true });
+            ScrollView scroll = new();
+            SetField(panel: panel, fieldName: "MessageScroll", value: scroll);
+            panel.AddMessage(text: "Original transcript", isUser: true);
+            typeof(CoreAiChatPanel).GetMethod(name: "OnToolExecutedChatDisplay",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: panel, parameters: new object[] { BuiltInAgentRoleIds.Agent, "late_tool", null, null });
+            TaskCompletionSource<CoreAiRoutingUiResult> recovery = new();
+            System.Func<Task<CoreAiRoutingUiResult>> select = () => recovery.Task;
+            UniTask pending = (UniTask)typeof(CoreAiChatPanel).GetMethod(name: "CompleteEndpointRecoveryAsync",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: panel, parameters: new object[] { select, CancellationToken.None });
+
+            SetField(panel: panel, fieldName: "_activeRoleId", value: BuiltInAgentRoleIds.PlainChat);
+            typeof(CoreAiChatPanel).GetMethod(name: "HydrateStartupMessagesFromStore",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(obj: panel, parameters: null);
+            panel.Dispatch.TrySetResult();
+            recovery.TrySetResult(result: new CoreAiRoutingUiResult(ok: true, message: "Late recovery"));
+            await pending;
+
+            Assert.AreEqual(expected: 0, actual: scroll.contentContainer.childCount);
+            Assert.IsNull(anObject: GetStringField(panel: panel, fieldName: "_lastToolNameInTurn"));
+        }
+
         [Test]
         public void IsBusy_ReflectsAnySetFlag()
         {
             using PanelCtx ctx = NewPanel();
 
-            Assert.IsFalse(ctx.Panel.IsBusy, "fresh panel should be idle");
+            Assert.IsFalse(condition: ctx.Panel.IsBusy, message: "fresh panel should be idle");
 
             foreach (string flag in new[] { "_isSending", "_isStreaming", "_isStopping", "_isClearing" })
             {
-                SetFlag(ctx.Panel, flag, true);
-                Assert.IsTrue(ctx.Panel.IsBusy, $"IsBusy must be true when {flag} is set");
-                SetFlag(ctx.Panel, flag, false);
-                Assert.IsFalse(ctx.Panel.IsBusy, $"IsBusy must be false after {flag} cleared");
+                SetFlag(panel: ctx.Panel, fieldName: flag, value: true);
+                Assert.IsTrue(condition: ctx.Panel.IsBusy, message: $"IsBusy must be true when {flag} is set");
+                SetFlag(panel: ctx.Panel, fieldName: flag, value: false);
+                Assert.IsFalse(condition: ctx.Panel.IsBusy, message: $"IsBusy must be false after {flag} cleared");
             }
         }
 
@@ -44,22 +81,22 @@ namespace CoreAI.Tests.EditMode
         {
             using PanelCtx ctx = NewPanel();
             List<bool> events = new();
-            ctx.Panel.BusyStateChanged += b => events.Add(b);
+            ctx.Panel.BusyStateChanged += b => events.Add(item: b);
 
             // Idle -> sending: one true.
-            SetFlag(ctx.Panel, "_isSending", true);
-            InvokeUpdateSendButton(ctx.Panel);
+            SetFlag(panel: ctx.Panel, fieldName: "_isSending", value: true);
+            InvokeUpdateSendButton(panel: ctx.Panel);
             // Add a second flag while already busy: must NOT fire again.
-            SetFlag(ctx.Panel, "_isStreaming", true);
-            InvokeUpdateSendButton(ctx.Panel);
+            SetFlag(panel: ctx.Panel, fieldName: "_isStreaming", value: true);
+            InvokeUpdateSendButton(panel: ctx.Panel);
             // Clear one flag, the other still set: still busy, no new event.
-            SetFlag(ctx.Panel, "_isSending", false);
-            InvokeUpdateSendButton(ctx.Panel);
+            SetFlag(panel: ctx.Panel, fieldName: "_isSending", value: false);
+            InvokeUpdateSendButton(panel: ctx.Panel);
             // Clear the last flag: one false.
-            SetFlag(ctx.Panel, "_isStreaming", false);
-            InvokeUpdateSendButton(ctx.Panel);
+            SetFlag(panel: ctx.Panel, fieldName: "_isStreaming", value: false);
+            InvokeUpdateSendButton(panel: ctx.Panel);
 
-            CollectionAssert.AreEqual(new[] { true, false }, events);
+            CollectionAssert.AreEqual(expected: new[] { true, false }, actual: events);
         }
 
         [Test]
@@ -67,30 +104,30 @@ namespace CoreAI.Tests.EditMode
         {
             using PanelCtx ctx = NewPanel();
             List<bool> events = new();
-            ctx.Panel.BusyStateChanged += b => events.Add(b);
+            ctx.Panel.BusyStateChanged += b => events.Add(item: b);
 
-            SetFlag(ctx.Panel, "_isSending", true);
-            SetFlag(ctx.Panel, "_isStreaming", true);
-            SetFlag(ctx.Panel, "_isStopping", true);
-            SetFlag(ctx.Panel, "_isClearing", true);
-            InvokeUpdateSendButton(ctx.Panel); // publishes initial true
-            Assert.IsTrue(ctx.Panel.IsBusy);
+            SetFlag(panel: ctx.Panel, fieldName: "_isSending", value: true);
+            SetFlag(panel: ctx.Panel, fieldName: "_isStreaming", value: true);
+            SetFlag(panel: ctx.Panel, fieldName: "_isStopping", value: true);
+            SetFlag(panel: ctx.Panel, fieldName: "_isClearing", value: true);
+            InvokeUpdateSendButton(panel: ctx.Panel); // publishes initial true
+            Assert.IsTrue(condition: ctx.Panel.IsBusy);
 
             ctx.Panel.ResetBusyStateWithoutCancellation();
 
-            Assert.IsFalse(ctx.Panel.IsBusy);
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isSending"));
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isStreaming"));
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isStopping"));
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isClearing"));
-            CollectionAssert.Contains(events, false);
+            Assert.IsFalse(condition: ctx.Panel.IsBusy);
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isSending"));
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isStreaming"));
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isStopping"));
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isClearing"));
+            CollectionAssert.Contains(collection: events, actual: false);
         }
 
         [Test]
         public void CurrentTurnGeneration_StartsAtZero()
         {
             using PanelCtx ctx = NewPanel();
-            Assert.AreEqual(0, ctx.Panel.CurrentTurnGeneration);
+            Assert.AreEqual(expected: 0, actual: ctx.Panel.CurrentTurnGeneration);
         }
 
         [Test]
@@ -98,22 +135,22 @@ namespace CoreAI.Tests.EditMode
         {
             using PanelCtx ctx = NewPanel();
             ctx.Panel.ChatService = new CoreAiChatService(
-                new FakeTurnOrchestrator("first", "second"),
+                orchestrator: new FakeTurnOrchestrator("first", "second"),
                 settings: new StubSettings { EnableStreaming = false });
 
-            Assert.AreEqual(0, ctx.Panel.CurrentTurnGeneration);
+            Assert.AreEqual(expected: 0, actual: ctx.Panel.CurrentTurnGeneration);
 
             string? first = await ctx.Panel.SubmitMessageFromExternalAsync(
-                "hello",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-            Assert.AreEqual(1, ctx.Panel.CurrentTurnGeneration);
-            Assert.AreEqual("first", first);
+                messageText: "hello",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+            Assert.AreEqual(expected: 1, actual: ctx.Panel.CurrentTurnGeneration);
+            Assert.AreEqual(expected: "first", actual: first);
 
             string? second = await ctx.Panel.SubmitMessageFromExternalAsync(
-                "world",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-            Assert.AreEqual(2, ctx.Panel.CurrentTurnGeneration);
-            Assert.AreEqual("second", second);
+                messageText: "world",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+            Assert.AreEqual(expected: 2, actual: ctx.Panel.CurrentTurnGeneration);
+            Assert.AreEqual(expected: "second", actual: second);
         }
 
         [Test]
@@ -121,7 +158,7 @@ namespace CoreAI.Tests.EditMode
         {
             using PanelCtx ctx = NewPanel();
 
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
             {
                 RoleId = "SmartChat",
                 ShowToolCallsInChat = false
@@ -130,14 +167,15 @@ namespace CoreAI.Tests.EditMode
             ctx.Panel.ToolRoundStarted += (iter, toolName) => captured = (iter, toolName);
 
             typeof(CoreAiChatPanel)
-                .GetMethod("TryRegisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(ctx.Panel, null);
+                .GetMethod(name: "TryRegisterToolCallChatDisplay",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(obj: ctx.Panel, parameters: null);
 
             try
             {
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    new FakeStreamingOrchestrator(
-                        new[]
+                    orchestrator: new FakeStreamingOrchestrator(
+                        chunks: new[]
                         {
                             new LlmStreamChunk { Text = "A" },
                             new LlmStreamChunk
@@ -151,22 +189,24 @@ namespace CoreAI.Tests.EditMode
 
                 // Any in-turn tool execution (even if chat bubbles are hidden) must be remembered for ToolRoundStarted.
                 typeof(CoreAiChatPanel)
-                    .GetMethod("OnToolExecutedChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, new object[] { "SmartChat", "inventory_use", null, null });
+                    .GetMethod(name: "OnToolExecutedChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: new object[] { "SmartChat", "inventory_use", null, null });
 
                 string? response = await ctx.Panel.SubmitMessageFromExternalAsync(
-                    "hello",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                    messageText: "hello",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-                Assert.AreEqual(2, captured?.Iter);
-                Assert.AreEqual("inventory_use", captured?.Tool);
-                Assert.AreEqual("A", response);
+                Assert.AreEqual(expected: 2, actual: captured?.Iter);
+                Assert.AreEqual(expected: "inventory_use", actual: captured?.Tool);
+                Assert.AreEqual(expected: "A", actual: response);
             }
             finally
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("TryUnregisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, null);
+                    .GetMethod(name: "TryUnregisterToolCallChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: null);
 
                 ctx.Panel.ClearRuntimeOptions();
             }
@@ -176,7 +216,7 @@ namespace CoreAI.Tests.EditMode
         public async Task ToolRoundStarted_DoesNotFireForHintBeforeVisibleText()
         {
             using PanelCtx ctx = NewPanel();
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
             {
                 RoleId = "SmartChat",
                 ShowToolCallsInChat = false
@@ -185,14 +225,15 @@ namespace CoreAI.Tests.EditMode
             ctx.Panel.ToolRoundStarted += (iter, toolName) => captured = (iter, toolName);
 
             typeof(CoreAiChatPanel)
-                .GetMethod("TryRegisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(ctx.Panel, null);
+                .GetMethod(name: "TryRegisterToolCallChatDisplay",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(obj: ctx.Panel, parameters: null);
 
             try
             {
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    new FakeTimedStreamingOrchestrator(
-                        new[]
+                    orchestrator: new FakeTimedStreamingOrchestrator(
+                        chunks: new[]
                         {
                             (new LlmStreamChunk
                             {
@@ -205,21 +246,23 @@ namespace CoreAI.Tests.EditMode
                     settings: new StubSettings { EnableStreaming = true });
 
                 typeof(CoreAiChatPanel)
-                    .GetMethod("OnToolExecutedChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, new object[] { "SmartChat", "inventory_use", null, null });
+                    .GetMethod(name: "OnToolExecutedChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: new object[] { "SmartChat", "inventory_use", null, null });
 
                 string? response = await ctx.Panel.SubmitMessageFromExternalAsync(
-                    "hello",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                    messageText: "hello",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-                Assert.IsNull(captured);
-                Assert.AreEqual("A", response);
+                Assert.IsNull(anObject: captured);
+                Assert.AreEqual(expected: "A", actual: response);
             }
             finally
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("TryUnregisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, null);
+                    .GetMethod(name: "TryUnregisterToolCallChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: null);
 
                 ctx.Panel.ClearRuntimeOptions();
             }
@@ -230,12 +273,13 @@ namespace CoreAI.Tests.EditMode
         {
             using PanelCtx ctx = NewPanel();
             LogAssert.Expect(
-                LogType.Warning,
-                new System.Text.RegularExpressions.Regex(@".*\[CoreAiChatPanel\] Stream gap .* before chunk: .*"));
+                type: LogType.Warning,
+                message: new System.Text.RegularExpressions.Regex(
+                    pattern: @".*\[CoreAiChatPanel\] Stream gap .* before chunk: .*"));
 
             ctx.Panel.ChatService = new CoreAiChatService(
-                new FakeTimedStreamingOrchestrator(
-                    new[]
+                orchestrator: new FakeTimedStreamingOrchestrator(
+                    chunks: new[]
                     {
                         (new LlmStreamChunk { Text = "A" }, 0),
                         (new LlmStreamChunk { Text = "B" }, 5500),
@@ -244,10 +288,10 @@ namespace CoreAI.Tests.EditMode
                 settings: new StubSettings { EnableStreaming = true });
 
             string? response = await ctx.Panel.SubmitMessageFromExternalAsync(
-                "hello",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                messageText: "hello",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-            Assert.AreEqual("AB", response);
+            Assert.AreEqual(expected: "AB", actual: response);
         }
 
         [Test]
@@ -259,41 +303,45 @@ namespace CoreAI.Tests.EditMode
 
             // Simulate the boundary path the streaming pump takes.
             typeof(CoreAiChatPanel)
-                .GetMethod("RaiseToolRoundStarted", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(ctx.Panel, new object[] { 2, "advance_lesson" });
+                .GetMethod(name: "RaiseToolRoundStarted", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: ctx.Panel, parameters: new object[] { 2, "advance_lesson" });
 
-            Assert.IsTrue(captured.HasValue);
-            Assert.AreEqual(2, captured!.Value.Iter);
-            Assert.AreEqual("advance_lesson", captured.Value.Tool);
+            Assert.IsTrue(condition: captured.HasValue);
+            Assert.AreEqual(expected: 2, actual: captured!.Value.Iter);
+            Assert.AreEqual(expected: "advance_lesson", actual: captured.Value.Tool);
         }
 
         [Test]
         public void OnToolExecuted_TracksToolNameEvenWhenToolCallsHidden()
         {
             using PanelCtx ctx = NewPanel();
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
             {
                 RoleId = "SmartChat",
                 ShowToolCallsInChat = false
             });
             // Subscribe exactly as production code does: always subscribes now, even when tool bubbles are disabled.
             typeof(CoreAiChatPanel)
-                .GetMethod("TryRegisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(ctx.Panel, null);
+                .GetMethod(name: "TryRegisterToolCallChatDisplay",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(obj: ctx.Panel, parameters: null);
 
             try
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("OnToolExecutedChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, new object[] { "SmartChat", "inventory_use", null, null });
+                    .GetMethod(name: "OnToolExecutedChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: new object[] { "SmartChat", "inventory_use", null, null });
 
-                Assert.AreEqual("inventory_use", GetStringField(ctx.Panel, "_lastToolNameInTurn"));
+                Assert.AreEqual(expected: "inventory_use",
+                    actual: GetStringField(panel: ctx.Panel, fieldName: "_lastToolNameInTurn"));
             }
             finally
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("TryUnregisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, null);
+                    .GetMethod(name: "TryUnregisterToolCallChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: null);
 
                 ctx.Panel.ClearRuntimeOptions();
             }
@@ -305,26 +353,30 @@ namespace CoreAI.Tests.EditMode
             using PanelCtx ctx = NewPanel();
 
             typeof(CoreAiChatPanel)
-                .GetField("config", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(ctx.Panel, null);
+                .GetField(name: "config", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(obj: ctx.Panel, value: null);
 
             typeof(CoreAiChatPanel)
-                .GetMethod("TryRegisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(ctx.Panel, null);
+                .GetMethod(name: "TryRegisterToolCallChatDisplay",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(obj: ctx.Panel, parameters: null);
 
             try
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("OnToolExecutedChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, new object[] { "SmartChat", "advance_lesson", null, null });
+                    .GetMethod(name: "OnToolExecutedChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: new object[] { "SmartChat", "advance_lesson", null, null });
 
-                Assert.AreEqual("advance_lesson", GetStringField(ctx.Panel, "_lastToolNameInTurn"));
+                Assert.AreEqual(expected: "advance_lesson",
+                    actual: GetStringField(panel: ctx.Panel, fieldName: "_lastToolNameInTurn"));
             }
             finally
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("TryUnregisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, null);
+                    .GetMethod(name: "TryUnregisterToolCallChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: null);
             }
         }
 
@@ -332,28 +384,31 @@ namespace CoreAI.Tests.EditMode
         public void OnToolExecuted_DoesNotTrackToolNameForRoleMismatch()
         {
             using PanelCtx ctx = NewPanel();
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
             {
                 RoleId = "SmartChat",
                 ShowToolCallsInChat = false
             });
             typeof(CoreAiChatPanel)
-                .GetMethod("TryRegisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(ctx.Panel, null);
+                .GetMethod(name: "TryRegisterToolCallChatDisplay",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(obj: ctx.Panel, parameters: null);
 
             try
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("OnToolExecutedChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, new object[] { "OtherRole", "inventory_use", null, null });
+                    .GetMethod(name: "OnToolExecutedChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: new object[] { "OtherRole", "inventory_use", null, null });
 
-                Assert.IsNull(GetField<string>(ctx.Panel, "_lastToolNameInTurn"));
+                Assert.IsNull(anObject: GetField<string>(panel: ctx.Panel, fieldName: "_lastToolNameInTurn"));
             }
             finally
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("TryUnregisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, null);
+                    .GetMethod(name: "TryUnregisterToolCallChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: null);
 
                 ctx.Panel.ClearRuntimeOptions();
             }
@@ -364,19 +419,19 @@ namespace CoreAI.Tests.EditMode
         {
             using PanelCtx ctx = NewPanel();
             CancellationTokenSource cts = new();
-            SetField(ctx.Panel, "_activeRequestCts", cts);
-            SetFlag(ctx.Panel, "_isSending", true);
-            SetFlag(ctx.Panel, "_isStreaming", true);
-            SetFlag(ctx.Panel, "_isStopping", true);
-            SetFlag(ctx.Panel, "_isClearing", true);
+            SetField(panel: ctx.Panel, fieldName: "_activeRequestCts", value: cts);
+            SetFlag(panel: ctx.Panel, fieldName: "_isSending", value: true);
+            SetFlag(panel: ctx.Panel, fieldName: "_isStreaming", value: true);
+            SetFlag(panel: ctx.Panel, fieldName: "_isStopping", value: true);
+            SetFlag(panel: ctx.Panel, fieldName: "_isClearing", value: true);
 
             ctx.Panel.ResetBusyStateWithoutCancellation();
 
-            Assert.IsFalse(cts.IsCancellationRequested);
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isSending"));
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isStreaming"));
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isStopping"));
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isClearing"));
+            Assert.IsFalse(condition: cts.IsCancellationRequested);
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isSending"));
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isStreaming"));
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isStopping"));
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isClearing"));
         }
 
         /// <summary>
@@ -390,22 +445,22 @@ namespace CoreAI.Tests.EditMode
         {
             using PanelCtx ctx = NewPanel();
             CancellationTokenSource activeRequestCts = new();
-            SetField(ctx.Panel, "_activeRequestCts", activeRequestCts);
-            SetFlag(ctx.Panel, "_isSending", true);
-            SetFlag(ctx.Panel, "_isStreaming", true);
+            SetField(panel: ctx.Panel, fieldName: "_activeRequestCts", value: activeRequestCts);
+            SetFlag(panel: ctx.Panel, fieldName: "_isSending", value: true);
+            SetFlag(panel: ctx.Panel, fieldName: "_isStreaming", value: true);
 
             int generationBefore = ctx.Panel.CurrentTurnGeneration;
 
             bool wasInProgress = ctx.Panel.AbandonCurrentTurn();
 
-            Assert.IsTrue(wasInProgress, "a turn was in flight (sending+streaming) when abandoned");
-            Assert.Greater(ctx.Panel.CurrentTurnGeneration, generationBefore,
-                "turn generation must move forward so any still-unwinding turn becomes stale");
-            Assert.IsTrue(activeRequestCts.IsCancellationRequested,
-                "the in-flight request must be cancelled, not left running to burn provider tokens");
-            Assert.IsFalse(ctx.Panel.IsBusy, "busy state must be reset to idle");
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isSending"));
-            Assert.IsFalse(GetFlag(ctx.Panel, "_isStreaming"));
+            Assert.IsTrue(condition: wasInProgress, message: "a turn was in flight (sending+streaming) when abandoned");
+            Assert.Greater(arg1: ctx.Panel.CurrentTurnGeneration, arg2: generationBefore,
+                message: "turn generation must move forward so any still-unwinding turn becomes stale");
+            Assert.IsTrue(condition: activeRequestCts.IsCancellationRequested,
+                message: "the in-flight request must be cancelled, not left running to burn provider tokens");
+            Assert.IsFalse(condition: ctx.Panel.IsBusy, message: "busy state must be reset to idle");
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isSending"));
+            Assert.IsFalse(condition: GetFlag(panel: ctx.Panel, fieldName: "_isStreaming"));
         }
 
         [Test]
@@ -416,8 +471,8 @@ namespace CoreAI.Tests.EditMode
             bool wasInProgress = true;
             Assert.DoesNotThrow(() => wasInProgress = ctx.Panel.AbandonCurrentTurn());
 
-            Assert.IsFalse(wasInProgress, "nothing was in flight, so there was nothing to abandon");
-            Assert.IsFalse(ctx.Panel.IsBusy, "must still leave the panel in a clean idle state");
+            Assert.IsFalse(condition: wasInProgress, message: "nothing was in flight, so there was nothing to abandon");
+            Assert.IsFalse(condition: ctx.Panel.IsBusy, message: "must still leave the panel in a clean idle state");
         }
 
         /// <summary>
@@ -439,26 +494,33 @@ namespace CoreAI.Tests.EditMode
             PanelSettings panelSettings = null;
             try
             {
-                ScrollView scroll = CreateAttachedMessageScroll(out panelHost, out panelSettings);
-                SetField(ctx.Panel, "MessageScroll", scroll);
+                ScrollView scroll =
+                    CreateAttachedMessageScroll(panelHost: out panelHost, panelSettings: out panelSettings);
+                SetField(panel: ctx.Panel, fieldName: "MessageScroll", value: scroll);
 
                 FakeLateFailureOrchestrator orchestrator = new();
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = true });
 
                 Task<string> turnTask = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "hello",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                    messageText: "hello",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
                 // Let the streaming request genuinely start (busy flags set, request in flight) before
                 // abandoning it - otherwise this would not exercise the "turn was really running" path.
                 await orchestrator.Started;
-                Assert.IsTrue(ctx.Panel.IsRequestInProgress, "precondition: the turn must be running");
+                Assert.IsTrue(condition: ctx.Panel.IsRequestInProgress,
+                    message: "precondition: the turn must be running");
 
                 bool wasInProgress = ctx.Panel.AbandonCurrentTurn();
-                Assert.IsTrue(wasInProgress);
-                Assert.IsFalse(ctx.Panel.IsBusy, "AbandonCurrentTurn must unlock the UI immediately");
+                Assert.IsTrue(condition: wasInProgress);
+                Assert.IsFalse(condition: ctx.Panel.IsBusy,
+                    message: "AbandonCurrentTurn must unlock the UI immediately");
+                const string watchdog = "Error: No answer arrived before the host deadline.";
+                ctx.Panel.AddMessage(text: watchdog, isUser: false);
+                List<VisualElement> visibleBeforeFailure = new(collection: scroll.contentContainer.Children());
+                Assert.IsTrue(condition: scroll.Query<Label>().ToList().Exists(match: label => label.text == watchdog));
 
                 // The abandoned turn still reports its failure to the console — swallowing it would hide
                 // real provider errors. What must not happen is a second bubble in the transcript, which
@@ -469,23 +531,17 @@ namespace CoreAI.Tests.EditMode
                 orchestrator.FailNow();
                 string? result = await turnTask;
 
-                Assert.IsNull(result, "an abandoned turn must not resolve to assistant text");
-                Assert.AreEqual(0, GetMessageScrollChildCount(ctx.Panel),
-                    "the late failure of an abandoned turn must not append a second error bubble");
+                Assert.IsNull(anObject: result, message: "an abandoned turn must not resolve to assistant text");
+                CollectionAssert.AreEqual(expected: visibleBeforeFailure, actual: scroll.contentContainer.Children(),
+                    message: "a stale provider error must leave the startup rows and the host's error untouched");
             }
             finally
             {
                 LogAssert.ignoreFailingMessages = false;
 
-                if (panelHost != null)
-                {
-                    Object.DestroyImmediate(panelHost);
-                }
+                if (panelHost != null) Object.DestroyImmediate(obj: panelHost);
 
-                if (panelSettings != null)
-                {
-                    Object.DestroyImmediate(panelSettings);
-                }
+                if (panelSettings != null) Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
@@ -493,7 +549,7 @@ namespace CoreAI.Tests.EditMode
         public async Task ToolRoundStarted_DoesNotFireForVisibleHintWithoutToolProgressFlag()
         {
             using PanelCtx ctx = NewPanel();
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
             {
                 RoleId = "SmartChat",
                 ShowToolCallsInChat = false
@@ -502,14 +558,15 @@ namespace CoreAI.Tests.EditMode
             ctx.Panel.ToolRoundStarted += (iter, toolName) => captured = (iter, toolName);
 
             typeof(CoreAiChatPanel)
-                .GetMethod("TryRegisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(ctx.Panel, null);
+                .GetMethod(name: "TryRegisterToolCallChatDisplay",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(obj: ctx.Panel, parameters: null);
 
             try
             {
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    new FakeStreamingOrchestrator(
-                        new[]
+                    orchestrator: new FakeStreamingOrchestrator(
+                        chunks: new[]
                         {
                             new LlmStreamChunk { Text = "A" },
                             new LlmStreamChunk
@@ -524,21 +581,23 @@ namespace CoreAI.Tests.EditMode
 
                 // Streaming hint without `UseToolProgressHint` must not start a tool-round UI event.
                 typeof(CoreAiChatPanel)
-                    .GetMethod("OnToolExecutedChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, new object[] { "SmartChat", "inventory_use", null, null });
+                    .GetMethod(name: "OnToolExecutedChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: new object[] { "SmartChat", "inventory_use", null, null });
 
                 string? response = await ctx.Panel.SubmitMessageFromExternalAsync(
-                    "hello",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                    messageText: "hello",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-                Assert.IsNull(captured);
-                Assert.AreEqual("AB", response);
+                Assert.IsNull(anObject: captured);
+                Assert.AreEqual(expected: "AB", actual: response);
             }
             finally
             {
                 typeof(CoreAiChatPanel)
-                    .GetMethod("TryUnregisterToolCallChatDisplay", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(ctx.Panel, null);
+                    .GetMethod(name: "TryUnregisterToolCallChatDisplay",
+                        bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(obj: ctx.Panel, parameters: null);
 
                 ctx.Panel.ClearRuntimeOptions();
             }
@@ -556,52 +615,49 @@ namespace CoreAI.Tests.EditMode
             PanelSettings panelSettings = null;
             try
             {
-                ScrollView scroll = CreateAttachedMessageScroll(out panelHost, out panelSettings);
-                SetField(ctx.Panel, "MessageScroll", scroll);
+                ScrollView scroll =
+                    CreateAttachedMessageScroll(panelHost: out panelHost, panelSettings: out panelSettings);
+                SetField(panel: ctx.Panel, fieldName: "MessageScroll", value: scroll);
 
                 FakeGatedStreamOrchestrator orchestrator = new();
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = true });
 
                 Task<string> turnTask = ctx.Panel.SubmitMessageFromExternalAsync(
-                    "вопрос",
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                    messageText: "вопрос",
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
                 await orchestrator.BubbleRendered;
-                Assert.AreEqual(1, CountActiveStreamingBubbles(scroll),
-                    "precondition: the turn must be streaming into an open bubble");
+                Assert.AreEqual(expected: 1, actual: CountActiveStreamingBubbles(root: scroll),
+                    message: "precondition: the turn must be streaming into an open bubble");
                 Label staleBubble = scroll.Query<Label>(
                     className: CoreAiChatPanel.StreamingActiveUssClassName).First();
 
                 // WHY: a newer turn takes over. Moving the turn generation is exactly what the start of
                 // RunAgentTurnAsync does, and it is what makes the running turn stale.
-                BumpTurnGeneration(ctx.Panel);
-                Label successorBubble = new("ответ нового хода");
-                successorBubble.AddToClassList(CoreAiChatPanel.StreamingActiveUssClassName);
-                scroll.Add(successorBubble);
-                SetField(ctx.Panel, "_streamingLabel", successorBubble);
+                BumpTurnGeneration(panel: ctx.Panel);
+                Label successorBubble = new(text: "ответ нового хода");
+                successorBubble.AddToClassList(className: CoreAiChatPanel.StreamingActiveUssClassName);
+                scroll.Add(child: successorBubble);
+                SetField(panel: ctx.Panel, fieldName: "_streamingLabel", value: successorBubble);
 
                 orchestrator.Release();
                 await turnTask;
 
-                Assert.IsFalse(staleBubble.ClassListContains(CoreAiChatPanel.StreamingActiveUssClassName),
-                    "an abandoned turn must remove the class from its own dead bubble");
-                Assert.IsTrue(successorBubble.ClassListContains(CoreAiChatPanel.StreamingActiveUssClassName),
-                    "a stale teardown must not remove the class from the successor's live bubble");
-                Assert.AreEqual(1, CountActiveStreamingBubbles(scroll));
+                Assert.IsFalse(
+                    condition: staleBubble.ClassListContains(cls: CoreAiChatPanel.StreamingActiveUssClassName),
+                    message: "an abandoned turn must remove the class from its own dead bubble");
+                Assert.IsTrue(
+                    condition: successorBubble.ClassListContains(cls: CoreAiChatPanel.StreamingActiveUssClassName),
+                    message: "a stale teardown must not remove the class from the successor's live bubble");
+                Assert.AreEqual(expected: 1, actual: CountActiveStreamingBubbles(root: scroll));
             }
             finally
             {
-                if (panelHost != null)
-                {
-                    Object.DestroyImmediate(panelHost);
-                }
+                if (panelHost != null) Object.DestroyImmediate(obj: panelHost);
 
-                if (panelSettings != null)
-                {
-                    Object.DestroyImmediate(panelSettings);
-                }
+                if (panelSettings != null) Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
@@ -617,33 +673,28 @@ namespace CoreAI.Tests.EditMode
             PanelSettings panelSettings = null;
             try
             {
-                ScrollView scroll = CreateAttachedMessageScroll(out panelHost, out panelSettings);
-                SetField(ctx.Panel, "MessageScroll", scroll);
+                ScrollView scroll =
+                    CreateAttachedMessageScroll(panelHost: out panelHost, panelSettings: out panelSettings);
+                SetField(panel: ctx.Panel, fieldName: "MessageScroll", value: scroll);
 
-                Label leftOpen = new("ответ прошлого хода");
-                leftOpen.AddToClassList(CoreAiChatPanel.StreamingActiveUssClassName);
-                scroll.Add(leftOpen);
-                SetField(ctx.Panel, "_streamingLabel", leftOpen);
-                SetFlag(ctx.Panel, "_isStreaming", true);
+                Label leftOpen = new(text: "ответ прошлого хода");
+                leftOpen.AddToClassList(className: CoreAiChatPanel.StreamingActiveUssClassName);
+                scroll.Add(child: leftOpen);
+                SetField(panel: ctx.Panel, fieldName: "_streamingLabel", value: leftOpen);
+                SetFlag(panel: ctx.Panel, fieldName: "_isStreaming", value: true);
 
-                InvokeStartStreaming(ctx.Panel);
+                InvokeStartStreaming(panel: ctx.Panel);
 
-                Assert.IsFalse(leftOpen.ClassListContains(CoreAiChatPanel.StreamingActiveUssClassName),
-                    "the replaced bubble must lose the streaming class instead of keeping it forever");
-                Assert.AreEqual(1, CountActiveStreamingBubbles(scroll),
-                    "only the freshly opened bubble may be marked as actively streaming");
+                Assert.IsFalse(condition: leftOpen.ClassListContains(cls: CoreAiChatPanel.StreamingActiveUssClassName),
+                    message: "the replaced bubble must lose the streaming class instead of keeping it forever");
+                Assert.AreEqual(expected: 1, actual: CountActiveStreamingBubbles(root: scroll),
+                    message: "only the freshly opened bubble may be marked as actively streaming");
             }
             finally
             {
-                if (panelHost != null)
-                {
-                    Object.DestroyImmediate(panelHost);
-                }
+                if (panelHost != null) Object.DestroyImmediate(obj: panelHost);
 
-                if (panelSettings != null)
-                {
-                    Object.DestroyImmediate(panelSettings);
-                }
+                if (panelSettings != null) Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
@@ -655,16 +706,17 @@ namespace CoreAI.Tests.EditMode
         public void HydrateStartupMessagesWithoutMessageScroll_DoesNotThrow()
         {
             using PanelCtx ctx = NewPanel();
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
             {
                 WelcomeMessage = "must not render without a message scroll",
                 LoadPersistedChatOnStartup = false
             });
 
-            Assert.IsNull(CurrentMessageScroll(ctx.Panel));
+            Assert.IsNull(anObject: CurrentMessageScroll(panel: ctx.Panel));
             Assert.DoesNotThrow(() => typeof(CoreAiChatPanel)
-                .GetMethod("HydrateStartupMessagesFromStore", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(ctx.Panel, null));
+                .GetMethod(name: "HydrateStartupMessagesFromStore",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: ctx.Panel, parameters: null));
         }
 
         // ---------- helpers ----------
@@ -679,51 +731,58 @@ namespace CoreAI.Tests.EditMode
         private static void BumpTurnGeneration(CoreAiChatPanel panel)
         {
             FieldInfo field = typeof(CoreAiChatPanel)
-                .GetField("_currentTurnGeneration", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            field.SetValue(panel, (int)field.GetValue(panel) + 1);
+                .GetField(name: "_currentTurnGeneration", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!;
+            field.SetValue(obj: panel, value: (int)field.GetValue(obj: panel) + 1);
         }
 
         private static void InvokeStartStreaming(CoreAiChatPanel panel)
         {
             typeof(CoreAiChatPanel)
-                .GetMethod("StartStreaming", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(panel, null);
+                .GetMethod(name: "StartStreaming", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: panel, parameters: null);
         }
 
         private static ScrollView CurrentMessageScroll(CoreAiChatPanel panel)
         {
-            return GetField<ScrollView>(panel, "MessageScroll");
+            return GetField<ScrollView>(panel: panel, fieldName: "MessageScroll");
         }
 
         [Test]
         public void ApplyUserInputLengthLimit_CutsToLimit_AndReportsTypedLength()
         {
-            string cut = CoreAiChatPanel.ApplyUserInputLengthLimit(new string('a', 25), 10, out int typed);
+            string cut = CoreAiChatPanel.ApplyUserInputLengthLimit(text: new string(c: 'a', count: 25), maxLength: 10,
+                originalLength: out int typed);
 
-            Assert.AreEqual(new string('a', 10), cut);
-            Assert.AreEqual(25, typed);
+            Assert.AreEqual(expected: new string(c: 'a', count: 10), actual: cut);
+            Assert.AreEqual(expected: 25, actual: typed);
         }
 
         [Test]
         public void ApplyUserInputLengthLimit_WithinLimitOrLimitOff_ReportsNothing()
         {
-            Assert.AreEqual("short", CoreAiChatPanel.ApplyUserInputLengthLimit("short", 10, out int within));
-            Assert.AreEqual(0, within);
+            Assert.AreEqual(expected: "short",
+                actual: CoreAiChatPanel.ApplyUserInputLengthLimit(text: "short", maxLength: 10,
+                    originalLength: out int within));
+            Assert.AreEqual(expected: 0, actual: within);
 
-            string longText = new('b', 5000);
-            Assert.AreEqual(longText, CoreAiChatPanel.ApplyUserInputLengthLimit(longText, 0, out int off));
-            Assert.AreEqual(0, off, "MaxMessageLength = 0 disables the limit");
+            string longText = new(c: 'b', count: 5000);
+            Assert.AreEqual(expected: longText,
+                actual: CoreAiChatPanel.ApplyUserInputLengthLimit(text: longText, maxLength: 0,
+                    originalLength: out int off));
+            Assert.AreEqual(expected: 0, actual: off, message: "MaxMessageLength = 0 disables the limit");
         }
 
         [Test]
         public void ApplyUserInputLengthLimit_NeverSplitsASurrogatePair()
         {
-            string text = "abc" + char.ConvertFromUtf32(0x1F600) + "def";
+            string text = "abc" + char.ConvertFromUtf32(utf32: 0x1F600) + "def";
 
-            string cut = CoreAiChatPanel.ApplyUserInputLengthLimit(text, 4, out int typed);
+            string cut =
+                CoreAiChatPanel.ApplyUserInputLengthLimit(text: text, maxLength: 4, originalLength: out int typed);
 
-            Assert.AreEqual("abc", cut, "the limit falls inside the emoji, so the whole pair is dropped");
-            Assert.AreEqual(text.Length, typed);
+            Assert.AreEqual(expected: "abc", actual: cut,
+                message: "the limit falls inside the emoji, so the whole pair is dropped");
+            Assert.AreEqual(expected: text.Length, actual: typed);
         }
 
         /// <summary>
@@ -736,54 +795,51 @@ namespace CoreAI.Tests.EditMode
             using PanelCtx ctx = NewPanel();
             GameObject panelHost = null;
             PanelSettings panelSettings = null;
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions { MaxMessageLength = 10, EnableStreaming = false });
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
+                { MaxMessageLength = 10, EnableStreaming = false });
             try
             {
-                ScrollView scroll = CreateAttachedMessageScroll(out panelHost, out panelSettings);
-                SetField(ctx.Panel, "MessageScroll", scroll);
+                ScrollView scroll =
+                    CreateAttachedMessageScroll(panelHost: out panelHost, panelSettings: out panelSettings);
+                SetField(panel: ctx.Panel, fieldName: "MessageScroll", value: scroll);
                 TextField input = new();
-                scroll.parent.Add(input);
-                SetField(ctx.Panel, "InputField", input);
-                input.value = new string('q', 25);
+                scroll.parent.Add(child: input);
+                SetField(panel: ctx.Panel, fieldName: "InputField", value: input);
+                input.value = new string(c: 'q', count: 25);
 
                 HintCapturingOrchestrator orchestrator = new();
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = false });
 
                 List<(int Original, int Limit)> truncations = new();
-                ctx.Panel.OnMessageTruncated += (original, limit) => truncations.Add((original, limit));
+                ctx.Panel.OnMessageTruncated += (original, limit) => truncations.Add(item: (original, limit));
                 string sent = null;
                 ctx.Panel.OnUserMessageSent += text => sent = text;
 
-                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(
+                LogAssert.Expect(type: LogType.Warning, message: new System.Text.RegularExpressions.Regex(
+                    pattern:
                     @"\[CoreAiChatPanel\] User message cut to MaxMessageLength: 25 chars typed -> 10 sent, 15 dropped"));
 
                 typeof(CoreAiChatPanel)
-                    .GetMethod("TrySendInput", BindingFlags.Instance | BindingFlags.NonPublic)!
-                    .Invoke(ctx.Panel, new object[] { false });
+                    .GetMethod(name: "TrySendInput", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                    .Invoke(obj: ctx.Panel, parameters: new object[] { false });
 
-                CollectionAssert.AreEqual(new[] { (25, 10) }, truncations);
-                Assert.AreEqual(new string('q', 10), sent);
+                CollectionAssert.AreEqual(expected: new[] { (25, 10) }, actual: truncations);
+                Assert.AreEqual(expected: new string(c: 'q', count: 10), actual: sent);
 
-                await WaitUntilIdleAsync(ctx.Panel);
-                Assert.IsNotNull(orchestrator.LastHint, "the cut message must still be sent");
-                StringAssert.Contains(new string('q', 10), orchestrator.LastHint);
-                StringAssert.DoesNotContain(new string('q', 11), orchestrator.LastHint,
-                    "the model receives the cut text, not the typed text");
+                await WaitUntilIdleAsync(panel: ctx.Panel);
+                Assert.IsNotNull(anObject: orchestrator.LastHint, message: "the cut message must still be sent");
+                StringAssert.Contains(expected: new string(c: 'q', count: 10), actual: orchestrator.LastHint);
+                StringAssert.DoesNotContain(expected: new string(c: 'q', count: 11), actual: orchestrator.LastHint,
+                    message: "the model receives the cut text, not the typed text");
             }
             finally
             {
                 ctx.Panel.ClearRuntimeOptions();
-                if (panelHost != null)
-                {
-                    Object.DestroyImmediate(panelHost);
-                }
+                if (panelHost != null) Object.DestroyImmediate(obj: panelHost);
 
-                if (panelSettings != null)
-                {
-                    Object.DestroyImmediate(panelSettings);
-                }
+                if (panelSettings != null) Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
@@ -795,24 +851,25 @@ namespace CoreAI.Tests.EditMode
         public async Task SubmitMessageFromExternalAsync_IgnoresMaxMessageLength_AndRaisesNoTruncation()
         {
             using PanelCtx ctx = NewPanel();
-            ctx.Panel.SetRuntimeOptions(new CoreAiChatOptions { MaxMessageLength = 10, EnableStreaming = false });
+            ctx.Panel.SetRuntimeOptions(options: new CoreAiChatOptions
+                { MaxMessageLength = 10, EnableStreaming = false });
             try
             {
                 HintCapturingOrchestrator orchestrator = new();
                 ctx.Panel.ChatService = new CoreAiChatService(
-                    orchestrator,
+                    orchestrator: orchestrator,
                     settings: new StubSettings { EnableStreaming = false });
                 int truncations = 0;
                 ctx.Panel.OnMessageTruncated += (_, _) => truncations++;
-                string briefing = "BRIEFING-START " + new string('x', 500) + " BRIEFING-END";
+                string briefing = "BRIEFING-START " + new string(c: 'x', count: 500) + " BRIEFING-END";
 
                 await ctx.Panel.SubmitMessageFromExternalAsync(
-                    briefing,
-                    new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+                    messageText: briefing,
+                    options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
 
-                StringAssert.Contains(briefing, orchestrator.LastHint,
-                    "the whole host text must reach the orchestrator, the typing limit does not apply");
-                Assert.AreEqual(0, truncations);
+                StringAssert.Contains(expected: briefing, actual: orchestrator.LastHint,
+                    message: "the whole host text must reach the orchestrator, the typing limit does not apply");
+                Assert.AreEqual(expected: 0, actual: truncations);
             }
             finally
             {
@@ -828,40 +885,41 @@ namespace CoreAI.Tests.EditMode
             PanelSettings panelSettings = null;
             try
             {
-                ScrollView scroll = CreateAttachedMessageScroll(out panelHost, out panelSettings);
-                SetField(ctx.Panel, "MessageScroll", scroll);
+                ScrollView scroll =
+                    CreateAttachedMessageScroll(panelHost: out panelHost, panelSettings: out panelSettings);
+                SetField(panel: ctx.Panel, fieldName: "MessageScroll", value: scroll);
                 int total = CoreAiChatPanel.MaxAssistantRenderChars + 1234;
-                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(
-                    $@"\[CoreAiChatPanel\] Assistant message drawn clipped: {total} chars total -> " +
-                    $@"{CoreAiChatPanel.MaxAssistantRenderChars} drawn, 1234 not drawn"));
+                LogAssert.Expect(type: LogType.Warning, message: new System.Text.RegularExpressions.Regex(
+                    pattern: $@"\[CoreAiChatPanel\] Assistant message drawn clipped: {total} chars total -> " +
+                             $@"{CoreAiChatPanel.MaxAssistantRenderChars} drawn, 1234 not drawn"));
 
-                ctx.Panel.AddMessage(new string('r', total), false);
+                ctx.Panel.AddMessage(text: new string(c: 'r', count: total), isUser: false);
             }
             finally
             {
-                if (panelHost != null)
-                {
-                    Object.DestroyImmediate(panelHost);
-                }
+                if (panelHost != null) Object.DestroyImmediate(obj: panelHost);
 
-                if (panelSettings != null)
-                {
-                    Object.DestroyImmediate(panelSettings);
-                }
+                if (panelSettings != null) Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
         [Test]
         public void ApplyUserInputLengthLimit_LimitOneWithEmojiFirst_KeepsThePair_NeverEmpty()
         {
-            string emoji = char.ConvertFromUtf32(0x1F600);
+            string emoji = char.ConvertFromUtf32(utf32: 0x1F600);
 
-            string cut = CoreAiChatPanel.ApplyUserInputLengthLimit(emoji + "abc", 1, out int typed);
+            string cut =
+                CoreAiChatPanel.ApplyUserInputLengthLimit(text: emoji + "abc", maxLength: 1,
+                    originalLength: out int typed);
 
-            Assert.AreEqual(emoji, cut, "the user's text must not vanish because the limit fell inside a pair");
-            Assert.AreEqual(5, typed);
-            Assert.AreEqual(emoji, CoreAiChatPanel.ApplyUserInputLengthLimit(emoji, 1, out int alone));
-            Assert.AreEqual(0, alone, "a lone emoji at limit 1 is sent whole and is not reported as cut");
+            Assert.AreEqual(expected: emoji, actual: cut,
+                message: "the user's text must not vanish because the limit fell inside a pair");
+            Assert.AreEqual(expected: 5, actual: typed);
+            Assert.AreEqual(expected: emoji,
+                actual: CoreAiChatPanel.ApplyUserInputLengthLimit(text: emoji, maxLength: 1,
+                    originalLength: out int alone));
+            Assert.AreEqual(expected: 0, actual: alone,
+                message: "a lone emoji at limit 1 is sent whole and is not reported as cut");
         }
 
         /// <summary>
@@ -876,53 +934,45 @@ namespace CoreAI.Tests.EditMode
             PanelSettings panelSettings = null;
             try
             {
-                ScrollView scroll = CreateAttachedMessageScroll(out panelHost, out panelSettings);
-                SetField(ctx.Panel, "MessageScroll", scroll);
+                ScrollView scroll =
+                    CreateAttachedMessageScroll(panelHost: out panelHost, panelSettings: out panelSettings);
+                SetField(panel: ctx.Panel, fieldName: "MessageScroll", value: scroll);
                 int total = CoreAiChatPanel.MaxAssistantRenderChars + 500;
-                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex(
-                    $@"\[CoreAiChatPanel\] User message drawn clipped: {total} chars total -> " +
-                    $@"{CoreAiChatPanel.MaxAssistantRenderChars} drawn, 500 not drawn"));
+                LogAssert.Expect(type: LogType.Warning, message: new System.Text.RegularExpressions.Regex(
+                    pattern: $@"\[CoreAiChatPanel\] User message drawn clipped: {total} chars total -> " +
+                             $@"{CoreAiChatPanel.MaxAssistantRenderChars} drawn, 500 not drawn"));
 
-                ctx.Panel.AddMessage(new string('u', total), true);
+                ctx.Panel.AddMessage(text: new string(c: 'u', count: total), isUser: true);
 
                 int longest = 0;
-                scroll.Query<Label>().ForEach(l => longest = System.Math.Max(longest, l.text?.Length ?? 0));
-                Assert.Less(longest, total, "the drawn user bubble must be capped");
+                scroll.Query<Label>().ForEach(l => longest = System.Math.Max(val1: longest, val2: l.text?.Length ?? 0));
+                Assert.Less(arg1: longest, arg2: total, message: "the drawn user bubble must be capped");
             }
             finally
             {
-                if (panelHost != null)
-                {
-                    Object.DestroyImmediate(panelHost);
-                }
+                if (panelHost != null) Object.DestroyImmediate(obj: panelHost);
 
-                if (panelSettings != null)
-                {
-                    Object.DestroyImmediate(panelSettings);
-                }
+                if (panelSettings != null) Object.DestroyImmediate(obj: panelSettings);
             }
         }
 
         [Test]
         public void ClampAssistantForRender_NeverSplitsASurrogatePair()
         {
-            string text = new string('a', CoreAiChatPanel.MaxAssistantRenderChars - 1) +
-                          char.ConvertFromUtf32(0x1F600) + new string('b', 10);
+            string text = new string(c: 'a', count: CoreAiChatPanel.MaxAssistantRenderChars - 1) +
+                          char.ConvertFromUtf32(utf32: 0x1F600) + new string(c: 'b', count: 10);
 
-            string clamped = CoreAiChatPanel.ClampAssistantForRender(text, out int drawn);
+            string clamped = CoreAiChatPanel.ClampAssistantForRender(text: text, drawnChars: out int drawn);
 
-            Assert.AreEqual(CoreAiChatPanel.MaxAssistantRenderChars - 1, drawn);
-            Assert.IsFalse(char.IsHighSurrogate(clamped[drawn - 1]));
+            Assert.AreEqual(expected: CoreAiChatPanel.MaxAssistantRenderChars - 1, actual: drawn);
+            Assert.IsFalse(condition: char.IsHighSurrogate(c: clamped[index: drawn - 1]));
         }
 
         private static async Task WaitUntilIdleAsync(CoreAiChatPanel panel)
         {
-            for (int i = 0; i < 2000 && panel.IsBusy; i++)
-            {
-                await Task.Yield();
-            }
+            for (int i = 0; i < 2000 && panel.IsBusy; i++) await Task.Yield();
 
-            Assert.IsFalse(panel.IsBusy, "the turn must finish before the panel is destroyed");
+            Assert.IsFalse(condition: panel.IsBusy, message: "the turn must finish before the panel is destroyed");
         }
 
         /// <summary>Records the text the panel handed to the orchestrator and answers at once.</summary>
@@ -933,7 +983,7 @@ namespace CoreAI.Tests.EditMode
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
                 LastHint = request?.Hint;
-                return Task.FromResult("ok");
+                return Task.FromResult(result: "ok");
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -965,44 +1015,45 @@ namespace CoreAI.Tests.EditMode
 
             public void Dispose()
             {
-                Object.DestroyImmediate(Go);
+                Object.DestroyImmediate(obj: Go);
             }
         }
 
-        private static PanelCtx NewPanel()
+        private static PanelCtx NewPanel(bool holdToolDisplay = false)
         {
-            GameObject go = new("CoreAiChatPanel_BusyApi_Test");
-            CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
-            panel.SetActorIdentityProvider(new LocalActorIdentityProvider("busy-panel-test"));
+            GameObject go = new(name: "CoreAiChatPanel_BusyApi_Test");
+            CoreAiChatPanel panel = holdToolDisplay ? go.AddComponent<HeldToolDisplayPanel>() : go.AddComponent<CoreAiChatPanel>();
+            panel.SetActorIdentityProvider(
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "busy-panel-test"));
             // WHY: plain EditMode [Test] methods do not drive MonoBehaviour lifecycle callbacks. These
             // unit tests exercise turn mechanics directly; lifecycle ordering is covered separately by
             // CoreAiChatPanelLifecyclePlayModeTests in the FastNoLlm PlayMode assembly.
-            SetField(panel, "_lifecycleActive", true);
-            return new PanelCtx(go, panel);
+            SetField(panel: panel, fieldName: "_lifecycleActive", value: true);
+            return new PanelCtx(go: go, panel: panel);
         }
 
         private static void SetFlag(CoreAiChatPanel panel, string fieldName, bool value)
         {
             typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(panel, value);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(obj: panel, value: value);
         }
 
         private static bool GetFlag(CoreAiChatPanel panel, string fieldName)
         {
-            return GetField<bool>(panel, fieldName);
+            return GetField<bool>(panel: panel, fieldName: fieldName);
         }
 
         private static T GetField<T>(CoreAiChatPanel panel, string fieldName)
         {
             return (T)typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)
-                .GetValue(panel);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(obj: panel);
         }
 
         private static string GetStringField(CoreAiChatPanel panel, string fieldName)
         {
-            return GetField<string>(panel, fieldName);
+            return GetField<string>(panel: panel, fieldName: fieldName);
         }
 
         private static void InvokeUpdateSendButton(CoreAiChatPanel panel)
@@ -1011,15 +1062,16 @@ namespace CoreAI.Tests.EditMode
             // It's called automatically by every flag mutation in production code; the test reaches
             // it through reflection because we mutated flags directly via SetFlag.
             typeof(CoreAiChatPanel)
-                .GetMethod("UpdateSendButtonVisualState", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(panel, null);
+                .GetMethod(name: "UpdateSendButtonVisualState",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: panel, parameters: null);
         }
 
         private static void SetField(CoreAiChatPanel panel, string fieldName, object? value)
         {
             typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(panel, value);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(obj: panel, value: value);
         }
 
         /// <summary>
@@ -1033,22 +1085,23 @@ namespace CoreAI.Tests.EditMode
             out PanelSettings panelSettings)
         {
             panelSettings = ScriptableObject.CreateInstance<PanelSettings>();
-            panelHost = new GameObject("CoreAiChatPanel_BusyApi_MessageScroll_PanelHost_Test");
-            panelHost.SetActive(false);
+            panelHost = new GameObject(name: "CoreAiChatPanel_BusyApi_MessageScroll_PanelHost_Test");
+            panelHost.SetActive(value: false);
             UIDocument document = panelHost.AddComponent<UIDocument>();
             document.panelSettings = panelSettings;
-            panelHost.SetActive(true);
+            panelHost.SetActive(value: true);
 
             ScrollView scroll = new();
-            document.rootVisualElement.Add(scroll);
+            document.rootVisualElement.Add(child: scroll);
             return scroll;
         }
 
         private static int GetMessageScrollChildCount(CoreAiChatPanel panel)
         {
             return (int)typeof(CoreAiChatPanel)
-                .GetMethod("GetMessageScrollChildCount", BindingFlags.Instance | BindingFlags.NonPublic)!
-                .Invoke(panel, null);
+                .GetMethod(name: "GetMessageScrollChildCount",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(obj: panel, parameters: null);
         }
 
         private sealed class StubSettings : ICoreAISettings
@@ -1080,12 +1133,12 @@ namespace CoreAI.Tests.EditMode
 
             public FakeTurnOrchestrator(params string[] responses)
             {
-                _responses = new Queue<string>(responses);
+                _responses = new Queue<string>(collection: responses);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(_responses.Count > 0 ? _responses.Dequeue() : string.Empty);
+                return Task.FromResult(result: _responses.Count > 0 ? _responses.Dequeue() : string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1114,12 +1167,12 @@ namespace CoreAI.Tests.EditMode
 
             public FakeStreamingOrchestrator(IEnumerable<LlmStreamChunk> chunks)
             {
-                _chunks = new Queue<LlmStreamChunk>(chunks);
+                _chunks = new Queue<LlmStreamChunk>(collection: chunks);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1152,21 +1205,21 @@ namespace CoreAI.Tests.EditMode
         private sealed class FakeLateFailureOrchestrator : IAiOrchestrationService
         {
             private readonly TaskCompletionSource<bool> _started =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _release =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             public Task Started => _started.Task;
 
             public void FailNow()
             {
-                _release.TrySetResult(true);
+                _release.TrySetResult(result: true);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1174,9 +1227,9 @@ namespace CoreAI.Tests.EditMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken ct = default)
             {
-                _started.TrySetResult(true);
+                _started.TrySetResult(result: true);
                 await _release.Task;
-                throw new System.InvalidOperationException("Simulated late failure after AbandonCurrentTurn.");
+                throw new System.InvalidOperationException(message: "Simulated late failure after AbandonCurrentTurn.");
 #pragma warning disable CS0162 // unreachable code: needed only so the compiler treats this as an iterator.
                 yield break;
 #pragma warning restore CS0162
@@ -1194,10 +1247,10 @@ namespace CoreAI.Tests.EditMode
         private sealed class FakeGatedStreamOrchestrator : IAiOrchestrationService
         {
             private readonly TaskCompletionSource<bool> _bubbleRendered =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _release =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             /// <summary>Completes once the panel has consumed the first text chunk (bubble is on screen).</summary>
             public Task BubbleRendered => _bubbleRendered.Task;
@@ -1205,12 +1258,12 @@ namespace CoreAI.Tests.EditMode
             /// <summary>Lets the parked turn run to completion.</summary>
             public void Release()
             {
-                _release.TrySetResult(true);
+                _release.TrySetResult(result: true);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1221,7 +1274,7 @@ namespace CoreAI.Tests.EditMode
                 yield return new LlmStreamChunk { Text = "часть ответа" };
 
                 // WHY: reached only when the panel asks for the NEXT chunk, after it rendered the bubble.
-                _bubbleRendered.TrySetResult(true);
+                _bubbleRendered.TrySetResult(result: true);
                 await _release.Task;
                 yield return new LlmStreamChunk { IsDone = true };
             }
@@ -1237,12 +1290,12 @@ namespace CoreAI.Tests.EditMode
 
             public FakeTimedStreamingOrchestrator(IEnumerable<(LlmStreamChunk Chunk, int DelayMs)> chunks)
             {
-                _chunks = new Queue<(LlmStreamChunk, int)>(chunks);
+                _chunks = new Queue<(LlmStreamChunk, int)>(collection: chunks);
             }
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -1254,10 +1307,7 @@ namespace CoreAI.Tests.EditMode
                 {
                     (LlmStreamChunk chunk, int delayMs) = _chunks.Dequeue();
 
-                    if (delayMs > 0)
-                    {
-                        await Task.Delay(delayMs, ct);
-                    }
+                    if (delayMs > 0) await Task.Delay(millisecondsDelay: delayMs, cancellationToken: ct);
 
                     ct.ThrowIfCancellationRequested();
                     yield return chunk;

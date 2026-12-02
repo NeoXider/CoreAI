@@ -1,10 +1,14 @@
 # CoreAI Lesson Orchestration
 
-`CoreAI.Core` provides the generic orchestration hooks needed by lesson/practice games while domain concepts stay in the host project.
+`CoreAI.Core` provides the generic orchestration hooks needed by lesson/practice games while domain concepts stay in the
+host project.
 
 ## Runtime Context
 
-Use `AgentMemoryPolicy.SetRuntimeContextProvider(roleId, provider)` for role-specific context such as the current lesson slot, practice attempt, topic id, and allowed pedagogical behavior. `AiOrchestrator` sends the provider output as a trailing system message headed `## World State`, after the chat history. Callers outside the orchestrator can use `AiPromptComposer.AppendRuntimeContext`, which appends the same block to the system prompt under `## Runtime Context`.
+Use `AgentMemoryPolicy.SetRuntimeContextProvider(roleId, provider)` for role-specific context such as the current lesson
+slot, practice attempt, topic id, and allowed pedagogical behavior. `AiOrchestrator` sends the provider output as a
+trailing system message headed `## World State`, after the chat history. Callers outside the orchestrator can use
+`AiPromptComposer.AppendRuntimeContext`, which appends the same block to the system prompt under `## Runtime Context`.
 
 Global `IAiPromptContextProvider` registrations still work and run after the per-role provider.
 
@@ -23,9 +27,11 @@ A lesson host can use this to keep theory turns text-only and require concrete p
 
 ## Deterministic Tests
 
-`ScriptedLlmClient` is a deterministic `ILlmClient` for EditMode/PlayMode tests. Add context-marker rules with `WhenContextContains(...)` and return stable replies without provider keys, network, or local models.
+`ScriptedLlmClient` is a deterministic `ILlmClient` for EditMode/PlayMode tests. Add context-marker rules with
+`WhenContextContains(...)` and return stable replies without provider keys, network, or local models.
 
-`ILlmToolCallHistory` records started/completed/failed tool lifecycle events by `LlmToolCallInfo.CallId`, so tests can assert that the expected tool was or was not called.
+`ILlmToolCallHistory` records started/completed/failed tool lifecycle events by `LlmToolCallInfo.CallId`, so tests can
+assert that the expected tool was or was not called.
 
 ## Structured Tool Results
 
@@ -42,9 +48,11 @@ This lets projects replace free-form result strings with stable machine-readable
 
 ## Trace Hooks
 
-`IAgentTurnTraceSink` receives `AgentTurnTrace` records containing prompt preview, user payload, assistant response, model/profile metadata, token usage, and errors. The default sink is no-op; tests can use `InMemoryAgentTurnTraceSink`.
+`IAgentTurnTraceSink` receives `AgentTurnTrace` records containing prompt preview, user payload, assistant response,
+model/profile metadata, token usage, and errors. The default sink is no-op; tests can use `InMemoryAgentTurnTraceSink`.
 
 ## Related portable documentation
 
 - [`README.md`](README.md) — all guides under `Assets/CoreAI/Docs`
-- [`LLM_ROUTING.md`](LLM_ROUTING.md) — execution modes, `ILlmRouteResolver`, usage sinks, timeouts (overlaps with lesson policy)
+- [`LLM_ROUTING.md`](LLM_ROUTING.md) — execution modes, `ILlmRouteResolver`, usage sinks, timeouts (overlaps with lesson
+  policy)

@@ -1,5 +1,6 @@
 #if COREAI_LLM
 using System;
+using System.Collections.Generic;
 using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
@@ -13,10 +14,10 @@ namespace CoreAI.Infrastructure.Llm
     public sealed class HttpClientOpenAiReadinessProbe : ILlmEndpointReadinessProbe
     {
         private static readonly Lazy<HttpClient> s_loopbackClient =
-            new(() => CreateClient(true));
+            new(() => CreateClient(bypassProxy: true));
 
         private static readonly Lazy<HttpClient> s_externalClient =
-            new(() => CreateClient(false));
+            new(() => CreateClient(bypassProxy: false));
 
         private readonly HttpClient _client;
 
@@ -26,76 +27,118 @@ namespace CoreAI.Infrastructure.Llm
 
         internal HttpClientOpenAiReadinessProbe(HttpClient client)
         {
-            _client = client ?? throw new ArgumentNullException(nameof(client));
+            _client = client ?? throw new ArgumentNullException(paramName: nameof(client));
         }
 
         public async Task<LlmEndpointReadinessResult> ProbeAsync(
             LlmEndpointReadinessRequest request,
             CancellationToken cancellationToken = default)
         {
-            if (request == null)
-            {
-                throw new ArgumentNullException(nameof(request));
-            }
+            if (request == null) throw new ArgumentNullException(paramName: nameof(request));
 
-            if (!TryParseHttpBaseUri(request.BaseUrl, out Uri baseUri))
-            {
-                return Failed(0, "Endpoint base URL is invalid.");
-            }
+            OpenAiHttpSurface protocol = OpenAiHttpSurface.For(surface: request.ApiSurface);
+            string baseUrl = protocol.NormalizeBaseUrl(baseUrl: (request.BaseUrl ?? "").Trim().TrimEnd(trimChar: '/'));
+            if (!TryParseHttpBaseUri(value: baseUrl, uri: out Uri baseUri))
+                return Failed(statusCode: 0, error: "Endpoint base URL is invalid.");
 
-            int timeoutSeconds = Math.Max(1, request.TimeoutSeconds);
-            using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(timeoutSeconds));
+            int timeoutSeconds = Math.Max(val1: 1, val2: request.TimeoutSeconds);
+            using CancellationTokenSource timeout = new(delay: TimeSpan.FromSeconds(value: timeoutSeconds));
             using CancellationTokenSource linked =
-                CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+                CancellationTokenSource.CreateLinkedTokenSource(token1: cancellationToken, token2: timeout.Token);
 
             try
             {
-                if (request.Mode == LlmEndpointReadinessMode.ModelsThenCompletions)
+                int? modelsStatus = null;
+                LlmEndpointReadinessMode mode = protocol.ProbeMode(requested: request.Mode, model: request.Model);
+                if (mode != LlmEndpointReadinessMode.CompletionsOnly)
                 {
                     LlmEndpointReadinessResult models = await SendAsync(
-                        BuildRoute(baseUri, "models"),
-                        HttpMethod.Get,
-                        request.ApiKey,
-                        true,
-                        linked.Token).ConfigureAwait(false);
-                    if (models.IsReady || !LlmEndpointReadinessPolicy.ShouldTryCompletions(models.StatusCode))
-                    {
+                        uri: BuildRoute(baseUri: baseUri, route: "models"),
+                        method: HttpMethod.Get,
+                        apiKey: request.ApiKey,
+                        modelsRoute: true, request: request,
+                        cancellationToken: linked.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    modelsStatus = models.StatusCode;
+                    if (LlmEndpointReadinessPolicy.IsLocalAuthorizationFailure(status: models.StatusCode, baseUrl: baseUrl))
                         return models;
-                    }
+                    if (mode == LlmEndpointReadinessMode.ModelsOnly)
+                        return LlmEndpointReadinessPolicy.ShouldTryCompletions(modelsStatus: models.StatusCode)
+                            ? new LlmEndpointReadinessResult { IsReady = true, StatusCode = models.StatusCode }
+                            : models;
+                    if (models.IsReady ||
+                        !LlmEndpointReadinessPolicy.ShouldTryCompletions(modelsStatus: models.StatusCode))
+                        return models.IsReady
+                            ? models
+                            : Failed(statusCode: models.StatusCode,
+                                error: LlmEndpointReadinessPolicy.DescribeSteps(modelsStatus: modelsStatus,
+                                    emptyBodyStatus: null, validRequestStatus: null));
                 }
 
-                return await SendAsync(
-                    BuildRoute(baseUri, "chat/completions"),
-                    HttpMethod.Post,
-                    request.ApiKey,
-                    false,
-                    linked.Token).ConfigureAwait(false);
+                LlmEndpointReadinessResult empty = await SendAsync(
+                    uri: BuildRoute(baseUri: baseUri, route: LlmEndpointReadinessPolicy.CompletionRoute(surface: request.ApiSurface)),
+                    method: HttpMethod.Post,
+                    apiKey: request.ApiKey,
+                    modelsRoute: false, request: request,
+                    cancellationToken: linked.Token, body: LlmEndpointReadinessPolicy.InitialCompletionBody(request: request))
+                    .ConfigureAwait(continueOnCapturedContext: false);
+                if (empty.IsReady) return empty;
+                if (LlmEndpointReadinessPolicy.IsLocalAuthorizationFailure(status: empty.StatusCode, baseUrl: baseUrl))
+                    return empty;
+
+                int? validStatus = null;
+                if (request.ApiSurface is not (LlmApiSurface.Responses or LlmApiSurface.AnthropicMessages) &&
+                    LlmEndpointReadinessPolicy.ShouldTryValidCompletion(emptyBodyStatus: empty.StatusCode,
+                        model: request.Model))
+                {
+                    LlmEndpointReadinessResult valid = await SendAsync(
+                        uri: BuildRoute(baseUri: baseUri, route: "chat/completions"),
+                        method: HttpMethod.Post, validCompletion: true,
+                        apiKey: request.ApiKey,
+                        modelsRoute: false, request: request,
+                        cancellationToken: linked.Token,
+                        body: LlmEndpointReadinessPolicy.MinimalCompletionBody(model: request.Model))
+                        .ConfigureAwait(continueOnCapturedContext: false);
+                    if (valid.IsReady) return valid;
+                    if (LlmEndpointReadinessPolicy.IsLocalAuthorizationFailure(status: valid.StatusCode, baseUrl: baseUrl))
+                        return valid;
+
+                    validStatus = valid.StatusCode;
+                }
+
+                return Failed(statusCode: validStatus ?? empty.StatusCode,
+                    error: LlmEndpointReadinessPolicy.DescribeSteps(modelsStatus: modelsStatus,
+                        emptyBodyStatus: empty.StatusCode, validRequestStatus: validStatus, surface: request.ApiSurface));
             }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
-                return Failed(0, $"Endpoint readiness timed out after {timeoutSeconds}s.");
+                cancellationToken.ThrowIfCancellationRequested();
+                return Failed(statusCode: 0, error: LlmEndpointReadinessPolicy.DescribeNoReply(timeoutSeconds: timeoutSeconds,
+                    transportError: "timed out", baseUrl: baseUrl, inBrowser: false));
             }
             catch (HttpRequestException ex)
             {
-                return Failed(0, "Endpoint readiness transport failed: " + ex.GetType().Name + ".");
+                return Failed(statusCode: 0, error: LlmEndpointReadinessPolicy.DescribeNoReply(timeoutSeconds: timeoutSeconds,
+                    transportError: LlmErrorPresentation.ScrubProviderError(text: ex.Message, authorization: request.ApiKey),
+                    baseUrl: baseUrl, inBrowser: false));
             }
         }
 
         private static bool TryParseHttpBaseUri(string value, out Uri uri)
         {
-            bool valid = Uri.TryCreate((value ?? "").TrimEnd('/'), UriKind.Absolute, out uri) &&
+            bool valid = Uri.TryCreate(uriString: (value ?? "").TrimEnd(trimChar: '/'), uriKind: UriKind.Absolute,
+                             result: out uri) &&
                          (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
-                         string.IsNullOrEmpty(uri.UserInfo) &&
-                         string.IsNullOrEmpty(uri.Query) &&
-                         string.IsNullOrEmpty(uri.Fragment);
+                         string.IsNullOrEmpty(value: uri.UserInfo) &&
+                         string.IsNullOrEmpty(value: uri.Query) &&
+                         string.IsNullOrEmpty(value: uri.Fragment);
             return valid;
         }
 
         private static Uri BuildRoute(Uri baseUri, string route)
         {
-            UriBuilder builder = new(baseUri)
+            UriBuilder builder = new(uri: baseUri)
             {
-                Path = baseUri.AbsolutePath.TrimEnd('/') + "/" + route,
+                Path = baseUri.AbsolutePath.TrimEnd(trimChar: '/') + "/" + route,
                 Query = "",
                 Fragment = ""
             };
@@ -107,31 +150,47 @@ namespace CoreAI.Infrastructure.Llm
             HttpMethod method,
             string apiKey,
             bool modelsRoute,
-            CancellationToken cancellationToken)
+            LlmEndpointReadinessRequest request,
+            CancellationToken cancellationToken,
+            string body = "{}", bool validCompletion = false)
         {
-            using HttpRequestMessage message = new(method, uri);
+            using HttpRequestMessage message = new(method: method, requestUri: uri);
             if (method == HttpMethod.Post)
-            {
-                message.Content = new StringContent("{}", Encoding.UTF8, "application/json");
-            }
+                message.Content =
+                    new StringContent(content: body ?? "{}", encoding: Encoding.UTF8, mediaType: "application/json");
 
-            if (!string.IsNullOrWhiteSpace(apiKey))
-            {
-                message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
-            }
+            LlmConnectionHttpRequest wire = new();
+            OpenAiHttpSurface.For(surface: request.ApiSurface).ConfigureAuthentication(request: wire, key: apiKey, browser: false);
+            foreach (KeyValuePair<string, string> header in wire.Headers)
+                if (!string.Equals(a: header.Key, b: "Content-Type", comparisonType: StringComparison.OrdinalIgnoreCase))
+                    message.Headers.TryAddWithoutValidation(name: header.Key, value: header.Value);
+            if (!string.IsNullOrWhiteSpace(value: wire.ApiKey))
+                message.Headers.Authorization = new AuthenticationHeaderValue(scheme: "Bearer", parameter: wire.ApiKey.Trim());
 
-            HttpClient client = _client ?? GetSharedClient(uri);
+            HttpClient client = _client ?? GetSharedClient(uri: uri);
             using HttpResponseMessage response = await client.SendAsync(
-                message,
-                HttpCompletionOption.ResponseHeadersRead,
-                cancellationToken).ConfigureAwait(false);
+                request: message,
+                completionOption: HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             int status = (int)response.StatusCode;
-            bool ready = modelsRoute
-                ? status is >= 200 and < 300
-                : LlmEndpointReadinessPolicy.IsHandlerReached(status);
+            if (LlmEndpointReadinessPolicy.IsLocalAuthorizationFailure(status: status, baseUrl: request.BaseUrl))
+            {
+                string providerBody = response.Content == null
+                    ? ""
+                    : await HttpClientOpenAiTransport.ReadBodyTextAsync(content: response.Content,
+                        cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                return Failed(statusCode: status, error: LlmErrorPresentation.ForChatTurn(
+                    code: LlmErrorCode.AuthExpired, detail: "", status: status, localEndpoint: true,
+                    body: LlmErrorPresentation.ScrubProviderError(text: providerBody, authorization: apiKey)));
+            }
+            bool checkedModel = validCompletion || request.ApiSurface is LlmApiSurface.Responses or LlmApiSurface.AnthropicMessages;
+            bool ready = modelsRoute ? status is >= 200 and < 300 :
+                checkedModel ? status is >= 200 and < 300 && LlmEndpointReadinessPolicy.ModelAnswered(body: await HttpClientOpenAiTransport.ReadBodyTextAsync(
+                    content: response.Content, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false),
+                    status: status, surface: request.ApiSurface) : LlmEndpointReadinessPolicy.IsHandlerReached(status: status);
             return ready
-                ? new LlmEndpointReadinessResult { IsReady = true, StatusCode = status }
-                : Failed(status, $"Endpoint readiness probe failed ({status}).");
+                ? new LlmEndpointReadinessResult { IsReady = true, StatusCode = status, ModelVerified = !modelsRoute && checkedModel }
+                : Failed(statusCode: status, error: $"Endpoint readiness probe failed ({status}).");
         }
 
         private static LlmEndpointReadinessResult Failed(int statusCode, string error)
@@ -154,7 +213,6 @@ namespace CoreAI.Infrastructure.Llm
             HttpClientHandler handler = new();
             handler.AllowAutoRedirect = false;
             if (bypassProxy)
-            {
                 try
                 {
                     handler.UseProxy = false;
@@ -163,9 +221,8 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     // WHY: runtimes without a writable proxy setting retain their platform default.
                 }
-            }
 
-            return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            return new HttpClient(handler: handler) { Timeout = Timeout.InfiniteTimeSpan };
         }
     }
 }

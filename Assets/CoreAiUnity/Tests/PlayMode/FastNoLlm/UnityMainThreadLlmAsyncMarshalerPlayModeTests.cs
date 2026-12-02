@@ -34,7 +34,7 @@ namespace CoreAI.Tests.PlayMode
             if (Application.isBatchMode)
             {
                 Assert.Ignore(
-                    "WaitForEndOfFrame is not invoked in batchmode; run this test in the Editor Test Runner.");
+                    message: "WaitForEndOfFrame is not invoked in batchmode; run this test in the Editor Test Runner.");
                 yield break;
             }
 
@@ -43,14 +43,11 @@ namespace CoreAI.Tests.PlayMode
             // (a) Application.isPlaying to be true, and
             // (b) the mirror to be primed by onBeforeRender.
             // Without this, the marshaler may inline on the thread pool (stale mirror = 0).
-            for (int frame = 0; frame < 5; frame++)
-            {
-                yield return null;
-            }
+            for (int frame = 0; frame < 5; frame++) yield return null;
 
             yield return new WaitForEndOfFrame();
 
-            Assert.IsTrue(Application.isPlaying, "Test must run in Play Mode");
+            Assert.IsTrue(condition: Application.isPlaying, message: "Test must run in Play Mode");
 #if UNITY_EDITOR
             UnityMainThreadLlmAsyncMarshaler.RefreshEditorPlayModeMirrorForCurrentThread();
 #endif
@@ -69,27 +66,39 @@ namespace CoreAI.Tests.PlayMode
                         "Fixture must leave the synchronous Unity test thread via SwitchToThreadPool.");
 #endif
 
+#if UNITY_EDITOR && !UNITY_WEBGL
+                    AsyncLocal<string> workerOnly = new() { Value = "worker" };
+#endif
                     int inFactory =
                         await UnityMainThreadLlmAsyncMarshaler.Instance.InvokeAsync(
-                            () => Task.FromResult(Thread.CurrentThread.ManagedThreadId),
-                            CancellationToken.None);
+                            () =>
+                            {
+#if UNITY_EDITOR && !UNITY_WEBGL
+                                Assert.IsNull(anObject: workerOnly.Value,
+                                    message: "The Editor main-thread post must not restore the worker's execution context.");
+#endif
+                                return Task.FromResult(result: Thread.CurrentThread.ManagedThreadId);
+                            },
+                            cancellationToken: CancellationToken.None);
 
-                    Assert.AreEqual(mainThreadId, inFactory,
+                    Assert.AreEqual(expected: mainThreadId, actual: inFactory,
+                        message:
                         $"Marshaler should run delegate on Unity main thread ({mainThreadId}), but ran on {inFactory}.");
-                    tcs.TrySetResult(inFactory);
+                    tcs.TrySetResult(result: inFactory);
                 }
                 catch (System.Exception ex)
                 {
-                    tcs.TrySetException(ex);
+                    tcs.TrySetException(exception: ex);
                 }
             });
 
             // WHY: a timed wait so a marshaling deadlock fails fast with a diagnostic instead of hanging the run.
             // WaitTask asserts on timeout/fault/cancel.
             yield return PlayModeTestAwait.WaitTask(
-                tcs.Task, 30f, "marshaler bounce delegate back to Unity main thread");
-            Assert.AreEqual(mainThreadId, tcs.Task.Result,
-                $"Final result should match main thread ({mainThreadId}).");
+                task: tcs.Task, timeoutSeconds: 30f,
+                operationName: "marshaler bounce delegate back to Unity main thread");
+            Assert.AreEqual(expected: mainThreadId, actual: tcs.Task.Result,
+                message: $"Final result should match main thread ({mainThreadId}).");
         }
     }
 }

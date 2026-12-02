@@ -10,13 +10,10 @@ namespace CoreAI.Ai
         /// <inheritdoc />
         public int EstimateText(string text)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return 0;
-            }
+            if (string.IsNullOrEmpty(value: text)) return 0;
 
             int len = text.Length;
-            return Math.Max(1, (len + 3) / 4);
+            return Math.Max(val1: 1, val2: (len + 3) / 4);
         }
     }
 }

@@ -18,13 +18,10 @@ namespace CoreAI.Tests.EditMode
             CancellationToken connectionCancellationToken)
         {
             connectionCancellationToken.ThrowIfCancellationRequested();
-            IInGameLlmChatService service = chatFactory.Resolve(admittedActor);
-            if (clearHistory)
-            {
-                service.ClearHistory();
-            }
+            IInGameLlmChatService service = chatFactory.Resolve(actorContext: admittedActor);
+            if (clearHistory) service.ClearHistory();
 
-            return service.SendPlayerMessageAsync(message, connectionCancellationToken);
+            return service.SendPlayerMessageAsync(message: message, cancellationToken: connectionCancellationToken);
         }
     }
 
@@ -42,31 +39,29 @@ namespace CoreAI.Tests.EditMode
             CancellationToken connectionCancellationToken)
         {
             connectionCancellationToken.ThrowIfCancellationRequested();
-            if (hostPartitions == null)
-            {
-                throw new ArgumentNullException(nameof(hostPartitions));
-            }
+            if (hostPartitions == null) throw new ArgumentNullException(paramName: nameof(hostPartitions));
 
-            ActorContext boundActor = AgentMemoryActorScope.Bind(admittedActor, hostPartitions, roleId);
+            ActorContext boundActor = AgentMemoryActorScope.Bind(actorContext: admittedActor,
+                scopeProvider: hostPartitions, roleId: roleId);
             if (clearChatHistory || clearLongTermMemory)
-            {
-                chat.ClearContext(roleId, clearChatHistory, clearLongTermMemory, boundActor);
-            }
+                chat.ClearContext(roleId: roleId, clearChatHistory: clearChatHistory,
+                    clearLongTermMemory: clearLongTermMemory, actorContext: boundActor);
 
-            AiTaskRequest request = new AiTaskRequest
+            AiTaskRequest request = new()
             {
                 RoleId = roleId,
                 Hint = message,
                 ActorContext = boundActor,
-                TraceId = Guid.NewGuid().ToString("N"),
+                TraceId = Guid.NewGuid().ToString(format: "N"),
                 CancellationScope = "puzzle-view"
             };
 
-            using (CancellationTokenRegistration stopRegistration = connectionCancellationToken.Register(
-                       () => chat.StopAgent(roleId, boundActor)))
+            using (CancellationTokenRegistration stopRegistration =
+                   connectionCancellationToken.Register(() => chat.StopAgent(roleId: roleId, actorContext: boundActor)))
             {
-                string answer = await chat.SendMessageAsync(request, connectionCancellationToken);
-                chat.TryGetPersistedChatHistory(roleId, out ChatMessage[] history, 40, boundActor);
+                string answer = await chat.SendMessageAsync(request: request, ct: connectionCancellationToken);
+                chat.TryGetPersistedChatHistory(roleId: roleId, messages: out ChatMessage[] history, maxMessages: 40,
+                    actorContext: boundActor);
                 return (answer, history);
             }
         }

@@ -29,36 +29,33 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator RunningTheTour_BuildsTheWorldTheDemoPromises()
         {
             LogAssert.ignoreFailingMessages = true;
-            EditorSceneManager.LoadSceneInPlayMode(ScenePath,
-                new LoadSceneParameters(LoadSceneMode.Single));
+            EditorSceneManager.LoadSceneInPlayMode(path: ScenePath,
+                parameters: new LoadSceneParameters(mode: LoadSceneMode.Single));
             yield return null;
             yield return null;
 
             RbxWorldHost host = Object.FindFirstObjectByType<RbxWorldHost>();
-            Assert.IsNotNull(host, "the demo scene must contain a world host");
-            Button run = FindButton("Run tour");
-            Assert.IsNotNull(run, "the demo must offer the button a visitor is told to press");
+            Assert.IsNotNull(anObject: host, message: "the demo scene must contain a world host");
+            Button run = FindButton(caption: "Run tour");
+            Assert.IsNotNull(anObject: run, message: "the demo must offer the button a visitor is told to press");
 
             run.onClick.Invoke();
             // The tour connects signals and plays a tween; a few frames let the scheduler run them.
-            for (int frame = 0; frame < 8; frame++)
-            {
-                yield return null;
-            }
+            for (int frame = 0; frame < 8; frame++) yield return null;
 
-            RbxInstance workspace = host.Game?.FindFirstChildOfClass("Workspace");
-            Assert.IsNotNull(workspace);
-            Assert.IsNotNull(workspace.FindFirstChild("Door"),
-                "the tweened door is the first thing the tour builds");
-            Assert.IsNotNull(workspace.FindFirstChild("KillBrick"),
-                "the tagged kill brick must exist for the Touched demonstration");
-            Assert.IsNotNull(workspace.FindFirstChild("Humanoid"),
-                "the Humanoid is what the kill brick acts on");
+            RbxInstance workspace = host.Game?.FindFirstChildOfClass(className: "Workspace");
+            Assert.IsNotNull(anObject: workspace);
+            Assert.IsNotNull(anObject: workspace.FindFirstChild(name: "Door"),
+                message: "the tweened door is the first thing the tour builds");
+            Assert.IsNotNull(anObject: workspace.FindFirstChild(name: "KillBrick"),
+                message: "the tagged kill brick must exist for the Touched demonstration");
+            Assert.IsNotNull(anObject: workspace.FindFirstChild(name: "Humanoid"),
+                message: "the Humanoid is what the kill brick acts on");
 
-            object status = workspace.GetAttribute("DemoStatus");
-            Assert.IsInstanceOf<string>(status,
-                "the tour reports through a workspace attribute, as a Roblox script would");
-            Assert.IsNotEmpty((string)status);
+            object status = workspace.GetAttribute(attribute: "DemoStatus");
+            Assert.IsInstanceOf<string>(actual: status,
+                message: "the tour reports through a workspace attribute, as a Roblox script would");
+            Assert.IsNotEmpty(aString: (string)status);
         }
 
         [UnityTest]
@@ -66,44 +63,35 @@ namespace CoreAI.Tests.PlayMode
         {
             // The owner's standing rule, and a practical one: IMGUI draws nothing in a build, so a
             // demo written on OnGUI works only on the machine that wrote it.
-            EditorSceneManager.LoadSceneInPlayMode(ScenePath,
-                new LoadSceneParameters(LoadSceneMode.Single));
+            EditorSceneManager.LoadSceneInPlayMode(path: ScenePath,
+                parameters: new LoadSceneParameters(mode: LoadSceneMode.Single));
             yield return null;
 
-            Assert.IsNotNull(Object.FindFirstObjectByType<Canvas>(),
-                "the demo draws through a real Canvas");
+            Assert.IsNotNull(anObject: Object.FindFirstObjectByType<Canvas>(),
+                message: "the demo draws through a real Canvas");
             foreach (MonoBehaviour behaviour in Object.FindObjectsByType<MonoBehaviour>(
-                         FindObjectsSortMode.None))
+                         sortMode: FindObjectsSortMode.None))
             {
-                if (behaviour == null)
-                {
-                    continue;
-                }
+                if (behaviour == null) continue;
 
                 System.Type type = behaviour.GetType();
-                if (!type.FullName!.StartsWith("CoreAI.Demos", System.StringComparison.Ordinal))
-                {
+                if (!type.FullName!.StartsWith(value: "CoreAI.Demos", comparisonType: System.StringComparison.Ordinal))
                     continue;
-                }
 
                 Assert.IsNull(
-                    type.GetMethod("OnGUI",
-                        System.Reflection.BindingFlags.Instance
-                        | System.Reflection.BindingFlags.NonPublic
-                        | System.Reflection.BindingFlags.Public),
-                    type.FullName + " draws with IMGUI, which renders nothing in a build");
+                    anObject: type.GetMethod(name: "OnGUI",
+                        bindingAttr: System.Reflection.BindingFlags.Instance
+                                     | System.Reflection.BindingFlags.NonPublic
+                                     | System.Reflection.BindingFlags.Public),
+                    message: type.FullName + " draws with IMGUI, which renders nothing in a build");
             }
         }
 
         private static Button FindButton(string caption)
         {
-            foreach (Button button in Object.FindObjectsByType<Button>(FindObjectsSortMode.None))
-            {
-                if (button.name.Contains(caption, System.StringComparison.OrdinalIgnoreCase))
-                {
+            foreach (Button button in Object.FindObjectsByType<Button>(sortMode: FindObjectsSortMode.None))
+                if (button.name.Contains(value: caption, comparisonType: System.StringComparison.OrdinalIgnoreCase))
                     return button;
-                }
-            }
 
             return null;
         }

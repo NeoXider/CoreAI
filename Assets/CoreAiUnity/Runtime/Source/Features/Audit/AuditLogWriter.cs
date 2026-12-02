@@ -43,8 +43,10 @@ namespace CoreAI.Features.Audit
 
         private const int FlushIntervalMs = 500;
         private const int MaxQueueSize = 10_000;
-        private static readonly TimeSpan DisposeDrainDeadline = TimeSpan.FromSeconds(2);
-        private static readonly TimeSpan WorkerJoinTimeout = DisposeDrainDeadline + TimeSpan.FromMilliseconds(500);
+        private static readonly TimeSpan DisposeDrainDeadline = TimeSpan.FromSeconds(value: 2);
+
+        private static readonly TimeSpan WorkerJoinTimeout =
+            DisposeDrainDeadline + TimeSpan.FromMilliseconds(value: 500);
 
         /// <summary>Simulates a failed append before disk mutation for deterministic failure coverage.</summary>
         internal Func<bool> SimulateWriteFailureForTesting;
@@ -72,7 +74,7 @@ namespace CoreAI.Features.Audit
         public static bool TryRecoverQuarantinedPath(string folder, out string error)
         {
             error = "";
-            if (string.IsNullOrWhiteSpace(folder))
+            if (string.IsNullOrWhiteSpace(value: folder))
             {
                 error = "An audit folder is required.";
                 return false;
@@ -86,8 +88,8 @@ namespace CoreAI.Features.Audit
 
             try
             {
-                string path = Path.Combine(Path.GetFullPath(folder), "audit.jsonl");
-                using AuditPathStateRegistry.Lease operation = AuditPathStateRegistry.TryAcquireExisting(path);
+                string path = Path.Combine(path1: Path.GetFullPath(path: folder), path2: "audit.jsonl");
+                using AuditPathStateRegistry.Lease operation = AuditPathStateRegistry.TryAcquireExisting(path: path);
                 if (operation == null)
                 {
                     error = "The audit path is not quarantined in this process.";
@@ -103,26 +105,27 @@ namespace CoreAI.Features.Audit
                         return false;
                     }
 
-                    long length = File.Exists(path) ? new FileInfo(path).Length : 0;
+                    long length = File.Exists(path: path) ? new FileInfo(fileName: path).Length : 0;
                     if (length != state.RecoveryLength)
                     {
-                        error = $"Audit recovery requires exactly {state.RecoveryLength} pre-append bytes; found {length}. " +
-                            GetQuarantineReason(state);
+                        error =
+                            $"Audit recovery requires exactly {state.RecoveryLength} pre-append bytes; found {length}. " +
+                            GetQuarantineReason(state: state);
                         return false;
                     }
 
-                    AuditVerifyResult verification = AuditLogVerifier.Verify(path);
+                    AuditVerifyResult verification = AuditLogVerifier.Verify(filePath: path);
                     if (!verification.Ok)
                     {
                         error = "Audit recovery verification failed: " + verification.Error;
                         return false;
                     }
 
-                    JObject tail = PeekLastLine(path);
-                    long sequence = tail == null ? 0 : (long?)tail["Seq"] ?? 0;
-                    string hash = tail == null ? "" : (string)tail["hash"] ?? "";
+                    JObject tail = PeekLastLine(path: path);
+                    long sequence = tail == null ? 0 : (long?)tail[propertyName: "Seq"] ?? 0;
+                    string hash = tail == null ? "" : (string)tail[propertyName: "hash"] ?? "";
                     if (sequence != state.RecoverySequence ||
-                        !string.Equals(hash, state.RecoveryHash, StringComparison.Ordinal))
+                        !string.Equals(a: hash, b: state.RecoveryHash, comparisonType: StringComparison.Ordinal))
                     {
                         error = "Audit recovery requires the saved pre-append sequence and hash head.";
                         return false;
@@ -132,7 +135,7 @@ namespace CoreAI.Features.Audit
                     state.PreviousHash = state.RecoveryHash;
                     state.AppendFailure = "";
                     state.RollbackFailure = "";
-                    Volatile.Write(ref state.Quarantined, false);
+                    Volatile.Write(location: ref state.Quarantined, value: false);
                     return true;
                 }
             }
@@ -146,11 +149,11 @@ namespace CoreAI.Features.Audit
         // WHY: VContainer must select the default constructor instead of resolving folder/options.
         [Inject]
         public AuditLogWriter()
-            : this(CoreAiStorageRoot.Combine(CoreAiPersistentPaths.Audit))
+            : this(folder: CoreAiStorageRoot.Combine(CoreAiPersistentPaths.Audit))
         {
         }
 
-        internal AuditLogWriter(string folder) : this(folder, new AuditLogWriterOptions())
+        internal AuditLogWriter(string folder) : this(folder: folder, options: new AuditLogWriterOptions())
         {
         }
 
@@ -160,53 +163,47 @@ namespace CoreAI.Features.Audit
         /// </summary>
         public AuditLogWriter(string folder, AuditLogWriterOptions options)
         {
-            if (string.IsNullOrWhiteSpace(folder))
-            {
-                throw new ArgumentException("An audit folder is required.", nameof(folder));
-            }
+            if (string.IsNullOrWhiteSpace(value: folder))
+                throw new ArgumentException(message: "An audit folder is required.", paramName: nameof(folder));
 
-            if (options == null)
-            {
-                throw new ArgumentNullException(nameof(options));
-            }
+            if (options == null) throw new ArgumentNullException(paramName: nameof(options));
 
             options.Validate();
             if (!PlayerLoopHelper.IsMainThread)
-            {
-                throw new InvalidOperationException("AuditLogWriter must be constructed on Unity's main thread.");
-            }
+                throw new InvalidOperationException(
+                    message: "AuditLogWriter must be constructed on Unity's main thread.");
 
-            _folder = Path.GetFullPath(folder);
-            _filePath = Path.Combine(_folder, "audit.jsonl");
+            _folder = Path.GetFullPath(path: folder);
+            _filePath = Path.Combine(path1: _folder, path2: "audit.jsonl");
             _jsonSettings = new JsonSerializerSettings
             {
                 Formatting = Formatting.None,
                 NullValueHandling = NullValueHandling.Ignore
             };
-            _diagnostics = new AuditDiagnosticBuffer(options);
-            _diagnosticPump = new AuditDiagnosticPump(_diagnostics);
+            _diagnostics = new AuditDiagnosticBuffer(options: options);
+            _diagnosticPump = new AuditDiagnosticPump(buffer: _diagnostics);
 
             try
             {
-                _pathLease = AuditPathStateRegistry.Acquire(_filePath, options.MaxFileSizeBytes,
-                    options.MaxRetainedRotatedFiles);
+                _pathLease = AuditPathStateRegistry.Acquire(path: _filePath, maxFileSizeBytes: options.MaxFileSizeBytes,
+                    maxRetainedRotatedFiles: options.MaxRetainedRotatedFiles);
                 AuditPathStateRegistry.State state = _pathLease.SharedState;
                 lock (state.Gate)
                 {
-                    ThrowIfQuarantined(state);
-                    Directory.CreateDirectory(_folder);
+                    ThrowIfQuarantined(state: state);
+                    Directory.CreateDirectory(path: _folder);
                     if (!state.Initialized)
                     {
-                        ResumeChain(state);
-                        ThrowIfQuarantined(state);
+                        ResumeChain(state: state);
+                        ThrowIfQuarantined(state: state);
                         state.Initialized = true;
-                        PruneRotatedFilesSafely(state);
+                        PruneRotatedFilesSafely(state: state);
                     }
                 }
 
-                PlayerLoopHelper.AddAction(PlayerLoopTiming.Update, _diagnosticPump);
+                PlayerLoopHelper.AddAction(timing: PlayerLoopTiming.Update, action: _diagnosticPump);
 #if UNITY_WEBGL
-                FlushLoop(_cts.Token).Forget();
+                FlushLoop(ct: _cts.Token).Forget();
 #else
                 CancellationToken workerToken = _cts.Token;
                 _worker = new Thread(() => WorkerLoop(workerToken))
@@ -221,14 +218,14 @@ namespace CoreAI.Features.Audit
             {
                 _diagnosticPump.Dispose();
                 _diagnostics.Close();
-                Interlocked.Exchange(ref _pathLease, null)?.Dispose();
+                Interlocked.Exchange(location1: ref _pathLease, value: null)?.Dispose();
                 DisposeCancellationSource();
                 throw;
             }
         }
 
         internal string FilePath => _filePath;
-        internal long DroppedCount => Interlocked.Read(ref _droppedCount);
+        internal long DroppedCount => Interlocked.Read(location: ref _droppedCount);
         internal AuditDiagnosticPump DiagnosticPumpForTesting => _diagnosticPump;
 
         /// <summary>Current number of buffered diagnostics, bounded by the configured capacity.</summary>
@@ -242,36 +239,27 @@ namespace CoreAI.Features.Audit
 
         public void Record(AuditEntry entry)
         {
-            if (Volatile.Read(ref _disposeStarted) != 0)
-            {
-                return;
-            }
+            if (Volatile.Read(location: ref _disposeStarted) != 0) return;
 
-            EnqueueRaw(entry);
-            while (Interlocked.Read(ref _queueCount) > MaxQueueSize)
+            EnqueueRaw(entry: entry);
+            while (Interlocked.Read(location: ref _queueCount) > MaxQueueSize)
             {
-                if (!_queue.TryDequeue(out _))
-                {
-                    break;
-                }
+                if (!_queue.TryDequeue(result: out _)) break;
 
-                Interlocked.Decrement(ref _queueCount);
-                Interlocked.Increment(ref _droppedCount);
+                Interlocked.Decrement(location: ref _queueCount);
+                Interlocked.Increment(location: ref _droppedCount);
             }
         }
 
         private void EnqueueRaw(AuditEntry entry)
         {
-            _queue.Enqueue(entry);
-            Interlocked.Increment(ref _queueCount);
+            _queue.Enqueue(item: entry);
+            Interlocked.Increment(location: ref _queueCount);
         }
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposeStarted, 1) != 0)
-            {
-                return;
-            }
+            if (Interlocked.Exchange(location1: ref _disposeStarted, value: 1) != 0) return;
 
             DateTime deadline = DateTime.UtcNow + WorkerJoinTimeout;
             _diagnosticPump.Dispose();
@@ -279,10 +267,7 @@ namespace CoreAI.Features.Audit
             {
                 lock (_cancellationGate)
                 {
-                    if (!_cancellationDisposed)
-                    {
-                        _cts.Cancel();
-                    }
+                    if (!_cancellationDisposed) _cts.Cancel();
                 }
 
 #if !UNITY_WEBGL
@@ -298,14 +283,14 @@ namespace CoreAI.Features.Audit
                         "[AuditLogWriter] Dispose drain deadline reached with entries still queued.");
                 }
 #else
-                DrainOnDispose(deadline);
+                DrainOnDispose(deadline: deadline);
 #endif
                 _diagnostics.Drain();
             }
             finally
             {
                 _diagnosticPump.Dispose();
-                Interlocked.Exchange(ref _pathLease, null)?.Dispose();
+                Interlocked.Exchange(location1: ref _pathLease, value: null)?.Dispose();
                 _diagnostics.Close();
 #if !UNITY_WEBGL
                 if (_worker == null || Volatile.Read(ref _workerCompleted) != 0)
@@ -319,31 +304,25 @@ namespace CoreAI.Features.Audit
         /// <summary>Synchronously flushes and pumps diagnostics on the main thread.</summary>
         internal void FlushForTesting()
         {
-            FlushForTesting(true);
+            FlushForTesting(drainDiagnostics: true);
         }
 
         internal void FlushForTesting(bool drainDiagnostics)
         {
             FlushBatch();
-            if (drainDiagnostics)
-            {
-                _diagnostics.Drain();
-            }
+            if (drainDiagnostics) _diagnostics.Drain();
         }
 
         internal void RotateForTesting()
         {
-            using AuditPathStateRegistry.Lease operation = Volatile.Read(ref _pathLease)?.Retain();
-            if (operation == null)
-            {
-                return;
-            }
+            using AuditPathStateRegistry.Lease operation = Volatile.Read(location: ref _pathLease)?.Retain();
+            if (operation == null) return;
 
             lock (_flushGate)
             {
                 lock (operation.SharedState.Gate)
                 {
-                    RotateNow(operation.SharedState);
+                    RotateNow(state: operation.SharedState);
                 }
             }
         }
@@ -362,60 +341,51 @@ namespace CoreAI.Features.Audit
 
         private static int RemainingMilliseconds(DateTime deadline)
         {
-            return (int)Math.Max(0, Math.Min(int.MaxValue, (deadline - DateTime.UtcNow).TotalMilliseconds));
+            return (int)Math.Max(val1: 0,
+                val2: Math.Min(val1: int.MaxValue, val2: (deadline - DateTime.UtcNow).TotalMilliseconds));
         }
 
         private void DrainOnDispose(DateTime deadline)
         {
-            while (!_queue.IsEmpty && RemainingMilliseconds(deadline) > 0)
-            {
-                if (!TryFlushBatch(deadline))
-                {
+            while (!_queue.IsEmpty && RemainingMilliseconds(deadline: deadline) > 0)
+                if (!TryFlushBatch(deadline: deadline))
                     break;
-                }
-            }
 
             if (!_queue.IsEmpty)
-            {
-                EnqueueLog(LogType.Warning,
+                EnqueueLog(level: LogType.Warning,
+                    message:
                     "[AuditLogWriter] Dispose completed with entries still queued after a failed or timed-out drain.");
-            }
         }
 
         private void ResumeChain(AuditPathStateRegistry.State state)
         {
-            InitializeRotationIndex(state);
-            if (!File.Exists(_filePath))
-            {
-                return;
-            }
+            InitializeRotationIndex(state: state);
+            if (!File.Exists(path: _filePath)) return;
 
             try
             {
-                ReadTailState(state);
+                ReadTailState(state: state);
             }
             catch (Exception ex)
             {
-                EnqueueLog(LogType.Error,
-                    $"[AuditLogWriter] Failed to resume audit chain, starting fresh: {ex.Message}");
+                EnqueueLog(level: LogType.Error,
+                    message: $"[AuditLogWriter] Failed to resume audit chain, starting fresh: {ex.Message}");
                 state.Sequence = 0;
                 state.PreviousHash = "";
-                EnqueueRaw(AuditEntry.ForChainReset(0, "system", $"resume failed: {ex.Message}"));
+                EnqueueRaw(entry: AuditEntry.ForChainReset(seq: 0, actor: "system",
+                    reason: $"resume failed: {ex.Message}"));
                 FlushBatch();
                 return;
             }
 
             try
             {
-                if (NeedsRotation(state))
-                {
-                    RotateNow(state);
-                }
+                if (NeedsRotation(state: state)) RotateNow(state: state);
             }
             catch (Exception ex)
             {
-                EnqueueLog(LogType.Warning,
-                    $"[AuditLogWriter] Startup rotation failed, will retry on next flush: {ex.Message}");
+                EnqueueLog(level: LogType.Warning,
+                    message: $"[AuditLogWriter] Startup rotation failed, will retry on next flush: {ex.Message}");
             }
         }
 
@@ -423,19 +393,17 @@ namespace CoreAI.Features.Audit
         {
             string lastLine = null;
             long count = 0;
-            using (StreamReader reader = new(_filePath))
+            using (StreamReader reader = new(path: _filePath))
             {
                 string line;
                 while ((line = reader.ReadLine()) != null)
                 {
                     if (count == 0)
                     {
-                        JObject first = TryParseLine(line);
-                        if (first != null && (int?)first["Kind"] == (int)AuditEntryKind.RotationAnchor &&
-                            TryGetRotatedIndex((string)first["ToolName"], out long index))
-                        {
-                            state.LastRotationIndex = Math.Max(state.LastRotationIndex, index);
-                        }
+                        JObject first = TryParseLine(line: line);
+                        if (first != null && (int?)first[propertyName: "Kind"] == (int)AuditEntryKind.RotationAnchor &&
+                            TryGetRotatedIndex(name: (string)first[propertyName: "ToolName"], index: out long index))
+                            state.LastRotationIndex = Math.Max(val1: state.LastRotationIndex, val2: index);
                     }
 
                     lastLine = line;
@@ -444,24 +412,22 @@ namespace CoreAI.Features.Audit
             }
 
             state.Sequence = count;
-            if (lastLine == null)
-            {
-                return;
-            }
+            if (lastLine == null) return;
 
             try
             {
-                JObject tail = ParseLine(lastLine);
-                state.Sequence = (long?)tail["Seq"] ?? count;
-                state.PreviousHash = (string)tail["hash"] ?? "";
-                state.RotationPending = (int?)tail["Kind"] == (int)AuditEntryKind.RotationMarker;
+                JObject tail = ParseLine(line: lastLine);
+                state.Sequence = (long?)tail[propertyName: "Seq"] ?? count;
+                state.PreviousHash = (string)tail[propertyName: "hash"] ?? "";
+                state.RotationPending = (int?)tail[propertyName: "Kind"] == (int)AuditEntryKind.RotationMarker;
             }
             catch (Exception ex)
             {
-                EnqueueLog(LogType.Error,
-                    $"[AuditLogWriter] Audit log tail line is corrupt, chain cannot be resumed: {ex.Message}");
+                EnqueueLog(level: LogType.Error,
+                    message: $"[AuditLogWriter] Audit log tail line is corrupt, chain cannot be resumed: {ex.Message}");
                 state.PreviousHash = "";
-                EnqueueRaw(AuditEntry.ForChainReset(0, "system", $"corrupt tail line: {ex.Message}"));
+                EnqueueRaw(entry: AuditEntry.ForChainReset(seq: 0, actor: "system",
+                    reason: $"corrupt tail line: {ex.Message}"));
                 FlushBatch();
             }
         }
@@ -469,28 +435,32 @@ namespace CoreAI.Features.Audit
         private bool NeedsRotation(AuditPathStateRegistry.State state)
         {
             return state.RotationPending ||
-                (File.Exists(_filePath) && new FileInfo(_filePath).Length > state.MaxFileSizeBytes);
+                   (File.Exists(path: _filePath) && new FileInfo(fileName: _filePath).Length > state.MaxFileSizeBytes);
         }
 
         /// <summary>Links a completed marker/anchor rotation before attempting best-effort retention.</summary>
         private void RotateNow(AuditPathStateRegistry.State state)
         {
-            ThrowIfQuarantined(state);
-            JObject tail = PeekLastLine(_filePath);
+            ThrowIfQuarantined(state: state);
+            JObject tail = PeekLastLine(path: _filePath);
             string markerHash;
-            if (tail != null && (int?)tail["Kind"] == (int)AuditEntryKind.RotationMarker)
+            if (tail != null && (int?)tail[propertyName: "Kind"] == (int)AuditEntryKind.RotationMarker)
             {
-                markerHash = (string)tail["hash"] ?? state.PreviousHash;
-                state.Sequence = (long?)tail["Seq"] ?? state.Sequence;
+                markerHash = (string)tail[propertyName: "hash"] ?? state.PreviousHash;
+                state.Sequence = (long?)tail[propertyName: "Seq"] ?? state.Sequence;
             }
             else
             {
                 long markerSequence = state.Sequence + 1;
-                AuditEntry marker = AuditEntry.ForRotationMarker(markerSequence, "system", state.PreviousHash);
-                string markerPreimage = JsonConvert.SerializeObject(marker, _jsonSettings);
-                markerHash = AuditHash.Chain(state.PreviousHash, markerPreimage);
-                AppendLinesToFile(_filePath,
-                    new List<string> { JsonConvert.SerializeObject(marker.WithHash(markerHash), _jsonSettings) }, state);
+                AuditEntry marker = AuditEntry.ForRotationMarker(seq: markerSequence, actor: "system",
+                    prevHash: state.PreviousHash);
+                string markerPreimage = JsonConvert.SerializeObject(value: marker, settings: _jsonSettings);
+                markerHash = AuditHash.Chain(prevHash: state.PreviousHash, jsonLine: markerPreimage);
+                AppendLinesToFile(path: _filePath,
+                    lines: new List<string>
+                    {
+                        JsonConvert.SerializeObject(value: marker.WithHash(hash: markerHash), settings: _jsonSettings)
+                    }, state: state);
                 state.Sequence = markerSequence;
             }
 
@@ -502,83 +472,74 @@ namespace CoreAI.Features.Audit
             do
             {
                 rotationIndex = checked(rotationIndex + 1);
-                rotatedPath = Path.Combine(_folder, GetRotatedName(rotationIndex));
-            } while (File.Exists(rotatedPath) || Directory.Exists(rotatedPath));
+                rotatedPath = Path.Combine(path1: _folder, path2: GetRotatedName(index: rotationIndex));
+            } while (File.Exists(path: rotatedPath) || Directory.Exists(path: rotatedPath));
 
-            AuditEntry anchor = AuditEntry.ForRotationAnchor(0, "system", Path.GetFileName(rotatedPath), markerHash);
-            string anchorPreimage = JsonConvert.SerializeObject(anchor, _jsonSettings);
-            string anchorHash = AuditHash.Chain(markerHash, anchorPreimage);
+            AuditEntry anchor = AuditEntry.ForRotationAnchor(seq: 0, actor: "system",
+                previousFileName: Path.GetFileName(path: rotatedPath), previousFileHash: markerHash);
+            string anchorPreimage = JsonConvert.SerializeObject(value: anchor, settings: _jsonSettings);
+            string anchorHash = AuditHash.Chain(prevHash: markerHash, jsonLine: anchorPreimage);
             string anchorPath = _filePath + ".rotation.tmp";
-            File.WriteAllText(anchorPath,
-                JsonConvert.SerializeObject(anchor.WithHash(anchorHash), _jsonSettings) + Environment.NewLine);
-            File.Replace(anchorPath, _filePath, rotatedPath);
+            File.WriteAllText(path: anchorPath,
+                contents: JsonConvert.SerializeObject(value: anchor.WithHash(hash: anchorHash),
+                    settings: _jsonSettings) + Environment.NewLine);
+            File.Replace(sourceFileName: anchorPath, destinationFileName: _filePath,
+                destinationBackupFileName: rotatedPath);
 
             state.Sequence = 0;
             state.PreviousHash = anchorHash;
             state.RotationPending = false;
             state.LastRotationIndex = rotationIndex;
             ReportPersistence();
-            PruneRotatedFilesSafely(state);
+            PruneRotatedFilesSafely(state: state);
         }
 
         private void InitializeRotationIndex(AuditPathStateRegistry.State state)
         {
-            foreach (string path in Directory.EnumerateFiles(_folder, "audit_*.jsonl", SearchOption.TopDirectoryOnly))
-            {
-                if (TryGetRotatedIndex(Path.GetFileName(path), out long index))
-                {
-                    state.LastRotationIndex = Math.Max(state.LastRotationIndex, index);
-                }
-            }
+            foreach (string path in Directory.EnumerateFiles(path: _folder, searchPattern: "audit_*.jsonl",
+                         searchOption: SearchOption.TopDirectoryOnly))
+                if (TryGetRotatedIndex(name: Path.GetFileName(path: path), index: out long index))
+                    state.LastRotationIndex = Math.Max(val1: state.LastRotationIndex, val2: index);
         }
 
         private void PruneRotatedFilesSafely(AuditPathStateRegistry.State state)
         {
-            if (state.Quarantined)
-            {
-                return;
-            }
+            if (state.Quarantined) return;
 
             try
             {
                 List<(long Index, string Path)> owned = new();
-                foreach (string path in Directory.EnumerateFiles(_folder, "audit_*.jsonl", SearchOption.TopDirectoryOnly))
+                foreach (string path in Directory.EnumerateFiles(path: _folder, searchPattern: "audit_*.jsonl",
+                             searchOption: SearchOption.TopDirectoryOnly))
                 {
-                    if (!TryGetRotatedIndex(Path.GetFileName(path), out long index) ||
-                        (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-                    {
+                    if (!TryGetRotatedIndex(name: Path.GetFileName(path: path), index: out long index) ||
+                        (File.GetAttributes(path: path) & FileAttributes.ReparsePoint) != 0)
                         continue;
-                    }
 
-                    JObject tail = PeekLastLine(path);
-                    if (tail != null && (int?)tail["Kind"] == (int)AuditEntryKind.RotationMarker &&
-                        (string)tail["PolicyDecision"] == "rotated" && !string.IsNullOrEmpty((string)tail["hash"]))
-                    {
-                        owned.Add((index, path));
-                    }
+                    JObject tail = PeekLastLine(path: path);
+                    if (tail != null && (int?)tail[propertyName: "Kind"] == (int)AuditEntryKind.RotationMarker &&
+                        (string)tail[propertyName: "PolicyDecision"] == "rotated" &&
+                        !string.IsNullOrEmpty(value: (string)tail[propertyName: "hash"]))
+                        owned.Add(item: (index, path));
                 }
 
-                owned.Sort((left, right) => left.Index.CompareTo(right.Index));
+                owned.Sort((left, right) => left.Index.CompareTo(value: right.Index));
                 for (int i = 0; i < owned.Count - state.MaxRetainedRotatedFiles; i++)
-                {
-                    File.Delete(owned[i].Path);
-                }
+                    File.Delete(path: owned[index: i].Path);
 
-                if (owned.Count > state.MaxRetainedRotatedFiles)
-                {
-                    ReportPersistence();
-                }
+                if (owned.Count > state.MaxRetainedRotatedFiles) ReportPersistence();
             }
             catch (Exception ex)
             {
                 // WHY: Rotation already committed; pruning failure must not requeue its entries.
-                EnqueueLog(LogType.Warning, $"[AuditLogWriter] Rotated-file retention failed: {ex.Message}");
+                EnqueueLog(level: LogType.Warning,
+                    message: $"[AuditLogWriter] Rotated-file retention failed: {ex.Message}");
             }
         }
 
         private static string GetRotatedName(long index)
         {
-            return "audit_" + index.ToString("D4", CultureInfo.InvariantCulture) + ".jsonl";
+            return "audit_" + index.ToString(format: "D4", provider: CultureInfo.InvariantCulture) + ".jsonl";
         }
 
         private static bool TryGetRotatedIndex(string name, out long index)
@@ -586,58 +547,49 @@ namespace CoreAI.Features.Audit
             index = 0;
             const string prefix = "audit_";
             const string suffix = ".jsonl";
-            if (string.IsNullOrEmpty(name) || !name.StartsWith(prefix, StringComparison.Ordinal) ||
-                !name.EndsWith(suffix, StringComparison.Ordinal))
-            {
+            if (string.IsNullOrEmpty(value: name) ||
+                !name.StartsWith(value: prefix, comparisonType: StringComparison.Ordinal) ||
+                !name.EndsWith(value: suffix, comparisonType: StringComparison.Ordinal))
                 return false;
-            }
 
-            string digits = name.Substring(prefix.Length, name.Length - prefix.Length - suffix.Length);
-            return digits.Length >= 4 && long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture,
-                out index) && index > 0 && string.Equals(name, GetRotatedName(index), StringComparison.Ordinal);
+            string digits = name.Substring(startIndex: prefix.Length,
+                length: name.Length - prefix.Length - suffix.Length);
+            return digits.Length >= 4 && long.TryParse(s: digits, style: NumberStyles.None,
+                provider: CultureInfo.InvariantCulture,
+                result: out index) && index > 0 && string.Equals(a: name, b: GetRotatedName(index: index),
+                comparisonType: StringComparison.Ordinal);
         }
 
         private static JObject PeekLastLine(string path)
         {
-            if (!File.Exists(path))
-            {
-                return null;
-            }
+            if (!File.Exists(path: path)) return null;
 
-            using FileStream stream = new(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            long start = Math.Max(0, stream.Length - 64 * 1024);
-            stream.Seek(start, SeekOrigin.Begin);
-            using StreamReader reader = new(stream);
-            if (start > 0)
-            {
-                reader.ReadLine();
-            }
+            using FileStream stream = new(path: path, mode: FileMode.Open, access: FileAccess.Read,
+                share: FileShare.ReadWrite);
+            long start = Math.Max(val1: 0, val2: stream.Length - 64 * 1024);
+            stream.Seek(offset: start, origin: SeekOrigin.Begin);
+            using StreamReader reader = new(stream: stream);
+            if (start > 0) reader.ReadLine();
 
             string last = null;
             string line;
-            while ((line = reader.ReadLine()) != null)
-            {
-                last = line;
-            }
+            while ((line = reader.ReadLine()) != null) last = line;
 
             if (last == null && start > 0)
             {
-                stream.Seek(0, SeekOrigin.Begin);
+                stream.Seek(offset: 0, origin: SeekOrigin.Begin);
                 reader.DiscardBufferedData();
-                while ((line = reader.ReadLine()) != null)
-                {
-                    last = line;
-                }
+                while ((line = reader.ReadLine()) != null) last = line;
             }
 
-            return TryParseLine(last);
+            return TryParseLine(line: last);
         }
 
         private static JObject TryParseLine(string line)
         {
             try
             {
-                return string.IsNullOrWhiteSpace(line) ? null : ParseLine(line);
+                return string.IsNullOrWhiteSpace(value: line) ? null : ParseLine(line: line);
             }
             catch (JsonException)
             {
@@ -647,19 +599,18 @@ namespace CoreAI.Features.Audit
 
         private static JObject ParseLine(string line)
         {
-            using StringReader stringReader = new(line);
-            using JsonTextReader jsonReader = new(stringReader) { DateParseHandling = DateParseHandling.None };
-            return JObject.Load(jsonReader);
+            using StringReader stringReader = new(s: line);
+            using JsonTextReader jsonReader = new(reader: stringReader) { DateParseHandling = DateParseHandling.None };
+            return JObject.Load(reader: jsonReader);
         }
 
 #if UNITY_WEBGL
         private async UniTaskVoid FlushLoop(CancellationToken ct)
         {
             while (!ct.IsCancellationRequested)
-            {
                 try
                 {
-                    await UniTask.Delay(FlushIntervalMs, cancellationToken: ct);
+                    await UniTask.Delay(millisecondsDelay: FlushIntervalMs, cancellationToken: ct);
                     FlushBatch();
                 }
                 catch (OperationCanceledException)
@@ -668,9 +619,8 @@ namespace CoreAI.Features.Audit
                 }
                 catch (Exception ex)
                 {
-                    EnqueueLog(LogType.Warning, $"[AuditLogWriter] Flush failed: {ex.Message}");
+                    EnqueueLog(level: LogType.Warning, message: $"[AuditLogWriter] Flush failed: {ex.Message}");
                 }
-            }
         }
 #else
         private void WorkerLoop(CancellationToken ct)
@@ -704,65 +654,51 @@ namespace CoreAI.Features.Audit
 
         private void EnqueueLog(LogType level, string message)
         {
-            _diagnostics.Enqueue(level, message);
+            _diagnostics.Enqueue(level: level, message: message);
         }
 
         private void FlushBatch()
         {
-            if (_queue.IsEmpty && Interlocked.Read(ref _droppedCount) ==
-                Interlocked.Read(ref _lastReportedDroppedCount))
-            {
+            if (_queue.IsEmpty && Interlocked.Read(location: ref _droppedCount) ==
+                Interlocked.Read(location: ref _lastReportedDroppedCount))
                 return;
-            }
 
-            using AuditPathStateRegistry.Lease operation = Volatile.Read(ref _pathLease)?.Retain();
-            if (operation == null)
-            {
-                return;
-            }
+            using AuditPathStateRegistry.Lease operation = Volatile.Read(location: ref _pathLease)?.Retain();
+            if (operation == null) return;
 
             lock (_flushGate)
             {
                 lock (operation.SharedState.Gate)
                 {
-                    FlushBatchCore(operation.SharedState);
+                    FlushBatchCore(state: operation.SharedState);
                 }
             }
         }
 
         private bool TryFlushBatch(DateTime deadline)
         {
-            using AuditPathStateRegistry.Lease operation = Volatile.Read(ref _pathLease)?.Retain();
-            if (operation == null)
-            {
-                return false;
-            }
+            using AuditPathStateRegistry.Lease operation = Volatile.Read(location: ref _pathLease)?.Retain();
+            if (operation == null) return false;
 
             bool enteredWriter = false;
             bool enteredPath = false;
             try
             {
 #if UNITY_WEBGL
-                enteredWriter = Monitor.TryEnter(_flushGate);
-                enteredPath = enteredWriter && Monitor.TryEnter(operation.SharedState.Gate);
+                enteredWriter = Monitor.TryEnter(obj: _flushGate);
+                enteredPath = enteredWriter && Monitor.TryEnter(obj: operation.SharedState.Gate);
 #else
                 enteredWriter = Monitor.TryEnter(_flushGate, RemainingMilliseconds(deadline));
                 enteredPath = enteredWriter && Monitor.TryEnter(operation.SharedState.Gate,
                     RemainingMilliseconds(deadline));
 #endif
-                return enteredPath && FlushBatchCore(operation.SharedState);
+                return enteredPath && FlushBatchCore(state: operation.SharedState);
             }
             finally
             {
-                if (enteredPath)
-                {
-                    Monitor.Exit(operation.SharedState.Gate);
-                }
+                if (enteredPath) Monitor.Exit(obj: operation.SharedState.Gate);
 
-                if (enteredWriter)
-                {
-                    Monitor.Exit(_flushGate);
-                }
+                if (enteredWriter) Monitor.Exit(obj: _flushGate);
             }
         }
 
@@ -770,46 +706,37 @@ namespace CoreAI.Features.Audit
         {
             if (state.Quarantined)
             {
-                EnqueueLog(LogType.Error, "[AuditLogWriter] " + GetQuarantineReason(state));
+                EnqueueLog(level: LogType.Error, message: "[AuditLogWriter] " + GetQuarantineReason(state: state));
                 return false;
             }
 
             ReportDroppedEntriesIfAny();
-            if (_queue.IsEmpty)
-            {
-                return true;
-            }
+            if (_queue.IsEmpty) return true;
 
             List<AuditEntry> batch = new();
-            while (_queue.TryDequeue(out AuditEntry entry))
+            while (_queue.TryDequeue(result: out AuditEntry entry))
             {
-                Interlocked.Decrement(ref _queueCount);
-                batch.Add(entry);
+                Interlocked.Decrement(location: ref _queueCount);
+                batch.Add(item: entry);
             }
 
-            if (batch.Count == 0)
-            {
-                return true;
-            }
+            if (batch.Count == 0) return true;
 
             try
             {
-                if (NeedsRotation(state))
-                {
-                    RotateNow(state);
-                }
+                if (NeedsRotation(state: state)) RotateNow(state: state);
             }
             catch (Exception ex)
             {
-                EnqueueLog(LogType.Warning,
-                    $"[AuditLogWriter] Rotation failed, re-queuing {batch.Count} entries: {ex.Message}");
-                RequeueFront(batch);
+                EnqueueLog(level: LogType.Warning,
+                    message: $"[AuditLogWriter] Rotation failed, re-queuing {batch.Count} entries: {ex.Message}");
+                RequeueFront(failedBatch: batch);
                 return false;
             }
 
             long localSequence = state.Sequence;
             string localPreviousHash = state.PreviousHash;
-            List<string> lines = new(batch.Count);
+            List<string> lines = new(capacity: batch.Count);
             foreach (AuditEntry entry in batch)
             {
                 localSequence++;
@@ -817,31 +744,37 @@ namespace CoreAI.Features.Audit
                 // post-marshalling cut. Normalize them to U+FFFD before hashing/serialization so the
                 // strict UTF-8 writer never throws and stored preimages match the verifier.
                 AuditEntry finalEntry = new(
-                    localSequence, entry.Kind, NormalizeAuditText(entry.TraceId), NormalizeAuditText(entry.Actor),
-                    NormalizeAuditText(entry.Model), NormalizeAuditText(entry.PromptHash),
-                    NormalizeAuditText(entry.ToolName), NormalizeAuditText(entry.Args),
-                    NormalizeAuditText(entry.PolicyDecision), NormalizeAuditText(entry.Result),
-                    NormalizeAuditText(entry.ResultDetail), entry.DurationMs, NormalizeAuditText(entry.WorldDiff),
-                    NormalizeAuditText(entry.RollbackHandle), sourceTag: NormalizeAuditText(entry.SourceTag),
-                    prevHash: localPreviousHash, hash: "", role: NormalizeAuditText(entry.Role));
-                string preimage = JsonConvert.SerializeObject(finalEntry, _jsonSettings);
-                string hash = AuditHash.Chain(localPreviousHash, preimage);
+                    seq: localSequence, kind: entry.Kind, traceId: NormalizeAuditText(value: entry.TraceId),
+                    actor: NormalizeAuditText(value: entry.Actor),
+                    model: NormalizeAuditText(value: entry.Model),
+                    promptHash: NormalizeAuditText(value: entry.PromptHash),
+                    toolName: NormalizeAuditText(value: entry.ToolName), args: NormalizeAuditText(value: entry.Args),
+                    policyDecision: NormalizeAuditText(value: entry.PolicyDecision),
+                    result: NormalizeAuditText(value: entry.Result),
+                    resultDetail: NormalizeAuditText(value: entry.ResultDetail), durationMs: entry.DurationMs,
+                    worldDiff: NormalizeAuditText(value: entry.WorldDiff),
+                    rollbackHandle: NormalizeAuditText(value: entry.RollbackHandle),
+                    sourceTag: NormalizeAuditText(value: entry.SourceTag),
+                    prevHash: localPreviousHash, hash: "", role: NormalizeAuditText(value: entry.Role));
+                string preimage = JsonConvert.SerializeObject(value: finalEntry, settings: _jsonSettings);
+                string hash = AuditHash.Chain(prevHash: localPreviousHash, jsonLine: preimage);
                 localPreviousHash = hash;
-                lines.Add(JsonConvert.SerializeObject(finalEntry.WithHash(hash), _jsonSettings));
+                lines.Add(item: JsonConvert.SerializeObject(value: finalEntry.WithHash(hash: hash),
+                    settings: _jsonSettings));
             }
 
             try
             {
-                AppendLinesToFile(_filePath, lines, state);
+                AppendLinesToFile(path: _filePath, lines: lines, state: state);
                 state.Sequence = localSequence;
                 state.PreviousHash = localPreviousHash;
                 return true;
             }
             catch (Exception ex)
             {
-                EnqueueLog(LogType.Warning,
-                    $"[AuditLogWriter] Write failed, re-queuing {batch.Count} entries: {ex.Message}");
-                RequeueFront(batch);
+                EnqueueLog(level: LogType.Warning,
+                    message: $"[AuditLogWriter] Write failed, re-queuing {batch.Count} entries: {ex.Message}");
+                RequeueFront(failedBatch: batch);
                 return false;
             }
         }
@@ -849,50 +782,45 @@ namespace CoreAI.Features.Audit
         private void RequeueFront(List<AuditEntry> failedBatch)
         {
             List<AuditEntry> trailing = new();
-            while (_queue.TryDequeue(out AuditEntry entry))
+            while (_queue.TryDequeue(result: out AuditEntry entry))
             {
-                Interlocked.Decrement(ref _queueCount);
-                trailing.Add(entry);
+                Interlocked.Decrement(location: ref _queueCount);
+                trailing.Add(item: entry);
             }
 
-            foreach (AuditEntry entry in failedBatch)
-            {
-                EnqueueRaw(entry);
-            }
+            foreach (AuditEntry entry in failedBatch) EnqueueRaw(entry: entry);
 
-            foreach (AuditEntry entry in trailing)
-            {
-                EnqueueRaw(entry);
-            }
+            foreach (AuditEntry entry in trailing) EnqueueRaw(entry: entry);
         }
 
         private void ReportDroppedEntriesIfAny()
         {
-            long dropped = Interlocked.Read(ref _droppedCount);
+            long dropped = Interlocked.Read(location: ref _droppedCount);
             if (dropped != _lastReportedDroppedCount)
             {
                 _lastReportedDroppedCount = dropped;
-                EnqueueRaw(AuditEntry.ForQueueDropped(0, "system", dropped));
+                EnqueueRaw(entry: AuditEntry.ForQueueDropped(seq: 0, actor: "system", droppedCount: dropped));
             }
         }
 
         private void AppendLinesToFile(string path, List<string> lines, AuditPathStateRegistry.State state)
         {
-            ThrowIfQuarantined(state);
+            ThrowIfQuarantined(state: state);
             Func<bool> simulateFailure = SimulateWriteFailureForTesting;
             if (simulateFailure != null && simulateFailure())
-            {
-                throw new IOException("Simulated write failure (test hook).");
-            }
+                throw new IOException(message: "Simulated write failure (test hook).");
 
-            long originalLength = File.Exists(path) ? new FileInfo(path).Length : 0;
+            long originalLength = File.Exists(path: path) ? new FileInfo(fileName: path).Length : 0;
             bool appendWriteAttempted = false;
             try
             {
-                using FileStream stream = new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
-                bool needsNewline = originalLength > 0 && !EndsWithNewline(stream);
-                stream.Seek(0, SeekOrigin.End);
-                using (StreamWriter writer = new(stream, new UTF8Encoding(false, true), 1024, true))
+                using FileStream stream = new(path: path, mode: FileMode.OpenOrCreate, access: FileAccess.ReadWrite,
+                    share: FileShare.Read);
+                bool needsNewline = originalLength > 0 && !EndsWithNewline(stream: stream);
+                stream.Seek(offset: 0, origin: SeekOrigin.End);
+                using (StreamWriter writer = new(stream: stream,
+                           encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false,
+                               throwOnInvalidBytes: true), bufferSize: 1024, leaveOpen: true))
                 {
                     if (needsNewline)
                     {
@@ -903,7 +831,7 @@ namespace CoreAI.Features.Audit
                     for (int i = 0; i < lines.Count; i++)
                     {
                         appendWriteAttempted = true;
-                        writer.WriteLine(lines[i]);
+                        writer.WriteLine(value: lines[index: i]);
                         Action afterFirstLine = AfterFirstLineFlushedForTesting;
                         if (i == 0 && afterFirstLine != null)
                         {
@@ -918,17 +846,15 @@ namespace CoreAI.Features.Audit
             }
             catch (Exception appendFailure)
             {
-                if (!appendWriteAttempted)
-                {
-                    throw;
-                }
+                if (!appendWriteAttempted) throw;
 
                 // WHY: Both using scopes have ended before rollback, including their failing disposals.
                 try
                 {
                     BeforeRollbackForTesting?.Invoke();
-                    using FileStream rollback = new(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
-                    rollback.SetLength(originalLength);
+                    using FileStream rollback = new(path: path, mode: FileMode.OpenOrCreate, access: FileAccess.Write,
+                        share: FileShare.Read);
+                    rollback.SetLength(value: originalLength);
                     rollback.Flush();
                 }
                 catch (Exception rollbackFailure)
@@ -936,11 +862,11 @@ namespace CoreAI.Features.Audit
                     state.RecoveryLength = originalLength;
                     state.RecoverySequence = state.Sequence;
                     state.RecoveryHash = state.PreviousHash;
-                    Volatile.Write(ref state.Quarantined, true);
+                    Volatile.Write(location: ref state.Quarantined, value: true);
                     state.AppendFailure = appendFailure.ToString();
                     state.RollbackFailure = rollbackFailure.ToString();
-                    throw new IOException(GetQuarantineReason(state),
-                        new AggregateException(appendFailure, rollbackFailure));
+                    throw new IOException(message: GetQuarantineReason(state: state),
+                        innerException: new AggregateException(appendFailure, rollbackFailure));
                 }
 
                 throw;
@@ -952,16 +878,13 @@ namespace CoreAI.Features.Audit
         private static string GetQuarantineReason(AuditPathStateRegistry.State state)
         {
             return "Audit path is quarantined after append rollback failed. " +
-                "Restore the saved pre-append bytes and request verified recovery. Append failure: " +
-                state.AppendFailure + " Rollback failure: " + state.RollbackFailure;
+                   "Restore the saved pre-append bytes and request verified recovery. Append failure: " +
+                   state.AppendFailure + " Rollback failure: " + state.RollbackFailure;
         }
 
         private static void ThrowIfQuarantined(AuditPathStateRegistry.State state)
         {
-            if (state.Quarantined)
-            {
-                throw new InvalidOperationException(GetQuarantineReason(state));
-            }
+            if (state.Quarantined) throw new InvalidOperationException(message: GetQuarantineReason(state: state));
         }
 
         private void ReportPersistence()
@@ -970,26 +893,24 @@ namespace CoreAI.Features.Audit
             {
                 Func<bool> persistenceArmed = PersistenceArmedForTesting;
                 if (!(persistenceArmed == null ? CoreAiWebGlPersistence.Sync() : persistenceArmed()))
-                {
-                    EnqueueLog(LogType.Error,
+                    EnqueueLog(level: LogType.Error,
+                        message:
                         "[AuditLogWriter] Audit bytes were written, but automatic WebGL persistence is not armed.");
-                }
             }
             catch (Exception ex)
             {
-                EnqueueLog(LogType.Error,
-                    "[AuditLogWriter] Audit bytes were written, but persistence arming could not be checked: " + ex.Message);
+                EnqueueLog(level: LogType.Error,
+                    message:
+                    "[AuditLogWriter] Audit bytes were written, but persistence arming could not be checked: " +
+                    ex.Message);
             }
         }
 
         private static bool EndsWithNewline(FileStream stream)
         {
-            if (stream.Length == 0)
-            {
-                return true;
-            }
+            if (stream.Length == 0) return true;
 
-            stream.Seek(-1, SeekOrigin.End);
+            stream.Seek(offset: -1, origin: SeekOrigin.End);
             return stream.ReadByte() == '\n';
         }
 
@@ -997,10 +918,7 @@ namespace CoreAI.Features.Audit
         // poison a whole requeued batch. Replace only lone surrogates; valid pairs stay unchanged.
         private static string NormalizeAuditText(string value)
         {
-            if (string.IsNullOrEmpty(value))
-            {
-                return value ?? "";
-            }
+            if (string.IsNullOrEmpty(value: value)) return value ?? "";
 
             char[] buffer = null;
             int write = 0;
@@ -1008,21 +926,21 @@ namespace CoreAI.Features.Audit
             int i = 0;
             while (i < value.Length)
             {
-                char current = value[i];
-                if (char.IsHighSurrogate(current) && i + 1 < value.Length &&
-                    char.IsLowSurrogate(value[i + 1]))
+                char current = value[index: i];
+                if (char.IsHighSurrogate(c: current) && i + 1 < value.Length &&
+                    char.IsLowSurrogate(c: value[index: i + 1]))
                 {
                     if (changed)
                     {
                         buffer[write++] = current;
-                        buffer[write++] = value[i + 1];
+                        buffer[write++] = value[index: i + 1];
                     }
 
                     i += 2;
                     continue;
                 }
 
-                if (char.IsHighSurrogate(current) || char.IsLowSurrogate(current))
+                if (char.IsHighSurrogate(c: current) || char.IsLowSurrogate(c: current))
                 {
                     if (!changed)
                     {
@@ -1036,20 +954,14 @@ namespace CoreAI.Features.Audit
                     continue;
                 }
 
-                if (changed)
-                {
-                    buffer[write++] = current;
-                }
+                if (changed) buffer[write++] = current;
 
                 i++;
             }
 
-            if (!changed)
-            {
-                return value;
-            }
+            if (!changed) return value;
 
-            return new string(buffer, 0, write);
+            return new string(value: buffer, startIndex: 0, length: write);
         }
     }
 }

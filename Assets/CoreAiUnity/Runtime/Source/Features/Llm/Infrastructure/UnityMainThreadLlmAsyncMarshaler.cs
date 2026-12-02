@@ -31,9 +31,12 @@ namespace CoreAI.Infrastructure.Llm
         /// so a paused or time-scaled game does not stretch an internal deadline.
         /// </para>
         /// </summary>
-        public Task DelayAsync(int milliseconds, CancellationToken cancellationToken) =>
-            UniTask.Delay(milliseconds, DelayType.Realtime, PlayerLoopTiming.Update, cancellationToken)
+        public Task DelayAsync(int milliseconds, CancellationToken cancellationToken)
+        {
+            return UniTask.Delay(millisecondsDelay: milliseconds, delayType: DelayType.Realtime,
+                    delayTiming: PlayerLoopTiming.Update, cancellationToken: cancellationToken)
                 .AsTask();
+        }
 
         public async Task<T> InvokeAsync<T>(Func<Task<T>> factory, CancellationToken cancellationToken)
         {
@@ -46,11 +49,10 @@ namespace CoreAI.Infrastructure.Llm
 #pragma warning disable CAIU001
             // WHY: Same bypass as !isPlaying below, but must not call Application.isPlaying off the managed
             if (ShouldInvokeToolBodyInlineInEditor())
-            {
-                return await factory().ConfigureAwait(false);
-            }
+                return await factory().ConfigureAwait(continueOnCapturedContext: false);
 
-            return await InvokeFactoryOnEditorUnityMainThreadAsync(factory, cancellationToken).ConfigureAwait(false);
+            return await InvokeFactoryOnEditorUnityMainThreadAsync(factory: factory,
+                cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 #pragma warning restore CAIU001
 #else
             await CoreAiWebGlUiThreadMarshaling.SwitchToMainThreadForUiOptional(cancellationToken);
@@ -76,14 +78,14 @@ namespace CoreAI.Infrastructure.Llm
 
         private static int _editorMirrorHooked;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void RegisterEditorPlayModeMirrorForRuntime()
         {
             MarkEditorRuntimePlayModeEntered();
             EnsureEditorIsPlayingMirrorHook();
         }
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void PrimeEditorPlayModeMirrorBeforeSceneLoad()
         {
             MarkEditorRuntimePlayModeEntered();
@@ -91,7 +93,7 @@ namespace CoreAI.Infrastructure.Llm
             UpdateEditorIsPlayingMirrorFromEditorState();
         }
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void PrimeEditorPlayModeMirrorAfterSceneLoad()
         {
             MarkEditorRuntimePlayModeEntered();
@@ -111,7 +113,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private static class EditorIsPlayingMirrorRegistration
         {
-            [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+            [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.SubsystemRegistration)]
             private static void Register()
             {
                 MarkEditorRuntimePlayModeEntered();
@@ -125,7 +127,7 @@ namespace CoreAI.Infrastructure.Llm
         /// </summary>
         private static class EditorIsPlayingMirrorScenePriming
         {
-            [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+            [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.BeforeSceneLoad)]
             private static void PrimeBeforeSceneLoad()
             {
                 MarkEditorRuntimePlayModeEntered();
@@ -133,7 +135,7 @@ namespace CoreAI.Infrastructure.Llm
                 UpdateEditorIsPlayingMirrorFromEditorState();
             }
 
-            [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+            [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.AfterSceneLoad)]
             private static void PrimeAfterSceneLoad()
             {
                 MarkEditorRuntimePlayModeEntered();
@@ -144,10 +146,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private static void EnsureEditorIsPlayingMirrorHook()
         {
-            if (Interlocked.Exchange(ref _editorMirrorHooked, 1) != 0)
-            {
-                return;
-            }
+            if (Interlocked.Exchange(location1: ref _editorMirrorHooked, value: 1) != 0) return;
 
             Application.onBeforeRender += UpdateEditorIsPlayingMirror;
             EditorApplication.update += UpdateEditorIsPlayingMirrorFromEditorState;
@@ -158,14 +157,12 @@ namespace CoreAI.Infrastructure.Llm
         {
             try
             {
-                Volatile.Write(ref _editorMirroredUnityMainManagedThreadId, ResolveUnityMainManagedThreadId());
+                Volatile.Write(location: ref _editorMirroredUnityMainManagedThreadId,
+                    value: ResolveUnityMainManagedThreadId());
                 CaptureEditorUnitySynchronizationContext();
                 bool isPlaying = Application.isPlaying;
-                Volatile.Write(ref _editorMirrorIsPlaying, isPlaying ? 1 : 0);
-                if (isPlaying)
-                {
-                    Volatile.Write(ref _editorRuntimePlayModeEntered, 1);
-                }
+                Volatile.Write(location: ref _editorMirrorIsPlaying, value: isPlaying ? 1 : 0);
+                if (isPlaying) Volatile.Write(location: ref _editorRuntimePlayModeEntered, value: 1);
             }
             catch
             {
@@ -174,16 +171,15 @@ namespace CoreAI.Infrastructure.Llm
 
         private static void UpdateEditorIsPlayingMirrorFromEditorState()
         {
+            UnityWorkScheduler.DrainExitedSessions();
             try
             {
-                Volatile.Write(ref _editorMirroredUnityMainManagedThreadId, ResolveUnityMainManagedThreadId());
+                Volatile.Write(location: ref _editorMirroredUnityMainManagedThreadId,
+                    value: ResolveUnityMainManagedThreadId());
                 CaptureEditorUnitySynchronizationContext();
                 bool isPlaying = EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode;
-                Volatile.Write(ref _editorMirrorIsPlaying, isPlaying ? 1 : 0);
-                if (isPlaying)
-                {
-                    Volatile.Write(ref _editorRuntimePlayModeEntered, 1);
-                }
+                Volatile.Write(location: ref _editorMirrorIsPlaying, value: isPlaying ? 1 : 0);
+                if (isPlaying) Volatile.Write(location: ref _editorRuntimePlayModeEntered, value: 1);
             }
             catch
             {
@@ -198,31 +194,28 @@ namespace CoreAI.Infrastructure.Llm
 
         private static void UpdateEditorPlayModeStateMirror(PlayModeStateChange state)
         {
+            if (state == PlayModeStateChange.ExitingPlayMode)
+                UnityWorkScheduler.EndSession();
+
             if (state == PlayModeStateChange.EnteredPlayMode || state == PlayModeStateChange.ExitingEditMode)
-            {
                 MarkEditorRuntimePlayModeEntered();
-            }
             else if (state == PlayModeStateChange.ExitingPlayMode || state == PlayModeStateChange.EnteredEditMode)
-            {
-                Volatile.Write(ref _editorRuntimePlayModeEntered, 0);
-            }
+                Volatile.Write(location: ref _editorRuntimePlayModeEntered, value: 0);
 
             UpdateEditorIsPlayingMirrorFromEditorState();
         }
 
         private static void MarkEditorRuntimePlayModeEntered()
         {
-            Volatile.Write(ref _editorRuntimePlayModeEntered, 1);
-            Volatile.Write(ref _editorMirrorIsPlaying, 1);
+            Volatile.Write(location: ref _editorRuntimePlayModeEntered, value: 1);
+            Volatile.Write(location: ref _editorMirrorIsPlaying, value: 1);
         }
 
         private static void CaptureEditorUnitySynchronizationContext()
         {
             SynchronizationContext context = SynchronizationContext.Current;
             if (context != null)
-            {
-                Interlocked.Exchange(ref _editorMirroredUnityMainSynchronizationContext, context);
-            }
+                Interlocked.Exchange(location1: ref _editorMirroredUnityMainSynchronizationContext, value: context);
         }
 
         /// <summary>
@@ -243,49 +236,48 @@ namespace CoreAI.Infrastructure.Llm
             Func<Task<T>> factory,
             CancellationToken cancellationToken)
         {
-            int mirroredMainId = Volatile.Read(ref _editorMirroredUnityMainManagedThreadId);
-            if (mirroredMainId >= 0 && Thread.CurrentThread.ManagedThreadId == mirroredMainId)
-            {
-                return await factory();
-            }
+            int mirroredMainId = Volatile.Read(location: ref _editorMirroredUnityMainManagedThreadId);
+            if (mirroredMainId >= 0 && Thread.CurrentThread.ManagedThreadId == mirroredMainId) return await factory();
 
-            SynchronizationContext context = Volatile.Read(ref _editorMirroredUnityMainSynchronizationContext);
+            SynchronizationContext context =
+                Volatile.Read(location: ref _editorMirroredUnityMainSynchronizationContext);
             if (context == null)
             {
-                await CoreAiWebGlUiThreadMarshaling.SwitchToMainThreadForUiOptional(cancellationToken);
+                await CoreAiWebGlUiThreadMarshaling.SwitchToMainThreadForUiOptional(
+                    cancellationToken: cancellationToken);
                 return await factory();
             }
 
-            TaskCompletionSource<T> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<T> tcs = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
             CancellationTokenRegistration cancellationRegistration = default;
             if (cancellationToken.CanBeCanceled)
-            {
-                cancellationRegistration = cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
-            }
+                cancellationRegistration =
+                    cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken: cancellationToken));
 
-            TaskCompletionSource<bool> callbackStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            TaskCompletionSource<bool> callbackStarted =
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
             context.Post(async _ =>
             {
-                callbackStarted.TrySetResult(true);
+                callbackStarted.TrySetResult(result: true);
                 try
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     T result = await factory();
-                    tcs.TrySetResult(result);
+                    tcs.TrySetResult(result: result);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    tcs.TrySetCanceled(cancellationToken);
+                    tcs.TrySetCanceled(cancellationToken: cancellationToken);
                 }
                 catch (Exception ex)
                 {
-                    tcs.TrySetException(ex);
+                    tcs.TrySetException(exception: ex);
                 }
                 finally
                 {
                     cancellationRegistration.Dispose();
                 }
-            }, null);
+            }, state: null);
 
             // WHY: See the CAIU001 suppression note in InvokeAsync above: this method is #if UNITY_EDITOR-only
             // and ConfigureAwait(false) here is required to avoid deadlocking a main thread that is
@@ -295,17 +287,18 @@ namespace CoreAI.Infrastructure.Llm
             // pumping (domain reload, play-mode exit) an uncancelable token would leave this await hanging
             // forever. Bound the wait for the callback to START, not for the tool body to finish.
             Task firstCompleted = await Task.WhenAny(
-                callbackStarted.Task,
-                Task.Delay(MainThreadPostStartTimeoutMs)).ConfigureAwait(false);
-            if (!ReferenceEquals(firstCompleted, callbackStarted.Task))
+                    callbackStarted.Task,
+                    Task.Delay(millisecondsDelay: MainThreadPostStartTimeoutMs))
+                .ConfigureAwait(continueOnCapturedContext: false);
+            if (!ReferenceEquals(objA: firstCompleted, objB: callbackStarted.Task))
             {
                 cancellationRegistration.Dispose();
-                tcs.TrySetException(new TimeoutException(
-                    "UnityMainThreadLlmAsyncMarshaler: the Unity main-thread queue did not start the posted " +
-                    $"LLM call within {MainThreadPostStartTimeoutMs / 1000}s (domain reload or play-mode exit)."));
+                tcs.TrySetException(exception: new TimeoutException(
+                    message: "UnityMainThreadLlmAsyncMarshaler: the Unity main-thread queue did not start the posted " +
+                             $"LLM call within {MainThreadPostStartTimeoutMs / 1000}s (domain reload or play-mode exit)."));
             }
 
-            return await tcs.Task.ConfigureAwait(false);
+            return await tcs.Task.ConfigureAwait(continueOnCapturedContext: false);
 #pragma warning restore CAIU001
         }
 
@@ -318,40 +311,29 @@ namespace CoreAI.Infrastructure.Llm
         {
             EnsureEditorIsPlayingMirrorHook();
 
-            int mirroredMainId = Volatile.Read(ref _editorMirroredUnityMainManagedThreadId);
+            int mirroredMainId = Volatile.Read(location: ref _editorMirroredUnityMainManagedThreadId);
             if (mirroredMainId >= 0 && Thread.CurrentThread.ManagedThreadId == mirroredMainId)
-            {
                 try
                 {
                     return !Application.isPlaying;
                 }
-                catch (Exception ex) when (IsUnhandledIsPlayingProbeFailure(ex))
+                catch (Exception ex) when (IsUnhandledIsPlayingProbeFailure(ex: ex))
                 {
-                    return Volatile.Read(ref _editorMirrorIsPlaying) != 1;
+                    return Volatile.Read(location: ref _editorMirrorIsPlaying) != 1;
                 }
-            }
 
-            if (Volatile.Read(ref _editorRuntimePlayModeEntered) == 1)
-            {
-                return false;
-            }
+            if (Volatile.Read(location: ref _editorRuntimePlayModeEntered) == 1) return false;
 
-            if (TryProbeApplicationIsPlayingOnCurrentThread())
-            {
-                return false;
-            }
+            if (TryProbeApplicationIsPlayingOnCurrentThread()) return false;
 
-            if (IsEditorPlayingOrWillEnterPlayMode())
-            {
-                return false;
-            }
+            if (IsEditorPlayingOrWillEnterPlayMode()) return false;
 
             // WHY: Inline only on explicit Edit idle (0). Unknown (-1) must marshal: a Play Mode domain whose
             // primers raced this pool-thread call would otherwise run the tool body on the pool. Any real
             // Edit session primes the mirror to 0 via [InitializeOnLoad]/EditorApplication.update long
             // before a tool body runs, so SmartToolCallingChatClientEditModeTests (Task.Run + .Wait on
             // the main thread) still take the inline path and never deadlock.
-            return Volatile.Read(ref _editorMirrorIsPlaying) == 0;
+            return Volatile.Read(location: ref _editorMirrorIsPlaying) == 0;
         }
 
         private static bool TryProbeApplicationIsPlayingOnCurrentThread()
@@ -359,15 +341,12 @@ namespace CoreAI.Infrastructure.Llm
             try
             {
                 bool isPlaying = Application.isPlaying;
-                Volatile.Write(ref _editorMirrorIsPlaying, isPlaying ? 1 : 0);
-                if (isPlaying)
-                {
-                    Volatile.Write(ref _editorRuntimePlayModeEntered, 1);
-                }
+                Volatile.Write(location: ref _editorMirrorIsPlaying, value: isPlaying ? 1 : 0);
+                if (isPlaying) Volatile.Write(location: ref _editorRuntimePlayModeEntered, value: 1);
 
                 return isPlaying;
             }
-            catch (Exception ex) when (IsUnhandledIsPlayingProbeFailure(ex))
+            catch (Exception ex) when (IsUnhandledIsPlayingProbeFailure(ex: ex))
             {
                 return false;
             }
@@ -378,14 +357,11 @@ namespace CoreAI.Infrastructure.Llm
             try
             {
                 bool isPlaying = EditorApplication.isPlaying || EditorApplication.isPlayingOrWillChangePlaymode;
-                if (isPlaying)
-                {
-                    Volatile.Write(ref _editorMirrorIsPlaying, 1);
-                }
+                if (isPlaying) Volatile.Write(location: ref _editorMirrorIsPlaying, value: 1);
 
                 return isPlaying;
             }
-            catch (Exception ex) when (IsUnhandledIsPlayingProbeFailure(ex))
+            catch (Exception ex) when (IsUnhandledIsPlayingProbeFailure(ex: ex))
             {
                 return false;
             }
@@ -396,15 +372,9 @@ namespace CoreAI.Infrastructure.Llm
         {
             for (Exception scan = ex; scan != null; scan = scan.InnerException)
             {
-                if (scan is UnityException)
-                {
-                    return true;
-                }
+                if (scan is UnityException) return true;
 
-                if (IsMainThreadOnlyUnityApiException(scan))
-                {
-                    return true;
-                }
+                if (IsMainThreadOnlyUnityApiException(ex: scan)) return true;
             }
 
             return false;
@@ -413,13 +383,10 @@ namespace CoreAI.Infrastructure.Llm
         private static bool IsMainThreadOnlyUnityApiException(Exception ex)
         {
             string m = ex?.Message;
-            if (string.IsNullOrEmpty(m))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: m)) return false;
 
-            return m.IndexOf("main thread", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                   m.IndexOf("loading thread", StringComparison.OrdinalIgnoreCase) >= 0;
+            return m.IndexOf(value: "main thread", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 ||
+                   m.IndexOf(value: "loading thread", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0;
         }
 #endif
     }

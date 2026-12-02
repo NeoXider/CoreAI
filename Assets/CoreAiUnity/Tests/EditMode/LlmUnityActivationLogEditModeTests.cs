@@ -7,9 +7,9 @@ using CoreAI.Ai;
 using CoreAI.Infrastructure.Logging;
 using CoreAI.Infrastructure.Llm;
 using NUnit.Framework;
+using UnityEngine;
 #if COREAI_HAS_LLMUNITY
 using LLMUnity;
-using UnityEngine;
 #endif
 
 namespace CoreAI.Tests.EditMode
@@ -25,7 +25,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 Request = request;
-                return Task.FromResult(new LlmEndpointReadinessResult
+                return Task.FromResult(result: new LlmEndpointReadinessResult
                 {
                     IsReady = true,
                     StatusCode = 200
@@ -37,97 +37,102 @@ namespace CoreAI.Tests.EditMode
         public void NativeStartup_ReportsStableContextAndDuration()
         {
             LlmUnityActivationLogContext context = new(
-                "local-main",
-                "Local Main",
-                @"D:\Models\qwen3.5-0.8b.gguf",
-                "Qwen Agent",
-                13333);
+                endpointId: "local-main",
+                displayName: "Local Main",
+                model: @"D:\Models\qwen3.5-0.8b.gguf",
+                agentName: "Qwen Agent",
+                port: 13333);
 
-            string started = LlmUnityActivationLog.NativeStarted(context);
-            string succeeded = LlmUnityActivationLog.NativeSucceeded(context, 16234);
+            string started = LlmUnityActivationLog.NativeStarted(context: context);
+            string succeeded = LlmUnityActivationLog.NativeSucceeded(context: context, durationMs: 16234);
 
-            Assert.That(started, Is.EqualTo(
-                "[CoreAI.LLMUnity] phase=native_startup status=started " +
-                "endpointId=\"local-main\" endpoint=\"Local Main\" model=\"qwen3.5-0.8b.gguf\" " +
-                "agent=\"Qwen Agent\" port=13333"));
-            Assert.That(succeeded, Is.EqualTo(
-                "[CoreAI.LLMUnity] phase=native_startup status=succeeded " +
-                "endpointId=\"local-main\" endpoint=\"Local Main\" model=\"qwen3.5-0.8b.gguf\" " +
-                "agent=\"Qwen Agent\" port=13333 durationMs=16234"));
+            Assert.That(actual: started, expression: Is.EqualTo(
+                expected: "[CoreAI.LLMUnity] phase=native_startup status=started " +
+                          "endpointId=\"local-main\" endpoint=\"Local Main\" model=\"qwen3.5-0.8b.gguf\" " +
+                          "agent=\"Qwen Agent\" port=13333"));
+            Assert.That(actual: succeeded, expression: Is.EqualTo(
+                expected: "[CoreAI.LLMUnity] phase=native_startup status=succeeded " +
+                          "endpointId=\"local-main\" endpoint=\"Local Main\" model=\"qwen3.5-0.8b.gguf\" " +
+                          "agent=\"Qwen Agent\" port=13333 durationMs=16234"));
         }
 
         [Test]
         public void ReadinessFailure_ReportsPhaseDurationAndSanitizedError()
         {
             LlmUnityActivationLogContext context = new(
-                "local\nsecondary",
-                "Local \"Secondary\"",
-                "/models/secondary.gguf",
-                "Secondary Agent",
-                14444);
+                endpointId: "local\nsecondary",
+                displayName: "Local \"Secondary\"",
+                model: "/models/secondary.gguf",
+                agentName: "Secondary Agent",
+                port: 14444);
 
             string failed = LlmUnityActivationLog.ReadinessFailed(
-                context,
-                507,
-                new InvalidOperationException("socket\nnot ready for /models/secondary.gguf"));
+                context: context,
+                durationMs: 507,
+                error: new InvalidOperationException(message: "socket\nnot ready for /models/secondary.gguf"));
 
-            Assert.That(failed, Is.EqualTo(
-                "[CoreAI.LLMUnity] phase=http_readiness status=failed " +
-                "endpointId=\"local secondary\" endpoint=\"Local 'Secondary'\" model=\"secondary.gguf\" " +
-                "agent=\"Secondary Agent\" port=14444 durationMs=507 " +
-                "errorType=\"InvalidOperationException\" error=\"socket not ready for secondary.gguf\""));
+            Assert.That(actual: failed, expression: Is.EqualTo(
+                expected: "[CoreAI.LLMUnity] phase=http_readiness status=failed " +
+                          "endpointId=\"local secondary\" endpoint=\"Local 'Secondary'\" model=\"secondary.gguf\" " +
+                          "agent=\"Secondary Agent\" port=14444 durationMs=507 " +
+                          "errorType=\"InvalidOperationException\" error=\"socket not ready for secondary.gguf\""));
         }
 
-        [TestCase(200, true)]
-        [TestCase(204, true)]
-        [TestCase(302, false)]
-        [TestCase(400, true)]
-        [TestCase(401, false)]
-        [TestCase(403, false)]
-        [TestCase(404, false)]
-        [TestCase(429, true)]
-        [TestCase(500, false)]
+        [TestCase(arg1: 200, arg2: true)]
+        [TestCase(arg1: 204, arg2: true)]
+        [TestCase(arg1: 302, arg2: false)]
+        [TestCase(arg1: 400, arg2: true)]
+        [TestCase(arg1: 401, arg2: false)]
+        [TestCase(arg1: 403, arg2: false)]
+        [TestCase(arg1: 404, arg2: false)]
+        // WHY: 429 means throttled, not a reached handler. The shared policy matches the portable route test
+        // (LlmEndpointReadinessEditModeTests) so runtime and legacy autostart cannot disagree about readiness.
+        [TestCase(arg1: 429, arg2: false)]
+        [TestCase(arg1: 500, arg2: false)]
         public void LlmUnityReadiness_UsesOneStatusPolicyForRuntimeAndLegacyAutostart(
             long status,
             bool expected)
         {
-            Assert.AreEqual(expected, LlmEndpointReadinessPolicy.IsHandlerReached(status));
+            Assert.AreEqual(expected: expected, actual: LlmEndpointReadinessPolicy.IsHandlerReached(status: status));
         }
 
 #if COREAI_LLM
         [Test]
-        public async Task HttpEndpointFactory_DelegatesPortableModelsThenCompletionsProbe()
+        public async Task HttpEndpointFactory_DelegatesPortableModelsOnlyProbe()
         {
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             RecordingReadinessProbe probe = new();
             try
             {
                 LlmEndpointClientFactory factory = new(
-                    settings,
-                    GameLoggerUnscopedFallback.Instance,
+                    settings: settings,
+                    logger: GameLoggerUnscopedFallback.Instance,
                     readinessProbe: probe);
 
                 LlmEndpointClientActivation activation = await factory.ActivateAsync(
-                    new LlmEndpointDescriptor
+                    descriptor: new LlmEndpointDescriptor
                     {
                         EndpointId = "external",
                         Kind = LlmEndpointKind.HttpOpenAi,
                         BaseUrl = "https://example.test/v1",
                         Model = "test"
                     },
-                    "session-key",
-                    CancellationToken.None);
+                    sessionApiKey: "session-key",
+                    cancellationToken: CancellationToken.None);
 
-                Assert.NotNull(activation.Client);
-                Assert.NotNull(probe.Request);
+                Assert.NotNull(anObject: activation.Client);
+                Assert.NotNull(anObject: probe.Request);
+                // WHY: endpoint activation asks for ModelsOnly and lets the surface protocol adjust it
+                // (ProbeMode turns it into CompletionsOnly for embedded hosts). The Chat Completions surface here
+                // keeps ModelsOnly; the models-then-completions fallback belongs to the connection check instead.
                 Assert.AreEqual(
-                    LlmEndpointReadinessMode.ModelsThenCompletions,
-                    probe.Request.Mode);
-                Assert.AreEqual("session-key", probe.Request.ApiKey);
+                    expected: LlmEndpointReadinessMode.ModelsOnly,
+                    actual: probe.Request.Mode);
+                Assert.AreEqual(expected: "session-key", actual: probe.Request.ApiKey);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(settings);
+                UnityEngine.Object.DestroyImmediate(obj: settings);
             }
         }
 #endif
@@ -194,11 +199,11 @@ namespace CoreAI.Tests.EditMode
         public void NativeActivationSource_WaitsForReadinessWithoutWarmupPrompt()
         {
             string source = File.ReadAllText(
-                "Assets/CoreAiUnity/Runtime/Source/Features/Llm/Infrastructure/LlmEndpointClientFactory.cs");
+                path: "Assets/CoreAiUnity/Runtime/Source/Features/Llm/Infrastructure/LlmEndpointClientFactory.cs");
 
-            StringAssert.Contains("llm.WaitUntilReady()", source);
-            StringAssert.DoesNotContain("agent.Warmup", source);
-            StringAssert.Contains("FindObjectsInactive.Include", source);
+            StringAssert.Contains(expected: "llm.WaitUntilReady()", actual: source);
+            StringAssert.DoesNotContain(expected: "agent.Warmup", actual: source);
+            StringAssert.Contains(expected: "FindObjectsInactive.Include", actual: source);
         }
 #endif
 

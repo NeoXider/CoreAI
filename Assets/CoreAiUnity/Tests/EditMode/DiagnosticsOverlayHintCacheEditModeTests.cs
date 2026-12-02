@@ -9,7 +9,7 @@ namespace CoreAI.Tests.EditMode
     /// used to be re-interpolated (boxing the <see cref="KeyCode"/>) on every repaint. It must be built
     /// once per hotkey value.
     /// </summary>
-    [Category("Diagnostics")]
+    [Category(name: "Diagnostics")]
     public sealed class DiagnosticsOverlayHintCacheEditModeTests
     {
         private GameObject _go;
@@ -17,13 +17,13 @@ namespace CoreAI.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _go = new GameObject("DiagnosticsOverlayHintCacheEditModeTests");
+            _go = new GameObject(name: "DiagnosticsOverlayHintCacheEditModeTests");
         }
 
         [TearDown]
         public void TearDown()
         {
-            Object.DestroyImmediate(_go);
+            Object.DestroyImmediate(obj: _go);
         }
 
         [Test]
@@ -33,13 +33,14 @@ namespace CoreAI.Tests.EditMode
 
             string first = overlay.ToggleHintText;
             string second = overlay.ToggleHintText;
-            Assert.IsTrue(ReferenceEquals(first, second), "Same hotkey, same string instance.");
-            StringAssert.Contains("[F10]", first);
+            Assert.IsTrue(condition: ReferenceEquals(objA: first, objB: second),
+                message: "Same hotkey, same string instance.");
+            StringAssert.Contains(expected: "[F10]", actual: first);
 
             overlay.ToggleKey = KeyCode.F5;
             string changed = overlay.ToggleHintText;
-            StringAssert.Contains("[F5]", changed);
-            Assert.IsTrue(ReferenceEquals(changed, overlay.ToggleHintText));
+            StringAssert.Contains(expected: "[F5]", actual: changed);
+            Assert.IsTrue(condition: ReferenceEquals(objA: changed, objB: overlay.ToggleHintText));
         }
 
         [Test]
@@ -48,8 +49,8 @@ namespace CoreAI.Tests.EditMode
             OrchestrationDashboard dashboard = _go.AddComponent<OrchestrationDashboard>();
 
             string first = dashboard.ToggleHintText;
-            Assert.IsTrue(ReferenceEquals(first, dashboard.ToggleHintText));
-            StringAssert.Contains("[F9]", first);
+            Assert.IsTrue(condition: ReferenceEquals(objA: first, objB: dashboard.ToggleHintText));
+            StringAssert.Contains(expected: "[F9]", actual: first);
         }
     }
 }

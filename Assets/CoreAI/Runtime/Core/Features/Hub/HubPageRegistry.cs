@@ -9,7 +9,7 @@ namespace CoreAI.Hub
     public sealed class HubPageRegistry
     {
         private readonly object _lock = new();
-        private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Entry> _entries = new(comparer: StringComparer.Ordinal);
 
         /// <summary>Raised after a page id is registered or replaced.</summary>
         public event Action<string> PageRegistered;
@@ -23,7 +23,7 @@ namespace CoreAI.Hub
         /// </summary>
         public void Register(string pageId, Func<IHubPage> factory, int order = 0)
         {
-            RegisterOwned(pageId, factory, null, order);
+            RegisterOwned(pageId: pageId, factory: factory, lifetime: null, order: order);
         }
 
         /// <summary>
@@ -33,40 +33,34 @@ namespace CoreAI.Hub
         /// </summary>
         public void RegisterOwned(string pageId, Func<IHubPage> factory, IDisposable lifetime, int order = 0)
         {
-            if (string.IsNullOrWhiteSpace(pageId))
-            {
-                throw new ArgumentException("pageId required", nameof(pageId));
-            }
+            if (string.IsNullOrWhiteSpace(value: pageId))
+                throw new ArgumentException(message: "pageId required", paramName: nameof(pageId));
 
-            if (factory == null)
-            {
-                throw new ArgumentNullException(nameof(factory));
-            }
+            if (factory == null) throw new ArgumentNullException(paramName: nameof(factory));
 
             IDisposable previousLifetime;
             lock (_lock)
             {
-                previousLifetime = _entries.TryGetValue(pageId, out Entry previous) ? previous.Lifetime : null;
-                _entries[pageId] = new Entry(factory, order, lifetime);
+                previousLifetime = _entries.TryGetValue(key: pageId, value: out Entry previous)
+                    ? previous.Lifetime
+                    : null;
+                _entries[key: pageId] = new Entry(factory: factory, order: order, lifetime: lifetime);
             }
 
             try
             {
-                if (!ReferenceEquals(previousLifetime, lifetime))
-                {
-                    previousLifetime?.Dispose();
-                }
+                if (!ReferenceEquals(objA: previousLifetime, objB: lifetime)) previousLifetime?.Dispose();
             }
             finally
             {
-                PageRegistered?.Invoke(pageId);
+                PageRegistered?.Invoke(obj: pageId);
             }
         }
 
         /// <summary>Removes the page registered under <paramref name="pageId"/>.</summary>
         public bool Unregister(string pageId)
         {
-            return Unregister(pageId, null);
+            return Unregister(pageId: pageId, expectedFactory: null);
         }
 
         /// <summary>
@@ -75,21 +69,16 @@ namespace CoreAI.Hub
         /// </summary>
         public bool Unregister(string pageId, Func<IHubPage> expectedFactory)
         {
-            if (string.IsNullOrWhiteSpace(pageId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: pageId)) return false;
 
             Entry removed;
             lock (_lock)
             {
-                if (!_entries.TryGetValue(pageId, out removed) ||
-                    (expectedFactory != null && !ReferenceEquals(removed.Factory, expectedFactory)))
-                {
+                if (!_entries.TryGetValue(key: pageId, value: out removed) ||
+                    (expectedFactory != null && !ReferenceEquals(objA: removed.Factory, objB: expectedFactory)))
                     return false;
-                }
 
-                _entries.Remove(pageId);
+                _entries.Remove(key: pageId);
             }
 
             try
@@ -98,7 +87,7 @@ namespace CoreAI.Hub
             }
             finally
             {
-                PageUnregistered?.Invoke(pageId);
+                PageUnregistered?.Invoke(obj: pageId);
             }
 
             return true;
@@ -108,17 +97,11 @@ namespace CoreAI.Hub
         public bool TryGet(string pageId, out Func<IHubPage> factory)
         {
             factory = null;
-            if (string.IsNullOrWhiteSpace(pageId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: pageId)) return false;
 
             lock (_lock)
             {
-                if (!_entries.TryGetValue(pageId, out Entry entry))
-                {
-                    return false;
-                }
+                if (!_entries.TryGetValue(key: pageId, value: out Entry entry)) return false;
 
                 factory = entry.Factory;
                 return true;
@@ -131,16 +114,13 @@ namespace CoreAI.Hub
             List<(string pageId, int order)> result = new();
             lock (_lock)
             {
-                foreach (KeyValuePair<string, Entry> kvp in _entries)
-                {
-                    result.Add((kvp.Key, kvp.Value.Order));
-                }
+                foreach (KeyValuePair<string, Entry> kvp in _entries) result.Add(item: (kvp.Key, kvp.Value.Order));
             }
 
             result.Sort((a, b) =>
             {
-                int orderCompare = a.order.CompareTo(b.order);
-                return orderCompare != 0 ? orderCompare : string.CompareOrdinal(a.pageId, b.pageId);
+                int orderCompare = a.order.CompareTo(value: b.order);
+                return orderCompare != 0 ? orderCompare : string.CompareOrdinal(strA: a.pageId, strB: b.pageId);
             });
             return result;
         }

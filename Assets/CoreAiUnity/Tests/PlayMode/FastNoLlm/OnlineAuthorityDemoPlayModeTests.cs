@@ -28,38 +28,38 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator GuestIsRefused_ThenGranted_ThenRefusedAgain()
         {
             LogAssert.ignoreFailingMessages = true;
-            EditorSceneManager.LoadSceneInPlayMode(ScenePath,
-                new LoadSceneParameters(LoadSceneMode.Single));
+            EditorSceneManager.LoadSceneInPlayMode(path: ScenePath,
+                parameters: new LoadSceneParameters(mode: LoadSceneMode.Single));
             yield return null;
             yield return null;
 
-            Button guestMove = FindButton("Guest: move statue");
-            Button grant = FindButton("Host: grant");
-            Button revoke = FindButton("Host: revoke");
-            Button hostMove = FindButton("Host: move statue");
-            Assert.IsNotNull(guestMove, "the demo must let a visitor play the guest");
-            Assert.IsNotNull(grant);
-            Assert.IsNotNull(revoke);
-            Assert.IsNotNull(hostMove);
+            Button guestMove = FindButton(caption: "Guest: move statue");
+            Button grant = FindButton(caption: "Host: grant");
+            Button revoke = FindButton(caption: "Host: revoke");
+            Button hostMove = FindButton(caption: "Host: move statue");
+            Assert.IsNotNull(anObject: guestMove, message: "the demo must let a visitor play the guest");
+            Assert.IsNotNull(anObject: grant);
+            Assert.IsNotNull(anObject: revoke);
+            Assert.IsNotNull(anObject: hostMove);
 
             guestMove.onClick.Invoke();
             yield return null;
-            StringAssert.Contains("refused", ReadStatus(),
-                "with no grant the guest must be refused, with the reason shown");
+            StringAssert.Contains(expected: "refused", actual: ReadStatus(),
+                message: "with no grant the guest must be refused, with the reason shown");
 
             grant.onClick.Invoke();
             yield return null;
             guestMove.onClick.Invoke();
             yield return null;
-            StringAssert.Contains("moved the statue", ReadStatus(),
-                "once the host grants write access the same request must succeed");
+            StringAssert.Contains(expected: "moved the statue", actual: ReadStatus(),
+                message: "once the host grants write access the same request must succeed");
 
             revoke.onClick.Invoke();
             yield return null;
             guestMove.onClick.Invoke();
             yield return null;
-            StringAssert.Contains("refused", ReadStatus(),
-                "revocation takes effect on the next request, not eventually");
+            StringAssert.Contains(expected: "refused", actual: ReadStatus(),
+                message: "revocation takes effect on the next request, not eventually");
         }
 
         [UnityTest]
@@ -68,38 +68,32 @@ namespace CoreAI.Tests.PlayMode
             // The host holds every right because its writes never enter the client path — not
             // because it holds a row in the ledger. Pressing its button with the guest ungranted is
             // what makes that visible.
-            EditorSceneManager.LoadSceneInPlayMode(ScenePath,
-                new LoadSceneParameters(LoadSceneMode.Single));
+            EditorSceneManager.LoadSceneInPlayMode(path: ScenePath,
+                parameters: new LoadSceneParameters(mode: LoadSceneMode.Single));
             yield return null;
             yield return null;
 
-            FindButton("Host: move statue").onClick.Invoke();
+            FindButton(caption: "Host: move statue").onClick.Invoke();
             yield return null;
 
-            StringAssert.Contains("no grant needed", ReadStatus());
+            StringAssert.Contains(expected: "no grant needed", actual: ReadStatus());
         }
 
         private static string ReadStatus()
         {
             List<string> lines = new();
             foreach (TextMeshProUGUI label in Object.FindObjectsByType<TextMeshProUGUI>(
-                         FindObjectsSortMode.None))
-            {
-                lines.Add(label.text);
-            }
+                         sortMode: FindObjectsSortMode.None))
+                lines.Add(item: label.text);
 
-            return string.Join("\n", lines);
+            return string.Join(separator: "\n", values: lines);
         }
 
         private static Button FindButton(string caption)
         {
-            foreach (Button button in Object.FindObjectsByType<Button>(FindObjectsSortMode.None))
-            {
-                if (button.name.Contains(caption, System.StringComparison.OrdinalIgnoreCase))
-                {
+            foreach (Button button in Object.FindObjectsByType<Button>(sortMode: FindObjectsSortMode.None))
+                if (button.name.Contains(value: caption, comparisonType: System.StringComparison.OrdinalIgnoreCase))
                     return button;
-                }
-            }
 
             return null;
         }

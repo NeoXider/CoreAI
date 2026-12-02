@@ -31,67 +31,100 @@ namespace CoreAI.Infrastructure.Llm.Gateway
     {
         private readonly ILlmClient _inner;
         private readonly IOwnedGatewayClient _owned;
-        private readonly CancellationTokenSource _retirement = new CancellationTokenSource();
+        private readonly CancellationTokenSource _retirement = new();
         private readonly CancellationToken _stop;
         private int _disposed;
 
         public OwnedGatewayClientChain(ILlmClient inner, IOwnedGatewayClient owned)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-            _owned = owned ?? throw new ArgumentNullException(nameof(owned));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
+            _owned = owned ?? throw new ArgumentNullException(paramName: nameof(owned));
             _stop = _retirement.Token;
         }
 
         public bool OwnsGatewayResources => true;
         public bool SupportsNativeToolCalling => _inner.SupportsNativeToolCalling;
-        public bool SupportsNativeToolCallingForRole(string roleId) => _inner.SupportsNativeToolCallingForRole(roleId);
-        public bool SupportsNativeToolCallingForRole(string roleId, string profileId) =>
-            _inner.SupportsNativeToolCallingForRole(roleId, profileId);
-        public int? ResolveContextWindowTokensForRole(string roleId, string profileId) =>
-            _inner.ResolveContextWindowTokensForRole(roleId, profileId);
-        public void ResolveRequestSettings(LlmCompletionRequest request) => _inner.ResolveRequestSettings(request);
-        public void SetTools(IReadOnlyList<ILlmTool> tools) => _inner.SetTools(tools);
+        public bool SupportsSubAgentTokenBudget => _inner.SupportsSubAgentTokenBudget;
+
+        public bool SupportsNativeToolCallingForRole(string roleId)
+        {
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: roleId);
+        }
+
+        public bool SupportsNativeToolCallingForRole(string roleId, string profileId)
+        {
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: roleId, routingProfileId: profileId);
+        }
+
+        public int? ResolveContextWindowTokensForRole(string roleId, string profileId)
+        {
+            return _inner.ResolveContextWindowTokensForRole(agentRoleId: roleId, routingProfileId: profileId);
+        }
+
+        public void ResolveRequestSettings(LlmCompletionRequest request)
+        {
+            _inner.ResolveRequestSettings(request: request);
+        }
+
+        public void SetTools(IReadOnlyList<ILlmTool> tools)
+        {
+            _inner.SetTools(tools: tools);
+        }
 
         public async Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ThrowIfRetired();
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop);
-            return await _inner.CompleteAsync(request, linked.Token);
+            using CancellationTokenSource linked =
+                CancellationTokenSource.CreateLinkedTokenSource(token1: cancellationToken, token2: _stop);
+            return await _inner.CompleteAsync(request: request, cancellationToken: linked.Token);
         }
 
         public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(LlmCompletionRequest request,
-            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+            [System.Runtime.CompilerServices.EnumeratorCancellation]
+            CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ThrowIfRetired();
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _stop);
-            await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request, linked.Token))
+            using CancellationTokenSource linked =
+                CancellationTokenSource.CreateLinkedTokenSource(token1: cancellationToken, token2: _stop);
+            await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request: request,
+                               cancellationToken: linked.Token))
                 yield return chunk;
         }
 
         IDisposable ILlmRequestHeaderScope.BeginRequestHeaders(LlmCompletionRequest request)
         {
             ThrowIfRetired();
-            return LlmRequestHeaderScopes.Begin(_inner, request);
+            return LlmRequestHeaderScopes.Begin(client: _inner, request: request);
         }
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            try { _retirement.Cancel(); }
+            if (Interlocked.Exchange(location1: ref _disposed, value: 1) != 0) return;
+            try
+            {
+                _retirement.Cancel();
+            }
             finally
             {
-                try { _owned.Dispose(); }
-                finally { _retirement.Dispose(); }
+                try
+                {
+                    _owned.Dispose();
+                }
+                finally
+                {
+                    _retirement.Dispose();
+                }
             }
         }
 
         private void ThrowIfRetired()
         {
-            if (Volatile.Read(ref _disposed) != 0)
-                throw new LlmClientException("The owned gateway route has retired.", LlmErrorCode.BackendUnavailable);
+            if (Volatile.Read(location: ref _disposed) != 0)
+                throw new LlmClientException(message: "The owned gateway route has retired.",
+                    errorCode: LlmErrorCode.BackendUnavailable);
         }
     }
 
@@ -107,7 +140,7 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         private readonly IGatewayHttpTransport _serviceTransport;
         private readonly ILog _log;
         private readonly Func<IReadOnlyList<MEAI.ChatMessage>, MEAI.ChatOptions, GatewayRequestContext> _contextFactory;
-        private readonly CancellationTokenSource _lifetime = new CancellationTokenSource();
+        private readonly CancellationTokenSource _lifetime = new();
         private readonly CancellationToken _stop;
         private int _disposed;
 
@@ -117,8 +150,12 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             ILlmUsageSink sink = null, IGatewayHttpTransport serviceTransport = null, ILog log = null,
             Func<IReadOnlyList<MEAI.ChatMessage>, MEAI.ChatOptions, GatewayRequestContext> contextFactory = null)
         {
-            _options = (options ?? throw new ArgumentNullException(nameof(options))).Snapshot();
-            _auth = auth; _headers = headers; _refresher = refresher; _policy = policy; _sink = sink;
+            _options = (options ?? throw new ArgumentNullException(paramName: nameof(options))).Snapshot();
+            _auth = auth;
+            _headers = headers;
+            _refresher = refresher;
+            _policy = policy;
+            _sink = sink;
             _serviceTransport = serviceTransport ?? new UnityWebRequestGatewayTransport();
             _log = log ?? NullLog.Instance;
             _contextFactory = contextFactory;
@@ -128,34 +165,48 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         public ILlmClient CreateClient(IOpenAiHttpSettings settings, ICoreAISettings coreSettings,
             IGameLogger logger, IAgentMemoryStore memoryStore, string routingProfileId = "")
         {
-            if (Volatile.Read(ref _disposed) != 0) throw new ObjectDisposedException(nameof(UnityGatewayClientBinding));
+            if (Volatile.Read(location: ref _disposed) != 0)
+                throw new ObjectDisposedException(objectName: nameof(UnityGatewayClientBinding));
             _stop.ThrowIfCancellationRequested();
-            return MeaiLlmClient.CreateHttp(settings, coreSettings, logger, true, memoryStore,
-                (http, completionTransport) => GatewayClientFactory.Create(http, completionTransport,
-                    _options, _auth, _headers, _refresher, _policy, _sink, _serviceTransport,
+            return MeaiLlmClient.CreateHttp(openAiSettings: settings, settings: coreSettings, logger: logger,
+                supportsNativeToolCalling: true, memoryStore: memoryStore,
+                (http, completionTransport) => GatewayClientFactory.Create(settings: http,
+                    completionTransport: completionTransport,
+                    options: _options, authContextProvider: _auth, headerProvider: _headers, authRefresher: _refresher,
+                    entitlementPolicy: _policy, usageSink: _sink, serviceTransport: _serviceTransport,
                     (messages, chatOptions) =>
                     {
                         GatewayRequestContext context = _contextFactory == null
-                            ? GatewayRequestContext.FromMessages(messages, chatOptions)
-                            : _contextFactory(messages, chatOptions);
-                        if (context == null) throw new InvalidOperationException("Gateway context factory returned no context.");
-                        context = context.Snapshot(messages);
-                        if (!string.IsNullOrWhiteSpace(routingProfileId))
+                            ? GatewayRequestContext.FromMessages(messages: messages, options: chatOptions)
+                            : _contextFactory(arg1: messages, arg2: chatOptions);
+                        if (context == null)
+                            throw new InvalidOperationException(
+                                message: "Gateway context factory returned no context.");
+                        context = context.Snapshot(messages: messages);
+                        if (!string.IsNullOrWhiteSpace(value: routingProfileId))
                         {
                             context.Request.RoutingProfileId = routingProfileId;
                             context.Profile.ProfileId = routingProfileId;
                         }
+
                         context.Profile.Mode = LlmExecutionMode.ServerManagedApi;
                         context.Profile.Model = http.Model;
                         return context;
-                    }, _log, UnityMainThreadLlmAsyncMarshaler.Instance, true, _stop));
+                    }, log: _log, asyncMarshaler: UnityMainThreadLlmAsyncMarshaler.Instance,
+                    supportsNativeToolCalling: true, hostLifetime: _stop));
         }
 
         public void Dispose()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            try { _lifetime.Cancel(); }
-            finally { _lifetime.Dispose(); }
+            if (Interlocked.Exchange(location1: ref _disposed, value: 1) != 0) return;
+            try
+            {
+                _lifetime.Cancel();
+            }
+            finally
+            {
+                _lifetime.Dispose();
+            }
         }
     }
 
@@ -164,18 +215,29 @@ namespace CoreAI.Infrastructure.Llm.Gateway
     {
         private readonly IServerManagedAuthProvider _auth;
         private readonly IServerManagedAuthRefresher _refresher;
+
         public UnityGatewayAuthorizationAdapter(IServerManagedAuthProvider auth,
             IServerManagedAuthRefresher refresher = null)
         {
-            _auth = auth ?? throw new ArgumentNullException(nameof(auth));
+            _auth = auth ?? throw new ArgumentNullException(paramName: nameof(auth));
             _refresher = refresher;
         }
-        public string GetAuthorizationHeader() => _auth.GetAuthorizationHeader() ?? "";
+
+        public string GetAuthorizationHeader()
+        {
+            return _auth.GetAuthorizationHeader() ?? "";
+        }
+
         public string TenantId => "";
         public string UserId => "";
         public string SessionId => "";
-        public Task<bool> RefreshAsync(CancellationToken cancellationToken) =>
-            _refresher == null ? Task.FromResult(false) : _refresher.RefreshAsync(cancellationToken);
+
+        public Task<bool> RefreshAsync(CancellationToken cancellationToken)
+        {
+            return _refresher == null
+                ? Task.FromResult(result: false)
+                : _refresher.RefreshAsync(cancellationToken: cancellationToken);
+        }
     }
 #endif
 }

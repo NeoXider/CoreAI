@@ -59,13 +59,9 @@ namespace CoreAI.Diagnostics
             lock (_sync)
             {
                 if (succeeded)
-                {
                     ToolCallsSucceeded++;
-                }
                 else
-                {
                     ToolCallsFailed++;
-                }
             }
         }
 
@@ -99,10 +95,8 @@ namespace CoreAI.Diagnostics
                 int completion = completionTokens.GetValueOrDefault();
                 int total = totalTokens ?? prompt + completion;
                 if (!promptTokens.HasValue && !completionTokens.HasValue && totalTokens.HasValue)
-                {
                     // Backend reported only a grand total; attribute to prompt for cost purposes.
                     prompt = totalTokens.Value;
-                }
 
                 bool hasUsage = promptTokens.HasValue || completionTokens.HasValue || totalTokens.HasValue;
                 if (hasUsage)
@@ -117,8 +111,8 @@ namespace CoreAI.Diagnostics
                 LastCompletionTokens = completionTokens ?? -1;
                 LastTotalTokens = totalTokens ?? (hasUsage ? total : -1);
 
-                _window.Enqueue((timestampSeconds, hasUsage && total > 0 ? total : 0L));
-                Purge(timestampSeconds);
+                _window.Enqueue(item: (timestampSeconds, hasUsage && total > 0 ? total : 0L));
+                Purge(nowSeconds: timestampSeconds);
             }
         }
 
@@ -127,7 +121,7 @@ namespace CoreAI.Diagnostics
         {
             lock (_sync)
             {
-                Purge(nowSeconds);
+                Purge(nowSeconds: nowSeconds);
                 return _window.Count;
             }
         }
@@ -137,12 +131,9 @@ namespace CoreAI.Diagnostics
         {
             lock (_sync)
             {
-                Purge(nowSeconds);
+                Purge(nowSeconds: nowSeconds);
                 long sum = 0;
-                foreach ((double _, long tokens) in _window)
-                {
-                    sum += tokens;
-                }
+                foreach ((double _, long tokens) in _window) sum += tokens;
 
                 return sum;
             }
@@ -159,7 +150,8 @@ namespace CoreAI.Diagnostics
         {
             lock (_sync)
             {
-                return ComputeCostUsd(TotalPromptTokens, TotalCompletionTokens, inputPricePer1K, outputPricePer1K);
+                return ComputeCostUsd(promptTokens: TotalPromptTokens, completionTokens: TotalCompletionTokens,
+                    inputPricePer1K: inputPricePer1K, outputPricePer1K: outputPricePer1K);
             }
         }
 
@@ -199,10 +191,7 @@ namespace CoreAI.Diagnostics
         private void Purge(double nowSeconds)
         {
             double cutoff = nowSeconds - _windowSeconds;
-            while (_window.Count > 0 && _window.Peek().Timestamp < cutoff)
-            {
-                _window.Dequeue();
-            }
+            while (_window.Count > 0 && _window.Peek().Timestamp < cutoff) _window.Dequeue();
         }
     }
 }

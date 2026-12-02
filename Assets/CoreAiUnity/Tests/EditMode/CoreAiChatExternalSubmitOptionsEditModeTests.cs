@@ -13,8 +13,8 @@ namespace CoreAI.Tests.EditMode
         public void Defaults_AppendUserTrue_SimulatedNull()
         {
             CoreAiChatExternalSubmitOptions o = new();
-            Assert.IsTrue(o.AppendUserMessageToChat);
-            Assert.IsNull(o.SimulatedAssistantReply);
+            Assert.IsTrue(condition: o.AppendUserMessageToChat);
+            Assert.IsNull(anObject: o.SimulatedAssistantReply);
         }
 
         [Test]
@@ -25,8 +25,8 @@ namespace CoreAI.Tests.EditMode
                 AppendUserMessageToChat = false,
                 SimulatedAssistantReply = "NPC line"
             };
-            Assert.IsFalse(o.AppendUserMessageToChat);
-            Assert.AreEqual("NPC line", o.SimulatedAssistantReply);
+            Assert.IsFalse(condition: o.AppendUserMessageToChat);
+            Assert.AreEqual(expected: "NPC line", actual: o.SimulatedAssistantReply);
         }
     }
 }

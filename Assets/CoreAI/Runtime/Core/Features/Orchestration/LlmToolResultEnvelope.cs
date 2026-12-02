@@ -28,21 +28,18 @@ namespace CoreAI.Ai
         /// <summary>Serializes the envelope to JSON.</summary>
         public string ToJson()
         {
-            return JsonConvert.SerializeObject(this);
+            return JsonConvert.SerializeObject(value: this);
         }
 
         /// <summary>Parses a JSON envelope.</summary>
         public static bool TryParse(string json, out LlmToolResultEnvelope envelope)
         {
             envelope = null;
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: json)) return false;
 
             try
             {
-                envelope = JsonConvert.DeserializeObject<LlmToolResultEnvelope>(json);
+                envelope = JsonConvert.DeserializeObject<LlmToolResultEnvelope>(value: json);
                 return envelope != null;
             }
             catch

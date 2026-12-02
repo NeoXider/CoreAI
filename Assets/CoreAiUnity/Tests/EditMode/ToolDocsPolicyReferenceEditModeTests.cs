@@ -46,35 +46,33 @@ namespace CoreAI.Tests.EditMode
         {
             string root = RequireRepository();
             Type policy = typeof(ToolExecutionPolicy);
-            Regex reference = new(@"ToolExecutionPolicy\.([A-Za-z_][A-Za-z0-9_]*)", RegexOptions.Compiled);
+            Regex reference = new(pattern: @"ToolExecutionPolicy\.([A-Za-z_][A-Za-z0-9_]*)",
+                options: RegexOptions.Compiled);
             List<string> broken = new();
 
             foreach (string relative in ToolDocs)
             {
-                string path = Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar));
-                Assert.IsTrue(File.Exists(path), $"{relative} is part of the documented tool contract and must exist.");
+                string path = Path.Combine(path1: root,
+                    path2: relative.Replace(oldChar: '/', newChar: Path.DirectorySeparatorChar));
+                Assert.IsTrue(condition: File.Exists(path: path),
+                    message: $"{relative} is part of the documented tool contract and must exist.");
 
-                foreach (Match match in reference.Matches(File.ReadAllText(path)))
+                foreach (Match match in reference.Matches(input: File.ReadAllText(path: path)))
                 {
-                    string member = match.Groups[1].Value;
+                    string member = match.Groups[groupnum: 1].Value;
 
                     // "ToolExecutionPolicy.cs" is a file path, not a member reference.
-                    if (member == "cs")
-                    {
-                        continue;
-                    }
+                    if (member == "cs") continue;
 
-                    if (policy.GetMember(member, AnyMember).Length == 0 &&
-                        policy.GetNestedType(member, AnyMember) == null)
-                    {
-                        broken.Add($"{relative}: ToolExecutionPolicy.{member}");
-                    }
+                    if (policy.GetMember(name: member, bindingAttr: AnyMember).Length == 0 &&
+                        policy.GetNestedType(name: member, bindingAttr: AnyMember) == null)
+                        broken.Add(item: $"{relative}: ToolExecutionPolicy.{member}");
                 }
             }
 
-            CollectionAssert.IsEmpty(broken,
-                "These docs point a tool author at policy members that do not exist:\n" +
-                string.Join("\n", broken));
+            CollectionAssert.IsEmpty(collection: broken,
+                message: "These docs point a tool author at policy members that do not exist:\n" +
+                         string.Join(separator: "\n", values: broken));
         }
 
         /// <summary>
@@ -83,19 +81,20 @@ namespace CoreAI.Tests.EditMode
         /// leaving readers matching a message the pipeline stopped sending.
         /// </summary>
         [Test]
-        [TestCase("Assets/CoreAI/Docs/TOOL_CALLING_BEST_PRACTICES.md", "world_command")]
-        [TestCase("Assets/CoreAI/Docs/AGENT_BUILDER.md", "memory")]
+        [TestCase(arg1: "Assets/CoreAI/Docs/TOOL_CALLING_BEST_PRACTICES.md", arg2: "world_command")]
+        [TestCase(arg1: "Assets/CoreAI/Docs/AGENT_BUILDER.md", arg2: "memory")]
         public void ToolDocs_QuoteTheEchoNoOpPayloadTheCodeEmits(string relative, string toolName)
         {
             string root = RequireRepository();
             string documented = File.ReadAllText(
-                Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
+                path: Path.Combine(path1: root,
+                    path2: relative.Replace(oldChar: '/', newChar: Path.DirectorySeparatorChar)));
 
-            string payload = ToolExecutionPolicy.BuildDuplicateNoOpPayload(toolName);
-            string message = Newtonsoft.Json.Linq.JObject.Parse(payload).Value<string>("message");
+            string payload = ToolExecutionPolicy.BuildDuplicateNoOpPayload(toolName: toolName);
+            string message = Newtonsoft.Json.Linq.JObject.Parse(json: payload).Value<string>(key: "message");
 
-            StringAssert.Contains(message, documented,
-                $"{relative} quotes an echo no-op message the policy no longer emits.");
+            StringAssert.Contains(expected: message, actual: documented,
+                message: $"{relative} quotes an echo no-op message the policy no longer emits.");
         }
 
         /// <summary>
@@ -105,18 +104,12 @@ namespace CoreAI.Tests.EditMode
         private static string RequireRepository()
         {
             foreach (string start in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
-            {
-                for (DirectoryInfo directory = new(start); directory != null; directory = directory.Parent)
-                {
-                    if (File.Exists(Path.Combine(directory.FullName, "Assets", "CoreAI", "Docs",
+                for (DirectoryInfo directory = new(path: start); directory != null; directory = directory.Parent)
+                    if (File.Exists(path: Path.Combine(directory.FullName, "Assets", "CoreAI", "Docs",
                             "TOOL_CALLING_BEST_PRACTICES.md")))
-                    {
                         return directory.FullName;
-                    }
-                }
-            }
 
-            Assert.Ignore("Not a CoreAI checkout: the tool-calling documents are not present to check.");
+            Assert.Ignore(message: "Not a CoreAI checkout: the tool-calling documents are not present to check.");
             return null;
         }
     }

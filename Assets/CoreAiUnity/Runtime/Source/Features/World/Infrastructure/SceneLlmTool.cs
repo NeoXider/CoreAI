@@ -15,12 +15,20 @@ namespace CoreAI.Ai
     /// <summary>
     /// LLM tool that exposes scene inspection and manipulation operations.
     /// </summary>
-    public sealed class SceneLlmTool : IAIFunctionsLlmTool
+    public sealed class SceneLlmTool : IAIFunctionsLlmTool, ILlmToolCallEffects
     {
         public string Name => "scene_tool";
         public string Description => "Manipulate and inspect Unity GameObjects dynamically at runtime.";
 
         public bool AllowDuplicates => false;
+
+        /// <inheritdoc />
+        /// <remarks>Only <c>set_transform</c> changes the scene; finding and reading objects only read.</remarks>
+        public bool ChangesState(string functionName, IDictionary<string, object> arguments)
+        {
+            return string.Equals(a: functionName, b: "set_transform",
+                comparisonType: StringComparison.OrdinalIgnoreCase);
+        }
 
         // WHY: This wrapper expands into multiple native MEAI functions. The aggregate ILlmTool schema is
         // intentionally empty because each AIFunction.JsonSchema from CreateAIFunctions is authoritative.
@@ -29,8 +37,8 @@ namespace CoreAI.Ai
         public IEnumerable<AIFunction> CreateAIFunctions()
         {
             yield return AIFunctionFactory.Create(
-                (Func<string, string, bool, CancellationToken, Task<string>>)FindObjectsAsync,
-                new AIFunctionFactoryOptions
+                method: (Func<string, string, bool, CancellationToken, Task<string>>)FindObjectsAsync,
+                options: new AIFunctionFactoryOptions
                 {
                     Name = "find_objects",
                     Description =
@@ -39,8 +47,8 @@ namespace CoreAI.Ai
             );
 
             yield return AIFunctionFactory.Create(
-                (Func<int?, CancellationToken, Task<string>>)GetHierarchyAsync,
-                new AIFunctionFactoryOptions
+                method: (Func<int?, CancellationToken, Task<string>>)GetHierarchyAsync,
+                options: new AIFunctionFactoryOptions
                 {
                     Name = "get_hierarchy",
                     Description =
@@ -49,8 +57,8 @@ namespace CoreAI.Ai
             );
 
             yield return AIFunctionFactory.Create(
-                (Func<int, CancellationToken, Task<string>>)GetTransformAsync,
-                new AIFunctionFactoryOptions
+                method: (Func<int, CancellationToken, Task<string>>)GetTransformAsync,
+                options: new AIFunctionFactoryOptions
                 {
                     Name = "get_transform",
                     Description = "Get the world position, rotation (Euler), and local scale of a GameObject."
@@ -58,9 +66,10 @@ namespace CoreAI.Ai
             );
 
             yield return AIFunctionFactory.Create(
-                (Func<int, float?, float?, float?, float?, float?, float?, float?, float?, float?, CancellationToken,
+                method: (Func<int, float?, float?, float?, float?, float?, float?, float?, float?, float?,
+                    CancellationToken,
                     Task<string>>)SetTransformAsync,
-                new AIFunctionFactoryOptions
+                options: new AIFunctionFactoryOptions
                 {
                     Name = "set_transform",
                     Description =
@@ -70,67 +79,57 @@ namespace CoreAI.Ai
         }
 
         private async Task<string> FindObjectsAsync(
-            [Description("Name or tag to search for.")]
+            [Description(description: "Name or tag to search for.")]
             string searchTerm,
-            [Description("How to match: 'name' (substring of the object name) or 'tag'. Default 'name'.")]
+            [Description(description: "How to match: 'name' (substring of the object name) or 'tag'. Default 'name'.")]
             string searchMethod = "name",
-            [Description("When true, also search inactive GameObjects. Default false.")]
+            [Description(description: "When true, also search inactive GameObjects. Default false.")]
             bool includeInactive = false,
             CancellationToken cancellationToken = default)
         {
-            await UniTask.SwitchToMainThread(cancellationToken);
+            await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
             try
             {
-                string method = string.IsNullOrWhiteSpace(searchMethod) ? "name" : searchMethod.Trim();
-                if (!string.Equals(method, "name", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(method, "tag", StringComparison.OrdinalIgnoreCase))
-                {
-                    return SerializeError("searchMethod must be 'name' or 'tag'.");
-                }
+                string method = string.IsNullOrWhiteSpace(value: searchMethod) ? "name" : searchMethod.Trim();
+                if (!string.Equals(a: method, b: "name", comparisonType: StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(a: method, b: "tag", comparisonType: StringComparison.OrdinalIgnoreCase))
+                    return SerializeError(error: "searchMethod must be 'name' or 'tag'.");
 
                 string term = searchTerm?.Trim();
-                bool listAll = string.IsNullOrWhiteSpace(term);
+                bool listAll = string.IsNullOrWhiteSpace(value: term);
 
                 IEnumerable<GameObject> allObjects = UnityEngine.Object.FindObjectsByType<GameObject>(
-                    includeInactive ? FindObjectsInactive.Include : FindObjectsInactive.Exclude,
-                    FindObjectsSortMode.None);
+                    findObjectsInactive: includeInactive ? FindObjectsInactive.Include : FindObjectsInactive.Exclude,
+                    sortMode: FindObjectsSortMode.None);
 
                 List<object> results = new();
                 foreach (GameObject go in allObjects)
                 {
                     bool match = false;
                     if (listAll)
-                    {
                         match = true;
-                    }
-                    else if (string.Equals(method, "name", StringComparison.OrdinalIgnoreCase) &&
-                             go.name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0)
-                    {
+                    else if (string.Equals(a: method, b: "name", comparisonType: StringComparison.OrdinalIgnoreCase) &&
+                             go.name.IndexOf(value: term, comparisonType: StringComparison.OrdinalIgnoreCase) >= 0)
                         match = true;
-                    }
-                    else if (string.Equals(method, "tag", StringComparison.OrdinalIgnoreCase) &&
-                             go.CompareTag(term))
-                    {
+                    else if (string.Equals(a: method, b: "tag", comparisonType: StringComparison.OrdinalIgnoreCase) &&
+                             go.CompareTag(tag: term))
                         match = true;
-                    }
 
                     if (match)
-                    {
-                        results.Add(new
+                        results.Add(item: new
                         {
-                            instanceId = GetObjectId(go),
+                            instanceId = GetObjectId(obj: go),
                             name = go.name,
                             tag = go.tag,
                             parent = go.transform.parent != null ? go.transform.parent.name : null
                         });
-                    }
                 }
 
-                return SerializeSuccess(results);
+                return SerializeSuccess(data: results);
             }
             catch (Exception ex)
             {
-                return SerializeError(ex.Message);
+                return SerializeError(error: ex.Message);
             }
             finally
             {
@@ -143,29 +142,28 @@ namespace CoreAI.Ai
         }
 
         private async Task<string> GetHierarchyAsync(
-            [Description("GameObject instanceId whose children to list. If null or 0, returns root objects.")]
+            [Description(
+                description: "GameObject instanceId whose children to list. If null or 0, returns root objects.")]
             int? rootInstanceId = null,
             CancellationToken cancellationToken = default)
         {
-            await UniTask.SwitchToMainThread(cancellationToken);
+            await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
             try
             {
                 List<object> children = new();
 
                 if (rootInstanceId.HasValue && rootInstanceId.Value != 0)
                 {
-                    GameObject root = FindObjectById(rootInstanceId.Value);
+                    GameObject root = FindObjectById(instanceId: rootInstanceId.Value);
                     if (root == null)
-                    {
-                        return SerializeError($"GameObject with ID {rootInstanceId.Value} not found.");
-                    }
+                        return SerializeError(error: $"GameObject with ID {rootInstanceId.Value} not found.");
 
                     for (int i = 0; i < root.transform.childCount; i++)
                     {
-                        Transform child = root.transform.GetChild(i);
-                        children.Add(new
+                        Transform child = root.transform.GetChild(index: i);
+                        children.Add(item: new
                         {
-                            instanceId = GetObjectId(child.gameObject),
+                            instanceId = GetObjectId(obj: child.gameObject),
                             name = child.name,
                             childCount = child.childCount
                         });
@@ -176,21 +174,19 @@ namespace CoreAI.Ai
                     IEnumerable<GameObject> roots = UnityEngine.SceneManagement.SceneManager.GetActiveScene()
                         .GetRootGameObjects();
                     foreach (GameObject r in roots)
-                    {
-                        children.Add(new
+                        children.Add(item: new
                         {
-                            instanceId = GetObjectId(r),
+                            instanceId = GetObjectId(obj: r),
                             name = r.name,
                             childCount = r.transform.childCount
                         });
-                    }
                 }
 
-                return SerializeSuccess(children);
+                return SerializeSuccess(data: children);
             }
             catch (Exception ex)
             {
-                return SerializeError(ex.Message);
+                return SerializeError(error: ex.Message);
             }
             finally
             {
@@ -201,18 +197,15 @@ namespace CoreAI.Ai
         }
 
         private async Task<string> GetTransformAsync(
-            [Description("instanceId of the GameObject whose transform to read.")]
+            [Description(description: "instanceId of the GameObject whose transform to read.")]
             int instanceId,
             CancellationToken cancellationToken = default)
         {
-            await UniTask.SwitchToMainThread(cancellationToken);
+            await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
             try
             {
-                GameObject go = FindObjectById(instanceId);
-                if (go == null)
-                {
-                    return SerializeError($"GameObject with ID {instanceId} not found.");
-                }
+                GameObject go = FindObjectById(instanceId: instanceId);
+                if (go == null) return SerializeError(error: $"GameObject with ID {instanceId} not found.");
 
                 Transform t = go.transform;
                 var res = new
@@ -222,11 +215,11 @@ namespace CoreAI.Ai
                     scale = new { x = t.localScale.x, y = t.localScale.y, z = t.localScale.z }
                 };
 
-                return SerializeSuccess(res);
+                return SerializeSuccess(data: res);
             }
             catch (Exception ex)
             {
-                return SerializeError(ex.Message);
+                return SerializeError(error: ex.Message);
             }
             finally
             {
@@ -237,38 +230,35 @@ namespace CoreAI.Ai
         }
 
         private async Task<string> SetTransformAsync(
-            [Description("instanceId of the GameObject to move, rotate, or scale.")]
+            [Description(description: "instanceId of the GameObject to move, rotate, or scale.")]
             int instanceId,
             // WHY: Default values mark these optional in the MEAI function schema so the model (and callers)
             // can pass only the coordinates they want to change; missing values leave the axis untouched.
-            [Description("New world position X. Omit to leave unchanged.")]
+            [Description(description: "New world position X. Omit to leave unchanged.")]
             float? px = null,
-            [Description("New world position Y. Omit to leave unchanged.")]
+            [Description(description: "New world position Y. Omit to leave unchanged.")]
             float? py = null,
-            [Description("New world position Z. Omit to leave unchanged.")]
+            [Description(description: "New world position Z. Omit to leave unchanged.")]
             float? pz = null,
-            [Description("New Euler rotation X in degrees. Omit to leave unchanged.")]
+            [Description(description: "New Euler rotation X in degrees. Omit to leave unchanged.")]
             float? rx = null,
-            [Description("New Euler rotation Y in degrees. Omit to leave unchanged.")]
+            [Description(description: "New Euler rotation Y in degrees. Omit to leave unchanged.")]
             float? ry = null,
-            [Description("New Euler rotation Z in degrees. Omit to leave unchanged.")]
+            [Description(description: "New Euler rotation Z in degrees. Omit to leave unchanged.")]
             float? rz = null,
-            [Description("New local scale X. Omit to leave unchanged.")]
+            [Description(description: "New local scale X. Omit to leave unchanged.")]
             float? sx = null,
-            [Description("New local scale Y. Omit to leave unchanged.")]
+            [Description(description: "New local scale Y. Omit to leave unchanged.")]
             float? sy = null,
-            [Description("New local scale Z. Omit to leave unchanged.")]
+            [Description(description: "New local scale Z. Omit to leave unchanged.")]
             float? sz = null,
             CancellationToken cancellationToken = default)
         {
-            await UniTask.SwitchToMainThread(cancellationToken);
+            await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
             try
             {
-                GameObject go = FindObjectById(instanceId);
-                if (go == null)
-                {
-                    return SerializeError($"GameObject with ID {instanceId} not found.");
-                }
+                GameObject go = FindObjectById(instanceId: instanceId);
+                if (go == null) return SerializeError(error: $"GameObject with ID {instanceId} not found.");
 
                 Transform t = go.transform;
                 Vector3 pos = t.position;
@@ -280,65 +270,36 @@ namespace CoreAI.Ai
                     sx.HasValue || sy.HasValue || sz.HasValue;
 
                 if (!hasChange)
-                {
                     return SerializeError(
-                        "At least one transform field (px, py, pz, rx, ry, rz, sx, sy, sz) must be provided.");
-                }
+                        error: "At least one transform field (px, py, pz, rx, ry, rz, sx, sy, sz) must be provided.");
 
-                if (px.HasValue)
-                {
-                    pos.x = px.Value;
-                }
+                if (px.HasValue) pos.x = px.Value;
 
-                if (py.HasValue)
-                {
-                    pos.y = py.Value;
-                }
+                if (py.HasValue) pos.y = py.Value;
 
-                if (pz.HasValue)
-                {
-                    pos.z = pz.Value;
-                }
+                if (pz.HasValue) pos.z = pz.Value;
 
-                if (rx.HasValue)
-                {
-                    rot.x = rx.Value;
-                }
+                if (rx.HasValue) rot.x = rx.Value;
 
-                if (ry.HasValue)
-                {
-                    rot.y = ry.Value;
-                }
+                if (ry.HasValue) rot.y = ry.Value;
 
-                if (rz.HasValue)
-                {
-                    rot.z = rz.Value;
-                }
+                if (rz.HasValue) rot.z = rz.Value;
 
-                if (sx.HasValue)
-                {
-                    scl.x = sx.Value;
-                }
+                if (sx.HasValue) scl.x = sx.Value;
 
-                if (sy.HasValue)
-                {
-                    scl.y = sy.Value;
-                }
+                if (sy.HasValue) scl.y = sy.Value;
 
-                if (sz.HasValue)
-                {
-                    scl.z = sz.Value;
-                }
+                if (sz.HasValue) scl.z = sz.Value;
 
                 t.position = pos;
                 t.eulerAngles = rot;
                 t.localScale = scl;
 
-                return SerializeSuccess("Transform updated successfully.");
+                return SerializeSuccess(data: "Transform updated successfully.");
             }
             catch (Exception ex)
             {
-                return SerializeError(ex.Message);
+                return SerializeError(error: ex.Message);
             }
             finally
             {
@@ -351,24 +312,18 @@ namespace CoreAI.Ai
         private GameObject FindObjectById(int instanceId)
         {
             GameObject[] allObjects =
-                UnityEngine.Object.FindObjectsByType<GameObject>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+                UnityEngine.Object.FindObjectsByType<GameObject>(findObjectsInactive: FindObjectsInactive.Include,
+                    sortMode: FindObjectsSortMode.None);
             foreach (GameObject go in allObjects)
-            {
-                if (GetObjectId(go) == instanceId)
-                {
+                if (GetObjectId(obj: go) == instanceId)
                     return go;
-                }
-            }
 
             return null;
         }
 
         private static int GetObjectId(UnityEngine.Object obj)
         {
-            if (obj == null)
-            {
-                return 0;
-            }
+            if (obj == null) return 0;
 
             // WHY: Unity 6.5 made BOTH the EntityId->int implicit cast AND Object.GetInstanceID() obsolete ERRORS
             // (CS0619). EntityId.GetHashCode() yields a stable, session-unique int for the in-session object
@@ -378,12 +333,12 @@ namespace CoreAI.Ai
 
         private string SerializeSuccess(object data)
         {
-            return JsonConvert.SerializeObject(new { success = true, data });
+            return JsonConvert.SerializeObject(value: new { success = true, data });
         }
 
         private string SerializeError(string error)
         {
-            return JsonConvert.SerializeObject(new { success = false, error });
+            return JsonConvert.SerializeObject(value: new { success = false, error });
         }
     }
 }

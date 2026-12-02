@@ -29,26 +29,25 @@ namespace CoreAI.Infrastructure.Llm
         /// <see cref="HttpClient.Timeout"/> (which is not thread-safe to change after first use).
         /// </summary>
         private static readonly Lazy<HttpClient> s_boundedLoopbackClient =
-            new(() => CreateSharedHttpClient(true));
+            new(() => CreateSharedHttpClient(bypassProxy: true));
 
         private static readonly Lazy<HttpClient> s_boundedExternalClient =
-            new(() => CreateSharedHttpClient(false));
+            new(() => CreateSharedHttpClient(bypassProxy: false));
 
         /// <summary>
         /// Shared <see cref="HttpClient"/> for SSE streaming requests. Streams are typically long-lived, so
         /// the client timeout is disabled and stall detection is left to the caller via cancellation.
         /// </summary>
         private static readonly Lazy<HttpClient> s_streamingLoopbackClient =
-            new(() => CreateSharedHttpClient(true));
+            new(() => CreateSharedHttpClient(bypassProxy: true));
 
         private static readonly Lazy<HttpClient> s_streamingExternalClient =
-            new(() => CreateSharedHttpClient(false));
+            new(() => CreateSharedHttpClient(bypassProxy: false));
 
         private static HttpClient CreateSharedHttpClient(bool bypassProxy)
         {
-            HttpClientHandler handler = new();
+            HttpClientHandler handler = new() { AllowAutoRedirect = false };
             if (bypassProxy)
-            {
                 try
                 {
                     // WHY: local LLM sockets must not be routed through a system proxy or VPN filter.
@@ -58,68 +57,76 @@ namespace CoreAI.Infrastructure.Llm
                 {
                     // WHY: profiles without a writable UseProxy property retain their platform default.
                 }
-            }
 
-            return new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            return new HttpClient(handler: handler) { Timeout = Timeout.InfiniteTimeSpan };
         }
 
         internal static bool ShouldBypassProxy(string url)
         {
-            return Uri.TryCreate(url, UriKind.Absolute, out Uri uri) && uri.IsLoopback;
+            return Uri.TryCreate(uriString: url, uriKind: UriKind.Absolute, result: out Uri uri) && uri.IsLoopback;
         }
 
         public async Task<OpenAiHttpPostResult> PostNonStreamingAsync(OpenAiHttpPostRequest request,
             CancellationToken cancellationToken = default)
         {
-            HttpClient client = GetBoundedHttpClient(request.Url);
-            using CancellationTokenSource linkedCts = CreateWaitCancellation(request, cancellationToken);
+            HttpClient client = GetBoundedHttpClient(url: request.Url);
+            using CancellationTokenSource linkedCts =
+                CreateWaitCancellation(request: request, cancellationToken: cancellationToken);
 
-            using HttpRequestMessage httpRequest = new(HttpMethod.Post, request.Url);
-            httpRequest.Content = new StringContent(request.JsonBody ?? "", Encoding.UTF8, "application/json");
-            ApplyHeaders(httpRequest, request.Headers, request.AcceptEventStream);
+            using HttpRequestMessage httpRequest = new(method: HttpMethod.Post, requestUri: request.Url);
+            httpRequest.Content = new StringContent(content: request.JsonBody ?? "", encoding: Encoding.UTF8,
+                mediaType: "application/json");
+            ApplyHeaders(httpRequest: httpRequest, headers: request.Headers,
+                acceptEventStream: request.AcceptEventStream);
 
             // WHY: Mono buffers a ResponseContentRead body without the caller token, so a provider that sent
             // headers and then stalled ignored the response wait; read the body under the same token instead.
             using HttpResponseMessage response =
-                await client.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, linkedCts.Token);
-            string bodyText = await ReadBodyTextAsync(response.Content, linkedCts.Token);
+                await client.SendAsync(request: httpRequest, completionOption: HttpCompletionOption.ResponseHeadersRead,
+                    cancellationToken: linkedCts.Token);
+            string bodyText = await ReadBodyTextAsync(content: response.Content, cancellationToken: linkedCts.Token);
 
             return new OpenAiHttpPostResult
             {
                 StatusCode = (int)response.StatusCode,
                 BodyText = bodyText ?? "",
-                ResponseHeaders = CopyHeaders(response)
+                ResponseHeaders = CopyHeaders(response: response)
             };
         }
 
         public async Task<OpenAiHttpSseOpenResult> OpenSseResponseStreamAsync(OpenAiHttpPostRequest request,
             CancellationToken cancellationToken = default)
         {
-            HttpClient client = GetStreamingHttpClient(request.Url);
+            HttpClient client = GetStreamingHttpClient(url: request.Url);
 
-            using HttpRequestMessage httpRequest = new(HttpMethod.Post, request.Url);
-            httpRequest.Content = new StringContent(request.JsonBody ?? "", Encoding.UTF8, "application/json");
-            ApplyHeaders(httpRequest, request.Headers, request.AcceptEventStream);
+            using HttpRequestMessage httpRequest = new(method: HttpMethod.Post, requestUri: request.Url);
+            httpRequest.Content = new StringContent(content: request.JsonBody ?? "", encoding: Encoding.UTF8,
+                mediaType: "application/json");
+            ApplyHeaders(httpRequest: httpRequest, headers: request.Headers,
+                acceptEventStream: request.AcceptEventStream);
 
             // WHY: Response wait bounds headers; the core retains the same semantic clock while parsing the body.
-            using CancellationTokenSource headerCts = CreateWaitCancellation(request, cancellationToken);
-            HttpResponseMessage response = await client.SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead,
-                headerCts.Token);
+            using CancellationTokenSource headerCts =
+                CreateWaitCancellation(request: request, cancellationToken: cancellationToken);
+            HttpResponseMessage response = await client.SendAsync(request: httpRequest,
+                completionOption: HttpCompletionOption.ResponseHeadersRead,
+                cancellationToken: headerCts.Token);
 
             int statusCode = (int)response.StatusCode;
-            IReadOnlyDictionary<string, IEnumerable<string>> headers = CopyHeaders(response);
+            IReadOnlyDictionary<string, IEnumerable<string>> headers = CopyHeaders(response: response);
 
             if (!response.IsSuccessStatusCode)
             {
                 string errBody;
                 try
                 {
-                    errBody = await ReadBodyTextAsync(response.Content, headerCts.Token);
+                    errBody = await ReadBodyTextAsync(content: response.Content, cancellationToken: headerCts.Token);
                 }
                 finally
                 {
                     response.Dispose();
                 }
+
                 return new OpenAiHttpSseOpenResult
                 {
                     StatusCode = statusCode,
@@ -134,7 +141,7 @@ namespace CoreAI.Infrastructure.Llm
                 StatusCode = statusCode,
                 ErrorBodyText = "",
                 ResponseHeaders = headers
-            }.WithStreamResponse(stream, response);
+            }.WithStreamResponse(stream: stream, response: response);
         }
 
         private static CancellationTokenSource CreateWaitCancellation(OpenAiHttpPostRequest request,
@@ -143,9 +150,11 @@ namespace CoreAI.Infrastructure.Llm
             CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             int seconds = request.ResponseWaitTimeoutSeconds > 0 ? request.ResponseWaitTimeoutSeconds : 0;
             if (request.TransportTimeoutSeconds > 0)
-                seconds = seconds > 0 ? Math.Min(seconds, request.TransportTimeoutSeconds) : request.TransportTimeoutSeconds;
+                seconds = seconds > 0
+                    ? Math.Min(val1: seconds, val2: request.TransportTimeoutSeconds)
+                    : request.TransportTimeoutSeconds;
             if (seconds > 0)
-                linked.CancelAfter(TimeSpan.FromSeconds(seconds));
+                linked.CancelAfter(delay: TimeSpan.FromSeconds(value: seconds));
             return linked;
         }
 
@@ -155,54 +164,41 @@ namespace CoreAI.Infrastructure.Llm
         /// <see cref="HttpCompletionOption.ResponseHeadersRead"/> the body still comes from the
         /// network, so an uncancellable read could hang on a stalled backend.
         /// </summary>
-        private static async Task<string> ReadBodyTextAsync(HttpContent content,
+        internal static async Task<string> ReadBodyTextAsync(HttpContent content,
             CancellationToken cancellationToken)
         {
             using Stream stream = await content.ReadAsStreamAsync();
             using MemoryStream buffer = new();
-            await stream.CopyToAsync(buffer, 81920, cancellationToken);
-            return Encoding.UTF8.GetString(buffer.ToArray());
+            await stream.CopyToAsync(destination: buffer, bufferSize: 81920, cancellationToken: cancellationToken);
+            return Encoding.UTF8.GetString(bytes: buffer.ToArray());
         }
 
         private static void ApplyHeaders(HttpRequestMessage httpRequest,
             IReadOnlyList<KeyValuePair<string, string>> headers, bool acceptEventStream)
         {
             if (acceptEventStream)
-            {
-                httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/event-stream"));
-            }
+                httpRequest.Headers.Accept.Add(
+                    item: new MediaTypeWithQualityHeaderValue(mediaType: "text/event-stream"));
 
-            if (headers == null)
-            {
-                return;
-            }
+            if (headers == null) return;
 
             foreach (KeyValuePair<string, string> kv in headers)
             {
-                if (string.Equals(kv.Key, "Accept", StringComparison.OrdinalIgnoreCase) && acceptEventStream)
-                {
-                    continue;
-                }
+                if (string.Equals(a: kv.Key, b: "Accept", comparisonType: StringComparison.OrdinalIgnoreCase) &&
+                    acceptEventStream) continue;
 
-                httpRequest.Headers.TryAddWithoutValidation(kv.Key, kv.Value);
+                httpRequest.Headers.TryAddWithoutValidation(name: kv.Key, value: kv.Value);
             }
         }
 
         private static Dictionary<string, IEnumerable<string>> CopyHeaders(HttpResponseMessage response)
         {
-            Dictionary<string, IEnumerable<string>> d = new(StringComparer.OrdinalIgnoreCase);
-            foreach (KeyValuePair<string, IEnumerable<string>> h in response.Headers)
-            {
-                d[h.Key] = h.Value.ToList();
-            }
+            Dictionary<string, IEnumerable<string>> d = new(comparer: StringComparer.OrdinalIgnoreCase);
+            foreach (KeyValuePair<string, IEnumerable<string>> h in response.Headers) d[key: h.Key] = h.Value.ToList();
 
             if (response.Content?.Headers != null)
-            {
                 foreach (KeyValuePair<string, IEnumerable<string>> h in response.Content.Headers)
-                {
-                    d[h.Key] = h.Value.ToList();
-                }
-            }
+                    d[key: h.Key] = h.Value.ToList();
 
             return d;
         }
@@ -211,22 +207,18 @@ namespace CoreAI.Infrastructure.Llm
         {
 #if UNITY_EDITOR
             if (MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory != null)
-            {
                 return MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory();
-            }
 #endif
-            return ShouldBypassProxy(url) ? s_boundedLoopbackClient.Value : s_boundedExternalClient.Value;
+            return ShouldBypassProxy(url: url) ? s_boundedLoopbackClient.Value : s_boundedExternalClient.Value;
         }
 
         private static HttpClient GetStreamingHttpClient(string url)
         {
 #if UNITY_EDITOR
             if (MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory != null)
-            {
                 return MeaiOpenAiChatClientEditorTestHooks.HttpClientFactory();
-            }
 #endif
-            return ShouldBypassProxy(url) ? s_streamingLoopbackClient.Value : s_streamingExternalClient.Value;
+            return ShouldBypassProxy(url: url) ? s_streamingLoopbackClient.Value : s_streamingExternalClient.Value;
         }
     }
 }

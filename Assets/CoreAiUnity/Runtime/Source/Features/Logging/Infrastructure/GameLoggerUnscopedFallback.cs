@@ -21,7 +21,7 @@ namespace CoreAI.Infrastructure.Logging
             Initialize();
         }
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.SubsystemRegistration)]
         private static void Initialize()
         {
             IGameLogger _ = Instance;
@@ -34,21 +34,15 @@ namespace CoreAI.Infrastructure.Logging
         {
             get
             {
-                if (_instance != null)
-                {
-                    return _instance;
-                }
+                if (_instance != null) return _instance;
 
                 // WHY: The same live filter the container registers, so runtime GameLogFilter changes
                 // reach the many call sites that log without a resolved scope.
                 _instance = new FilteringGameLogger(
-                    new UnityGameLogSink(GameLogFilter.Settings),
-                    GameLogFilter.Settings);
+                    sink: new UnityGameLogSink(settings: GameLogFilter.Settings),
+                    settings: GameLogFilter.Settings);
 
-                if (Log.Instance is NullLog)
-                {
-                    Log.Instance = new UnityLog(_instance);
-                }
+                if (Log.Instance is NullLog) Log.Instance = new UnityLog(logger: _instance);
 
                 return _instance;
             }

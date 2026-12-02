@@ -1,3 +1,5 @@
+using CoreAI.Ai;
+
 namespace CoreAI
 {
     /// <summary>
@@ -5,10 +7,12 @@ namespace CoreAI
     /// </summary>
     public static class CoreAISettings
     {
-        // WHY: This lock guards ONLY Instance get/set and serializes concurrent ResetOverrides calls
-        // against each other. The override backing fields below are read and written without it, so a
-        // reader racing ResetOverrides can still observe a partially cleared override set; callers that
-        // need a stable snapshot must not mutate overrides concurrently with reads.
+        // WHY: One monitor guards every override field, so a read of any override waits for a concurrent
+        // WHY: ResetOverrides or setter to finish and never tears a nullable value or the prompt-prefix pair.
+        // WHY: Several separate reads are still several moments: a caller that needs a set of settings from one
+        // WHY: moment must not reset concurrently. Getters read _instance directly inside the lock instead of
+        // WHY: calling Instance, which would be a nested acquisition of the same monitor. The lock allocates
+        // WHY: nothing.
         private static readonly object _lock = new();
 
         /// <summary>
@@ -58,16 +62,17 @@ namespace CoreAI
         private static bool? _allowDuplicateToolCalls;
         private static bool? _enableStreaming;
         private static bool? _enableLuaOnWebGl;
-        private static bool? _enableLlmContextCompaction;
         private static bool? _enableTokenCalibration;
         private static float? _conversationCompactionTriggerRatio;
         private static bool? _enableContextPruning;
-        private static int? _maxRetainedToolResultMessages;
-        private static int? _maxToolResultChars;
+        private static bool? _enableConversationHistorySummarization;
+        private static int? _conversationRolledSummaryMaxTokens;
+        private static int? _traceReasoningMaxChars;
+        private static string _conversationCompactionRoutingProfileId;
+        private static ConversationCompactionFallback? _conversationCompactionFallback;
         private static int? _defaultToolTimeoutMs;
         private static int? _maxResponseChars;
         private static int? _maxToolCallRoundtrips;
-        private static int? _maxToolCallHistoryMessages;
         private static int? _maxParallelToolCalls;
 
         #endregion
@@ -105,19 +110,18 @@ namespace CoreAI
         private const bool DefaultAllowDuplicateToolCalls = false;
         private const bool DefaultEnableStreaming = true;
         private const bool DefaultEnableLuaOnWebGl = true;
-        private const bool DefaultEnableLlmContextCompaction = false;
         public const bool DefaultEnableTokenCalibration = true;
         public const float DefaultConversationCompactionTriggerRatio = 0.8f;
         public const bool DefaultEnableContextPruning = true;
-        public const int DefaultMaxRetainedToolResultMessages = 3;
-        private const int DefaultMaxToolResultChars = 8000;
+        public const bool DefaultEnableConversationHistorySummarization = true;
+        /// <summary>Default size above which a tool result gets a cost advisory.</summary>
+        public const int DefaultToolResultWarnChars = 32_000;
+        /// <summary>Default context window for tool result delivery when the route has no known window.</summary>
+        public const int DefaultAssumedContextWindowTokens = 32_768;
         private const int DefaultDefaultToolTimeoutMs = 30000;
         private const int DefaultMaxResponseChars = 0;
 
-        private const int DefaultMaxToolCallRoundtrips = 20;
-
-        // Default 20 (bounds context growth out of the box); 0 = EXPLICIT opt-out (unlimited).
-        private const int DefaultMaxToolCallHistoryMessages = 20;
+        private const int DefaultMaxToolCallRoundtrips = 0;
         private const int DefaultMaxParallelToolCalls = 4;
 
         internal const string DefaultUniversalSystemPromptPrefix =
@@ -135,40 +139,99 @@ namespace CoreAI
         /// How many Lua repair attempts are allowed after execution failures. ///.</summary>
         public static int MaxLuaRepairRetries
         {
-            get => _maxLuaRepairRetries ?? Instance?.MaxLuaRepairRetries ?? DefaultMaxLuaRepairRetries;
-            set => _maxLuaRepairRetries = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _maxLuaRepairRetries ?? _instance?.MaxLuaRepairRetries ?? DefaultMaxLuaRepairRetries;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _maxLuaRepairRetries = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether MEAI integration diagnostics are written to the log. ///.</summary>
         public static bool EnableMeaiDebugLogging
         {
-            get => _enableMeaiDebugLogging ?? Instance?.EnableMeaiDebugLogging ?? DefaultEnableMeaiDebugLogging;
-            set => _enableMeaiDebugLogging = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _enableMeaiDebugLogging ?? _instance?.EnableMeaiDebugLogging ?? DefaultEnableMeaiDebugLogging;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _enableMeaiDebugLogging = value;
+                }
+            }
         }
 
         /// <summary>
         /// Timeout, in seconds, applied to LLM requests. ///.</summary>
         public static int LlmRequestTimeoutSeconds
         {
-            get => _llmRequestTimeoutSeconds ??
-                   (int?)Instance?.LlmRequestTimeoutSeconds ?? DefaultLlmRequestTimeoutSeconds;
-            set => _llmRequestTimeoutSeconds = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _llmRequestTimeoutSeconds ?? (int?)_instance?.LlmRequestTimeoutSeconds ?? DefaultLlmRequestTimeoutSeconds;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _llmRequestTimeoutSeconds = value;
+                }
+            }
         }
 
         /// <summary>Maximum response wait or gap between model deltas; zero disables it.</summary>
         public static float LlmResponseWaitTimeoutSeconds
         {
-            get => _llmResponseWaitTimeoutSeconds ?? Instance?.LlmResponseWaitTimeoutSeconds ?? 180f;
-            set => _llmResponseWaitTimeoutSeconds = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _llmResponseWaitTimeoutSeconds ?? _instance?.LlmResponseWaitTimeoutSeconds ?? 180f;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _llmResponseWaitTimeoutSeconds = value;
+                }
+            }
         }
 
         /// <summary>
         /// How many times failed LLM requests may be retried. ///.</summary>
         public static int MaxLlmRequestRetries
         {
-            get => _maxLlmRequestRetries ?? Instance?.MaxLlmRequestRetries ?? DefaultMaxLlmRequestRetries;
-            set => _maxLlmRequestRetries = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _maxLlmRequestRetries ?? _instance?.MaxLlmRequestRetries ?? DefaultMaxLlmRequestRetries;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _maxLlmRequestRetries = value;
+                }
+            }
         }
 
         /// <summary>
@@ -176,49 +239,120 @@ namespace CoreAI
         /// </summary>
         public static int MaxContextOverflowRetries
         {
-            get => _maxContextOverflowRetries ??
-                   Instance?.MaxContextOverflowRetries ?? DefaultMaxContextOverflowRetries;
-            set => _maxContextOverflowRetries = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _maxContextOverflowRetries ?? _instance?.MaxContextOverflowRetries ?? DefaultMaxContextOverflowRetries;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _maxContextOverflowRetries = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether HTTP request and response diagnostics are logged. ///.</summary>
         public static bool EnableHttpDebugLogging
         {
-            get => _enableHttpDebugLogging ?? Instance?.EnableHttpDebugLogging ?? DefaultEnableHttpDebugLogging;
-            set => _enableHttpDebugLogging = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _enableHttpDebugLogging ?? _instance?.EnableHttpDebugLogging ?? DefaultEnableHttpDebugLogging;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _enableHttpDebugLogging = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether LLM token usage metrics are logged when available. ///.</summary>
         public static bool LogTokenUsage
         {
-            get => _logTokenUsage ?? Instance?.LogTokenUsage ?? DefaultLogTokenUsage;
-            set => _logTokenUsage = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _logTokenUsage ?? _instance?.LogTokenUsage ?? DefaultLogTokenUsage;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _logTokenUsage = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether LLM request latency is logged. ///.</summary>
         public static bool LogLlmLatency
         {
-            get => _logLlmLatency ?? Instance?.LogLlmLatency ?? DefaultLogLlmLatency;
-            set => _logLlmLatency = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _logLlmLatency ?? _instance?.LogLlmLatency ?? DefaultLogLlmLatency;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _logLlmLatency = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether LLM connection failures are logged. ///.</summary>
         public static bool LogLlmConnectionErrors
         {
-            get => _logLlmConnectionErrors ?? Instance?.LogLlmConnectionErrors ?? DefaultLogLlmConnectionErrors;
-            set => _logLlmConnectionErrors = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _logLlmConnectionErrors ?? _instance?.LogLlmConnectionErrors ?? DefaultLogLlmConnectionErrors;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _logLlmConnectionErrors = value;
+                }
+            }
         }
 
         /// <summary>
         /// Approximate context window size used for prompt budgeting. ///.</summary>
         public static int ContextWindowTokens
         {
-            get => _contextWindowTokens ?? Instance?.ContextWindowTokens ?? DefaultContextWindowTokens;
-            set => _contextWindowTokens = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _contextWindowTokens ?? _instance?.ContextWindowTokens ?? DefaultContextWindowTokens;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _contextWindowTokens = value;
+                }
+            }
         }
 
         /// <summary>
@@ -230,13 +364,22 @@ namespace CoreAI
         /// </example>
         public static string UniversalSystemPromptPrefix
         {
-            get => _universalSystemPromptPrefixSet
-                ? _universalSystemPromptPrefix
-                : Instance?.UniversalSystemPromptPrefix ?? DefaultUniversalSystemPromptPrefix;
+            get
+            {
+                lock (_lock)
+                {
+                    return _universalSystemPromptPrefixSet
+                        ? _universalSystemPromptPrefix
+                        : _instance?.UniversalSystemPromptPrefix ?? DefaultUniversalSystemPromptPrefix;
+                }
+            }
             set
             {
-                _universalSystemPromptPrefix = value;
-                _universalSystemPromptPrefixSet = true;
+                lock (_lock)
+                {
+                    _universalSystemPromptPrefix = value;
+                    _universalSystemPromptPrefixSet = true;
+                }
             }
         }
 
@@ -244,8 +387,20 @@ namespace CoreAI
         /// Sampling temperature value supplied to LLM backends when enabled. ///.</summary>
         public static float Temperature
         {
-            get => _temperature ?? Instance?.Temperature ?? DefaultTemperature;
-            set => _temperature = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _temperature ?? _instance?.Temperature ?? DefaultTemperature;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _temperature = value;
+                }
+            }
         }
 
         /// <summary>
@@ -253,86 +408,202 @@ namespace CoreAI
         /// </summary>
         public static bool OverrideTemperature
         {
-            get =>
-                _overrideTemperature ??
-                Instance?.OverrideTemperature ??
-                DefaultOverrideTemperature;
-            set => _overrideTemperature = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _overrideTemperature ?? _instance?.OverrideTemperature ?? DefaultOverrideTemperature;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _overrideTemperature = value;
+                }
+            }
         }
 
         /// <summary>
         /// How many tool-call failures may be retried during one model request. ///.</summary>
         public static int MaxToolCallRetries
         {
-            get => _maxToolCallRetries ?? Instance?.MaxToolCallRetries ?? DefaultMaxToolCallRetries;
-            set => _maxToolCallRetries = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _maxToolCallRetries ?? _instance?.MaxToolCallRetries ?? DefaultMaxToolCallRetries;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _maxToolCallRetries = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether tool-call lifecycle events are logged. ///.</summary>
         public static bool LogToolCalls
         {
-            get => _logToolCalls ?? Instance?.LogToolCalls ?? DefaultLogToolCalls;
-            set => _logToolCalls = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _logToolCalls ?? _instance?.LogToolCalls ?? DefaultLogToolCalls;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _logToolCalls = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether tool-call arguments are included in logs. ///.</summary>
         public static bool LogToolCallArguments
         {
-            get => _logToolCallArguments ?? Instance?.LogToolCallArguments ?? DefaultLogToolCallArguments;
-            set => _logToolCallArguments = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _logToolCallArguments ?? _instance?.LogToolCallArguments ?? DefaultLogToolCallArguments;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _logToolCallArguments = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether tool-call results are included in logs. ///.</summary>
         public static bool LogToolCallResults
         {
-            get => _logToolCallResults ?? Instance?.LogToolCallResults ?? DefaultLogToolCallResults;
-            set => _logToolCallResults = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _logToolCallResults ?? _instance?.LogToolCallResults ?? DefaultLogToolCallResults;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _logToolCallResults = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether detailed MEAI tool-calling steps are logged. ///.</summary>
         public static bool LogMeaiToolCallingSteps
         {
-            get => _logMeaiToolCallingSteps ?? Instance?.LogMeaiToolCallingSteps ?? DefaultLogMeaiToolCallingSteps;
-            set => _logMeaiToolCallingSteps = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _logMeaiToolCallingSteps ?? _instance?.LogMeaiToolCallingSteps ?? DefaultLogMeaiToolCallingSteps;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _logMeaiToolCallingSteps = value;
+                }
+            }
+        }
+
+        /// <inheritdoc cref="ICoreAISettings.TraceReasoningMaxChars"/>
+        public static int TraceReasoningMaxChars
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return MathMaxZero(value: _traceReasoningMaxChars ?? _instance?.TraceReasoningMaxChars ??
+                        ICoreAISettings.DefaultTraceReasoningMaxChars);
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _traceReasoningMaxChars = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether identical tool calls may run more than once in a request. ///.</summary>
         public static bool AllowDuplicateToolCalls
         {
-            get => _allowDuplicateToolCalls ?? Instance?.AllowDuplicateToolCalls ?? DefaultAllowDuplicateToolCalls;
-            set => _allowDuplicateToolCalls = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _allowDuplicateToolCalls ?? _instance?.AllowDuplicateToolCalls ?? DefaultAllowDuplicateToolCalls;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _allowDuplicateToolCalls = value;
+                }
+            }
         }
 
         /// <summary>
         /// Whether streaming LLM responses are enabled when supported. ///.</summary>
         public static bool EnableStreaming
         {
-            get => _enableStreaming ?? Instance?.EnableStreaming ?? DefaultEnableStreaming;
-            set => _enableStreaming = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _enableStreaming ?? _instance?.EnableStreaming ?? DefaultEnableStreaming;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _enableStreaming = value;
+                }
+            }
         }
 
-        /// <summary>
-        /// Whether the Lua sandbox may run on the WebGL player (opt-in). ///.</summary>
+        /// <summary>Obsolete and read by nothing; see <see cref="ICoreAISettings.EnableLuaOnWebGl"/>.</summary>
+        [System.Obsolete(
+            message:
+            "Read by nothing: Lua-CSharp runs on the WebGL player like on every other one, so there is no WebGL Lua switch. To ship a build without Lua, leave CoreAiModsLifetimeScope out of the scene (or build without the COREAI_LUA define); to keep mods but not AI-written Lua, leave the lua-builder tool profile off the roles.")]
         public static bool EnableLuaOnWebGl
         {
-            get => _enableLuaOnWebGl ?? Instance?.EnableLuaOnWebGl ?? DefaultEnableLuaOnWebGl;
-            set => _enableLuaOnWebGl = value;
-        }
-
-        /// <summary>
-        /// Whether long LLM histories may be compacted before requests. ///.</summary>
-        public static bool EnableLlmContextCompaction
-        {
-            get =>
-                _enableLlmContextCompaction ??
-                Instance?.EnableLlmContextCompaction ??
-                DefaultEnableLlmContextCompaction;
-            set => _enableLlmContextCompaction = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _enableLuaOnWebGl ?? _instance?.EnableLuaOnWebGl ?? DefaultEnableLuaOnWebGl;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _enableLuaOnWebGl = value;
+                }
+            }
         }
 
         /// <summary>
@@ -341,58 +612,152 @@ namespace CoreAI
         /// </summary>
         public static bool EnableTokenCalibration
         {
-            get =>
-                _enableTokenCalibration ??
-                Instance?.EnableTokenCalibration ??
-                DefaultEnableTokenCalibration;
-            set => _enableTokenCalibration = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _enableTokenCalibration ?? _instance?.EnableTokenCalibration ?? DefaultEnableTokenCalibration;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _enableTokenCalibration = value;
+                }
+            }
         }
 
-        /// <summary>
-        /// Roadmap §2 compaction trigger fraction of the history budget.
-        /// </summary>
+        /// <inheritdoc cref="ICoreAISettings.EnableConversationHistorySummarization"/>
+        public static bool EnableConversationHistorySummarization
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _enableConversationHistorySummarization ?? _instance?.EnableConversationHistorySummarization ??
+                        DefaultEnableConversationHistorySummarization;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _enableConversationHistorySummarization = value;
+                }
+            }
+        }
+
+        /// <inheritdoc cref="ICoreAISettings.ConversationRolledSummaryMaxTokens"/>
+        public static int ConversationRolledSummaryMaxTokens
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return MathMaxZero(value: _conversationRolledSummaryMaxTokens ??
+                        _instance?.ConversationRolledSummaryMaxTokens ??
+                        ICoreAISettings.DefaultConversationRolledSummaryMaxTokens);
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _conversationRolledSummaryMaxTokens = value;
+                }
+            }
+        }
+
+        /// <inheritdoc cref="ICoreAISettings.ConversationCompactionRoutingProfileId"/>
+        public static string ConversationCompactionRoutingProfileId
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _conversationCompactionRoutingProfileId ?? _instance?.ConversationCompactionRoutingProfileId ?? "";
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _conversationCompactionRoutingProfileId = value;
+                }
+            }
+        }
+
+        /// <inheritdoc cref="ICoreAISettings.ConversationCompactionFallback"/>
+        public static ConversationCompactionFallback ConversationCompactionFallback
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    return _conversationCompactionFallback ?? _instance?.ConversationCompactionFallback ??
+                        ConversationCompactionFallback.DropOldest;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _conversationCompactionFallback = value;
+                }
+            }
+        }
+
+        /// <inheritdoc cref="ICoreAISettings.ConversationCompactionTriggerRatio"/>
         public static float ConversationCompactionTriggerRatio
         {
-            get =>
-                _conversationCompactionTriggerRatio ??
-                Instance?.ConversationCompactionTriggerRatio ??
-                DefaultConversationCompactionTriggerRatio;
-            set => _conversationCompactionTriggerRatio = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _conversationCompactionTriggerRatio ?? _instance?.ConversationCompactionTriggerRatio ??
+                        DefaultConversationCompactionTriggerRatio;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _conversationCompactionTriggerRatio = value;
+                }
+            }
         }
 
-        /// <summary>
-        /// Whether roadmap §7 context editing prunes stale prompt-history entries before compaction.
-        /// </summary>
+        /// <inheritdoc cref="ICoreAISettings.EnableContextPruning"/>
         public static bool EnableContextPruning
         {
-            get =>
-                _enableContextPruning ??
-                Instance?.EnableContextPruning ??
-                DefaultEnableContextPruning;
-            set => _enableContextPruning = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _enableContextPruning ?? _instance?.EnableContextPruning ?? DefaultEnableContextPruning;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _enableContextPruning = value;
+                }
+            }
         }
 
         /// <summary>
-        /// Newest durable tool-result messages retained in the prompt history copy during roadmap §7 pruning.
+        /// Optional hard cap on tool result characters. Zero disables it (default).
         /// </summary>
-        public static int MaxRetainedToolResultMessages
-        {
-            get => MathMaxZero(
-                _maxRetainedToolResultMessages ??
-                Instance?.MaxRetainedToolResultMessages ??
-                DefaultMaxRetainedToolResultMessages);
-            set => _maxRetainedToolResultMessages = value;
-        }
+        public static int MaxToolResultChars => Instance?.MaxToolResultChars ?? 0;
 
-        /// <summary>
-        /// Max chars per tool result sent to the model. 0 = no truncation.
-        /// Default: 8000 (~2000 tokens).
-        /// </summary>
-        public static int MaxToolResultChars
-        {
-            get => _maxToolResultChars ?? Instance?.MaxToolResultChars ?? DefaultMaxToolResultChars;
-            set => _maxToolResultChars = value;
-        }
+        /// <summary>Size above which a complete tool result gets a cost advisory. Zero disables it.</summary>
+        public static int ToolResultWarnChars => Instance?.ToolResultWarnChars ?? DefaultToolResultWarnChars;
+
+        /// <summary>The live host's assumed tool result context window in tokens.</summary>
+        public static int AssumedContextWindowTokens =>
+            Instance?.AssumedContextWindowTokens ?? DefaultAssumedContextWindowTokens;
 
         /// <summary>
         /// Per-tool execution timeout (ms). 0 = no per-tool timeout.
@@ -400,8 +765,20 @@ namespace CoreAI
         /// </summary>
         public static int DefaultToolTimeoutMs
         {
-            get => _defaultToolTimeoutMs ?? Instance?.DefaultToolTimeoutMs ?? DefaultDefaultToolTimeoutMs;
-            set => _defaultToolTimeoutMs = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _defaultToolTimeoutMs ?? _instance?.DefaultToolTimeoutMs ?? DefaultDefaultToolTimeoutMs;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _defaultToolTimeoutMs = value;
+                }
+            }
         }
 
         /// <summary>
@@ -409,8 +786,20 @@ namespace CoreAI
         /// </summary>
         public static int MaxResponseChars
         {
-            get => _maxResponseChars ?? Instance?.MaxResponseChars ?? DefaultMaxResponseChars;
-            set => _maxResponseChars = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _maxResponseChars ?? _instance?.MaxResponseChars ?? DefaultMaxResponseChars;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _maxResponseChars = value;
+                }
+            }
         }
 
         /// <summary>
@@ -419,19 +808,20 @@ namespace CoreAI
         /// </summary>
         public static int MaxToolCallRoundtrips
         {
-            get => _maxToolCallRoundtrips ?? Instance?.MaxToolCallRoundtrips ?? DefaultMaxToolCallRoundtrips;
-            set => _maxToolCallRoundtrips = value;
-        }
-
-        /// <summary>
-        /// Max tool call history messages in the MEAI message list during tool-calling loop.
-        /// Default: 20. <c>0</c> = explicit opt-out (no limit).
-        /// </summary>
-        public static int MaxToolCallHistoryMessages
-        {
-            get => _maxToolCallHistoryMessages ??
-                   Instance?.MaxToolCallHistoryMessages ?? DefaultMaxToolCallHistoryMessages;
-            set => _maxToolCallHistoryMessages = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _maxToolCallRoundtrips ?? _instance?.MaxToolCallRoundtrips ?? DefaultMaxToolCallRoundtrips;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _maxToolCallRoundtrips = value;
+                }
+            }
         }
 
         /// <summary>
@@ -440,16 +830,28 @@ namespace CoreAI
         /// </summary>
         public static int MaxParallelToolCalls
         {
-            get => _maxParallelToolCalls ?? Instance?.MaxParallelToolCalls ?? DefaultMaxParallelToolCalls;
-            set => _maxParallelToolCalls = value;
+            get
+            {
+                lock (_lock)
+                {
+                    return _maxParallelToolCalls ?? _instance?.MaxParallelToolCalls ?? DefaultMaxParallelToolCalls;
+                }
+            }
+            set
+            {
+                lock (_lock)
+                {
+                    _maxParallelToolCalls = value;
+                }
+            }
         }
 
         #endregion
 
         /// <summary>
-        /// Clears all process-level setting overrides so subsequent reads fall back to
-        /// the active <see cref="Instance"/> or the built-in defaults. Not atomic with respect to
-        /// concurrent property reads: only two concurrent resets are serialized against each other.
+        /// Clears all process-level setting overrides atomically with respect to concurrent
+        /// property reads: subsequent reads fall back to the active <see cref="Instance"/> or
+        /// the built-in defaults, never to a mix of cleared and uncleared overrides.
         /// </summary>
         public static void ResetOverrides()
         {
@@ -478,16 +880,17 @@ namespace CoreAI
                 _allowDuplicateToolCalls = null;
                 _enableStreaming = null;
                 _enableLuaOnWebGl = null;
-                _enableLlmContextCompaction = null;
                 _enableTokenCalibration = null;
                 _conversationCompactionTriggerRatio = null;
                 _enableContextPruning = null;
-                _maxRetainedToolResultMessages = null;
-                _maxToolResultChars = null;
+                _enableConversationHistorySummarization = null;
+                _conversationRolledSummaryMaxTokens = null;
+                _traceReasoningMaxChars = null;
+                _conversationCompactionRoutingProfileId = null;
+                _conversationCompactionFallback = null;
                 _defaultToolTimeoutMs = null;
                 _maxResponseChars = null;
                 _maxToolCallRoundtrips = null;
-                _maxToolCallHistoryMessages = null;
                 _maxParallelToolCalls = null;
             }
         }

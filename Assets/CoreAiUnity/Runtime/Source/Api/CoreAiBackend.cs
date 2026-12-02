@@ -11,6 +11,7 @@ using CoreAI.Infrastructure.Llm;
 using CoreAI.Infrastructure.Llm.Gateway;
 using CoreAI.Infrastructure.Logging;
 using CoreAI.Logging;
+using Cysharp.Threading.Tasks;
 using UnityEngine;
 using VContainer;
 #if COREAI_HAS_LLMUNITY && !UNITY_WEBGL
@@ -98,6 +99,44 @@ namespace CoreAI
         public string Error { get; }
     }
 
+    /// <summary>What <see cref="CoreAiBackend.RestoreRememberedBackend"/> did.</summary>
+    public enum CoreAiRememberedBackendRestore
+    {
+        /// <summary>No server is remembered on this device (or the file could not be read); nothing changed.</summary>
+        NothingRemembered = 0,
+
+        /// <summary>The remembered server and model are in use for this session.</summary>
+        Applied = 1,
+
+        /// <summary>
+        /// The remembered server has no available device key: the session stays offline, and
+        /// <see cref="CoreAISettingsAsset.PendingKeyBackend"/> holds the server so a settings page asks for the key.
+        /// </summary>
+        NeedsKey = 2
+    }
+
+    /// <summary>Result of <see cref="CoreAiBackend.ConnectHttpApiAsync"/>.</summary>
+    public sealed class CoreAiConnectResult
+    {
+        /// <summary>What the connection check found; its message is the line to show.</summary>
+        public LlmConnectionCheckResult Check { get; set; } = new();
+
+        /// <summary>True when the server answered and is now the backend of this session.</summary>
+        public bool Ok => Check != null && Check.Ok && Applied;
+
+        /// <summary>True when the session switched to the tested server (every role on Automatic routing uses it).</summary>
+        public bool Applied { get; set; }
+
+        /// <summary>True when the running client was hot-swapped, so the very next request uses the server.</summary>
+        public bool IsLive { get; set; }
+
+        /// <summary>True when the address and the model were kept on this device and will be used at the next start.</summary>
+        public bool Remembered { get; set; }
+
+        /// <summary>Why they were not kept; empty when <see cref="Remembered"/> or when remembering was not asked.</summary>
+        public string RememberProblem { get; set; } = "";
+    }
+
     /// <summary>
     /// Runtime backend control for CoreAI: switch between the OpenAI-compatible HTTP API, the LLMUnity
     /// local model, and Offline mode, change the API base URL / key / model, and health-check the
@@ -114,44 +153,190 @@ namespace CoreAI
     /// CoreAiBackendHealth health = await CoreAiBackend.VerifyAsync();
     /// </code>
     /// <para>
-    /// Switches mutate the shared <see cref="CoreAISettingsAsset"/> and hot-swap the routed primary
-    /// client inside the live <see cref="LlmClientRegistry"/>; the very next request uses the new
-    /// backend. When no <see cref="CoreAILifetimeScope"/> is up yet, only the settings are mutated and
-    /// the normal bootstrap picks them up (methods then return <c>false</c>).
+    /// Switches are <b>session overrides</b> on the <see cref="CoreAISettingsAsset"/>
+    /// (<see cref="CoreAISettingsAsset.HasSessionOverrides"/>): the getters return the switched values while the
+    /// asset's serialized fields stay untouched, so a key supplied at runtime never reaches the asset or a build.
+    /// The optional Hub device credential store is separate from these session overrides. The routed primary client inside the live
+    /// <see cref="LlmClientRegistry"/> is hot-swapped; the very next request uses the new backend. When no
+    /// <see cref="CoreAILifetimeScope"/> is up yet, only the session values change and the normal bootstrap picks
+    /// them up (methods then return <c>false</c>). <see cref="ClearSessionOverrides"/> returns to the asset's own
+    /// values; edit the asset in the inspector (or through its <c>Configure*</c> methods) to change them for good.
     /// </para>
     /// </summary>
     public static class CoreAiBackend
     {
+        private static IReadOnlyList<string> s_localModelAddresses = Array.AsReadOnly(array: new[]
+        {
+            "http://127.0.0.1:1234/v1", "http://127.0.0.1:8080/v1", "http://127.0.0.1:11434/v1"
+        });
+
+        private static bool s_localModelDiscoveryEnabled = true;
+        private static Task<LlmEndpointDescriptor[]>? s_localModelScan;
+        private static CancellationTokenSource? s_localModelScanCancellation;
+
+        /// <summary>Signals that rendered suggestions must be refreshed.</summary>
+        public static event Action? LocalModelDiscoveryChanged;
+
+        /// <summary>Controls whether AI Settings can discover reachable local model servers.</summary>
+        public static bool LocalModelDiscoveryEnabled
+        {
+            get => s_localModelDiscoveryEnabled;
+            set
+            {
+                if (s_localModelDiscoveryEnabled == value) return;
+                s_localModelDiscoveryEnabled = value;
+                InvalidateLocalModelScan();
+            }
+        }
+
+        /// <summary>Replaceable local OpenAI-compatible addresses. An empty list makes no requests.</summary>
+        public static IReadOnlyList<string> LocalModelAddresses
+        {
+            get => s_localModelAddresses;
+            set
+            {
+                s_localModelAddresses = new List<string>(collection: value ?? Array.Empty<string>()).AsReadOnly();
+                InvalidateLocalModelScan();
+            }
+        }
+
+        private static void InvalidateLocalModelScan()
+        {
+            CancellationTokenSource? previous = s_localModelScanCancellation;
+            s_localModelScan = null;
+            s_localModelScanCancellation = null;
+            previous?.Cancel();
+            previous?.Dispose();
+            LocalModelDiscoveryChanged?.Invoke();
+        }
+
+        /// <summary>Lists the first advertised model at each responding local address using short concurrent probes.</summary>
+        public static Task<LlmEndpointDescriptor[]> FindLocalModelServersAsync(
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!LocalModelDiscoveryEnabled) return Task.FromResult(result: Array.Empty<LlmEndpointDescriptor>());
+            if (s_localModelScan == null || s_localModelScan.IsCompleted)
+            {
+                s_localModelScanCancellation?.Dispose();
+                s_localModelScanCancellation = new CancellationTokenSource();
+                s_localModelScan = FindLocalModelServersCoreAsync(cancellationToken: s_localModelScanCancellation.Token).AsTask();
+            }
+            return s_localModelScan.AsUniTask().AttachExternalCancellation(cancellationToken: cancellationToken).AsTask();
+        }
+
+        private static async UniTask<LlmEndpointDescriptor[]> FindLocalModelServersCoreAsync(
+            CancellationToken cancellationToken = default)
+        {
+            if (!LocalModelDiscoveryEnabled) return Array.Empty<LlmEndpointDescriptor>();
+            IReadOnlyList<string> addresses = LocalModelAddresses;
+            List<UniTask<LlmEndpointDescriptor?>> probes = new();
+            HashSet<string> visited = new(comparer: StringComparer.OrdinalIgnoreCase);
+            List<LlmEndpointDescriptor> found = new();
+            foreach (string address in addresses)
+            {
+                if (Uri.TryCreate(uriString: address, uriKind: UriKind.Absolute, result: out Uri uri) &&
+                    (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps) &&
+                    uri.IsLoopback && visited.Add(item: LlmConnectionCheck.NormalizeBaseUrl(baseUrl: address)))
+                    probes.Add(item: ProbeLocalModelsAsync(address: address, cancellationToken: cancellationToken));
+                if (probes.Count == 3)
+                {
+                    foreach (LlmEndpointDescriptor? endpoint in await UniTask.WhenAll(tasks: probes))
+                        if (endpoint != null) found.Add(item: endpoint);
+                    probes.Clear();
+                }
+            }
+
+            LlmEndpointDescriptor?[] results = await UniTask.WhenAll(tasks: probes);
+            if (!LocalModelDiscoveryEnabled || !ReferenceEquals(objA: addresses, objB: LocalModelAddresses))
+                return Array.Empty<LlmEndpointDescriptor>();
+            foreach (LlmEndpointDescriptor? endpoint in results)
+                if (endpoint != null) found.Add(item: endpoint);
+            return found.ToArray();
+        }
+
+        private static async UniTask<LlmEndpointDescriptor?> ProbeLocalModelsAsync(
+            string address, CancellationToken cancellationToken)
+        {
+            CoreAiModelListResult result = await ListModelsAsync(baseUrl: address, timeoutSeconds: 2,
+                cancellationToken: cancellationToken);
+            return result.Ok && result.Models.Count > 0
+                ? new LlmEndpointDescriptor
+                {
+                    Kind = LlmEndpointKind.HttpOpenAi, BaseUrl = address, Model = result.Models[0], Active = true,
+                    DisplayName = LlmEndpointDescriptor.DeriveDisplayName(baseUrl: address, model: result.Models[0])
+                }
+                : null;
+        }
+
         private static readonly object SyncRoot = new();
 
         /// <summary>Raised after a successful switch/mutation, with the now-active execution mode.</summary>
         public static event Action<CoreAiBackendStatus>? OnBackendChanged;
+
+        private static ILlmConnectionHttp? s_connectionHttp;
+        private static ILlmRememberedBackendStore? s_rememberedStore;
 
         internal static void ResetStaticState()
         {
             lock (SyncRoot)
             {
                 OnBackendChanged = null;
+                LocalModelDiscoveryChanged = null;
+                InvalidateLocalModelScan();
+                s_connectionHttp = null;
+                s_rememberedStore = null;
             }
         }
 
-        /// <summary>Current backend snapshot (settings-level; independent of in-flight requests).</summary>
+        /// <summary>
+        /// The HTTP that <see cref="CheckConnectionAsync"/>, <see cref="ConnectHttpApiAsync"/> and
+        /// <see cref="ListModelsAsync"/> send through. The default goes through <c>UnityWebRequest</c>, which works in
+        /// a WebGL player; a host or a test sets its own; null restores the default. Null when the build has no HTTP
+        /// model support (<c>COREAI_LLM</c> off) and nothing was set.
+        /// </summary>
+        public static ILlmConnectionHttp? ConnectionHttp
+        {
+            get
+            {
+                ILlmConnectionHttp? set = s_connectionHttp;
+                if (set != null) return set;
+#if COREAI_LLM
+                return new UnityWebRequestLlmConnectionHttp();
+#else
+                return null;
+#endif
+            }
+            set => s_connectionHttp = value;
+        }
+
+        /// <summary>
+        /// Where the player's tested server is remembered between starts: by default
+        /// <see cref="FileLlmRememberedBackendStore"/> (a file under CoreAI's persistent data, the page's storage in
+        /// a browser). A host replaces it; null restores the default. It never holds a key.
+        /// </summary>
+        public static ILlmRememberedBackendStore RememberedBackendStore
+        {
+            get => s_rememberedStore ??= new FileLlmRememberedBackendStore();
+            set => s_rememberedStore = value;
+        }
+
+        /// <summary>Current host fallback settings. Named Agent routes are resolved by the endpoint registry.</summary>
         public static CoreAiBackendStatus Status
         {
             get
             {
                 CoreAISettingsAsset? settings = ResolveSettings();
                 if (settings == null)
-                {
-                    return new CoreAiBackendStatus(LlmExecutionMode.Offline, "", "", "", false);
-                }
+                    return new CoreAiBackendStatus(mode: LlmExecutionMode.Offline, baseUrl: "", model: "",
+                        ggufModelPath: "", isLive: false);
 
                 return new CoreAiBackendStatus(
-                    settings.ExecutionMode,
-                    settings.ApiBaseUrl,
-                    settings.ModelName,
-                    settings.GgufModelPath,
-                    TryResolveRegistry(out _));
+                    mode: settings.ExecutionMode,
+                    baseUrl: settings.ApiBaseUrl,
+                    model: settings.ModelName,
+                    ggufModelPath: settings.GgufModelPath,
+                    isLive: TryResolveRegistry(registry: out _));
             }
         }
 
@@ -174,19 +359,51 @@ namespace CoreAI
                 CoreAISettingsAsset? settings = ResolveSettings();
                 if (settings == null)
                 {
-                    LogWarning("ApplyHttpApi: no CoreAISettingsAsset available.");
+                    LogWarning(message: "ApplyHttpApi: no CoreAISettingsAsset available.");
                     return false;
                 }
 
-                settings.ConfigureClientOwnedApi(
-                    baseUrl,
-                    apiKey,
-                    model,
-                    temperature ?? settings.Temperature,
-                    timeoutSeconds ?? settings.RequestTimeoutSeconds,
-                    maxTokens ?? settings.MaxTokens,
-                    overrideTemperature ?? settings.OverrideTemperature);
-                return RebuildAndNotify(settings);
+                ApplySessionHttp(settings: settings, mode: LlmExecutionMode.ClientOwnedApi, baseUrl: baseUrl,
+                    apiKey: apiKey, model: model, temperature: temperature,
+                    timeoutSeconds: timeoutSeconds, maxTokens: maxTokens, overrideTemperature: overrideTemperature);
+                return RebuildAndNotify(settings: settings);
+            }
+        }
+
+        /// <summary>
+        /// <see cref="ApplyHttpApi(string,string,string,float?,int?,int?,bool?)"/> that keeps a given HTTP mode:
+        /// <see cref="LlmExecutionMode.ClientOwnedApi"/>, <see cref="LlmExecutionMode.ClientLimited"/> (the asset's
+        /// request and prompt caps stay in force) or <see cref="LlmExecutionMode.ServerManagedApi"/> (pass the
+        /// backend token as <paramref name="apiKey"/>).
+        /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="mode"/> is not an HTTP mode.</exception>
+        public static bool ApplyHttpApi(
+            LlmExecutionMode mode,
+            string baseUrl,
+            string apiKey,
+            string model,
+            float? temperature = null,
+            int? timeoutSeconds = null,
+            int? maxTokens = null,
+            bool? overrideTemperature = null)
+        {
+            if (!LlmPipelineInstaller.IsHttpMode(mode: mode))
+                throw new ArgumentException(message: $"'{mode}' is not an HTTP execution mode.",
+                    paramName: nameof(mode));
+
+            lock (SyncRoot)
+            {
+                CoreAISettingsAsset? settings = ResolveSettings();
+                if (settings == null)
+                {
+                    LogWarning(message: "ApplyHttpApi: no CoreAISettingsAsset available.");
+                    return false;
+                }
+
+                ApplySessionHttp(settings: settings, mode: mode, baseUrl: baseUrl, apiKey: apiKey, model: model,
+                    temperature: temperature, timeoutSeconds: timeoutSeconds, maxTokens: maxTokens,
+                    overrideTemperature: overrideTemperature);
+                return RebuildAndNotify(settings: settings);
             }
         }
 
@@ -200,14 +417,14 @@ namespace CoreAI
                 CoreAISettingsAsset? settings = ResolveSettings();
                 if (settings == null)
                 {
-                    LogWarning("ApplyServerManagedApi: no CoreAISettingsAsset available.");
+                    LogWarning(message: "ApplyServerManagedApi: no CoreAISettingsAsset available.");
                     return false;
                 }
 
-                settings.ConfigureServerManagedApi(backendBaseUrl, model, backendAuthToken,
-                    settings.Temperature, settings.RequestTimeoutSeconds, settings.MaxTokens,
-                    settings.OverrideTemperature);
-                return RebuildAndNotify(settings);
+                ApplySessionHttp(settings: settings, mode: LlmExecutionMode.ServerManagedApi, baseUrl: backendBaseUrl,
+                    apiKey: backendAuthToken, model: model,
+                    temperature: null, timeoutSeconds: null, maxTokens: null, overrideTemperature: null);
+                return RebuildAndNotify(settings: settings);
             }
         }
 
@@ -222,28 +439,28 @@ namespace CoreAI
         {
             lock (SyncRoot)
             {
-                if (!LocalModelPlatformSupport.IsSupported(Application.platform))
+                if (!LocalModelPlatformSupport.IsSupported(platform: Application.platform))
                 {
-                    LocalModelPlatformSupport.LogUnavailableOnce(Application.platform);
+                    LocalModelPlatformSupport.LogUnavailableOnce(platform: Application.platform);
                     return false;
                 }
 
                 CoreAISettingsAsset? settings = ResolveSettings();
                 if (settings == null)
                 {
-                    LogWarning("ApplyLlmUnity: no CoreAISettingsAsset available.");
+                    LogWarning(message: "ApplyLlmUnity: no CoreAISettingsAsset available.");
                     return false;
                 }
 
-                settings.ConfigureLlmUnity(
-                    agentName ?? settings.LlmUnityAgentName,
-                    string.IsNullOrWhiteSpace(ggufModelPath) ? settings.GgufModelPath : ggufModelPath,
-                    settings.LlmUnityKeepAlive,
-                    settings.LlmUnityStartupTimeoutSeconds,
-                    settings.LlmUnityStartupDelaySeconds,
-                    settings.LlmUnityDontDestroyOnLoad,
-                    numGpuLayers ?? settings.NumGPULayers);
-                return RebuildAndNotify(settings);
+                settings.ApplySessionLlmUnity(
+                    agentName: agentName ?? settings.LlmUnityAgentName,
+                    ggufPath: string.IsNullOrWhiteSpace(value: ggufModelPath) ? settings.GgufModelPath : ggufModelPath,
+                    keepAlive: settings.LlmUnityKeepAlive,
+                    startupTimeout: settings.LlmUnityStartupTimeoutSeconds,
+                    startupDelay: settings.LlmUnityStartupDelaySeconds,
+                    dontDestroyOnLoad: settings.LlmUnityDontDestroyOnLoad,
+                    numGpuLayers: numGpuLayers ?? settings.NumGPULayers);
+                return RebuildAndNotify(settings: settings);
             }
         }
 
@@ -300,12 +517,13 @@ namespace CoreAI
                 CoreAISettingsAsset? settings = ResolveSettings();
                 if (settings == null)
                 {
-                    LogWarning("ApplyOffline: no CoreAISettingsAsset available.");
+                    LogWarning(message: "ApplyOffline: no CoreAISettingsAsset available.");
                     return false;
                 }
 
-                settings.ConfigureOffline(useCustomResponse, customResponse, roles);
-                return RebuildAndNotify(settings);
+                settings.ApplySessionOffline(useCustomResponse: useCustomResponse, customResponse: customResponse,
+                    roles: roles);
+                return RebuildAndNotify(settings: settings);
             }
         }
 
@@ -317,31 +535,43 @@ namespace CoreAI
                 CoreAISettingsAsset? settings = ResolveSettings();
                 if (settings == null)
                 {
-                    LogWarning("ApplyAuto: no CoreAISettingsAsset available.");
+                    LogWarning(message: "ApplyAuto: no CoreAISettingsAsset available.");
                     return false;
                 }
 
-                settings.ConfigureAuto();
-                return RebuildAndNotify(settings);
+                settings.ApplySessionAuto();
+                return RebuildAndNotify(settings: settings);
             }
         }
 
-        /// <summary>Changes the model on the current backend configuration (hot; next request uses it).</summary>
+        /// <summary>
+        /// Changes the model on the current backend configuration (hot; next request uses it). Session-only: the
+        /// asset keeps its own model.
+        /// </summary>
         public static bool SetModel(string model)
         {
-            return MutateAndRebuild(s => s.SetModelName(model));
+            return MutateAndRebuild(s => s.SetSessionModelName(model: model));
         }
 
-        /// <summary>Changes the API key on the current backend configuration (hot).</summary>
+        /// <summary>
+        /// Changes the API key on the current backend configuration (hot). Session-only: the key is never written
+        /// into the asset, so the next inspector edit cannot save it and a build cannot pack it.
+        /// </summary>
         public static bool SetApiKey(string apiKey)
         {
-            return MutateAndRebuild(s => s.SetApiKey(apiKey));
+            return MutateAndRebuild(s => s.SetSessionApiKey(key: apiKey));
         }
 
-        /// <summary>Changes the OpenAI-compatible base URL on the current backend configuration (hot).</summary>
+        /// <summary>Changes the OpenAI-compatible base URL on the current backend configuration (hot; session-only).</summary>
         public static bool SetApiBaseUrl(string baseUrl)
         {
-            return MutateAndRebuild(s => s.SetApiBaseUrl(baseUrl));
+            return MutateAndRebuild(s => s.SetSessionApiBaseUrl(baseUrl: baseUrl));
+        }
+
+        /// <summary>Drops every runtime switch of this session and returns to the asset's own backend fields (hot).</summary>
+        public static bool ClearSessionOverrides()
+        {
+            return MutateAndRebuild(s => s.ClearSessionOverrides());
         }
 
         /// <summary>
@@ -355,8 +585,7 @@ namespace CoreAI
             LlmExecutionMode mode = settings != null ? settings.ExecutionMode : LlmExecutionMode.Offline;
             string model = settings != null ? settings.ModelName : "";
 
-            if (!TryResolveRegistry(out ILlmClientRegistry? registry) || registry == null)
-            {
+            if (!TryResolveRegistry(registry: out ILlmClientRegistry? registry) || registry == null)
                 return new CoreAiBackendHealth
                 {
                     Ok = false,
@@ -364,18 +593,18 @@ namespace CoreAI
                     Mode = mode,
                     Model = model
                 };
-            }
 
             Stopwatch sw = Stopwatch.StartNew();
             try
             {
-                using CancellationTokenSource timeoutCts = new(TimeSpan.FromSeconds(
-                    timeoutSeconds <= 0 ? 30 : timeoutSeconds));
+                using CancellationTokenSource timeoutCts = new(delay: TimeSpan.FromSeconds(
+                    value: timeoutSeconds <= 0 ? 30 : timeoutSeconds));
                 using CancellationTokenSource linked =
-                    CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
+                    CancellationTokenSource.CreateLinkedTokenSource(token1: cancellationToken,
+                        token2: timeoutCts.Token);
 
-                ILlmClient client = registry.ResolveClientForRole(BuiltInAgentRoleIds.SmartChat);
-                LlmCompletionResult result = await client.CompleteAsync(new LlmCompletionRequest
+                ILlmClient client = registry.ResolveClientForRole(roleId: BuiltInAgentRoleIds.SmartChat);
+                LlmCompletionResult result = await client.CompleteAsync(request: new LlmCompletionRequest
                 {
                     AgentRoleId = BuiltInAgentRoleIds.SmartChat,
                     SystemPrompt = "You are a connectivity probe. Reply with the single word: ok",
@@ -385,7 +614,7 @@ namespace CoreAI
                     // still a negligible probe cost. An empty visible answer after the budget is a
                     // REAL failure signal (limits/reasoning misconfiguration), so the probe surfaces it.
                     MaxOutputTokens = 262144
-                }, linked.Token);
+                }, cancellationToken: linked.Token);
 
                 sw.Stop();
                 return new CoreAiBackendHealth
@@ -428,59 +657,259 @@ namespace CoreAI
         /// model ids. Purely a discovery convenience for the settings UI (so a user can see/copy the exact
         /// model names a local server such as LM Studio or Ollama exposes); it does NOT change any backend
         /// setting. <paramref name="apiKey"/> is optional — sent as a Bearer token only when non-empty (local
-        /// servers usually ignore it).
+        /// servers usually ignore it). It goes through <see cref="ConnectionHttp"/> (<c>UnityWebRequest</c>), so it
+        /// works in a WebGL player too, and a failure reads as the connection check's sentence (unreachable, CORS,
+        /// a refused key, ...).
         /// </summary>
         public static async Task<CoreAiModelListResult> ListModelsAsync(
             string baseUrl,
             string apiKey = "",
             int timeoutSeconds = 15,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            LlmEndpointDescriptor endpoint = null)
         {
-            string url = BuildModelsUrl(baseUrl);
-            if (string.IsNullOrEmpty(url))
-            {
-                return new CoreAiModelListResult(false, Array.Empty<string>(), "Base URL is empty.");
-            }
+            string url = BuildModelsUrl(baseUrl: baseUrl);
+            if (string.IsNullOrEmpty(value: url))
+                return new CoreAiModelListResult(ok: false, models: Array.Empty<string>(), error: "Base URL is empty.");
+
+            ILlmConnectionHttp? http = ConnectionHttp;
+            if (http == null)
+                return new CoreAiModelListResult(ok: false, models: Array.Empty<string>(), error: NoHttpSupportMessage);
 
             try
             {
-                using System.Net.Http.HttpClient http = new()
-                {
-                    Timeout = TimeSpan.FromSeconds(timeoutSeconds <= 0 ? 15 : timeoutSeconds)
-                };
-                using System.Net.Http.HttpRequestMessage request =
-                    new(System.Net.Http.HttpMethod.Get, url);
-                if (!string.IsNullOrWhiteSpace(apiKey))
-                {
-                    request.Headers.Authorization =
-                        new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey.Trim());
-                }
-
-                using System.Net.Http.HttpResponseMessage response =
-                    await http.SendAsync(request, cancellationToken);
-                string payload = await response.Content.ReadAsStringAsync();
-                if (!response.IsSuccessStatusCode)
-                {
-                    return new CoreAiModelListResult(
-                        false,
-                        Array.Empty<string>(),
-                        $"HTTP {(int)response.StatusCode} from {url}. {Truncate(payload, 200)}");
-                }
-
-                IReadOnlyList<string> models = ParseModelIds(payload);
-                return models.Count == 0
-                    ? new CoreAiModelListResult(false, models, "Server returned no models.")
-                    : new CoreAiModelListResult(true, models, "");
+                bool inBrowser = Application.platform == RuntimePlatform.WebGLPlayer;
+                LlmModelListing listing = await LlmConnectionCheck.ListModelsAsync(http: http, baseUrl: baseUrl,
+                    apiKey: apiKey ?? "",
+                    timeoutSeconds: timeoutSeconds <= 0 ? 15 : timeoutSeconds, inBrowser: inBrowser,
+                    pageUrl: inBrowser ? Application.absoluteURL : "",
+                    cancellationToken: cancellationToken, apiSurface: endpoint == null ? LlmApiSurface.Auto :
+                        LlmEndpointClientFactory.ResolveReadinessSurface(descriptor: endpoint));
+                return new CoreAiModelListResult(ok: listing.Ok, models: listing.Models, error: listing.Message);
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 return new CoreAiModelListResult(
-                    false, Array.Empty<string>(), $"Request timed out after {timeoutSeconds}s.");
+                    ok: false, models: Array.Empty<string>(), error: $"Request timed out after {timeoutSeconds}s.");
+            }
+        }
+
+        /// <summary>The sentence a check answers with when the build has no HTTP model support.</summary>
+        public const string NoHttpSupportMessage =
+            "This build has no HTTP model support (the COREAI_LLM define is off), so no server can be tested.";
+
+        /// <summary>
+        /// Tests the server at <paramref name="baseUrl"/> with <paramref name="model"/> as a player needs it tested
+        /// (see <see cref="LlmConnectionCheck"/>): its model list, then one tiny completion. Changes no setting and
+        /// never throws for a server problem; the result's message says what happened in a player's words. In a
+        /// WebGL player the browser's rules (CORS, mixed content) are named.
+        /// </summary>
+        public static async Task<LlmConnectionCheckResult> CheckConnectionAsync(
+            string baseUrl,
+            string apiKey,
+            string model,
+            int timeoutSeconds = 45,
+            CancellationToken cancellationToken = default,
+            LlmApiSurface apiSurface = LlmApiSurface.Auto,
+            LlmApiSurface declaredApiSurface = LlmApiSurface.Auto,
+            LlmEndpointDescriptor endpoint = null)
+        {
+            ILlmConnectionHttp? http = ConnectionHttp;
+            if (http == null)
+                return new LlmConnectionCheckResult
+                {
+                    Problem = LlmConnectionProblem.ServerError,
+                    Message = NoHttpSupportMessage,
+                    BaseUrl = LlmConnectionCheck.NormalizeBaseUrl(baseUrl: baseUrl),
+                    Model = (model ?? "").Trim()
+                };
+
+            bool inBrowser = Application.platform == RuntimePlatform.WebGLPlayer;
+            Func<string, string, LlmApiSurface, int?, string> buildProbeBody = null;
+#if COREAI_LLM
+            if (endpoint != null)
+            {
+                apiSurface = LlmEndpointClientFactory.ResolveReadinessSurface(descriptor: endpoint);
+                buildProbeBody = (prompt, chosenModel, surface, maxTokens) =>
+                {
+                    LlmEndpointDescriptor probe = FileLlmEndpointRegistryStore.CloneDescriptor(source: endpoint);
+                    probe.Model = chosenModel;
+                    OpenAiHttpOptions options = LlmEndpointClientFactory.BuildHttpOptions(descriptor: probe,
+                        sessionApiKey: apiKey, settings: (ICoreAISettings?)ResolveSettings() ?? new CoreAISettingsOptions());
+                    if (!maxTokens.HasValue) options.OverrideMaxTokens = false;
+                    using MeaiOpenAiChatClient builder = new(settings: options, transport: new UnityWebRequestOpenAiTransport(),
+                        log: CoreAI.Logging.NullLog.Instance);
+                    return builder.BuildConnectionProbeBody(prompt: prompt, surface: surface, maxTokens: maxTokens);
+                };
+            }
+#endif
+            return await LlmConnectionCheck.RunAsync(request: new LlmConnectionCheckRequest
+            {
+                BaseUrl = baseUrl ?? "",
+                ApiKey = apiKey ?? "",
+                Model = model ?? "",
+                ApiSurface = apiSurface,
+                DeclaredApiSurface = declaredApiSurface,
+                BuildProbeBody = buildProbeBody,
+                InBrowser = inBrowser,
+                PageUrl = inBrowser ? Application.absoluteURL : "",
+                CompletionTimeoutSeconds = timeoutSeconds <= 0 ? 45 : timeoutSeconds
+            }, http: http, cancellationToken: cancellationToken);
+        }
+
+        /// <summary>
+        /// Tests the server (<see cref="CheckConnectionAsync"/>) and, when it answered, makes it the backend of this
+        /// session at once, as <see cref="ApplyHttpApi(LlmExecutionMode,string,string,string,float?,int?,int?,bool?)"/>
+        /// does (a ClientLimited or ServerManagedApi backend keeps its mode, anything else becomes ClientOwnedApi):
+        /// every role on Automatic routing uses it from the next request. With <paramref name="remember"/> the
+        /// address and the model are also kept on this device (<see cref="RememberedBackendStore"/>) and
+        /// <see cref="RestoreRememberedBackend"/> uses them at the next start. This method keeps the key in the
+        /// session override only; the Hub can separately remember it in the device credential store.
+        /// </summary>
+        public static async Task<CoreAiConnectResult> ConnectHttpApiAsync(
+            string baseUrl,
+            string apiKey,
+            string model,
+            bool remember = true,
+            int timeoutSeconds = 45,
+            CancellationToken cancellationToken = default)
+        {
+            LlmConnectionCheckResult check =
+                await CheckConnectionAsync(baseUrl: baseUrl, apiKey: apiKey, model: model,
+                    timeoutSeconds: timeoutSeconds, cancellationToken: cancellationToken);
+            CoreAiConnectResult result = new() { Check = check };
+            if (!check.Ok) return result;
+
+            CoreAISettingsAsset? settings = ResolveSettings();
+            if (settings == null)
+            {
+                result.RememberProblem = "No CoreAI settings asset is available, so the server cannot be used.";
+                return result;
+            }
+
+            LlmExecutionMode current = settings.ExecutionMode;
+            LlmExecutionMode mode = LlmRememberedBackend.IsHttpMode(mode: current)
+                ? current
+                : LlmExecutionMode.ClientOwnedApi;
+            string key = (apiKey ?? "").Trim();
+            result.IsLive = ApplyHttpApi(mode: mode, baseUrl: check.BaseUrl, apiKey: key, model: check.Model);
+            result.Applied = true;
+            settings.SetSessionPendingKeyBackend(backend: null);
+            if (!remember) return result;
+
+            try
+            {
+                result.Remembered = RememberedBackendStore.Save(backend: CaptureRememberedHttp(settings: settings));
+                if (!result.Remembered)
+                    result.RememberProblem =
+                        "This page cannot keep settings (its storage is off), so the server is used until the page closes.";
             }
             catch (Exception ex)
             {
-                return new CoreAiModelListResult(false, Array.Empty<string>(), ex.Message);
+                // WHY contained: the server works; only keeping it for the next start failed, and that is said.
+                result.RememberProblem = "The server could not be kept on this device: " + ex.Message;
             }
+
+            return result;
+        }
+
+        /// <summary>The server remembered on this device; false when there is none.</summary>
+        public static bool TryGetRememberedBackend(out LlmRememberedBackend? backend)
+        {
+            backend = null;
+            try
+            {
+                if (RememberedBackendStore.TryLoad(backend: out LlmRememberedBackend loaded))
+                {
+                    backend = loaded;
+                    return true;
+                }
+            }
+            catch (Exception ex)
+            {
+                LogWarning(message: "Reading the remembered server failed: " + ex.Message);
+            }
+
+            return false;
+        }
+
+        /// <summary>Forgets the remembered server; the current session keeps whatever backend it uses now.</summary>
+        public static void ForgetRememberedBackend()
+        {
+            RememberedBackendStore.Clear();
+            ResolveSettings()?.SetSessionPendingKeyBackend(backend: null);
+        }
+
+        /// <summary>
+        /// Changes and remembers reasoning for the current HTTP backend without reconnecting or saving its key.
+        /// </summary>
+        public static bool SetThinking(LlmReasoningEffort effort, out string problem)
+        {
+            problem = "";
+            CoreAISettingsAsset settings = ResolveSettings();
+            if (settings == null)
+            {
+                problem = "No CoreAI settings are available.";
+                return false;
+            }
+
+            settings.SetSessionThinking(effort: effort);
+            try
+            {
+                LlmRememberedBackend remembered = settings.PendingKeyBackend ?? CaptureRememberedHttp(settings: settings);
+                remembered.Thinking = effort;
+                if (remembered.IsValid() && !RememberedBackendStore.Save(backend: remembered))
+                {
+                    problem = "Thinking changed for this session, but automatic persistence is not enabled.";
+                    return false;
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                problem = "Thinking changed for this session, but could not be saved: " + ex.Message;
+                return false;
+            }
+        }
+
+        private static LlmRememberedBackend CaptureRememberedHttp(CoreAISettingsAsset settings)
+        {
+            return new LlmRememberedBackend
+            {
+                Mode = settings.ExecutionMode, BaseUrl = settings.ApiBaseUrl, Model = settings.ModelName,
+                Thinking = settings.ReasoningEffort, NeedsKey = !string.IsNullOrEmpty(value: settings.ApiKey),
+                Temperature = settings.Temperature, OverrideTemperature = settings.OverrideTemperature,
+                MaxTokens = settings.OverrideMaxTokens ? settings.MaxTokens : 0,
+                RequestTimeoutSeconds = settings.RequestTimeoutSeconds
+            };
+        }
+
+        /// <summary>Restores the remembered server, reasoning and any separately remembered device credential.</summary>
+        public static CoreAiRememberedBackendRestore RestoreRememberedBackend()
+        {
+            CoreAISettingsAsset? settings = ResolveSettings();
+            if (settings == null || !TryGetRememberedBackend(backend: out LlmRememberedBackend? backend) ||
+                backend == null)
+                return CoreAiRememberedBackendRestore.NothingRemembered;
+
+            lock (SyncRoot)
+            {
+                settings.SetSessionThinking(effort: backend.Thinking);
+                string rememberedKey = CoreAiDeviceKeys.Get(id: CoreAiDeviceKeys.LegacySlot(baseUrl: backend.BaseUrl));
+                if (string.IsNullOrEmpty(value: rememberedKey) &&
+                    CoreAiDeviceKeys.SameOrigin(first: settings.ApiBaseUrl, second: backend.BaseUrl))
+                    rememberedKey = settings.ApiKey;
+                ApplySessionHttp(settings: settings, mode: backend.Mode, baseUrl: backend.BaseUrl,
+                    apiKey: rememberedKey, model: backend.Model, temperature: backend.Temperature,
+                    timeoutSeconds: backend.RequestTimeoutSeconds, maxTokens: backend.MaxTokens,
+                    overrideTemperature: backend.OverrideTemperature);
+                settings.SetSessionPendingKeyBackend(backend: null);
+
+                RebuildAndNotify(settings: settings);
+            }
+
+            return CoreAiRememberedBackendRestore.Applied;
         }
 
         /// <summary>
@@ -489,13 +918,10 @@ namespace CoreAI
         /// </summary>
         internal static string BuildModelsUrl(string baseUrl)
         {
-            string trimmed = (baseUrl ?? "").Trim().TrimEnd('/');
-            if (trimmed.Length == 0)
-            {
-                return "";
-            }
+            string trimmed = (baseUrl ?? "").Trim().TrimEnd(trimChar: '/');
+            if (trimmed.Length == 0) return "";
 
-            return trimmed.EndsWith("/models", StringComparison.OrdinalIgnoreCase)
+            return trimmed.EndsWith(value: "/models", comparisonType: StringComparison.OrdinalIgnoreCase)
                 ? trimmed
                 : trimmed + "/models";
         }
@@ -507,56 +933,36 @@ namespace CoreAI
         /// </summary>
         internal static IReadOnlyList<string> ParseModelIds(string json)
         {
-            List<string> ids = new();
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return ids;
-            }
-
-            try
-            {
-                Newtonsoft.Json.Linq.JToken root = Newtonsoft.Json.Linq.JToken.Parse(json);
-                Newtonsoft.Json.Linq.JToken? array =
-                    root is Newtonsoft.Json.Linq.JArray ? root : root["data"];
-                if (array is not Newtonsoft.Json.Linq.JArray items)
-                {
-                    return ids;
-                }
-
-                HashSet<string> seen = new(StringComparer.Ordinal);
-                foreach (Newtonsoft.Json.Linq.JToken item in items)
-                {
-                    string id = item is Newtonsoft.Json.Linq.JValue
-                        ? item.ToString()
-                        : (string?)item["id"] ?? "";
-                    id = id.Trim();
-                    if (id.Length > 0 && seen.Add(id))
-                    {
-                        ids.Add(id);
-                    }
-                }
-            }
-            catch (Newtonsoft.Json.JsonException)
-            {
-                // WHY: A non-JSON body (HTML error page, proxy notice) is a normal failure mode for a
-                // mistyped URL; treat it as "no models" and let the caller surface the raw HTTP status.
-            }
-
-            return ids;
-        }
-
-        private static string Truncate(string text, int max)
-        {
-            if (string.IsNullOrEmpty(text))
-            {
-                return "";
-            }
-
-            text = text.Replace("\r", " ").Replace("\n", " ").Trim();
-            return text.Length <= max ? text : text.Substring(0, max) + "…";
+            // WHY empty for a body that is not a list: an HTML error page or a proxy notice is a normal failure of a
+            // mistyped URL; the caller says what answered.
+            return LlmConnectionCheck.TryParseModelIds(json: json, ids: out List<string> ids)
+                ? ids
+                : new List<string>();
         }
 
         #region Internals
+
+        private static void ApplySessionHttp(
+            CoreAISettingsAsset settings,
+            LlmExecutionMode mode,
+            string baseUrl,
+            string apiKey,
+            string model,
+            float? temperature,
+            int? timeoutSeconds,
+            int? maxTokens,
+            bool? overrideTemperature)
+        {
+            settings.ApplySessionHttpApi(
+                mode: mode,
+                baseUrl: baseUrl,
+                key: apiKey,
+                model: model,
+                temperature: temperature ?? settings.Temperature,
+                timeoutSeconds: timeoutSeconds ?? settings.RequestTimeoutSeconds,
+                maxTokens: maxTokens ?? settings.MaxTokens,
+                overrideTemperature: overrideTemperature ?? settings.OverrideTemperature);
+        }
 
         private static bool MutateAndRebuild(Action<CoreAISettingsAsset> mutate)
         {
@@ -565,12 +971,12 @@ namespace CoreAI
                 CoreAISettingsAsset? settings = ResolveSettings();
                 if (settings == null)
                 {
-                    LogWarning("Backend mutation skipped: no CoreAISettingsAsset available.");
+                    LogWarning(message: "Backend mutation skipped: no CoreAISettingsAsset available.");
                     return false;
                 }
 
-                mutate(settings);
-                return RebuildAndNotify(settings);
+                mutate(obj: settings);
+                return RebuildAndNotify(settings: settings);
             }
         }
 
@@ -580,51 +986,57 @@ namespace CoreAI
         /// </summary>
         private static bool RebuildAndNotify(CoreAISettingsAsset settings)
         {
-            bool swapped = TryHotSwap(settings);
+            bool swapped = TryHotSwap(settings: settings);
             RaiseBackendChanged();
             return swapped;
         }
 
         private static bool TryHotSwap(CoreAISettingsAsset settings)
         {
-            if (!TryResolveScopeContainer(out CoreAILifetimeScope? scope) || scope?.Container == null)
-            {
+            if (!TryResolveScopeContainer(scope: out CoreAILifetimeScope? scope) || scope?.Container == null)
                 return false;
-            }
 
             try
             {
-                LlmClientRegistry? registry = scope.Container.Resolve(typeof(ILlmClientRegistry)) as LlmClientRegistry;
+                LlmClientRegistry? registry =
+                    scope.Container.Resolve(type: typeof(ILlmClientRegistry)) as LlmClientRegistry;
                 if (registry == null)
                 {
-                    LogWarning("Hot swap skipped: ILlmClientRegistry is not the built-in LlmClientRegistry.");
+                    LogWarning(message: "Hot swap skipped: ILlmClientRegistry is not the built-in LlmClientRegistry.");
                     return false;
                 }
 
-                IGameLogger logger = scope.Container.Resolve(typeof(IGameLogger)) as IGameLogger
+                IGameLogger logger = scope.Container.Resolve(type: typeof(IGameLogger)) as IGameLogger
                                      ?? GameLoggerUnscopedFallback.Instance;
                 IAgentMemoryStore? memoryStore =
-                    scope.Container.Resolve(typeof(IAgentMemoryStore)) as IAgentMemoryStore;
-                scope.Container.TryResolve<ILlmAgentProvider>(out ILlmAgentProvider agentProvider);
-                ILog log = scope.Container.Resolve(typeof(ILog)) as ILog ?? Log.Instance;
-                scope.Container.TryResolve<IUnityGatewayClientBinding>(out IUnityGatewayClientBinding gatewayBinding);
+                    scope.Container.Resolve(type: typeof(IAgentMemoryStore)) as IAgentMemoryStore;
+                scope.Container.TryResolve<ILlmAgentProvider>(resolved: out ILlmAgentProvider agentProvider);
+                ILog log = scope.Container.Resolve(type: typeof(ILog)) as ILog ?? Log.Instance;
+                scope.Container.TryResolve<IUnityGatewayClientBinding>(
+                    resolved: out IUnityGatewayClientBinding gatewayBinding);
 
                 ILlmClient rebuilt = LlmPipelineInstaller.BuildRoutedPrimaryClient(
-                    settings, logger, memoryStore, agentProvider, log, gatewayBinding);
-                try { registry.SetLegacyFallback(rebuilt); }
+                    settings: settings, logger: logger, memoryStore: memoryStore, agentProvider: agentProvider,
+                    log: log, gatewayBinding: gatewayBinding);
+                try
+                {
+                    registry.SetLegacyFallback(legacy: rebuilt);
+                }
                 catch
                 {
                     if (rebuilt is IOwnedGatewayClient owned && owned.OwnsGatewayResources) owned.Dispose();
                     throw;
                 }
-                logger.LogInfo(GameLogFeature.Llm,
-                    $"CoreAiBackend: active backend switched to {new CoreAiBackendStatus(settings.ExecutionMode, settings.ApiBaseUrl, settings.ModelName, settings.GgufModelPath, true)}");
+
+                logger.LogInfo(feature: GameLogFeature.Llm,
+                    message:
+                    $"CoreAiBackend: active backend switched to {new CoreAiBackendStatus(mode: settings.ExecutionMode, baseUrl: settings.ApiBaseUrl, model: settings.ModelName, ggufModelPath: settings.GgufModelPath, isLive: true)}");
                 return true;
             }
             catch (Exception ex)
             {
-                LogWarning($"Hot swap failed ({ex.GetType().Name}: {ex.Message}); " +
-                           "settings were still updated and apply on next bootstrap.");
+                LogWarning(message: $"Hot swap failed ({ex.GetType().Name}: {ex.Message}); " +
+                                    "settings were still updated and apply on next bootstrap.");
                 return false;
             }
         }
@@ -632,18 +1044,15 @@ namespace CoreAI
         private static void RaiseBackendChanged()
         {
             Action<CoreAiBackendStatus>? handlers = OnBackendChanged;
-            if (handlers == null)
-            {
-                return;
-            }
+            if (handlers == null) return;
 
             try
             {
-                handlers.Invoke(Status);
+                handlers.Invoke(obj: Status);
             }
             catch (Exception ex)
             {
-                LogWarning($"OnBackendChanged handler error: {ex.Message}");
+                LogWarning(message: $"OnBackendChanged handler error: {ex.Message}");
             }
         }
 
@@ -651,20 +1060,16 @@ namespace CoreAI
         {
             // WHY: Prefer the scope-registered asset (it is what the pipeline was built from); fall back to
             // the global instance so pre-bootstrap configuration still lands on the right object.
-            if (TryResolveScopeContainer(out CoreAILifetimeScope? scope) && scope?.Container != null)
-            {
+            if (TryResolveScopeContainer(scope: out CoreAILifetimeScope? scope) && scope?.Container != null)
                 try
                 {
-                    if (scope.Container.Resolve(typeof(ICoreAISettings)) is CoreAISettingsAsset fromScope)
-                    {
+                    if (scope.Container.Resolve(type: typeof(ICoreAISettings)) is CoreAISettingsAsset fromScope)
                         return fromScope;
-                    }
                 }
                 catch
                 {
                     /* fall through to the global instance */
                 }
-            }
 
             return CoreAISettingsAsset.Instance;
         }
@@ -672,14 +1077,12 @@ namespace CoreAI
         private static bool TryResolveRegistry(out ILlmClientRegistry? registry)
         {
             registry = null;
-            if (!TryResolveScopeContainer(out CoreAILifetimeScope? scope) || scope?.Container == null)
-            {
+            if (!TryResolveScopeContainer(scope: out CoreAILifetimeScope? scope) || scope?.Container == null)
                 return false;
-            }
 
             try
             {
-                registry = scope.Container.Resolve(typeof(ILlmClientRegistry)) as ILlmClientRegistry;
+                registry = scope.Container.Resolve(type: typeof(ILlmClientRegistry)) as ILlmClientRegistry;
                 return registry != null;
             }
             catch
@@ -690,13 +1093,15 @@ namespace CoreAI
 
         private static bool TryResolveScopeContainer(out CoreAILifetimeScope? scope)
         {
-            scope = UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(FindObjectsInactive.Include);
+            scope = UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(
+                findObjectsInactive: FindObjectsInactive.Include);
             return scope != null && scope.Container != null;
         }
 
         private static void LogWarning(string message)
         {
-            GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.Llm, $"[CoreAiBackend] {message}");
+            GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.Llm,
+                message: $"[CoreAiBackend] {message}");
         }
 
         #endregion

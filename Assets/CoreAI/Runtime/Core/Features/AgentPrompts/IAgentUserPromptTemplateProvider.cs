@@ -26,13 +26,12 @@ namespace CoreAI.Ai
         public bool TryGetUserTemplate(string roleId, out string template)
         {
             foreach (IAgentUserPromptTemplateProvider p in _chain)
-            {
-                if (p.TryGetUserTemplate(roleId, out string t) && !string.IsNullOrWhiteSpace(t))
+                if (p.TryGetUserTemplate(roleId: roleId, template: out string t) &&
+                    !string.IsNullOrWhiteSpace(value: t))
                 {
                     template = t;
                     return true;
                 }
-            }
 
             template = null;
             return false;

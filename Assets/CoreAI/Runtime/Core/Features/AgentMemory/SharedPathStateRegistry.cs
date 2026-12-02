@@ -18,10 +18,12 @@ namespace CoreAI.Ai
             Func<string, string> keyNormalizer = null, StringComparer keyComparer = null)
         {
             _retain = retain;
-            _capacity = Math.Max(1, capacity);
+            _capacity = Math.Max(val1: 1, val2: capacity);
             _keyNormalizer = keyNormalizer ?? Path.GetFullPath;
-            _entries = new Dictionary<string, Entry>(keyComparer ??
-                (Path.DirectorySeparatorChar == '\\' ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
+            _entries = new Dictionary<string, Entry>(comparer: keyComparer ??
+                                                               (Path.DirectorySeparatorChar == '\\'
+                                                                   ? StringComparer.OrdinalIgnoreCase
+                                                                   : StringComparer.Ordinal));
         }
 
         internal sealed class Entry
@@ -30,36 +32,51 @@ namespace CoreAI.Ai
             internal int Users;
         }
 
-        internal int Count { get { lock (_gate) return _entries.Count; } }
+        internal int Count
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return _entries.Count;
+                }
+            }
+        }
 
         internal int CountWhere(Func<T, bool> predicate)
         {
             lock (_gate)
             {
                 int count = 0;
-                foreach (Entry entry in _entries.Values) if (predicate(entry.State)) count++;
+                foreach (Entry entry in _entries.Values)
+                    if (predicate(arg: entry.State))
+                        count++;
                 return count;
             }
         }
 
         internal Lease Acquire(string path)
         {
-            string key = _keyNormalizer(path);
+            string key = _keyNormalizer(arg: path);
             lock (_gate)
             {
-                if (!_entries.TryGetValue(key, out Entry entry))
+                if (!_entries.TryGetValue(key: key, value: out Entry entry))
                 {
                     List<string> retired = new();
                     foreach (KeyValuePair<string, Entry> pair in _entries)
-                        if (pair.Value.Users == 0 && _retain?.Invoke(pair.Value.State) != true) retired.Add(pair.Key);
-                    foreach (string stale in retired) _entries.Remove(stale);
+                        if (pair.Value.Users == 0 && _retain?.Invoke(arg: pair.Value.State) != true)
+                            retired.Add(item: pair.Key);
+                    foreach (string stale in retired) _entries.Remove(key: stale);
                     if (_entries.Count >= _capacity)
-                        throw new InvalidOperationException("Shared storage path capacity is exhausted by active owners or pending confirmations.");
+                        throw new InvalidOperationException(
+                            message:
+                            "Shared storage path capacity is exhausted by active owners or pending confirmations.");
                     entry = new Entry();
-                    _entries.Add(key, entry);
+                    _entries.Add(key: key, value: entry);
                 }
+
                 entry.Users++;
-                return new Lease(this, key, entry);
+                return new Lease(owner: this, key: key, entry: entry);
             }
         }
 
@@ -68,7 +85,7 @@ namespace CoreAI.Ai
             lock (_gate)
             {
                 entry.Users--;
-                if (entry.Users == 0 && _retain?.Invoke(entry.State) != true) _entries.Remove(key);
+                if (entry.Users == 0 && _retain?.Invoke(arg: entry.State) != true) _entries.Remove(key: key);
             }
         }
 
@@ -77,6 +94,7 @@ namespace CoreAI.Ai
             private SharedPathStateRegistry<T> _owner;
             private readonly string _key;
             private readonly Entry _entry;
+
             internal Lease(SharedPathStateRegistry<T> owner, string key, Entry entry)
             {
                 _owner = owner;
@@ -85,12 +103,17 @@ namespace CoreAI.Ai
             }
 
             internal T State => _entry.State;
-            ~Lease() { Dispose(); }
+
+            ~Lease()
+            {
+                Dispose();
+            }
+
             public void Dispose()
             {
-                SharedPathStateRegistry<T> owner = Interlocked.Exchange(ref _owner, null);
-                owner?.Release(_key, _entry);
-                GC.SuppressFinalize(this);
+                SharedPathStateRegistry<T> owner = Interlocked.Exchange(location1: ref _owner, value: null);
+                owner?.Release(key: _key, entry: _entry);
+                GC.SuppressFinalize(obj: this);
             }
         }
     }

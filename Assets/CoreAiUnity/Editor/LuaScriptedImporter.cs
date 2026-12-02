@@ -16,15 +16,15 @@ namespace CoreAI.Editor
     /// reports a duplicate-importer error — delete one of them. The importer is text-only and has no
     /// dependency on the Lua runtime, so it works in no-Lua builds too.
     /// </remarks>
-    [ScriptedImporter(1, "lua")]
+    [ScriptedImporter(version: 1, ext: "lua")]
     public sealed class LuaScriptedImporter : ScriptedImporter
     {
         public override void OnImportAsset(AssetImportContext ctx)
         {
-            string source = File.ReadAllText(ctx.assetPath);
-            TextAsset asset = new(source);
-            ctx.AddObjectToAsset("main", asset);
-            ctx.SetMainObject(asset);
+            string source = File.ReadAllText(path: ctx.assetPath);
+            TextAsset asset = new(text: source);
+            ctx.AddObjectToAsset(identifier: "main", obj: asset);
+            ctx.SetMainObject(obj: asset);
         }
     }
 }

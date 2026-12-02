@@ -78,13 +78,14 @@ namespace CoreAI.Ai
         };
 
         /// <summary>Supported image media types (lower-case, normalized). Only these reach a vision model.</summary>
-        public static readonly IReadOnlyList<string> SupportedImageMediaTypes = Array.AsReadOnly(ImageMediaTypes);
+        public static readonly IReadOnlyList<string>
+            SupportedImageMediaTypes = Array.AsReadOnly(array: ImageMediaTypes);
 
         /// <summary>
         /// Media types (beyond the whole <c>text/*</c> family) that are treated as text and inlined into the
         /// prompt. Extend the extension map in <see cref="InferMediaTypeFromFileName"/> in lock-step.
         /// </summary>
-        public static readonly IReadOnlyList<string> SupportedTextMediaTypes = Array.AsReadOnly(TextMediaTypes);
+        public static readonly IReadOnlyList<string> SupportedTextMediaTypes = Array.AsReadOnly(array: TextMediaTypes);
 
         // WHY: A single text file inlined into the prompt is bounded so one oversized paste cannot blow the context window; images are not capped here because they ride the native image part, gated by the model.
         /// <summary>Maximum size (bytes, as given) of a single inlined text attachment.</summary>
@@ -94,12 +95,20 @@ namespace CoreAI.Ai
         public const int MaxTotalInlineTextBytes = 1024 * 1024;
 
         /// <summary>The one BOM-less, non-throwing UTF-8 codec every attachment path shares.</summary>
-        internal static readonly UTF8Encoding Utf8 = new(false, false);
+        internal static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false,
+            throwOnInvalidBytes: false);
 
-        private static readonly UnicodeEncoding Utf16Le = new(false, false, false);
-        private static readonly UnicodeEncoding Utf16Be = new(true, false, false);
-        private static readonly UTF32Encoding Utf32Le = new(false, false, false);
-        private static readonly UTF32Encoding Utf32Be = new(true, false, false);
+        private static readonly UnicodeEncoding Utf16Le = new(bigEndian: false, byteOrderMark: false,
+            throwOnInvalidBytes: false);
+
+        private static readonly UnicodeEncoding Utf16Be = new(bigEndian: true, byteOrderMark: false,
+            throwOnInvalidBytes: false);
+
+        private static readonly UTF32Encoding Utf32Le = new(bigEndian: false, byteOrderMark: false,
+            throwOnInvalidCharacters: false);
+
+        private static readonly UTF32Encoding Utf32Be = new(bigEndian: true, byteOrderMark: false,
+            throwOnInvalidCharacters: false);
 
         private readonly ReadOnlyMemory<byte> _memory;
         private readonly bool _hasData;
@@ -124,11 +133,10 @@ namespace CoreAI.Ai
             MediaType = mediaType ?? "";
             _memory = data;
             _hasData = true;
-            if (MemoryMarshal.TryGetArray(data, out ArraySegment<byte> segment) && segment.Array != null &&
+            if (MemoryMarshal.TryGetArray(memory: data, segment: out ArraySegment<byte> segment) &&
+                segment.Array != null &&
                 segment.Offset == 0 && segment.Count == segment.Array.Length)
-            {
                 _array = segment.Array;
-            }
         }
 
         private AiAttachment(string fileName, string mediaType, string text)
@@ -157,12 +165,9 @@ namespace CoreAI.Ai
         {
             get
             {
-                if (_array != null || !_hasData)
-                {
-                    return _array;
-                }
+                if (_array != null || !_hasData) return _array;
 
-                _array = _text != null ? Utf8.GetBytes(_text) : _memory.ToArray();
+                _array = _text != null ? Utf8.GetBytes(s: _text) : _memory.ToArray();
                 return _array;
             }
         }
@@ -182,19 +187,16 @@ namespace CoreAI.Ai
         /// <summary>The effective media type: <see cref="MediaType"/> when set (lower-case, without parameters),
         /// otherwise inferred from <see cref="FileName"/>. Empty when neither is available. Computed once.</summary>
         public string ResolvedMediaType =>
-            _resolvedMediaType ??= string.IsNullOrWhiteSpace(MediaType)
-                ? InferMediaTypeFromFileName(FileName)
-                : NormalizeMediaType(MediaType);
+            _resolvedMediaType ??= string.IsNullOrWhiteSpace(value: MediaType)
+                ? InferMediaTypeFromFileName(fileName: FileName)
+                : NormalizeMediaType(mediaType: MediaType);
 
         /// <summary>The routing category derived from <see cref="ResolvedMediaType"/>. Computed once.</summary>
         public AiAttachmentCategory Category
         {
             get
             {
-                if (_category < 0)
-                {
-                    _category = (int)Classify(ResolvedMediaType);
-                }
+                if (_category < 0) _category = (int)Classify(mediaType: ResolvedMediaType);
 
                 return (AiAttachmentCategory)_category;
             }
@@ -204,7 +206,7 @@ namespace CoreAI.Ai
         internal string InlineText => _text;
 
         /// <summary>Byte length of the inline payload, without materializing an array.</summary>
-        internal int InlineByteCount => _text != null ? Utf8.GetByteCount(_text) : _memory.Length;
+        internal int InlineByteCount => _text != null ? Utf8.GetByteCount(chars: _text) : _memory.Length;
 
         /// <summary>
         /// Creates an image attachment from raw bytes; the array is referenced, not copied — keep it unchanged
@@ -218,11 +220,12 @@ namespace CoreAI.Ai
         public static AiAttachment Image(byte[] data, string mediaType = "", string fileName = "")
         {
             if (data == null || data.Length == 0)
-            {
-                throw new ArgumentException("Image attachment requires non-empty Data.", nameof(data));
-            }
+                throw new ArgumentException(message: "Image attachment requires non-empty Data.",
+                    paramName: nameof(data));
 
-            return new AiAttachment(fileName, ResolveImageMediaType(data, mediaType, fileName), data, null);
+            return new AiAttachment(fileName: fileName,
+                mediaType: ResolveImageMediaType(data: data, mediaType: mediaType, fileName: fileName), data: data,
+                uri: null);
         }
 
         /// <summary>
@@ -235,11 +238,12 @@ namespace CoreAI.Ai
         public static AiAttachment Image(ReadOnlyMemory<byte> data, string mediaType = "", string fileName = "")
         {
             if (data.IsEmpty)
-            {
-                throw new ArgumentException("Image attachment requires non-empty data.", nameof(data));
-            }
+                throw new ArgumentException(message: "Image attachment requires non-empty data.",
+                    paramName: nameof(data));
 
-            return new AiAttachment(fileName, ResolveImageMediaType(data.Span, mediaType, fileName), data);
+            return new AiAttachment(fileName: fileName,
+                mediaType: ResolveImageMediaType(data: data.Span, mediaType: mediaType, fileName: fileName),
+                data: data);
         }
 
         /// <summary>Creates an image attachment that references a URI (vision-capable models only). A non-empty
@@ -247,17 +251,11 @@ namespace CoreAI.Ai
         /// <paramref name="fileName"/> at compose time.</summary>
         public static AiAttachment ImageUri(Uri uri, string mediaType = "", string fileName = "")
         {
-            if (uri == null)
-            {
-                throw new ArgumentNullException(nameof(uri));
-            }
+            if (uri == null) throw new ArgumentNullException(paramName: nameof(uri));
 
-            if (!string.IsNullOrWhiteSpace(mediaType))
-            {
-                RequireImageMediaType(mediaType);
-            }
+            if (!string.IsNullOrWhiteSpace(value: mediaType)) RequireImageMediaType(mediaType: mediaType);
 
-            return new AiAttachment(fileName, mediaType, null, uri);
+            return new AiAttachment(fileName: fileName, mediaType: mediaType, data: null, uri: uri);
         }
 
         /// <summary>
@@ -267,12 +265,9 @@ namespace CoreAI.Ai
         /// </summary>
         public static AiAttachment FromFile(string fileName, byte[] data, string mediaType = "")
         {
-            if (data == null)
-            {
-                throw new ArgumentNullException(nameof(data));
-            }
+            if (data == null) throw new ArgumentNullException(paramName: nameof(data));
 
-            return new AiAttachment(fileName, mediaType, data, null);
+            return new AiAttachment(fileName: fileName, mediaType: mediaType, data: data, uri: null);
         }
 
         /// <summary>
@@ -283,12 +278,11 @@ namespace CoreAI.Ai
         /// </summary>
         public static AiAttachment FromFile(string path, string mediaType = "")
         {
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                throw new ArgumentException("A file path is required.", nameof(path));
-            }
+            if (string.IsNullOrWhiteSpace(value: path))
+                throw new ArgumentException(message: "A file path is required.", paramName: nameof(path));
 
-            return new AiAttachment(Path.GetFileName(path), mediaType, File.ReadAllBytes(path), null);
+            return new AiAttachment(fileName: Path.GetFileName(path: path), mediaType: mediaType,
+                data: File.ReadAllBytes(path: path), uri: null);
         }
 
         /// <summary>Asynchronous <see cref="FromFile(string, string)"/>, for large files read off the caller's thread.</summary>
@@ -297,14 +291,13 @@ namespace CoreAI.Ai
             string mediaType = "",
             CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(path))
-            {
-                throw new ArgumentException("A file path is required.", nameof(path));
-            }
+            if (string.IsNullOrWhiteSpace(value: path))
+                throw new ArgumentException(message: "A file path is required.", paramName: nameof(path));
 
             // WHY: resuming on the caller's context keeps WebGL and Unity-API callers safe; the WebGL-unsafe ConfigureAwait(false) is banned by the async-primitives guard.
-            byte[] data = await File.ReadAllBytesAsync(path, cancellationToken);
-            return new AiAttachment(Path.GetFileName(path), mediaType, data, null);
+            byte[] data = await File.ReadAllBytesAsync(path: path, cancellationToken: cancellationToken);
+            return new AiAttachment(fileName: Path.GetFileName(path: path), mediaType: mediaType, data: data,
+                uri: null);
         }
 
         /// <summary>
@@ -316,44 +309,41 @@ namespace CoreAI.Ai
         /// </summary>
         public static AiAttachment FromStream(Stream stream, string mediaType = "", string fileName = "")
         {
-            if (stream == null)
-            {
-                throw new ArgumentNullException(nameof(stream));
-            }
+            if (stream == null) throw new ArgumentNullException(paramName: nameof(stream));
 
-            if (stream is MemoryStream memoryStream && memoryStream.TryGetBuffer(out ArraySegment<byte> buffer))
+            if (stream is MemoryStream memoryStream && memoryStream.TryGetBuffer(buffer: out ArraySegment<byte> buffer))
             {
-                int start = (int)Math.Min(memoryStream.Position, buffer.Count);
-                ReadOnlyMemory<byte> rest = new(buffer.Array, buffer.Offset + start, buffer.Count - start);
+                int start = (int)Math.Min(val1: memoryStream.Position, val2: buffer.Count);
+                ReadOnlyMemory<byte> rest = new(array: buffer.Array, start: buffer.Offset + start,
+                    length: buffer.Count - start);
                 memoryStream.Position = buffer.Count;
-                return new AiAttachment(fileName, mediaType, rest);
+                return new AiAttachment(fileName: fileName, mediaType: mediaType, data: rest);
             }
 
             if (stream.CanSeek)
             {
-                long remaining = Math.Max(0L, stream.Length - stream.Position);
+                long remaining = Math.Max(val1: 0L, val2: stream.Length - stream.Position);
                 byte[] data = new byte[checked((int)remaining)];
                 int read = 0;
                 while (read < data.Length)
                 {
-                    int n = stream.Read(data, read, data.Length - read);
-                    if (n <= 0)
-                    {
-                        break;
-                    }
+                    int n = stream.Read(buffer: data, offset: read, count: data.Length - read);
+                    if (n <= 0) break;
 
                     read += n;
                 }
 
                 return read == data.Length
-                    ? new AiAttachment(fileName, mediaType, data, null)
-                    : new AiAttachment(fileName, mediaType, new ReadOnlyMemory<byte>(data, 0, read));
+                    ? new AiAttachment(fileName: fileName, mediaType: mediaType, data: data, uri: null)
+                    : new AiAttachment(fileName: fileName, mediaType: mediaType,
+                        data: new ReadOnlyMemory<byte>(array: data, start: 0, length: read));
             }
 
             MemoryStream copy = new();
-            stream.CopyTo(copy);
-            copy.TryGetBuffer(out ArraySegment<byte> copied);
-            return new AiAttachment(fileName, mediaType, new ReadOnlyMemory<byte>(copied.Array, 0, copied.Count));
+            stream.CopyTo(destination: copy);
+            copy.TryGetBuffer(buffer: out ArraySegment<byte> copied);
+            return new AiAttachment(fileName: fileName, mediaType: mediaType,
+                data: new ReadOnlyMemory<byte>(array: copied.Array, start: 0, length: copied.Count));
         }
 
         /// <summary>
@@ -364,42 +354,34 @@ namespace CoreAI.Ai
         /// </summary>
         public static AiAttachment FromText(string fileName, string text, string mediaType = "")
         {
-            if (text == null)
-            {
-                throw new ArgumentNullException(nameof(text));
-            }
+            if (text == null) throw new ArgumentNullException(paramName: nameof(text));
 
-            if (!string.IsNullOrWhiteSpace(mediaType))
+            if (!string.IsNullOrWhiteSpace(value: mediaType))
             {
-                if (Classify(mediaType) != AiAttachmentCategory.Text)
-                {
+                if (Classify(mediaType: mediaType) != AiAttachmentCategory.Text)
                     throw new ArgumentException(
-                        $"FromText needs a text media type; '{mediaType}' is not one.", nameof(mediaType));
-                }
+                        message: $"FromText needs a text media type; '{mediaType}' is not one.",
+                        paramName: nameof(mediaType));
             }
-            else if (Classify(InferMediaTypeFromFileName(fileName)) != AiAttachmentCategory.Text)
+            else if (Classify(mediaType: InferMediaTypeFromFileName(fileName: fileName)) != AiAttachmentCategory.Text)
             {
                 mediaType = "text/plain";
             }
 
-            return new AiAttachment(fileName, mediaType, text);
+            return new AiAttachment(fileName: fileName, mediaType: mediaType, text: text);
         }
 
         /// <summary>Creates an attachment from base64 text (no <c>data:</c> prefix), decoded once into an exact-size array.</summary>
         /// <exception cref="FormatException">The text is not valid base64.</exception>
         public static AiAttachment FromBase64(string base64, string mediaType, string fileName = "")
         {
-            if (base64 == null)
-            {
-                throw new ArgumentNullException(nameof(base64));
-            }
+            if (base64 == null) throw new ArgumentNullException(paramName: nameof(base64));
 
-            if (!TryDecodeBase64(base64.AsSpan(), int.MaxValue, out ReadOnlyMemory<byte> bytes))
-            {
-                throw new FormatException("The attachment payload is not valid base64.");
-            }
+            if (!TryDecodeBase64(base64: base64.AsSpan(), maxDecodedBytes: int.MaxValue,
+                    bytes: out ReadOnlyMemory<byte> bytes))
+                throw new FormatException(message: "The attachment payload is not valid base64.");
 
-            return new AiAttachment(fileName, mediaType, bytes);
+            return new AiAttachment(fileName: fileName, mediaType: mediaType, data: bytes);
         }
 
         /// <summary>
@@ -410,11 +392,9 @@ namespace CoreAI.Ai
         /// <exception cref="FormatException">The text is not a base64 data URL.</exception>
         public static AiAttachment FromDataUrl(string dataUrl, string fileName = "")
         {
-            if (!TryFromDataUrl(dataUrl, out AiAttachment attachment, fileName))
-            {
+            if (!TryFromDataUrl(dataUrl: dataUrl, attachment: out AiAttachment attachment, fileName: fileName))
                 throw new FormatException(
-                    "Expected a data URL of the form data:<media-type>[;parameters];base64,<payload>.");
-            }
+                    message: "Expected a data URL of the form data:<media-type>[;parameters];base64,<payload>.");
 
             return attachment;
         }
@@ -423,12 +403,11 @@ namespace CoreAI.Ai
         public static bool TryFromDataUrl(string dataUrl, out AiAttachment attachment, string fileName = "")
         {
             attachment = null;
-            if (!TryDecodeDataUrl(dataUrl, int.MaxValue, false, out ReadOnlyMemory<byte> bytes, out string mediaType))
-            {
+            if (!TryDecodeDataUrl(dataUrl: dataUrl, maxDecodedBytes: int.MaxValue, imagesOnly: false,
+                    bytes: out ReadOnlyMemory<byte> bytes, mediaType: out string mediaType))
                 return false;
-            }
 
-            attachment = new AiAttachment(fileName, mediaType, bytes);
+            attachment = new AiAttachment(fileName: fileName, mediaType: mediaType, data: bytes);
             return true;
         }
 
@@ -437,30 +416,26 @@ namespace CoreAI.Ai
         /// </summary>
         public static AiAttachmentCategory Classify(string mediaType)
         {
-            if (string.IsNullOrWhiteSpace(mediaType))
-            {
-                return AiAttachmentCategory.Unsupported;
-            }
+            if (string.IsNullOrWhiteSpace(value: mediaType)) return AiAttachmentCategory.Unsupported;
 
-            string normalized = NormalizeMediaType(mediaType);
-            if (IndexOf(ImageMediaTypes, normalized) >= 0)
-            {
-                return AiAttachmentCategory.Image;
-            }
+            string normalized = NormalizeMediaType(mediaType: mediaType);
+            if (IndexOf(values: ImageMediaTypes, value: normalized) >= 0) return AiAttachmentCategory.Image;
 
-            return IsNormalizedTextMediaType(normalized) ? AiAttachmentCategory.Text : AiAttachmentCategory.Unsupported;
+            return IsNormalizedTextMediaType(normalized: normalized)
+                ? AiAttachmentCategory.Text
+                : AiAttachmentCategory.Unsupported;
         }
 
         /// <summary>True when <paramref name="mediaType"/> is one of the supported image media types.</summary>
         public static bool IsSupportedImageMediaType(string mediaType)
         {
-            return IndexOf(ImageMediaTypes, NormalizeMediaType(mediaType)) >= 0;
+            return IndexOf(values: ImageMediaTypes, value: NormalizeMediaType(mediaType: mediaType)) >= 0;
         }
 
         /// <summary>True when <paramref name="mediaType"/> is treated as text (inlined into the prompt).</summary>
         public static bool IsTextMediaType(string mediaType)
         {
-            return IsNormalizedTextMediaType(NormalizeMediaType(mediaType));
+            return IsNormalizedTextMediaType(normalized: NormalizeMediaType(mediaType: mediaType));
         }
 
         /// <summary>
@@ -471,20 +446,16 @@ namespace CoreAI.Ai
         /// </summary>
         public static string NormalizeMediaType(string mediaType)
         {
-            if (string.IsNullOrWhiteSpace(mediaType))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: mediaType)) return "";
 
-            int parameters = mediaType.IndexOf(';');
-            string head = parameters >= 0 ? mediaType.Substring(0, parameters) : mediaType;
-            if (string.IsNullOrWhiteSpace(head))
-            {
-                return "";
-            }
+            int parameters = mediaType.IndexOf(value: ';');
+            string head = parameters >= 0 ? mediaType.Substring(startIndex: 0, length: parameters) : mediaType;
+            if (string.IsNullOrWhiteSpace(value: head)) return "";
 
-            string trimmed = IsCanonical(head) ? head : head.Trim().ToLowerInvariant();
-            return string.Equals(trimmed, "image/jpg", StringComparison.Ordinal) ? "image/jpeg" : trimmed;
+            string trimmed = IsCanonical(mediaType: head) ? head : head.Trim().ToLowerInvariant();
+            return string.Equals(a: trimmed, b: "image/jpg", comparisonType: StringComparison.Ordinal)
+                ? "image/jpeg"
+                : trimmed;
         }
 
         /// <summary>
@@ -494,18 +465,12 @@ namespace CoreAI.Ai
         /// </summary>
         public static string InferMediaTypeFromFileName(string fileName)
         {
-            if (string.IsNullOrWhiteSpace(fileName))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: fileName)) return "";
 
-            int dot = fileName.LastIndexOf('.');
-            if (dot < 0 || dot == fileName.Length - 1)
-            {
-                return "";
-            }
+            int dot = fileName.LastIndexOf(value: '.');
+            if (dot < 0 || dot == fileName.Length - 1) return "";
 
-            string ext = fileName.Substring(dot + 1).Trim().ToLowerInvariant();
+            string ext = fileName.Substring(startIndex: dot + 1).Trim().ToLowerInvariant();
             return ext switch
             {
                 // Images
@@ -543,11 +508,11 @@ namespace CoreAI.Ai
         /// </summary>
         public string DescribeForHistory()
         {
-            string name = string.IsNullOrWhiteSpace(FileName) ? "(unnamed)" : FileName.Trim();
-            string type = string.IsNullOrWhiteSpace(ResolvedMediaType) ? "unknown" : ResolvedMediaType;
+            string name = string.IsNullOrWhiteSpace(value: FileName) ? "(unnamed)" : FileName.Trim();
+            string type = string.IsNullOrWhiteSpace(value: ResolvedMediaType) ? "unknown" : ResolvedMediaType;
             int bytes = _hasData ? InlineByteCount : 0;
             return bytes > 0
-                ? $"[attachment: {name} {type} {FormatSize(bytes)}]"
+                ? $"[attachment: {name} {type} {FormatSize(bytes: bytes)}]"
                 : $"[attachment: {name} {type}]";
         }
 
@@ -561,37 +526,39 @@ namespace CoreAI.Ai
         internal Encoding ResolveTextEncoding(ReadOnlySpan<byte> data, out int byteOrderMarkLength)
         {
             byteOrderMarkLength = 0;
-            if (data.Length >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF)
+            if (data.Length >= 3 && data[index: 0] == 0xEF && data[index: 1] == 0xBB && data[index: 2] == 0xBF)
             {
                 byteOrderMarkLength = 3;
                 return Utf8;
             }
 
-            if (data.Length >= 4 && data[0] == 0xFF && data[1] == 0xFE && data[2] == 0 && data[3] == 0)
+            if (data.Length >= 4 && data[index: 0] == 0xFF && data[index: 1] == 0xFE && data[index: 2] == 0 &&
+                data[index: 3] == 0)
             {
                 byteOrderMarkLength = 4;
                 return Utf32Le;
             }
 
-            if (data.Length >= 4 && data[0] == 0 && data[1] == 0 && data[2] == 0xFE && data[3] == 0xFF)
+            if (data.Length >= 4 && data[index: 0] == 0 && data[index: 1] == 0 && data[index: 2] == 0xFE &&
+                data[index: 3] == 0xFF)
             {
                 byteOrderMarkLength = 4;
                 return Utf32Be;
             }
 
-            if (data.Length >= 2 && data[0] == 0xFF && data[1] == 0xFE)
+            if (data.Length >= 2 && data[index: 0] == 0xFF && data[index: 1] == 0xFE)
             {
                 byteOrderMarkLength = 2;
                 return Utf16Le;
             }
 
-            if (data.Length >= 2 && data[0] == 0xFE && data[1] == 0xFF)
+            if (data.Length >= 2 && data[index: 0] == 0xFE && data[index: 1] == 0xFF)
             {
                 byteOrderMarkLength = 2;
                 return Utf16Be;
             }
 
-            return EncodingForCharset(data, ReadCharset(MediaType));
+            return EncodingForCharset(data: data, charset: ReadCharset(mediaType: MediaType));
         }
 
         /// <summary>
@@ -612,49 +579,38 @@ namespace CoreAI.Ai
             const string Base64Marker = ";base64";
             bytes = default;
             mediaType = null;
-            if (string.IsNullOrEmpty(dataUrl) || !dataUrl.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: dataUrl) ||
+                !dataUrl.StartsWith(value: "data:", comparisonType: StringComparison.OrdinalIgnoreCase)) return false;
 
-            int comma = dataUrl.IndexOf(',');
+            int comma = dataUrl.IndexOf(value: ',');
             int marker = comma - Base64Marker.Length;
             if (marker <= 5 ||
-                !dataUrl.AsSpan(marker, Base64Marker.Length).Equals(Base64Marker.AsSpan(),
-                    StringComparison.OrdinalIgnoreCase))
-            {
+                !dataUrl.AsSpan(start: marker, length: Base64Marker.Length).Equals(other: Base64Marker.AsSpan(),
+                    comparisonType: StringComparison.OrdinalIgnoreCase))
                 return false;
-            }
 
-            ReadOnlySpan<char> header = dataUrl.AsSpan(5, marker - 5);
-            int typeEnd = header.IndexOf(';');
-            ReadOnlySpan<char> type = (typeEnd >= 0 ? header.Slice(0, typeEnd) : header).Trim();
-            if (type.IsEmpty)
-            {
-                return false;
-            }
+            ReadOnlySpan<char> header = dataUrl.AsSpan(start: 5, length: marker - 5);
+            int typeEnd = header.IndexOf(value: ';');
+            ReadOnlySpan<char> type = (typeEnd >= 0 ? header.Slice(start: 0, length: typeEnd) : header).Trim();
+            if (type.IsEmpty) return false;
 
             string canonical = null;
             for (int i = 0; i < ImageMediaTypes.Length; i++)
-            {
-                if (type.Equals(ImageMediaTypes[i].AsSpan(), StringComparison.OrdinalIgnoreCase))
+                if (type.Equals(other: ImageMediaTypes[i].AsSpan(), comparisonType: StringComparison.OrdinalIgnoreCase))
                 {
                     canonical = ImageMediaTypes[i];
                     break;
                 }
-            }
 
             if (canonical == null)
             {
-                if (imagesOnly)
-                {
-                    return false;
-                }
+                if (imagesOnly) return false;
 
-                canonical = typeEnd >= 0 ? header.ToString() : NormalizeMediaType(type.ToString());
+                canonical = typeEnd >= 0 ? header.ToString() : NormalizeMediaType(mediaType: type.ToString());
             }
 
-            if (!TryDecodeBase64(dataUrl.AsSpan(comma + 1), maxDecodedBytes, out bytes) || bytes.IsEmpty)
+            if (!TryDecodeBase64(base64: dataUrl.AsSpan(start: comma + 1), maxDecodedBytes: maxDecodedBytes,
+                    bytes: out bytes) || bytes.IsEmpty)
             {
                 bytes = default;
                 return false;
@@ -670,7 +626,8 @@ namespace CoreAI.Ai
         /// estimate too small). Input whose decoded size would exceed <paramref name="maxDecodedBytes"/> is
         /// refused without being decoded.
         /// </summary>
-        internal static bool TryDecodeBase64(ReadOnlySpan<char> base64, int maxDecodedBytes, out ReadOnlyMemory<byte> bytes)
+        internal static bool TryDecodeBase64(ReadOnlySpan<char> base64, int maxDecodedBytes,
+            out ReadOnlyMemory<byte> bytes)
         {
             bytes = default;
             int length = base64.Length;
@@ -681,28 +638,22 @@ namespace CoreAI.Ai
             }
 
             int padding = 0;
-            if (base64[length - 1] == '=')
+            if (base64[index: length - 1] == '=')
             {
                 padding++;
-                if (length > 1 && base64[length - 2] == '=')
-                {
-                    padding++;
-                }
+                if (length > 1 && base64[index: length - 2] == '=') padding++;
             }
 
             long estimate = length % 4 == 0 ? length / 4 * 3L - padding : (length + 3L) / 4 * 3;
-            if (estimate > maxDecodedBytes && SignificantUpperBound(base64) - 2 > maxDecodedBytes)
-            {
-                return false;
-            }
+            if (estimate > maxDecodedBytes && SignificantUpperBound(base64: base64) - 2 > maxDecodedBytes) return false;
 
             byte[] buffer = new byte[estimate];
-            if (!Convert.TryFromBase64Chars(base64, buffer, out int written) || written > maxDecodedBytes)
-            {
-                return false;
-            }
+            if (!Convert.TryFromBase64Chars(chars: base64, bytes: buffer, bytesWritten: out int written) ||
+                written > maxDecodedBytes) return false;
 
-            bytes = written == buffer.Length ? buffer : new ReadOnlyMemory<byte>(buffer, 0, written);
+            bytes = written == buffer.Length
+                ? buffer
+                : new ReadOnlyMemory<byte>(array: buffer, start: 0, length: written);
             return true;
         }
 
@@ -712,12 +663,8 @@ namespace CoreAI.Ai
         {
             int significant = 0;
             for (int i = 0; i < base64.Length; i++)
-            {
-                if (!char.IsWhiteSpace(base64[i]))
-                {
+                if (!char.IsWhiteSpace(c: base64[index: i]))
                     significant++;
-                }
-            }
 
             return (significant + 3L) / 4 * 3;
         }
@@ -725,68 +672,60 @@ namespace CoreAI.Ai
         /// <summary>The media type an <see cref="Image(byte[], string, string)"/> call resolves to, or a clear throw.</summary>
         private static string ResolveImageMediaType(ReadOnlySpan<byte> data, string mediaType, string fileName)
         {
-            if (!string.IsNullOrWhiteSpace(mediaType))
+            if (!string.IsNullOrWhiteSpace(value: mediaType))
             {
-                RequireImageMediaType(mediaType);
+                RequireImageMediaType(mediaType: mediaType);
                 return mediaType;
             }
 
-            string sniffed = SniffImageMediaType(data);
-            if (sniffed != null)
-            {
-                return sniffed;
-            }
+            string sniffed = SniffImageMediaType(data: data);
+            if (sniffed != null) return sniffed;
 
-            string inferred = InferMediaTypeFromFileName(fileName);
-            if (IndexOf(ImageMediaTypes, inferred) >= 0)
-            {
-                return inferred;
-            }
+            string inferred = InferMediaTypeFromFileName(fileName: fileName);
+            if (IndexOf(values: ImageMediaTypes, value: inferred) >= 0) return inferred;
 
             throw new ArgumentException(
+                message:
                 "AiAttachment.Image could not detect the image type: the bytes are not PNG, JPEG, GIF or WEBP" +
-                (string.IsNullOrWhiteSpace(fileName) ? "" : $" and '{fileName}' has no image extension") +
-                ". Pass the media type (" + string.Join(", ", ImageMediaTypes) + ") or use AiAttachment.FromFile " +
-                "for other files.", nameof(mediaType));
+                (string.IsNullOrWhiteSpace(value: fileName) ? "" : $" and '{fileName}' has no image extension") +
+                ". Pass the media type (" + string.Join(separator: ", ", value: ImageMediaTypes) +
+                ") or use AiAttachment.FromFile " +
+                "for other files.", paramName: nameof(mediaType));
         }
 
         private static void RequireImageMediaType(string mediaType)
         {
-            if (Classify(mediaType) != AiAttachmentCategory.Image)
-            {
+            if (Classify(mediaType: mediaType) != AiAttachmentCategory.Image)
                 throw new ArgumentException(
-                    $"AiAttachment.Image needs an image media type ({string.Join(", ", ImageMediaTypes)}); " +
+                    message:
+                    $"AiAttachment.Image needs an image media type ({string.Join(separator: ", ", value: ImageMediaTypes)}); " +
                     $"'{mediaType}' is not one. Use AiAttachment.FromFile or AiAttachment.FromText for text files.",
-                    nameof(mediaType));
-            }
+                    paramName: nameof(mediaType));
         }
 
         /// <summary>The canonical image type from the file signature, or null when it is none of the supported ones.</summary>
         internal static string SniffImageMediaType(ReadOnlySpan<byte> data)
         {
-            if (data.Length >= 8 && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47 &&
-                data[4] == 0x0D && data[5] == 0x0A && data[6] == 0x1A && data[7] == 0x0A)
-            {
+            if (data.Length >= 8 && data[index: 0] == 0x89 && data[index: 1] == 0x50 && data[index: 2] == 0x4E &&
+                data[index: 3] == 0x47 &&
+                data[index: 4] == 0x0D && data[index: 5] == 0x0A && data[index: 6] == 0x1A && data[index: 7] == 0x0A)
                 return ImageMediaTypes[0];
-            }
 
-            if (data.Length >= 3 && data[0] == 0xFF && data[1] == 0xD8 && data[2] == 0xFF)
-            {
+            if (data.Length >= 3 && data[index: 0] == 0xFF && data[index: 1] == 0xD8 && data[index: 2] == 0xFF)
                 return ImageMediaTypes[1];
-            }
 
-            if (data.Length >= 12 && data[0] == (byte)'R' && data[1] == (byte)'I' && data[2] == (byte)'F' &&
-                data[3] == (byte)'F' && data[8] == (byte)'W' && data[9] == (byte)'E' && data[10] == (byte)'B' &&
-                data[11] == (byte)'P')
-            {
+            if (data.Length >= 12 && data[index: 0] == (byte)'R' && data[index: 1] == (byte)'I' &&
+                data[index: 2] == (byte)'F' &&
+                data[index: 3] == (byte)'F' && data[index: 8] == (byte)'W' && data[index: 9] == (byte)'E' &&
+                data[index: 10] == (byte)'B' &&
+                data[index: 11] == (byte)'P')
                 return ImageMediaTypes[2];
-            }
 
-            if (data.Length >= 6 && data[0] == (byte)'G' && data[1] == (byte)'I' && data[2] == (byte)'F' &&
-                data[3] == (byte)'8' && (data[4] == (byte)'7' || data[4] == (byte)'9') && data[5] == (byte)'a')
-            {
+            if (data.Length >= 6 && data[index: 0] == (byte)'G' && data[index: 1] == (byte)'I' &&
+                data[index: 2] == (byte)'F' &&
+                data[index: 3] == (byte)'8' && (data[index: 4] == (byte)'7' || data[index: 4] == (byte)'9') &&
+                data[index: 5] == (byte)'a')
                 return ImageMediaTypes[3];
-            }
 
             return null;
         }
@@ -794,24 +733,19 @@ namespace CoreAI.Ai
         /// <summary>The value of the <c>charset</c> parameter of a media type, unquoted and trimmed; empty when absent.</summary>
         private static ReadOnlySpan<char> ReadCharset(string mediaType)
         {
-            if (string.IsNullOrEmpty(mediaType))
-            {
-                return ReadOnlySpan<char>.Empty;
-            }
+            if (string.IsNullOrEmpty(value: mediaType)) return ReadOnlySpan<char>.Empty;
 
             ReadOnlySpan<char> rest = mediaType.AsSpan();
-            int semicolon = rest.IndexOf(';');
+            int semicolon = rest.IndexOf(value: ';');
             while (semicolon >= 0)
             {
-                rest = rest.Slice(semicolon + 1);
-                semicolon = rest.IndexOf(';');
-                ReadOnlySpan<char> parameter = (semicolon >= 0 ? rest.Slice(0, semicolon) : rest).Trim();
-                int equals = parameter.IndexOf('=');
-                if (equals > 0 && parameter.Slice(0, equals).Trim().Equals("charset".AsSpan(),
-                        StringComparison.OrdinalIgnoreCase))
-                {
-                    return parameter.Slice(equals + 1).Trim().Trim('"').Trim();
-                }
+                rest = rest.Slice(start: semicolon + 1);
+                semicolon = rest.IndexOf(value: ';');
+                ReadOnlySpan<char> parameter = (semicolon >= 0 ? rest.Slice(start: 0, length: semicolon) : rest).Trim();
+                int equals = parameter.IndexOf(value: '=');
+                if (equals > 0 && parameter.Slice(start: 0, length: equals).Trim().Equals(other: "charset".AsSpan(),
+                        comparisonType: StringComparison.OrdinalIgnoreCase))
+                    return parameter.Slice(start: equals + 1).Trim().Trim(trimChar: '"').Trim();
             }
 
             return ReadOnlySpan<char>.Empty;
@@ -819,43 +753,28 @@ namespace CoreAI.Ai
 
         private Encoding EncodingForCharset(ReadOnlySpan<byte> data, ReadOnlySpan<char> charset)
         {
-            if (charset.IsEmpty || IsAny(charset, "utf-8", "utf8", "us-ascii", "ascii"))
-            {
-                return Utf8;
-            }
+            if (charset.IsEmpty || IsAny(value: charset, a: "utf-8", b: "utf8", c: "us-ascii", d: "ascii")) return Utf8;
 
-            if (IsAny(charset, "utf-16le", "unicode", "ucs-2"))
-            {
-                return Utf16Le;
-            }
+            if (IsAny(value: charset, a: "utf-16le", b: "unicode", c: "ucs-2")) return Utf16Le;
 
-            if (IsAny(charset, "utf-16be", "unicodefffe"))
-            {
-                return Utf16Be;
-            }
+            if (IsAny(value: charset, a: "utf-16be", b: "unicodefffe")) return Utf16Be;
 
-            if (IsAny(charset, "utf-16", "utf16"))
-            {
-                return LooksBigEndian(data, 2) ? Utf16Be : Utf16Le;
-            }
+            if (IsAny(value: charset, a: "utf-16", b: "utf16"))
+                return LooksBigEndian(data: data, unit: 2) ? Utf16Be : Utf16Le;
 
-            if (IsAny(charset, "utf-32le", "utf-32", "utf32"))
-            {
-                return IsAny(charset, "utf-32le") || !LooksBigEndian(data, 4) ? Utf32Le : Utf32Be;
-            }
+            if (IsAny(value: charset, a: "utf-32le", b: "utf-32", c: "utf32"))
+                return IsAny(value: charset, a: "utf-32le") || !LooksBigEndian(data: data, unit: 4) ? Utf32Le : Utf32Be;
 
-            if (IsAny(charset, "utf-32be"))
-            {
-                return Utf32Be;
-            }
+            if (IsAny(value: charset, a: "utf-32be")) return Utf32Be;
 
             try
             {
-                return Encoding.GetEncoding(charset.ToString());
+                return Encoding.GetEncoding(name: charset.ToString());
             }
             catch (Exception ex) when (ex is ArgumentException or NotSupportedException)
             {
                 throw new ArgumentException(
+                    message:
                     $"Text attachment '{DescribeName()}' declares charset '{charset.ToString()}', which this runtime " +
                     "cannot decode. Convert the file to UTF-8 or declare a supported charset (utf-8, utf-16, utf-32, " +
                     "iso-8859-1).");
@@ -870,18 +789,11 @@ namespace CoreAI.Ai
         {
             int leading = 0;
             int trailing = 0;
-            int limit = Math.Min(data.Length - data.Length % unit, 4096);
+            int limit = Math.Min(val1: data.Length - data.Length % unit, val2: 4096);
             for (int i = 0; i < limit; i += unit)
-            {
-                if (data[i] == 0 && data[i + unit - 1] != 0)
-                {
+                if (data[index: i] == 0 && data[index: i + unit - 1] != 0)
                     leading++;
-                }
-                else if (data[i] != 0 && data[i + unit - 1] == 0)
-                {
-                    trailing++;
-                }
-            }
+                else if (data[index: i] != 0 && data[index: i + unit - 1] == 0) trailing++;
 
             return leading > trailing;
         }
@@ -889,49 +801,41 @@ namespace CoreAI.Ai
         private static bool IsAny(ReadOnlySpan<char> value, string a, string b = null, string c = null,
             string d = null)
         {
-            return value.Equals(a.AsSpan(), StringComparison.OrdinalIgnoreCase) ||
-                   (b != null && value.Equals(b.AsSpan(), StringComparison.OrdinalIgnoreCase)) ||
-                   (c != null && value.Equals(c.AsSpan(), StringComparison.OrdinalIgnoreCase)) ||
-                   (d != null && value.Equals(d.AsSpan(), StringComparison.OrdinalIgnoreCase));
+            return value.Equals(other: a.AsSpan(), comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                   (b != null && value.Equals(other: b.AsSpan(), comparisonType: StringComparison.OrdinalIgnoreCase)) ||
+                   (c != null && value.Equals(other: c.AsSpan(), comparisonType: StringComparison.OrdinalIgnoreCase)) ||
+                   (d != null && value.Equals(other: d.AsSpan(), comparisonType: StringComparison.OrdinalIgnoreCase));
         }
 
         private string DescribeName()
         {
-            return string.IsNullOrWhiteSpace(FileName) ? "(unnamed)" : FileName.Trim();
+            return string.IsNullOrWhiteSpace(value: FileName) ? "(unnamed)" : FileName.Trim();
         }
 
         private static bool IsNormalizedTextMediaType(string normalized)
         {
-            return normalized.StartsWith("text/", StringComparison.Ordinal) || IndexOf(TextMediaTypes, normalized) >= 0;
+            return normalized.StartsWith(value: "text/", comparisonType: StringComparison.Ordinal) ||
+                   IndexOf(values: TextMediaTypes, value: normalized) >= 0;
         }
 
         private static int IndexOf(string[] values, string value)
         {
             for (int i = 0; i < values.Length; i++)
-            {
-                if (string.Equals(values[i], value, StringComparison.Ordinal))
-                {
+                if (string.Equals(a: values[i], b: value, comparisonType: StringComparison.Ordinal))
                     return i;
-                }
-            }
 
             return -1;
         }
 
         private static bool IsCanonical(string mediaType)
         {
-            if (char.IsWhiteSpace(mediaType[0]) || char.IsWhiteSpace(mediaType[mediaType.Length - 1]))
-            {
-                return false;
-            }
+            if (char.IsWhiteSpace(c: mediaType[index: 0]) ||
+                char.IsWhiteSpace(c: mediaType[index: mediaType.Length - 1])) return false;
 
             for (int i = 0; i < mediaType.Length; i++)
             {
-                char c = mediaType[i];
-                if ((c >= 'A' && c <= 'Z') || c > 127)
-                {
-                    return false;
-                }
+                char c = mediaType[index: i];
+                if ((c >= 'A' && c <= 'Z') || c > 127) return false;
             }
 
             return true;
@@ -939,15 +843,9 @@ namespace CoreAI.Ai
 
         private static string FormatSize(int bytes)
         {
-            if (bytes < 1024)
-            {
-                return bytes + " B";
-            }
+            if (bytes < 1024) return bytes + " B";
 
-            if (bytes < 1024 * 1024)
-            {
-                return bytes / 1024 + " KB";
-            }
+            if (bytes < 1024 * 1024) return bytes / 1024 + " KB";
 
             return bytes / (1024 * 1024) + " MB";
         }

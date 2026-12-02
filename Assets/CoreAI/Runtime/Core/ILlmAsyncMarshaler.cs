@@ -25,8 +25,10 @@ namespace CoreAI
         /// default stays on <see cref="Task.Delay(int, CancellationToken)"/> for portable hosts.
         /// </para>
         /// </summary>
-        Task DelayAsync(int milliseconds, CancellationToken cancellationToken) =>
-            Task.Delay(milliseconds, cancellationToken);
+        Task DelayAsync(int milliseconds, CancellationToken cancellationToken)
+        {
+            return Task.Delay(millisecondsDelay: milliseconds, cancellationToken: cancellationToken);
+        }
     }
 
     /// <summary>

@@ -20,44 +20,45 @@ namespace CoreAI.Tests.PlayMode
         /// <summary>Absolute path of <paramref name="fileName"/> inside the project's <c>artifacts/</c> folder.</summary>
         internal static string ArtifactPath(string fileName)
         {
-            string projectRoot = Directory.GetParent(Application.dataPath)?.FullName
+            string projectRoot = Directory.GetParent(path: Application.dataPath)?.FullName
                                  ?? Directory.GetCurrentDirectory();
-            string folder = Path.Combine(projectRoot, "artifacts");
-            Directory.CreateDirectory(folder);
-            return Path.Combine(folder, fileName);
+            string folder = Path.Combine(path1: projectRoot, path2: "artifacts");
+            Directory.CreateDirectory(path: folder);
+            return Path.Combine(path1: folder, path2: fileName);
         }
 
         internal static void Capture(Camera camera, string path)
         {
             if (camera == null)
             {
-                TestContext.WriteLine($"[Screenshot] no camera to capture from; '{path}' not written");
+                TestContext.WriteLine(value: $"[Screenshot] no camera to capture from; '{path}' not written");
                 return;
             }
 
-            RenderTexture target = new(Width, Height, 24, RenderTextureFormat.ARGB32) { antiAliasing = 4 };
-            Texture2D image = new(Width, Height, TextureFormat.RGB24, false);
+            RenderTexture target = new(width: Width, height: Height, depth: 24, format: RenderTextureFormat.ARGB32)
+                { antiAliasing = 4 };
+            Texture2D image = new(width: Width, height: Height, textureFormat: TextureFormat.RGB24, mipChain: false);
             RenderTexture previousActive = RenderTexture.active;
             RenderTexture previousTarget = camera.targetTexture;
             try
             {
                 camera.targetTexture = target;
-                Render(camera, target);
+                Render(camera: camera, target: target);
                 RenderTexture.active = target;
-                image.ReadPixels(new Rect(0, 0, Width, Height), 0, 0);
+                image.ReadPixels(source: new Rect(x: 0, y: 0, width: Width, height: Height), destX: 0, destY: 0);
                 image.Apply();
-                File.WriteAllBytes(path, image.EncodeToPNG());
+                File.WriteAllBytes(path: path, bytes: image.EncodeToPNG());
             }
             finally
             {
                 camera.targetTexture = previousTarget;
                 RenderTexture.active = previousActive;
-                Object.DestroyImmediate(image);
+                Object.DestroyImmediate(obj: image);
                 target.Release();
-                Object.DestroyImmediate(target);
+                Object.DestroyImmediate(obj: target);
             }
 
-            TestContext.WriteLine($"[Screenshot] {path} exists={File.Exists(path)}");
+            TestContext.WriteLine(value: $"[Screenshot] {path} exists={File.Exists(path: path)}");
         }
 
         /// <summary>Renders one frame into <paramref name="target"/> through the active pipeline.</summary>
@@ -68,9 +69,9 @@ namespace CoreAI.Tests.PlayMode
             // castle showcase. SubmitRenderRequest is the supported SRP path and restores real lighting.
             // The legacy call stays as the fallback for a project running the built-in pipeline.
             UnityEngine.Rendering.RenderPipeline.StandardRequest request = new() { destination = target };
-            if (UnityEngine.Rendering.RenderPipeline.SupportsRenderRequest(camera, request))
+            if (UnityEngine.Rendering.RenderPipeline.SupportsRenderRequest(camera: camera, data: request))
             {
-                UnityEngine.Rendering.RenderPipeline.SubmitRenderRequest(camera, request);
+                UnityEngine.Rendering.RenderPipeline.SubmitRenderRequest(camera: camera, data: request);
                 return;
             }
 

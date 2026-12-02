@@ -30,7 +30,7 @@ namespace CoreAI.Tests.EditMode
 
             public void Save(string roleId, AgentMemoryState state)
             {
-                SavedKeys.Add(roleId);
+                SavedKeys.Add(item: roleId);
             }
 
             public void Clear(string roleId)
@@ -57,22 +57,22 @@ namespace CoreAI.Tests.EditMode
 
             public void Debug(string message, string tag = null)
             {
-                Messages.Add(message ?? "");
+                Messages.Add(item: message ?? "");
             }
 
             public void Info(string message, string tag = null)
             {
-                Messages.Add(message ?? "");
+                Messages.Add(item: message ?? "");
             }
 
             public void Warn(string message, string tag = null)
             {
-                Messages.Add(message ?? "");
+                Messages.Add(item: message ?? "");
             }
 
             public void Error(string message, string tag = null)
             {
-                Messages.Add(message ?? "");
+                Messages.Add(item: message ?? "");
             }
         }
 
@@ -97,53 +97,53 @@ namespace CoreAI.Tests.EditMode
 
             public AgentMemoryScope GetScope(string roleId)
             {
-                return new AgentMemoryScope("redoschool", UserId, "", "");
+                return new AgentMemoryScope(tenantId: "host-app", userId: UserId, sessionId: "", topicId: "");
             }
         }
 
         private sealed class InMemoryCapabilityStore : IAgentMemoryStore, IConversationTranscriptStore
         {
-            private readonly Dictionary<string, AgentMemoryState> _states = new(StringComparer.Ordinal);
-            private readonly Dictionary<string, List<ChatMessage>> _history = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, AgentMemoryState> _states = new(comparer: StringComparer.Ordinal);
+            private readonly Dictionary<string, List<ChatMessage>> _history = new(comparer: StringComparer.Ordinal);
 
             private readonly Dictionary<string, List<ConversationEntry>> _transcripts =
-                new(StringComparer.Ordinal);
+                new(comparer: StringComparer.Ordinal);
 
             public bool TryLoad(string roleId, out AgentMemoryState state)
             {
-                return _states.TryGetValue(roleId ?? "", out state);
+                return _states.TryGetValue(key: roleId ?? "", value: out state);
             }
 
             public void Save(string roleId, AgentMemoryState state)
             {
-                _states[roleId ?? ""] = state;
+                _states[key: roleId ?? ""] = state;
             }
 
             public void Clear(string roleId)
             {
-                _states.Remove(roleId ?? "");
+                _states.Remove(key: roleId ?? "");
             }
 
             public void ClearChatHistory(string roleId)
             {
-                _history.Remove(roleId ?? "");
+                _history.Remove(key: roleId ?? "");
             }
 
             public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
             {
                 string key = roleId ?? "";
-                if (!_history.TryGetValue(key, out List<ChatMessage> messages))
+                if (!_history.TryGetValue(key: key, value: out List<ChatMessage> messages))
                 {
                     messages = new List<ChatMessage>();
-                    _history[key] = messages;
+                    _history[key: key] = messages;
                 }
 
-                messages.Add(new ChatMessage(role, content));
+                messages.Add(item: new ChatMessage(role: role, content: content));
             }
 
             public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
             {
-                return _history.TryGetValue(roleId ?? "", out List<ChatMessage> messages)
+                return _history.TryGetValue(key: roleId ?? "", value: out List<ChatMessage> messages)
                     ? messages.ToArray()
                     : Array.Empty<ChatMessage>();
             }
@@ -151,18 +151,18 @@ namespace CoreAI.Tests.EditMode
             public void AppendTranscriptEntry(string roleId, ConversationEntry entry, bool persistToDisk = true)
             {
                 string key = roleId ?? "";
-                if (!_transcripts.TryGetValue(key, out List<ConversationEntry> entries))
+                if (!_transcripts.TryGetValue(key: key, value: out List<ConversationEntry> entries))
                 {
                     entries = new List<ConversationEntry>();
-                    _transcripts[key] = entries;
+                    _transcripts[key: key] = entries;
                 }
 
-                entries.Add(entry);
+                entries.Add(item: entry);
             }
 
             public IReadOnlyList<ConversationEntry> GetTranscriptEntries(string roleId, int maxEntries)
             {
-                return _transcripts.TryGetValue(roleId ?? "", out List<ConversationEntry> entries)
+                return _transcripts.TryGetValue(key: roleId ?? "", value: out List<ConversationEntry> entries)
                     ? entries.ToArray()
                     : Array.Empty<ConversationEntry>();
             }
@@ -204,65 +204,84 @@ namespace CoreAI.Tests.EditMode
         private static string ScopedKeyFor(AgentMemoryScope scope, string roleId)
         {
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, new FixedScopeProvider(scope));
-            decorator.Save(roleId, new AgentMemoryState());
-            return store.SavedKeys[0];
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store,
+                scopeProvider: new FixedScopeProvider(scope: scope));
+            decorator.Save(roleId: roleId, state: new AgentMemoryState());
+            return store.SavedKeys[index: 0];
         }
 
         [Test]
         public void ScopedKeys_AmbiguousUnderscorePlacement_DoNotCollide()
         {
             // Without an injective encoding these two distinct tuples both produced "...a___b...".
-            string keyA = ScopedKeyFor(new AgentMemoryScope("", "a_", "b", ""), "role");
-            string keyB = ScopedKeyFor(new AgentMemoryScope("", "a", "_b", ""), "role");
+            string keyA =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "", userId: "a_", sessionId: "b", topicId: ""),
+                    roleId: "role");
+            string keyB =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "", userId: "a", sessionId: "_b", topicId: ""),
+                    roleId: "role");
 
-            Assert.AreNotEqual(keyA, keyB,
-                "Distinct user/session tuples must map to distinct memory keys (isolation).");
+            Assert.AreNotEqual(expected: keyA, actual: keyB,
+                message: "Distinct user/session tuples must map to distinct memory keys (isolation).");
         }
 
         [Test]
         public void EmptyScope_PreservesBareRoleKey()
         {
-            string key = ScopedKeyFor(AgentMemoryScope.Empty, "merchant");
-            Assert.AreEqual("merchant", key,
-                "An empty scope must preserve the bare role id (unchanged default behavior).");
+            string key = ScopedKeyFor(scope: AgentMemoryScope.Empty, roleId: "merchant");
+            Assert.AreEqual(expected: "merchant", actual: key,
+                message: "An empty scope must preserve the bare role id (unchanged default behavior).");
         }
 
         [Test]
         public void DistinctUsers_ProduceDistinctKeys()
         {
-            string keyUser1 = ScopedKeyFor(new AgentMemoryScope("t", "user1", "s", ""), "role");
-            string keyUser2 = ScopedKeyFor(new AgentMemoryScope("t", "user2", "s", ""), "role");
-            Assert.AreNotEqual(keyUser1, keyUser2);
+            string keyUser1 =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "t", userId: "user1", sessionId: "s", topicId: ""),
+                    roleId: "role");
+            string keyUser2 =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "t", userId: "user2", sessionId: "s", topicId: ""),
+                    roleId: "role");
+            Assert.AreNotEqual(expected: keyUser1, actual: keyUser2);
         }
 
         [Test]
         public void ScopedKeys_DifferentLossyValuesWithSameSanitizedText_DoNotCollide()
         {
-            string dotted = ScopedKeyFor(new AgentMemoryScope("", "a.b", "", ""), "role");
-            string slashed = ScopedKeyFor(new AgentMemoryScope("", "a/b", "", ""), "role");
+            string dotted =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "", userId: "a.b", sessionId: "", topicId: ""),
+                    roleId: "role");
+            string slashed =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "", userId: "a/b", sessionId: "", topicId: ""),
+                    roleId: "role");
 
-            Assert.AreNotEqual(dotted, slashed);
+            Assert.AreNotEqual(expected: dotted, actual: slashed);
         }
 
         [Test]
         public void ScopedKeys_PaddedAndUnpaddedOpaqueValues_ProduceDistinctKeys()
         {
-            string padded = ScopedKeyFor(new AgentMemoryScope("", " user@x ", "", ""), "role");
-            string unpadded = ScopedKeyFor(new AgentMemoryScope("", "user@x", "", ""), "role");
+            string padded =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "", userId: " user@x ", sessionId: "", topicId: ""),
+                    roleId: "role");
+            string unpadded =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "", userId: "user@x", sessionId: "", topicId: ""),
+                    roleId: "role");
 
-            Assert.AreNotEqual(unpadded, padded,
-                "Scope values are exact host identities; whitespace must not merge distinct principals.");
+            Assert.AreNotEqual(expected: unpadded, actual: padded,
+                message: "Scope values are exact host identities; whitespace must not merge distinct principals.");
         }
 
         [Test]
         public void ScopedKeys_AreOpaqueFullSha256Values()
         {
-            string key = ScopedKeyFor(new AgentMemoryScope("t", "user1", "s", ""), "role");
+            string key =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "t", userId: "user1", sessionId: "s", topicId: ""),
+                    roleId: "role");
 
-            StringAssert.IsMatch("^scope-v1-[0-9a-f]{64}$", key);
-            Assert.That(key, Does.Not.Contain("user1"));
-            Assert.That(key, Does.Not.Contain("role"));
+            StringAssert.IsMatch(pattern: "^scope-v1-[0-9a-f]{64}$", actual: key);
+            Assert.That(actual: key, expression: Does.Not.Contain(expected: "user1"));
+            Assert.That(actual: key, expression: Does.Not.Contain(expected: "role"));
         }
 
         [Test]
@@ -270,31 +289,42 @@ namespace CoreAI.Tests.EditMode
         {
             const string userId = "01234567-89ab-cdef-0123-456789abcdef";
             string key = ScopedKeyFor(
-                new AgentMemoryScope("", userId, "", ""),
-                "role");
+                scope: new AgentMemoryScope(tenantId: "", userId: userId, sessionId: "", topicId: ""),
+                roleId: "role");
 
-            StringAssert.IsMatch("^scope-v1-[0-9a-f]{64}$", key);
-            Assert.That(key, Does.Not.Contain(userId));
+            StringAssert.IsMatch(pattern: "^scope-v1-[0-9a-f]{64}$", actual: key);
+            Assert.That(actual: key, expression: Does.Not.Contain(expected: userId));
         }
 
         [Test]
         public void ScopedKeys_LossyValueAndLiteralHashedValue_DoNotCollide()
         {
-            string victim = ScopedKeyFor(new AgentMemoryScope("", "userX!", "", ""), "role");
-            string attacker = ScopedKeyFor(new AgentMemoryScope("", "userX_-c4a7037cc0ec", "", ""), "role");
+            string victim =
+                ScopedKeyFor(scope: new AgentMemoryScope(tenantId: "", userId: "userX!", sessionId: "", topicId: ""),
+                    roleId: "role");
+            string attacker =
+                ScopedKeyFor(
+                    scope: new AgentMemoryScope(tenantId: "", userId: "userX_-c4a7037cc0ec", sessionId: "",
+                        topicId: ""), roleId: "role");
 
-            Assert.AreNotEqual(victim, attacker);
+            Assert.AreNotEqual(expected: victim, actual: attacker);
         }
 
         [Test]
         public void ScopedKeys_CaseOnlyUserIds_ProduceDifferentLowercaseFileSafeKeys()
         {
-            string upper = ScopedKeyFor(new AgentMemoryScope("tenant", "Student", "session", ""), "role");
-            string lower = ScopedKeyFor(new AgentMemoryScope("tenant", "student", "session", ""), "role");
+            string upper =
+                ScopedKeyFor(
+                    scope: new AgentMemoryScope(tenantId: "tenant", userId: "Student", sessionId: "session",
+                        topicId: ""), roleId: "role");
+            string lower =
+                ScopedKeyFor(
+                    scope: new AgentMemoryScope(tenantId: "tenant", userId: "student", sessionId: "session",
+                        topicId: ""), roleId: "role");
 
-            Assert.AreNotEqual(upper, lower);
-            Assert.AreEqual(upper.ToLowerInvariant(), upper);
-            Assert.AreEqual(lower.ToLowerInvariant(), lower);
+            Assert.AreNotEqual(expected: upper, actual: lower);
+            Assert.AreEqual(expected: upper.ToLowerInvariant(), actual: upper);
+            Assert.AreEqual(expected: lower.ToLowerInvariant(), actual: lower);
         }
 
         [Test]
@@ -305,34 +335,32 @@ namespace CoreAI.Tests.EditMode
             {
                 MutableScopeProvider provider = new();
                 using FileAgentMemoryStore fileStore = new(rootDirectory: directory);
-                ScopedAgentMemoryStoreDecorator scoped = new(fileStore, provider);
+                ScopedAgentMemoryStoreDecorator scoped = new(inner: fileStore, scopeProvider: provider);
 
                 provider.UserId = "Student";
-                scoped.Save("Teacher", new AgentMemoryState { Memory = "upper" });
+                scoped.Save(roleId: "Teacher", state: new AgentMemoryState { Memory = "upper" });
                 provider.UserId = "student";
-                scoped.Save("Teacher", new AgentMemoryState { Memory = "lower" });
+                scoped.Save(roleId: "Teacher", state: new AgentMemoryState { Memory = "lower" });
 
-                string[] names = Directory.GetFiles(directory, "*.json")
-                    .Select(Path.GetFileName)
-                    .OrderBy(value => value, StringComparer.Ordinal)
+                string[] names = Directory.GetFiles(path: directory, searchPattern: "*.json")
+                    .Select(selector: Path.GetFileName)
+                    .OrderBy(value => value, comparer: StringComparer.Ordinal)
                     .ToArray();
-                Assert.AreEqual(2, names.Length,
-                    "Case-only identities must not share one filename on case-insensitive filesystems.");
+                Assert.AreEqual(expected: 2, actual: names.Length,
+                    message: "Case-only identities must not share one filename on case-insensitive filesystems.");
                 foreach (string name in names)
-                {
-                    StringAssert.IsMatch("^key-v2-[0-9a-f]{64}\\.json$", name);
-                }
+                    StringAssert.IsMatch(pattern: "^key-v2-[0-9a-f]{64}\\.json$", actual: name);
 
                 provider.UserId = "Student";
-                Assert.IsTrue(scoped.TryLoad("Teacher", out AgentMemoryState upper));
+                Assert.IsTrue(condition: scoped.TryLoad(roleId: "Teacher", state: out AgentMemoryState upper));
                 provider.UserId = "student";
-                Assert.IsTrue(scoped.TryLoad("Teacher", out AgentMemoryState lower));
-                Assert.AreEqual("upper", upper.Memory);
-                Assert.AreEqual("lower", lower.Memory);
+                Assert.IsTrue(condition: scoped.TryLoad(roleId: "Teacher", state: out AgentMemoryState lower));
+                Assert.AreEqual(expected: "upper", actual: upper.Memory);
+                Assert.AreEqual(expected: "lower", actual: lower.Memory);
             }
             finally
             {
-                Directory.Delete(directory, true);
+                Directory.Delete(path: directory, recursive: true);
             }
         }
 
@@ -340,12 +368,12 @@ namespace CoreAI.Tests.EditMode
         public void ScopedPersistence_DoesNotAutomaticallyClaimLegacyBareRoleData()
         {
             InMemoryCapabilityStore backing = new();
-            backing.Save("Teacher", new AgentMemoryState { Memory = "legacy-shared" });
-            ScopedAgentMemoryStoreDecorator scoped = new(backing, new FixedScopeProvider(
-                new AgentMemoryScope("tenant", "student", "session", "")));
+            backing.Save(roleId: "Teacher", state: new AgentMemoryState { Memory = "legacy-shared" });
+            ScopedAgentMemoryStoreDecorator scoped = new(inner: backing, scopeProvider: new FixedScopeProvider(
+                scope: new AgentMemoryScope(tenantId: "tenant", userId: "student", sessionId: "session", topicId: "")));
 
-            Assert.IsFalse(scoped.TryLoad("Teacher", out _),
-                "Legacy bare-role data needs an explicit host migration into a chosen scope.");
+            Assert.IsFalse(condition: scoped.TryLoad(roleId: "Teacher", state: out _),
+                message: "Legacy bare-role data needs an explicit host migration into a chosen scope.");
         }
 
         [Test]
@@ -355,41 +383,39 @@ namespace CoreAI.Tests.EditMode
             string directory = CreateTemporaryDirectory();
             try
             {
-                string blockingPath = Path.Combine(directory, "not-a-directory");
-                File.WriteAllText(blockingPath, "block directory creation");
+                string blockingPath = Path.Combine(path1: directory, path2: "not-a-directory");
+                File.WriteAllText(path: blockingPath, contents: "block directory creation");
                 CapturingLog log = new();
-                FixedScopeProvider provider = new(new AgentMemoryScope("tenant", sentinel, "session", "topic"));
+                FixedScopeProvider provider = new(scope: new AgentMemoryScope(tenantId: "tenant", userId: sentinel,
+                    sessionId: "session", topicId: "topic"));
 
-                using (FileAgentMemoryStore memory = new(log, blockingPath))
+                using (FileAgentMemoryStore memory = new(log: log, rootDirectory: blockingPath))
                 {
-                    new ScopedAgentMemoryStoreDecorator(memory, provider)
-                        .Save("Teacher", new AgentMemoryState { Memory = "value" });
+                    new ScopedAgentMemoryStoreDecorator(inner: memory, scopeProvider: provider)
+                        .Save(roleId: "Teacher", state: new AgentMemoryState { Memory = "value" });
                 }
 
-                using (FileConversationSummaryStore summaries = new(blockingPath, log))
+                using (FileConversationSummaryStore summaries = new(rootDirectory: blockingPath, log: log))
                 {
                     // WHY a throw is expected here and not from the memory store: the summary store's
                     // contract is log-then-rethrow, so its caller decides whether a lost summary is
                     // fatal. What this test is about is the LOG — that it names a failure and carries
                     // neither the learner's id nor the derived scope key.
                     Assert.Catch<Exception>(() =>
-                        new ScopedConversationSummaryStoreDecorator(summaries, provider)
-                            .SaveSummary("Teacher", "summary"));
+                        new ScopedConversationSummaryStoreDecorator(inner: summaries, scopeProvider: provider)
+                            .SaveSummary(roleId: "Teacher", summary: "summary"));
                 }
 
-                string joined = string.Join("\n", log.Messages);
-                Assert.That(joined, Does.Contain("failed").IgnoreCase);
-                Assert.That(joined, Does.Not.Contain(sentinel));
-                Assert.That(joined, Does.Not.Contain("scope-v1-"));
+                string joined = string.Join(separator: "\n", values: log.Messages);
+                Assert.That(actual: joined, expression: Does.Contain(expected: "failed").IgnoreCase);
+                Assert.That(actual: joined, expression: Does.Not.Contain(expected: sentinel));
+                Assert.That(actual: joined, expression: Does.Not.Contain(expected: "scope-v1-"));
             }
             finally
             {
                 // WHY: without this, an assertion failure above skips cleanup and leaks the blocking
                 // file, so a machine with one aborted run dies in setup on every run after.
-                if (Directory.Exists(directory))
-                {
-                    Directory.Delete(directory, true);
-                }
+                if (Directory.Exists(path: directory)) Directory.Delete(path: directory, recursive: true);
             }
         }
 
@@ -398,39 +424,45 @@ namespace CoreAI.Tests.EditMode
         {
             MutableScopeProvider provider = new();
             IConversationTranscriptStore transcript = new ScopedConversationTranscriptStoreDecorator(
-                new InMemoryCapabilityStore(), provider);
+                inner: new InMemoryCapabilityStore(), scopeProvider: provider);
 
             provider.UserId = "student-a";
-            transcript.AppendTranscriptEntry("Teacher", new ConversationEntry { Content = "a" }, false);
+            transcript.AppendTranscriptEntry(roleId: "Teacher", entry: new ConversationEntry { Content = "a" },
+                persistToDisk: false);
             provider.UserId = "student-b";
-            Assert.AreEqual(0, transcript.GetTranscriptEntries("Teacher", 0).Count);
-            transcript.AppendTranscriptEntry("Teacher", new ConversationEntry { Content = "b" }, false);
+            Assert.AreEqual(expected: 0,
+                actual: transcript.GetTranscriptEntries(roleId: "Teacher", maxEntries: 0).Count);
+            transcript.AppendTranscriptEntry(roleId: "Teacher", entry: new ConversationEntry { Content = "b" },
+                persistToDisk: false);
 
             provider.UserId = "student-a";
-            Assert.AreEqual("a", transcript.GetTranscriptEntries("Teacher", 0)[0].Content);
+            Assert.AreEqual(expected: "a",
+                actual: transcript.GetTranscriptEntries(roleId: "Teacher", maxEntries: 0)[index: 0].Content);
             provider.UserId = "student-b";
-            Assert.AreEqual("b", transcript.GetTranscriptEntries("Teacher", 0)[0].Content);
+            Assert.AreEqual(expected: "b",
+                actual: transcript.GetTranscriptEntries(roleId: "Teacher", maxEntries: 0)[index: 0].Content);
         }
 
         [Test]
         public async Task AtomicMutation_SerializesSameScopedKey_AndKeepsScopesIndependent()
         {
             MutableScopeProvider provider = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(new InMemoryCapabilityStore(), provider);
-            Assert.IsInstanceOf<IAtomicAgentMemoryStore>(decorator);
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: new InMemoryCapabilityStore(),
+                scopeProvider: provider);
+            Assert.IsInstanceOf<IAtomicAgentMemoryStore>(actual: decorator);
             IAtomicAgentMemoryStore atomic = decorator;
 
             provider.UserId = "student-a";
-            await IncrementConcurrently(atomic, "Teacher", 24);
+            await IncrementConcurrently(atomic: atomic, roleId: "Teacher", count: 24);
             provider.UserId = "student-b";
-            await IncrementConcurrently(atomic, "Teacher", 11);
+            await IncrementConcurrently(atomic: atomic, roleId: "Teacher", count: 11);
 
             provider.UserId = "student-a";
-            Assert.IsTrue(decorator.TryLoad("Teacher", out AgentMemoryState studentA));
+            Assert.IsTrue(condition: decorator.TryLoad(roleId: "Teacher", state: out AgentMemoryState studentA));
             provider.UserId = "student-b";
-            Assert.IsTrue(decorator.TryLoad("Teacher", out AgentMemoryState studentB));
-            Assert.AreEqual("24", studentA.Memory);
-            Assert.AreEqual("11", studentB.Memory);
+            Assert.IsTrue(condition: decorator.TryLoad(roleId: "Teacher", state: out AgentMemoryState studentB));
+            Assert.AreEqual(expected: "24", actual: studentA.Memory);
+            Assert.AreEqual(expected: "11", actual: studentB.Memory);
         }
 
         [Test]
@@ -438,18 +470,19 @@ namespace CoreAI.Tests.EditMode
         {
             MutableScopeProvider provider = new();
             InMemoryConversationSummaryStore backing = new();
-            IConversationSummaryStore summaries = new ScopedConversationSummaryStoreDecorator(backing, provider);
+            IConversationSummaryStore summaries =
+                new ScopedConversationSummaryStoreDecorator(inner: backing, scopeProvider: provider);
 
             provider.UserId = "student-a";
-            summaries.SaveSummary("Teacher", "summary-a");
+            summaries.SaveSummary(roleId: "Teacher", summary: "summary-a");
             provider.UserId = "student-b";
-            Assert.AreEqual("", summaries.LoadSummary("Teacher"));
-            summaries.SaveSummary("Teacher", "summary-b");
+            Assert.AreEqual(expected: "", actual: summaries.LoadSummary(roleId: "Teacher"));
+            summaries.SaveSummary(roleId: "Teacher", summary: "summary-b");
 
             provider.UserId = "student-a";
-            Assert.AreEqual("summary-a", summaries.LoadSummary("Teacher"));
+            Assert.AreEqual(expected: "summary-a", actual: summaries.LoadSummary(roleId: "Teacher"));
             provider.UserId = "student-b";
-            Assert.AreEqual("summary-b", summaries.LoadSummary("Teacher"));
+            Assert.AreEqual(expected: "summary-b", actual: summaries.LoadSummary(roleId: "Teacher"));
         }
 
         [Test]
@@ -457,11 +490,11 @@ namespace CoreAI.Tests.EditMode
         {
             InMemoryConversationSummaryStore backing = new();
             IConversationSummaryStore summaries = new ScopedConversationSummaryStoreDecorator(
-                backing, new DefaultAgentMemoryScopeProvider());
+                inner: backing, scopeProvider: new DefaultAgentMemoryScopeProvider());
 
-            summaries.SaveSummary("Teacher", "legacy-summary");
+            summaries.SaveSummary(roleId: "Teacher", summary: "legacy-summary");
 
-            Assert.AreEqual("legacy-summary", backing.LoadSummary("Teacher"));
+            Assert.AreEqual(expected: "legacy-summary", actual: backing.LoadSummary(roleId: "Teacher"));
         }
 
         /// <summary>
@@ -473,126 +506,137 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void AmbientDefaultLocalActor_DoesNotOverrideHostDeclaredScope()
         {
-            AgentMemoryScope hostScope = new("redoschool", "student-42", "lesson-1", "");
-            FixedScopeProvider provider = new(hostScope);
+            AgentMemoryScope hostScope = new(tenantId: "host-app", userId: "student-42", sessionId: "lesson-1",
+                topicId: "");
+            FixedScopeProvider provider = new(scope: hostScope);
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, provider);
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store, scopeProvider: provider);
 
-            decorator.Save("Teacher", new AgentMemoryState());
-            using (AgentMemoryScopeExecutionContext.Push(DefaultLocalActorContext("Teacher")))
+            decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
+            using (AgentMemoryScopeExecutionContext.Push(actorContext: DefaultLocalActorContext(roleId: "Teacher")))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            Assert.AreEqual(store.SavedKeys[0], store.SavedKeys[1],
-                "Inside a turn the anonymous local actor must resolve the same key as outside it.");
-            Assert.AreNotEqual("Teacher", store.SavedKeys[1],
-                "A host-declared scope must survive the anonymous local actor default.");
+            Assert.AreEqual(expected: store.SavedKeys[index: 0], actual: store.SavedKeys[index: 1],
+                message: "Inside a turn the anonymous local actor must resolve the same key as outside it.");
+            Assert.AreNotEqual(expected: "Teacher", actual: store.SavedKeys[index: 1],
+                message: "A host-declared scope must survive the anonymous local actor default.");
         }
 
         [Test]
         public void AmbientDefaultLocalActor_WritesInsideTurn_StayInTheLearnerHistory()
         {
-            FixedScopeProvider provider = new(new AgentMemoryScope("redoschool", "student-42", "lesson-1", ""));
+            FixedScopeProvider provider = new(scope: new AgentMemoryScope(tenantId: "host-app", userId: "student-42",
+                sessionId: "lesson-1", topicId: ""));
             InMemoryCapabilityStore backing = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(backing, provider);
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: backing, scopeProvider: provider);
 
-            using (AgentMemoryScopeExecutionContext.Push(DefaultLocalActorContext("Teacher")))
+            using (AgentMemoryScopeExecutionContext.Push(actorContext: DefaultLocalActorContext(roleId: "Teacher")))
             {
-                decorator.AppendChatMessage("Teacher", "assistant", "lesson turn", false);
+                decorator.AppendChatMessage(roleId: "Teacher", role: "assistant", content: "lesson turn",
+                    persistToDisk: false);
             }
 
-            ChatMessage[] history = decorator.GetChatHistory("Teacher");
-            Assert.AreEqual(1, history.Length,
-                "A turn written under the anonymous local actor must be readable from the learner scope.");
-            Assert.AreEqual("lesson turn", history[0].Content);
+            ChatMessage[] history = decorator.GetChatHistory(roleId: "Teacher");
+            Assert.AreEqual(expected: 1, actual: history.Length,
+                message: "A turn written under the anonymous local actor must be readable from the learner scope.");
+            Assert.AreEqual(expected: "lesson turn", actual: history[0].Content);
         }
 
         [Test]
         public void AmbientNamedActor_StillOwnsItsDurableKey_RegardlessOfHostScope()
         {
-            FixedScopeProvider provider = new(new AgentMemoryScope("redoschool", "student-42", "lesson-1", ""));
+            FixedScopeProvider provider = new(scope: new AgentMemoryScope(tenantId: "host-app", userId: "student-42",
+                sessionId: "lesson-1", topicId: ""));
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, provider);
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store, scopeProvider: provider);
             LocalActorIdentityProvider named = new(
-                "durable-actor",
-                "connection-1",
-                "",
-                ActorGrantSet.None,
-                AgentMemoryScope.Empty);
+                actorId: "durable-actor",
+                sessionId: "connection-1",
+                worldId: "",
+                grants: ActorGrantSet.None,
+                memoryScope: AgentMemoryScope.Empty);
 
-            using (AgentMemoryScopeExecutionContext.Push(named.GetActorContext("Teacher")))
+            using (AgentMemoryScopeExecutionContext.Push(actorContext: named.GetActorContext(roleId: "Teacher")))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            StringAssert.IsMatch("^actor-v1-[0-9a-f]{64}$", store.SavedKeys[0]);
+            StringAssert.IsMatch(pattern: "^actor-v1-[0-9a-f]{64}$", actual: store.SavedKeys[index: 0]);
         }
 
         [Test]
         public void AmbientDefaultLocalActor_CarryingItsOwnScope_UsesThatScope()
         {
-            AgentMemoryScope turnScope = new("redoschool", "student-7", "lesson-9", "");
-            FixedScopeProvider provider = new(new AgentMemoryScope("redoschool", "other-student", "", ""));
+            AgentMemoryScope turnScope = new(tenantId: "host-app", userId: "student-7", sessionId: "lesson-9",
+                topicId: "");
+            FixedScopeProvider provider = new(scope: new AgentMemoryScope(tenantId: "host-app",
+                userId: "other-student", sessionId: "", topicId: ""));
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, provider);
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store, scopeProvider: provider);
             LocalActorIdentityProvider local = new(
-                LocalActorIdentityProvider.DefaultActorId,
-                "connection-1",
-                "",
-                ActorGrantSet.None,
-                turnScope);
+                actorId: LocalActorIdentityProvider.DefaultActorId,
+                sessionId: "connection-1",
+                worldId: "",
+                grants: ActorGrantSet.None,
+                memoryScope: turnScope);
 
-            using (AgentMemoryScopeExecutionContext.Push(local.GetActorContext("Teacher")))
+            using (AgentMemoryScopeExecutionContext.Push(actorContext: local.GetActorContext(roleId: "Teacher")))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            Assert.AreEqual(ScopedKeyFor(turnScope, "Teacher"), store.SavedKeys[0],
-                "A scope captured for the turn must win over the ambient host provider.");
+            Assert.AreEqual(expected: ScopedKeyFor(scope: turnScope, roleId: "Teacher"),
+                actual: store.SavedKeys[index: 0],
+                message: "A scope captured for the turn must win over the ambient host provider.");
         }
 
         [Test]
         public void AmbientDefaultLocalActor_WithoutAnyScope_KeepsLegacyBareRoleKey()
         {
             KeyCapturingStore store = new();
-            ScopedAgentMemoryStoreDecorator decorator = new(store, new DefaultAgentMemoryScopeProvider());
+            ScopedAgentMemoryStoreDecorator decorator = new(inner: store,
+                scopeProvider: new DefaultAgentMemoryScopeProvider());
 
-            using (AgentMemoryScopeExecutionContext.Push(DefaultLocalActorContext("Teacher")))
+            using (AgentMemoryScopeExecutionContext.Push(actorContext: DefaultLocalActorContext(roleId: "Teacher")))
             {
-                decorator.Save("Teacher", new AgentMemoryState());
+                decorator.Save(roleId: "Teacher", state: new AgentMemoryState());
             }
 
-            Assert.AreEqual("Teacher", store.SavedKeys[0],
-                "With no scope anywhere the legacy bare-role file must still be the target.");
+            Assert.AreEqual(expected: "Teacher", actual: store.SavedKeys[index: 0],
+                message: "With no scope anywhere the legacy bare-role file must still be the target.");
         }
 
         private static ActorContext DefaultLocalActorContext(string roleId)
         {
             LocalActorIdentityProvider provider = new(
-                LocalActorIdentityProvider.DefaultActorId,
-                "connection-1",
-                "",
-                ActorGrantSet.None,
-                AgentMemoryScope.Empty);
-            return provider.GetActorContext(roleId);
+                actorId: LocalActorIdentityProvider.DefaultActorId,
+                sessionId: "connection-1",
+                worldId: "",
+                grants: ActorGrantSet.None,
+                memoryScope: AgentMemoryScope.Empty);
+            return provider.GetActorContext(roleId: roleId);
         }
 
         [Test]
         public void MemoryTranscriptAndSummary_UseSameCanonicalScopedKey()
         {
-            AgentMemoryScope scope = new("tenant", "student/a", "lesson-1", "topic");
-            FixedScopeProvider provider = new(scope);
-            string memoryKey = ScopedKeyFor(scope, "Teacher");
+            AgentMemoryScope scope = new(tenantId: "tenant", userId: "student/a", sessionId: "lesson-1",
+                topicId: "topic");
+            FixedScopeProvider provider = new(scope: scope);
+            string memoryKey = ScopedKeyFor(scope: scope, roleId: "Teacher");
             KeyCapturingConversationStore backing = new();
-            IConversationTranscriptStore transcript = new ScopedConversationTranscriptStoreDecorator(backing, provider);
-            IConversationSummaryStore summary = new ScopedConversationSummaryStoreDecorator(backing, provider);
+            IConversationTranscriptStore transcript =
+                new ScopedConversationTranscriptStoreDecorator(inner: backing, scopeProvider: provider);
+            IConversationSummaryStore summary =
+                new ScopedConversationSummaryStoreDecorator(inner: backing, scopeProvider: provider);
 
-            transcript.AppendTranscriptEntry("Teacher", new ConversationEntry(), false);
-            summary.SaveSummary("Teacher", "summary");
+            transcript.AppendTranscriptEntry(roleId: "Teacher", entry: new ConversationEntry(), persistToDisk: false);
+            summary.SaveSummary(roleId: "Teacher", summary: "summary");
 
-            Assert.AreEqual(memoryKey, backing.TranscriptKey);
-            Assert.AreEqual(memoryKey, backing.SummaryKey);
+            Assert.AreEqual(expected: memoryKey, actual: backing.TranscriptKey);
+            Assert.AreEqual(expected: memoryKey, actual: backing.SummaryKey);
         }
 
         private static async Task IncrementConcurrently(
@@ -600,23 +644,24 @@ namespace CoreAI.Tests.EditMode
             string roleId,
             int count)
         {
-            Task<int>[] mutations = Enumerable.Range(0, count)
-                .Select(_ => atomic.MutateAsync(roleId, state =>
+            Task<int>[] mutations = Enumerable.Range(start: 0, count: count)
+                .Select(_ => atomic.MutateAsync(roleId: roleId, state =>
                 {
-                    int current = int.TryParse(state.Memory, out int value) ? value : 0;
-                    Thread.SpinWait(4000);
+                    int current = int.TryParse(s: state.Memory, result: out int value) ? value : 0;
+                    Thread.SpinWait(iterations: 4000);
                     int next = current + 1;
                     state.Memory = next.ToString();
                     return next;
                 }))
                 .ToArray();
-            await Task.WhenAll(mutations);
+            await Task.WhenAll(tasks: mutations);
         }
 
         private static string CreateTemporaryDirectory()
         {
-            string path = Path.Combine(Path.GetTempPath(), "CoreAI-ScopedPersistence-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(path);
+            string path = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAI-ScopedPersistence-" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: path);
             return path;
         }
     }
@@ -630,22 +675,25 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
             AgentMemory.MemoryLlmTool tool = new();
 
-            policy.AddToolForRole(" trader ", tool);
+            policy.AddToolForRole(roleId: " trader ", tool: tool);
 
-            CollectionAssert.Contains(policy.GetToolsForRole("trader"), tool);
+            CollectionAssert.Contains(collection: policy.GetToolsForRole(roleId: "trader"), actual: tool);
         }
 
         [Test]
         public void SetToolsForRole_PaddedRoleId_ReassertsRegisteredSkillMetaTools()
         {
             AgentMemoryPolicy policy = new();
-            policy.AddSkillForRole(" trader ", SkillSet.FromTextContent("trade", "Trade", "instructions"));
+            policy.AddSkillForRole(roleId: " trader ",
+                skill: SkillSet.FromTextContent(name: "trade", description: "Trade",
+                    instructionsContent: "instructions"));
 
-            policy.SetToolsForRole(" trader ", Array.Empty<ILlmTool>());
+            policy.SetToolsForRole(roleId: " trader ", tools: Array.Empty<ILlmTool>());
 
-            string[] names = policy.GetToolsForRole("trader").Select(tool => tool.Name).ToArray();
-            CollectionAssert.Contains(names, "read_skill");
-            CollectionAssert.Contains(names, "call_skill_tool");
+            string[] names = policy.GetToolsForRole(roleId: "trader").Select(tool => tool.Name).ToArray();
+            CollectionAssert.Contains(collection: names, actual: "read_skill");
+            CollectionAssert.DoesNotContain(collection: names, actual: "call_skill_tool",
+                message: "an instruction-only skill gives call_skill_tool nothing to call, so it is not offered");
         }
     }
 }

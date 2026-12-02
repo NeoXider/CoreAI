@@ -218,7 +218,7 @@ namespace CoreAI.Tests.PlayMode
                 orchestratorSettings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             }
 
-            TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(Policy, BuiltInAgentRoleIds.Creator);
+            TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(Policy, ExampleAgentRoleIds.Creator);
 
             Orchestrator = new AiOrchestrator(
                 new SoloAuthorityHost(),

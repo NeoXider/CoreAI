@@ -18,14 +18,14 @@ namespace CoreAI.Chat
         /// <summary>One new assistant message. Counted only when the reader is not at the bottom.</summary>
         public void Observe(bool readerAtBottom)
         {
-            if (!readerAtBottom && Count < MaxCount)
-            {
-                Count++;
-            }
+            if (!readerAtBottom && Count < MaxCount) Count++;
         }
 
         /// <summary>The reader reached the bottom: everything is read.</summary>
-        public void MarkRead() => Count = 0;
+        public void MarkRead()
+        {
+            Count = 0;
+        }
     }
 
     /// <summary>
@@ -81,8 +81,9 @@ namespace CoreAI.Chat
             Action scrollToLatest,
             Action<VisualElement, bool> applyVisibility = null)
         {
-            _isReaderAtBottom = isReaderAtBottom ?? throw new ArgumentNullException(nameof(isReaderAtBottom));
-            _scrollToLatest = scrollToLatest ?? throw new ArgumentNullException(nameof(scrollToLatest));
+            _isReaderAtBottom =
+                isReaderAtBottom ?? throw new ArgumentNullException(paramName: nameof(isReaderAtBottom));
+            _scrollToLatest = scrollToLatest ?? throw new ArgumentNullException(paramName: nameof(scrollToLatest));
             _applyVisibility = applyVisibility ?? ApplyVisibleClass;
         }
 
@@ -96,21 +97,23 @@ namespace CoreAI.Chat
         public bool IsDetached => _detached;
 
         /// <summary>The button is shown exactly while the reader is away from the bottom.</summary>
-        public static bool ShouldShowButton(bool readerAtBottom) => !readerAtBottom;
+        public static bool ShouldShowButton(bool readerAtBottom)
+        {
+            return !readerAtBottom;
+        }
 
         /// <summary>The badge needs something to count, and is pointless at the bottom.</summary>
-        public static bool ShouldShowBadge(bool readerAtBottom, int unreadCount) =>
-            !readerAtBottom && unreadCount > 0;
+        public static bool ShouldShowBadge(bool readerAtBottom, int unreadCount)
+        {
+            return !readerAtBottom && unreadCount > 0;
+        }
 
         /// <summary>Default visibility: a USS class plus picking, so a hidden button never eats a click.</summary>
         public static void ApplyVisibleClass(VisualElement element, bool visible)
         {
-            if (element == null)
-            {
-                return;
-            }
+            if (element == null) return;
 
-            element.EnableInClassList(VisibleClassName, visible);
+            element.EnableInClassList(className: VisibleClassName, enable: visible);
             element.pickingMode = visible && element is Button ? PickingMode.Position : PickingMode.Ignore;
         }
 
@@ -120,35 +123,26 @@ namespace CoreAI.Chat
         /// </summary>
         public void Bind(VisualElement root, ScrollView view)
         {
-            Unbind(true);
-            if (root == null || view == null)
-            {
-                return;
-            }
+            Unbind(ignoreReleasedElements: true);
+            if (root == null || view == null) return;
 
-            _button = root.Q<Button>(ButtonName);
-            if (_button == null)
-            {
-                return;
-            }
+            _button = root.Q<Button>(name: ButtonName);
+            if (_button == null) return;
 
-            _badge = root.Q<Label>(BadgeName);
+            _badge = root.Q<Label>(name: BadgeName);
             _view = view;
             _scroller = view.verticalScroller;
             _content = view.contentContainer;
             _viewport = view.contentViewport;
 
             _button.focusable = false;
-            _button.RegisterCallback<ClickEvent>(OnButtonClicked);
-            if (_scroller != null)
-            {
-                _scroller.valueChanged += OnScrollValueChanged;
-            }
+            _button.RegisterCallback<ClickEvent>(callback: OnButtonClicked);
+            if (_scroller != null) _scroller.valueChanged += OnScrollValueChanged;
 
-            _content?.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
-            _viewport?.RegisterCallback<GeometryChangedEvent>(OnGeometryChanged);
-            _view.RegisterCallback<DetachFromPanelEvent>(OnViewDetached);
-            _view.RegisterCallback<AttachToPanelEvent>(OnViewAttached);
+            _content?.RegisterCallback<GeometryChangedEvent>(callback: OnGeometryChanged);
+            _viewport?.RegisterCallback<GeometryChangedEvent>(callback: OnGeometryChanged);
+            _view.RegisterCallback<DetachFromPanelEvent>(callback: OnViewDetached);
+            _view.RegisterCallback<AttachToPanelEvent>(callback: OnViewAttached);
             Refresh();
         }
 
@@ -160,10 +154,7 @@ namespace CoreAI.Chat
         /// </summary>
         public void Unbind(bool ignoreReleasedElements)
         {
-            if (_scroller != null)
-            {
-                _scroller.valueChanged -= OnScrollValueChanged;
-            }
+            if (_scroller != null) _scroller.valueChanged -= OnScrollValueChanged;
 
             if (_detached)
             {
@@ -174,21 +165,15 @@ namespace CoreAI.Chat
             try
             {
                 _deferredRefresh?.Pause();
-                if (_button != null)
-                {
-                    _applyVisibility(_button, false);
-                }
+                if (_button != null) _applyVisibility(arg1: _button, arg2: false);
 
-                if (_badge != null)
-                {
-                    _applyVisibility(_badge, false);
-                }
+                if (_badge != null) _applyVisibility(arg1: _badge, arg2: false);
 
-                _button?.UnregisterCallback<ClickEvent>(OnButtonClicked);
-                _content?.UnregisterCallback<GeometryChangedEvent>(OnGeometryChanged);
-                _viewport?.UnregisterCallback<GeometryChangedEvent>(OnGeometryChanged);
-                _view?.UnregisterCallback<DetachFromPanelEvent>(OnViewDetached);
-                _view?.UnregisterCallback<AttachToPanelEvent>(OnViewAttached);
+                _button?.UnregisterCallback<ClickEvent>(callback: OnButtonClicked);
+                _content?.UnregisterCallback<GeometryChangedEvent>(callback: OnGeometryChanged);
+                _viewport?.UnregisterCallback<GeometryChangedEvent>(callback: OnGeometryChanged);
+                _view?.UnregisterCallback<DetachFromPanelEvent>(callback: OnViewDetached);
+                _view?.UnregisterCallback<AttachToPanelEvent>(callback: OnViewAttached);
             }
             catch (InvalidOperationException) when (ignoreReleasedElements)
             {
@@ -204,15 +189,9 @@ namespace CoreAI.Chat
         /// </summary>
         private void OnViewDetached(DetachFromPanelEvent evt)
         {
-            if (!ReferenceEquals(evt.target, _view))
-            {
-                return;
-            }
+            if (!ReferenceEquals(objA: evt.target, objB: _view)) return;
 
-            if (_scroller != null)
-            {
-                _scroller.valueChanged -= OnScrollValueChanged;
-            }
+            if (_scroller != null) _scroller.valueChanged -= OnScrollValueChanged;
 
             _deferredRefresh = null;
             _detached = true;
@@ -221,10 +200,7 @@ namespace CoreAI.Chat
         /// <summary>The same feed came back to a panel (a host re-inserted the tree without BindUI).</summary>
         private void OnViewAttached(AttachToPanelEvent evt)
         {
-            if (!_detached || !ReferenceEquals(evt.target, _view))
-            {
-                return;
-            }
+            if (!_detached || !ReferenceEquals(objA: evt.target, objB: _view)) return;
 
             _detached = false;
             if (_scroller != null)
@@ -236,7 +212,7 @@ namespace CoreAI.Chat
             // WHY: attach arrives before layout, so the scroller range still describes the tree as it left.
             // Rows added while detached would read as "at the bottom" and be marked read unseen; marking read
             // waits for the geometry pass that those rows trigger.
-            Apply(false);
+            Apply(markReadAtBottom: false);
         }
 
         private void Forget()
@@ -265,69 +241,59 @@ namespace CoreAI.Chat
         public void ObserveAssistantMessage(bool readerSeesIt)
         {
             // WHY: without a bound button nothing can ever mark the count read, so it must not grow either.
-            if (_view == null)
-            {
-                return;
-            }
+            if (_view == null) return;
 
-            _counter.Observe(readerSeesIt);
-            Apply(false);
+            _counter.Observe(readerAtBottom: readerSeesIt);
+            Apply(markReadAtBottom: false);
         }
 
         /// <summary>Re-applies the button and badge to the current scroll position; at the bottom everything is read.</summary>
-        public void Refresh() => Apply(true);
+        public void Refresh()
+        {
+            Apply(markReadAtBottom: true);
+        }
 
         private void Apply(bool markReadAtBottom)
         {
-            if (_view == null || _detached)
-            {
-                return;
-            }
+            if (_view == null || _detached) return;
 
             bool atBottom = _isReaderAtBottom();
-            if (atBottom && markReadAtBottom)
-            {
-                _counter.MarkRead();
-            }
+            if (atBottom && markReadAtBottom) _counter.MarkRead();
 
-            _applyVisibility(_button, ShouldShowButton(atBottom));
+            _applyVisibility(arg1: _button, arg2: ShouldShowButton(readerAtBottom: atBottom));
             if (_badge != null)
             {
                 _badge.text = _counter.Count.ToString();
-                _applyVisibility(_badge, ShouldShowBadge(atBottom, _counter.Count));
+                _applyVisibility(arg1: _badge,
+                    arg2: ShouldShowBadge(readerAtBottom: atBottom, unreadCount: _counter.Count));
             }
         }
 
         private void OnButtonClicked(ClickEvent evt)
         {
-            if (_view != null && !_detached && ReferenceEquals(evt.target, _button))
-            {
-                _scrollToLatest();
-            }
+            if (_view != null && !_detached && ReferenceEquals(objA: evt.target, objB: _button)) _scrollToLatest();
         }
 
-        private void OnScrollValueChanged(float value) => Refresh();
+        private void OnScrollValueChanged(float value)
+        {
+            Refresh();
+        }
 
         private void OnGeometryChanged(GeometryChangedEvent evt)
         {
             if (_view == null || _detached ||
-                (!ReferenceEquals(evt.currentTarget, _content) && !ReferenceEquals(evt.currentTarget, _viewport)))
-            {
+                (!ReferenceEquals(objA: evt.currentTarget, objB: _content) &&
+                 !ReferenceEquals(objA: evt.currentTarget, objB: _viewport)))
                 return;
-            }
 
             // WHY: the scroller range can still lag this geometry event (ScrollView may defer its update to the
             // next layout pass), and a stale range says "at the bottom" for a row that just landed below the
             // edge. The immediate pass only re-applies visibility; marking read waits for the deferred one.
-            Apply(false);
+            Apply(markReadAtBottom: false);
             if (_deferredRefresh == null)
-            {
-                _deferredRefresh = _view.schedule.Execute(Refresh);
-            }
+                _deferredRefresh = _view.schedule.Execute(updateEvent: Refresh);
             else
-            {
-                _deferredRefresh.ExecuteLater(0);
-            }
+                _deferredRefresh.ExecuteLater(delayMs: 0);
         }
     }
 }

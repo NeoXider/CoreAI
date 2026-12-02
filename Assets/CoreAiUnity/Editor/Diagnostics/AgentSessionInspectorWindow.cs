@@ -54,10 +54,10 @@ namespace CoreAI.Editor.Diagnostics
             Converters = new List<JsonConverter> { new StringEnumConverter() }
         };
 
-        [MenuItem("CoreAI/Agent Session Inspector")]
+        [MenuItem(itemName: "CoreAI/Agent Session Inspector")]
         public static void Open()
         {
-            GetWindow<AgentSessionInspectorWindow>("Agent Session Inspector");
+            GetWindow<AgentSessionInspectorWindow>(title: "Agent Session Inspector");
         }
 
         private void OnEnable()
@@ -75,91 +75,73 @@ namespace CoreAI.Editor.Diagnostics
         {
             // Auto-refresh once the runtime container exists, so the user does not have to click Refresh manually.
             if (change == PlayModeStateChange.EnteredPlayMode || change == PlayModeStateChange.ExitingPlayMode)
-            {
                 RefreshRolesAndSnapshot();
-            }
         }
 
         private void OnInspectorUpdate()
         {
-            if (!Application.isPlaying || EditorApplication.timeSinceStartup < _nextKnownRolesRefreshTime)
-            {
-                return;
-            }
+            if (!Application.isPlaying || EditorApplication.timeSinceStartup < _nextKnownRolesRefreshTime) return;
 
             _nextKnownRolesRefreshTime = EditorApplication.timeSinceStartup + 1.0d;
-            if (TryResolveInspector(out AgentSessionInspector inspector, out _) &&
-                UpdateKnownRoles(inspector.GetKnownRoleIds()))
-            {
+            if (TryResolveInspector(inspector: out AgentSessionInspector inspector, error: out _) &&
+                UpdateKnownRoles(knownRoles: inspector.GetKnownRoleIds()))
                 Repaint();
-            }
         }
 
         private void OnGUI()
         {
-            EditorGUILayout.LabelField("CoreAI Agent Session Inspector", EditorStyles.boldLabel);
-            EditorGUILayout.HelpBox(_status, MessageType.Info);
+            EditorGUILayout.LabelField(label: "CoreAI Agent Session Inspector", style: EditorStyles.boldLabel);
+            EditorGUILayout.HelpBox(message: _status, type: MessageType.Info);
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                using (new EditorGUI.DisabledScope(_roleIds.Length == 0))
+                using (new EditorGUI.DisabledScope(disabled: _roleIds.Length == 0))
                 {
-                    int nextIndex = EditorGUILayout.Popup("Known role", _selectedRoleIndex, _roleIds);
+                    int nextIndex = EditorGUILayout.Popup(label: "Known role", selectedIndex: _selectedRoleIndex,
+                        displayedOptions: _roleIds);
                     if (nextIndex != _selectedRoleIndex)
                     {
                         _selectedRoleIndex = nextIndex;
                         if (_selectedRoleIndex >= 0 && _selectedRoleIndex < _roleIds.Length)
-                        {
                             _manualRoleId = _roleIds[_selectedRoleIndex];
-                        }
 
                         RefreshSnapshotOnly();
-                        if (_modeIndex == 1)
-                        {
-                            RefreshLiveTurnOnly();
-                        }
+                        if (_modeIndex == 1) RefreshLiveTurnOnly();
                     }
                 }
 
-                if (GUILayout.Button("Refresh", GUILayout.Width(90)))
+                if (GUILayout.Button(text: "Refresh", GUILayout.Width(width: 90)))
                 {
                     RefreshRolesAndSnapshot();
-                    if (_modeIndex == 1)
-                    {
-                        RefreshLiveTurnOnly();
-                    }
+                    if (_modeIndex == 1) RefreshLiveTurnOnly();
                 }
             }
 
             using (new EditorGUILayout.HorizontalScope())
             {
                 EditorGUI.BeginChangeCheck();
-                _manualRoleId = EditorGUILayout.TextField("RoleId", _manualRoleId);
+                _manualRoleId = EditorGUILayout.TextField(label: "RoleId", text: _manualRoleId);
                 bool changed = EditorGUI.EndChangeCheck();
 
-                if (GUILayout.Button("Inspect", GUILayout.Width(90)) ||
+                if (GUILayout.Button(text: "Inspect", GUILayout.Width(width: 90)) ||
                     (changed && Event.current.keyCode == KeyCode.Return))
                 {
                     RefreshSnapshotOnly();
-                    if (_modeIndex == 1)
-                    {
-                        RefreshLiveTurnOnly();
-                    }
+                    if (_modeIndex == 1) RefreshLiveTurnOnly();
                 }
             }
 
-            GUILayout.Space(6);
-            int nextMode = GUILayout.Toolbar(Mathf.Clamp(_modeIndex, 0, ModeLabels.Length - 1), ModeLabels);
+            GUILayout.Space(pixels: 6);
+            int nextMode =
+                GUILayout.Toolbar(selected: Mathf.Clamp(value: _modeIndex, min: 0, max: ModeLabels.Length - 1),
+                    texts: ModeLabels);
             if (nextMode != _modeIndex)
             {
                 _modeIndex = nextMode;
-                if (_modeIndex == 1)
-                {
-                    RefreshLiveTurnOnly();
-                }
+                if (_modeIndex == 1) RefreshLiveTurnOnly();
             }
 
-            GUILayout.Space(4);
+            GUILayout.Space(pixels: 4);
             if (_modeIndex == 1)
             {
                 DrawLiveTurnGui();
@@ -168,53 +150,41 @@ namespace CoreAI.Editor.Diagnostics
 
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Copy stats", GUILayout.Width(90)))
-                {
+                if (GUILayout.Button(text: "Copy stats", GUILayout.Width(width: 90)))
                     EditorGUIUtility.systemCopyBuffer = _statsText ?? "";
-                }
 
-                if (GUILayout.Button("Copy session", GUILayout.Width(100)))
-                {
+                if (GUILayout.Button(text: "Copy session", GUILayout.Width(width: 100)))
                     EditorGUIUtility.systemCopyBuffer = _sessionText ?? "";
-                }
 
-                if (GUILayout.Button("Copy system", GUILayout.Width(100)))
-                {
+                if (GUILayout.Button(text: "Copy system", GUILayout.Width(width: 100)))
                     EditorGUIUtility.systemCopyBuffer = _systemText ?? "";
-                }
 
-                if (GUILayout.Button("Copy history", GUILayout.Width(100)))
-                {
+                if (GUILayout.Button(text: "Copy history", GUILayout.Width(width: 100)))
                     EditorGUIUtility.systemCopyBuffer = _historyText ?? "";
-                }
 
-                if (GUILayout.Button("Copy stats+session", GUILayout.Width(130)))
-                {
+                if (GUILayout.Button(text: "Copy stats+session", GUILayout.Width(width: 130)))
                     EditorGUIUtility.systemCopyBuffer = (_statsText ?? "") + "\n" + (_sessionText ?? "");
-                }
 
-                using (new EditorGUI.DisabledScope(_snapshot == null))
+                using (new EditorGUI.DisabledScope(disabled: _snapshot == null))
                 {
-                    if (GUILayout.Button("Copy JSON", GUILayout.Width(90)))
-                    {
+                    if (GUILayout.Button(text: "Copy JSON", GUILayout.Width(width: 90)))
                         EditorGUIUtility.systemCopyBuffer = _snapshot != null
-                            ? SerializeSnapshotToJson(_snapshot)
+                            ? SerializeSnapshotToJson(snapshot: _snapshot)
                             : "";
-                    }
                 }
             }
 
-            float available = Mathf.Max(120f, position.height - 220f);
-            EditorGUILayout.LabelField("Statistics", EditorStyles.boldLabel);
-            _statsScroll = DrawTextPanel(_statsText, _statsScroll, available * 0.38f);
-            GUILayout.Space(4);
+            float available = Mathf.Max(a: 120f, b: position.height - 220f);
+            EditorGUILayout.LabelField(label: "Statistics", style: EditorStyles.boldLabel);
+            _statsScroll = DrawTextPanel(text: _statsText, scroll: _statsScroll, height: available * 0.38f);
+            GUILayout.Space(pixels: 4);
             _detailViewIndex = GUILayout.Toolbar(
-                Mathf.Clamp(_detailViewIndex, 0, DetailViewLabels.Length - 1),
-                DetailViewLabels);
-            EditorGUILayout.LabelField(GetDetailTitle(), EditorStyles.boldLabel);
+                selected: Mathf.Clamp(value: _detailViewIndex, min: 0, max: DetailViewLabels.Length - 1),
+                texts: DetailViewLabels);
+            EditorGUILayout.LabelField(label: GetDetailTitle(), style: EditorStyles.boldLabel);
             Vector2 detailScroll = GetDetailScroll();
-            detailScroll = DrawTextPanel(GetDetailText(), detailScroll, available * 0.62f);
-            SetDetailScroll(detailScroll);
+            detailScroll = DrawTextPanel(text: GetDetailText(), scroll: detailScroll, height: available * 0.62f);
+            SetDetailScroll(scroll: detailScroll);
         }
 
         private string GetDetailTitle()
@@ -265,35 +235,34 @@ namespace CoreAI.Editor.Diagnostics
 
         private Vector2 DrawTextPanel(string text, Vector2 scroll, float height)
         {
-            GUIStyle textStyle = new(EditorStyles.textArea) { wordWrap = false, richText = false };
+            GUIStyle textStyle = new(other: EditorStyles.textArea) { wordWrap = false, richText = false };
             string content = text ?? "";
-            float width = Mathf.Max(200f, position.width - 28f);
-            float panelHeight = Mathf.Max(1f, height);
-            float contentHeight = Mathf.Max(panelHeight, textStyle.CalcHeight(new GUIContent(content), width));
-            scroll.y = Mathf.Clamp(scroll.y, 0f, Mathf.Max(0f, contentHeight - panelHeight));
+            float width = Mathf.Max(a: 200f, b: position.width - 28f);
+            float panelHeight = Mathf.Max(a: 1f, b: height);
+            float contentHeight = Mathf.Max(a: panelHeight,
+                b: textStyle.CalcHeight(content: new GUIContent(text: content), width: width));
+            scroll.y = Mathf.Clamp(value: scroll.y, min: 0f, max: Mathf.Max(a: 0f, b: contentHeight - panelHeight));
 
-            scroll = EditorGUILayout.BeginScrollView(scroll, GUILayout.Height(panelHeight));
-            EditorGUILayout.SelectableLabel(content, textStyle, GUILayout.ExpandWidth(true),
-                GUILayout.Height(contentHeight));
+            scroll = EditorGUILayout.BeginScrollView(scrollPosition: scroll, GUILayout.Height(height: panelHeight));
+            EditorGUILayout.SelectableLabel(text: content, style: textStyle, GUILayout.ExpandWidth(expand: true),
+                GUILayout.Height(height: contentHeight));
             EditorGUILayout.EndScrollView();
             return scroll;
         }
 
         public static string SerializeSnapshotToJson(AgentSessionSnapshot snapshot)
         {
-            if (snapshot == null)
-            {
-                throw new ArgumentNullException(nameof(snapshot));
-            }
+            if (snapshot == null) throw new ArgumentNullException(paramName: nameof(snapshot));
 
-            return JsonConvert.SerializeObject(snapshot, JsonSettings);
+            return JsonConvert.SerializeObject(value: snapshot, settings: JsonSettings);
         }
 
         private void RefreshRolesAndSnapshot()
         {
-            if (!TryResolveInspector(out AgentSessionInspector inspector, out string error))
+            if (!TryResolveInspector(inspector: out AgentSessionInspector inspector, error: out string error))
             {
-                if (!TryBuildEditModeContext(out EditModeInspectorContext editContext, out string editError))
+                if (!TryBuildEditModeContext(context: out EditModeInspectorContext editContext,
+                        error: out string editError))
                 {
                     _roleIds = Array.Empty<string>();
                     _selectedRoleIndex = 0;
@@ -308,28 +277,28 @@ namespace CoreAI.Editor.Diagnostics
                 }
 
                 IReadOnlyList<string> editKnown = AgentSessionInspector.GetKnownRoleIds(
-                    editContext.Policy,
-                    editContext.PromptsDefinition);
-                UpdateKnownRoles(editKnown);
-                RefreshSnapshotOnly(editContext);
+                    memoryPolicy: editContext.Policy,
+                    promptsDefinition: editContext.PromptsDefinition);
+                UpdateKnownRoles(knownRoles: editKnown);
+                RefreshSnapshotOnly(context: editContext);
                 return;
             }
 
-            UpdateKnownRoles(inspector.GetKnownRoleIds());
-            RefreshSnapshotOnly(inspector);
+            UpdateKnownRoles(knownRoles: inspector.GetKnownRoleIds());
+            RefreshSnapshotOnly(inspector: inspector);
         }
 
         private void RefreshSnapshotOnly()
         {
-            if (TryResolveInspector(out AgentSessionInspector inspector, out string error))
+            if (TryResolveInspector(inspector: out AgentSessionInspector inspector, error: out string error))
             {
-                RefreshSnapshotOnly(inspector);
+                RefreshSnapshotOnly(inspector: inspector);
                 return;
             }
 
-            if (TryBuildEditModeContext(out EditModeInspectorContext editContext, out string editError))
+            if (TryBuildEditModeContext(context: out EditModeInspectorContext editContext, error: out string editError))
             {
-                RefreshSnapshotOnly(editContext);
+                RefreshSnapshotOnly(context: editContext);
                 return;
             }
 
@@ -344,12 +313,12 @@ namespace CoreAI.Editor.Diagnostics
 
         private void RefreshSnapshotOnly(AgentSessionInspector inspector)
         {
-            UpdateKnownRoles(inspector.GetKnownRoleIds());
-            string roleId = string.IsNullOrWhiteSpace(_manualRoleId)
+            UpdateKnownRoles(knownRoles: inspector.GetKnownRoleIds());
+            string roleId = string.IsNullOrWhiteSpace(value: _manualRoleId)
                 ? _roleIds.Length > 0 ? _roleIds[_selectedRoleIndex] : ""
                 : _manualRoleId.Trim();
 
-            if (string.IsNullOrWhiteSpace(roleId))
+            if (string.IsNullOrWhiteSpace(value: roleId))
             {
                 _status = "No role id selected.";
                 _snapshot = null;
@@ -363,7 +332,7 @@ namespace CoreAI.Editor.Diagnostics
 
             try
             {
-                _snapshot = inspector.Inspect(roleId);
+                _snapshot = inspector.Inspect(roleId: roleId);
                 ApplySnapshotTexts();
                 _status = $"Snapshot refreshed for role '{roleId}' via live container.";
             }
@@ -382,12 +351,13 @@ namespace CoreAI.Editor.Diagnostics
 
         private void RefreshSnapshotOnly(EditModeInspectorContext context)
         {
-            UpdateKnownRoles(AgentSessionInspector.GetKnownRoleIds(context.Policy, context.PromptsDefinition));
-            string roleId = string.IsNullOrWhiteSpace(_manualRoleId)
+            UpdateKnownRoles(knownRoles: AgentSessionInspector.GetKnownRoleIds(memoryPolicy: context.Policy,
+                promptsDefinition: context.PromptsDefinition));
+            string roleId = string.IsNullOrWhiteSpace(value: _manualRoleId)
                 ? _roleIds.Length > 0 ? _roleIds[_selectedRoleIndex] : ""
                 : _manualRoleId.Trim();
 
-            if (string.IsNullOrWhiteSpace(roleId))
+            if (string.IsNullOrWhiteSpace(value: roleId))
             {
                 _status = "No role id selected.";
                 _snapshot = null;
@@ -402,13 +372,13 @@ namespace CoreAI.Editor.Diagnostics
             try
             {
                 _snapshot = AgentSessionInspector.InspectSerializedInputs(
-                    roleId,
-                    context.Settings,
-                    context.PromptsDefinition,
-                    context.Policy,
-                    context.MemoryStore,
-                    context.SummaryStore,
-                    context.FallbackSystemPrompts);
+                    roleId: roleId,
+                    settings: context.Settings,
+                    promptsDefinition: context.PromptsDefinition,
+                    memoryPolicy: context.Policy,
+                    memoryStore: context.MemoryStore,
+                    summaryStore: context.SummaryStore,
+                    fallbackSystemPrompts: context.FallbackSystemPrompts);
                 ApplySnapshotTexts();
                 _status =
                     $"Snapshot refreshed for role '{roleId}' via edit-mode (serialized scene) from '{context.ScopeName}'.";
@@ -438,49 +408,44 @@ namespace CoreAI.Editor.Diagnostics
         {
             using (new EditorGUILayout.HorizontalScope())
             {
-                if (GUILayout.Button("Refresh live turn", GUILayout.Width(140)))
-                {
-                    RefreshLiveTurnOnly();
-                }
+                if (GUILayout.Button(text: "Refresh live turn", GUILayout.Width(width: 140))) RefreshLiveTurnOnly();
 
-                if (GUILayout.Button("Copy live turn", GUILayout.Width(120)))
-                {
+                if (GUILayout.Button(text: "Copy live turn", GUILayout.Width(width: 120)))
                     EditorGUIUtility.systemCopyBuffer = _liveTurnText ?? "";
-                }
             }
 
             EditorGUILayout.HelpBox(
-                "Live turn shows the latest in-flight or completed turn from the agent turn-trace sink " +
-                "(composed prompt, tool calls, assistant text, status, and timing). Unlike Saved, it does " +
-                "not depend on persisted chat history, so mid-turn and failed turns are visible.",
-                MessageType.None);
+                message: "Live turn shows the latest in-flight or completed turn from the agent turn-trace sink " +
+                         "(composed prompt, tool calls, assistant text, status, and timing). Unlike Saved, it does " +
+                         "not depend on persisted chat history, so mid-turn and failed turns are visible.",
+                type: MessageType.None);
 
-            float available = Mathf.Max(160f, position.height - 240f);
-            EditorGUILayout.LabelField("Latest turn trace", EditorStyles.boldLabel);
-            _liveScroll = DrawTextPanel(_liveTurnText, _liveScroll, available);
+            float available = Mathf.Max(a: 160f, b: position.height - 240f);
+            EditorGUILayout.LabelField(label: "Latest turn trace", style: EditorStyles.boldLabel);
+            _liveScroll = DrawTextPanel(text: _liveTurnText, scroll: _liveScroll, height: available);
         }
 
         private void RefreshLiveTurnOnly()
         {
-            string roleId = string.IsNullOrWhiteSpace(_manualRoleId)
+            string roleId = string.IsNullOrWhiteSpace(value: _manualRoleId)
                 ? _roleIds.Length > 0 ? _roleIds[_selectedRoleIndex] : ""
                 : _manualRoleId.Trim();
 
-            if (string.IsNullOrWhiteSpace(roleId))
+            if (string.IsNullOrWhiteSpace(value: roleId))
             {
                 _liveTurnText = "No role id selected.";
                 Repaint();
                 return;
             }
 
-            if (!TryResolveTraceReader(out IAgentTurnTraceReader reader, out string error))
+            if (!TryResolveTraceReader(reader: out IAgentTurnTraceReader reader, error: out string error))
             {
                 _liveTurnText = $"Live trace unavailable.\n{error}";
                 Repaint();
                 return;
             }
 
-            if (!reader.TryGetLatestTrace(roleId, out AgentTurnTrace trace) || trace == null)
+            if (!reader.TryGetLatestTrace(roleId: roleId, trace: out AgentTurnTrace trace) || trace == null)
             {
                 _liveTurnText = $"No turn recorded yet for role '{roleId}'.\n" +
                                 "Trigger an agent turn for this role, then click Refresh live turn.";
@@ -488,7 +453,7 @@ namespace CoreAI.Editor.Diagnostics
                 return;
             }
 
-            _liveTurnText = FormatLiveTurn(trace);
+            _liveTurnText = FormatLiveTurn(trace: trace);
             Repaint();
         }
 
@@ -504,7 +469,7 @@ namespace CoreAI.Editor.Diagnostics
             }
 
             LifetimeScope[] scopes = FindObjectsByType<LifetimeScope>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Include, sortMode: FindObjectsSortMode.None);
             if (scopes == null || scopes.Length == 0)
             {
                 error = "No VContainer LifetimeScope found in the loaded scenes.";
@@ -513,21 +478,19 @@ namespace CoreAI.Editor.Diagnostics
 
             foreach (LifetimeScope scope in scopes)
             {
-                if (scope == null || scope.Container == null)
-                {
-                    continue;
-                }
+                if (scope == null || scope.Container == null) continue;
 
                 try
                 {
-                    if (scope.Container.TryResolve(typeof(IAgentTurnTraceReader), out object resolved) &&
+                    if (scope.Container.TryResolve(type: typeof(IAgentTurnTraceReader),
+                            resolved: out object resolved) &&
                         resolved is IAgentTurnTraceReader found)
                     {
                         reader = found;
                         return true;
                     }
 
-                    if (scope.Container.TryResolve(typeof(IAgentTurnTraceSink), out object sink) &&
+                    if (scope.Container.TryResolve(type: typeof(IAgentTurnTraceSink), resolved: out object sink) &&
                         sink is IAgentTurnTraceReader readerSink)
                     {
                         reader = readerSink;
@@ -549,75 +512,81 @@ namespace CoreAI.Editor.Diagnostics
         private static string FormatLiveTurn(AgentTurnTrace trace)
         {
             System.Text.StringBuilder sb = new();
-            sb.AppendLine("CoreAI Live Turn");
-            sb.AppendLine("================");
-            sb.AppendLine($"RoleId: {trace.RoleId}");
-            sb.AppendLine($"TraceId: {trace.TraceId}");
-            sb.AppendLine($"Status: {trace.Status}");
-            sb.AppendLine($"Model: {EmptyLabel(trace.Model)}");
+            sb.AppendLine(value: "CoreAI Live Turn");
+            sb.AppendLine(value: "================");
+            sb.AppendLine(value: $"RoleId: {trace.RoleId}");
+            sb.AppendLine(value: $"TraceId: {trace.TraceId}");
+            sb.AppendLine(value: $"Status: {trace.Status}");
+            sb.AppendLine(value: $"Model: {EmptyLabel(value: trace.Model)}");
 
             string recordedAt = trace.RecordedAtUtcTicks > 0
-                ? new DateTime(trace.RecordedAtUtcTicks, DateTimeKind.Utc).ToLocalTime()
-                    .ToString("yyyy-MM-dd HH:mm:ss")
+                ? new DateTime(ticks: trace.RecordedAtUtcTicks, kind: DateTimeKind.Utc).ToLocalTime()
+                    .ToString(format: "yyyy-MM-dd HH:mm:ss")
                 : "(unknown)";
-            sb.AppendLine($"Recorded at: {recordedAt}");
+            sb.AppendLine(value: $"Recorded at: {recordedAt}");
             sb.AppendLine(
+                value:
                 $"Tokens: prompt {trace.PromptTokens}, completion {trace.CompletionTokens}, total {trace.TotalTokens}");
             if (trace.CacheReadTokens > 0 || trace.CacheWriteTokens > 0)
-            {
-                sb.AppendLine($"Cache tokens: read {trace.CacheReadTokens}, write {trace.CacheWriteTokens}");
-            }
+                sb.AppendLine(value: $"Cache tokens: read {trace.CacheReadTokens}, write {trace.CacheWriteTokens}");
 
-            sb.AppendLine($"Chat history messages: {trace.ChatHistoryMessageCount}");
+            sb.AppendLine(value: $"Chat history messages: {trace.ChatHistoryMessageCount}");
             sb.AppendLine();
 
-            sb.AppendLine("User Prompt");
-            sb.AppendLine("-----------");
-            sb.AppendLine(EmptyLabel(trace.UserPayload));
+            sb.AppendLine(value: "User Prompt");
+            sb.AppendLine(value: "-----------");
+            sb.AppendLine(value: EmptyLabel(value: trace.UserPayload));
             sb.AppendLine();
 
-            sb.AppendLine("Tool Calls");
-            sb.AppendLine("----------");
+            sb.AppendLine(value: "Tool Calls");
+            sb.AppendLine(value: "----------");
             if (trace.ToolCalls == null || trace.ToolCalls.Count == 0)
-            {
-                sb.AppendLine("(none)");
-            }
+                sb.AppendLine(value: "(none)");
             else
-            {
                 for (int i = 0; i < trace.ToolCalls.Count; i++)
                 {
-                    AgentTurnToolCallTrace call = trace.ToolCalls[i];
+                    AgentTurnToolCallTrace call = trace.ToolCalls[index: i];
                     string outcome = call.Success ? "ok" : "FAILED";
                     sb.AppendLine(
-                        $"{i + 1}. {call.Name} [{outcome}] ({call.DurationMs:0.#} ms, source={EmptyLabel(call.Source)})");
-                    sb.AppendLine($"   {EmptyLabel(call.Detail)}");
+                        value:
+                        $"{i + 1}. {call.Name} [{outcome}] ({call.DurationMs:0.#} ms, source={EmptyLabel(value: call.Source)})");
+                    sb.AppendLine(value: $"   {EmptyLabel(value: call.Detail)}");
                 }
-            }
 
             sb.AppendLine();
-            sb.AppendLine("Assistant Response");
-            sb.AppendLine("------------------");
-            sb.AppendLine(EmptyLabel(trace.AssistantResponse));
+            if (trace.ReasoningChars > 0)
+            {
+                sb.AppendLine(value: $"Reasoning ({trace.ReasoningChars} chars, never sent back to the model)");
+                sb.AppendLine(value: "---------");
+                sb.AppendLine(value: trace.ReasoningText.Length > 0
+                    ? trace.ReasoningText
+                    : "(text not kept: TraceReasoningMaxChars is 0)");
+                sb.AppendLine();
+            }
 
-            if (!string.IsNullOrWhiteSpace(trace.Error))
+            sb.AppendLine(value: "Assistant Response");
+            sb.AppendLine(value: "------------------");
+            sb.AppendLine(value: EmptyLabel(value: trace.AssistantResponse));
+
+            if (!string.IsNullOrWhiteSpace(value: trace.Error))
             {
                 sb.AppendLine();
-                sb.AppendLine("Error");
-                sb.AppendLine("-----");
-                sb.AppendLine(trace.Error);
+                sb.AppendLine(value: "Error");
+                sb.AppendLine(value: "-----");
+                sb.AppendLine(value: trace.Error);
             }
 
             sb.AppendLine();
-            sb.AppendLine("System Prompt Preview");
-            sb.AppendLine("---------------------");
-            sb.AppendLine(EmptyLabel(trace.SystemPromptPreview));
+            sb.AppendLine(value: "System Prompt Preview");
+            sb.AppendLine(value: "---------------------");
+            sb.AppendLine(value: EmptyLabel(value: trace.SystemPromptPreview));
 
             return sb.ToString();
         }
 
         private static string EmptyLabel(string value)
         {
-            return string.IsNullOrWhiteSpace(value) ? "(empty)" : value;
+            return string.IsNullOrWhiteSpace(value: value) ? "(empty)" : value;
         }
 
         private static bool TryResolveInspector(out AgentSessionInspector inspector, out string error)
@@ -635,7 +604,7 @@ namespace CoreAI.Editor.Diagnostics
             // CoreAILifetimeScope type. Demos and games may boot CoreAI through their own scope; this finds
             // whichever container exposes AgentSessionInspector.
             LifetimeScope[] scopes = FindObjectsByType<LifetimeScope>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Include, sortMode: FindObjectsSortMode.None);
             if (scopes == null || scopes.Length == 0)
             {
                 error =
@@ -647,17 +616,16 @@ namespace CoreAI.Editor.Diagnostics
             int bestScore = int.MinValue;
             foreach (LifetimeScope scope in scopes)
             {
-                if (scope == null || scope.Container == null)
-                {
-                    continue;
-                }
+                if (scope == null || scope.Container == null) continue;
 
                 try
                 {
-                    if (scope.Container.TryResolve(typeof(AgentSessionInspector), out object resolved) &&
+                    if (scope.Container.TryResolve(type: typeof(AgentSessionInspector),
+                            resolved: out object resolved) &&
                         resolved is AgentSessionInspector found)
                     {
-                        int score = ComputeInspectorCandidateScore(found, GetScopeDepth(scope.transform));
+                        int score = ComputeInspectorCandidateScore(inspector: found,
+                            scopeDepth: GetScopeDepth(transform: scope.transform));
                         if (bestInspector == null || score >= bestScore)
                         {
                             bestInspector = found;
@@ -696,7 +664,7 @@ namespace CoreAI.Editor.Diagnostics
 
             // Project child scopes commonly add game-specific agents/tools over the parent CoreAI scope.
             // Prefer the inspector with the richest role set; use hierarchy depth as a stable tie-breaker.
-            return roleCount * 1000 + Mathf.Max(0, scopeDepth);
+            return roleCount * 1000 + Mathf.Max(a: 0, b: scopeDepth);
         }
 
         private static int GetScopeDepth(Transform transform)
@@ -726,11 +694,11 @@ namespace CoreAI.Editor.Diagnostics
                 return false;
             }
 
-            SerializedObject serializedScope = new(scope);
+            SerializedObject serializedScope = new(obj: scope);
             CoreAISettingsAsset settings = ReadObjectReference<CoreAISettingsAsset>(
-                serializedScope,
-                "coreAiSettings");
-            settings ??= Resources.Load<CoreAISettingsAsset>("CoreAISettings");
+                serializedObject: serializedScope,
+                propertyName: "coreAiSettings");
+            settings ??= Resources.Load<CoreAISettingsAsset>(path: "CoreAISettings");
             if (settings == null)
             {
                 error = "CoreAILifetimeScope has no CoreAISettingsAsset, and Resources/CoreAISettings was not found.";
@@ -738,8 +706,8 @@ namespace CoreAI.Editor.Diagnostics
             }
 
             AgentPromptsManifest manifest = ReadObjectReference<AgentPromptsManifest>(
-                serializedScope,
-                "agentPromptsManifest");
+                serializedObject: serializedScope,
+                propertyName: "agentPromptsManifest");
             AgentPromptsDefinition promptsDefinition = manifest != null ? manifest.ToDefinition() : null;
 
             string persistentRoot = CoreAiStorageRoot.CoreAiDirectory;
@@ -750,10 +718,12 @@ namespace CoreAI.Editor.Diagnostics
                 PromptsDefinition = promptsDefinition,
                 Policy = new AgentMemoryPolicy(),
                 MemoryStore = new FileAgentMemoryStore(
-                    rootDirectory: Path.Combine(persistentRoot, CoreAiPersistentPaths.AgentMemory)),
+                    rootDirectory: Path.Combine(path1: persistentRoot, path2: CoreAiPersistentPaths.AgentMemory)),
                 SummaryStore = new FileConversationSummaryStore(
-                    Path.Combine(persistentRoot, CoreAiPersistentPaths.ConversationSummaries)),
-                FallbackSystemPrompts = new ResourcesAgentSystemPromptProvider("AgentPrompts/System")
+                    rootDirectory: Path.Combine(path1: persistentRoot,
+                        path2: CoreAiPersistentPaths.ConversationSummaries)),
+                FallbackSystemPrompts =
+                    new ResourcesAgentSystemPromptProvider(resourcePathPrefix: "AgentPrompts/System")
             };
             return true;
         }
@@ -762,15 +732,12 @@ namespace CoreAI.Editor.Diagnostics
         {
             Scene activeScene = SceneManager.GetActiveScene();
             CoreAILifetimeScope[] scopes = FindObjectsByType<CoreAILifetimeScope>(
-                FindObjectsInactive.Include,
-                FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Include,
+                sortMode: FindObjectsSortMode.None);
             for (int i = 0; i < scopes.Length; i++)
             {
                 CoreAILifetimeScope scope = scopes[i];
-                if (scope != null && scope.gameObject.scene == activeScene)
-                {
-                    return scope;
-                }
+                if (scope != null && scope.gameObject.scene == activeScene) return scope;
             }
 
             return null;
@@ -779,7 +746,7 @@ namespace CoreAI.Editor.Diagnostics
         private static T ReadObjectReference<T>(SerializedObject serializedObject, string propertyName)
             where T : UnityEngine.Object
         {
-            SerializedProperty property = serializedObject.FindProperty(propertyName);
+            SerializedProperty property = serializedObject.FindProperty(propertyPath: propertyName);
             return property?.objectReferenceValue as T;
         }
 
@@ -791,30 +758,25 @@ namespace CoreAI.Editor.Diagnostics
                 return;
             }
 
-            _selectedRoleIndex = Mathf.Clamp(_selectedRoleIndex, 0, _roleIds.Length - 1);
-            if (string.IsNullOrWhiteSpace(_manualRoleId))
+            _selectedRoleIndex = Mathf.Clamp(value: _selectedRoleIndex, min: 0, max: _roleIds.Length - 1);
+            if (string.IsNullOrWhiteSpace(value: _manualRoleId))
             {
                 _manualRoleId = _roleIds[_selectedRoleIndex];
                 return;
             }
 
             for (int i = 0; i < _roleIds.Length; i++)
-            {
-                if (string.Equals(_roleIds[i], _manualRoleId.Trim(), StringComparison.Ordinal))
+                if (string.Equals(a: _roleIds[i], b: _manualRoleId.Trim(), comparisonType: StringComparison.Ordinal))
                 {
                     _selectedRoleIndex = i;
                     return;
                 }
-            }
         }
 
         private bool UpdateKnownRoles(IReadOnlyList<string> knownRoles)
         {
-            string[] next = ToArray(knownRoles);
-            if (ArraysEqual(_roleIds, next))
-            {
-                return false;
-            }
+            string[] next = ToArray(values: knownRoles);
+            if (ArraysEqual(a: _roleIds, b: next)) return false;
 
             _roleIds = next;
             ApplyRoleSelection();
@@ -823,42 +785,25 @@ namespace CoreAI.Editor.Diagnostics
 
         private static bool ArraysEqual(string[] a, string[] b)
         {
-            if (ReferenceEquals(a, b))
-            {
-                return true;
-            }
+            if (ReferenceEquals(objA: a, objB: b)) return true;
 
-            if (a == null || b == null || a.Length != b.Length)
-            {
-                return false;
-            }
+            if (a == null || b == null || a.Length != b.Length) return false;
 
             for (int i = 0; i < a.Length; i++)
-            {
-                if (!string.Equals(a[i], b[i], StringComparison.Ordinal))
-                {
+                if (!string.Equals(a: a[i], b: b[i], comparisonType: StringComparison.Ordinal))
                     return false;
-                }
-            }
 
             return true;
         }
 
         private static string[] ToArray(IReadOnlyList<string> values)
         {
-            if (values == null || values.Count == 0)
-            {
-                return Array.Empty<string>();
-            }
+            if (values == null || values.Count == 0) return Array.Empty<string>();
 
-            List<string> list = new(values.Count);
+            List<string> list = new(capacity: values.Count);
             for (int i = 0; i < values.Count; i++)
-            {
-                if (!string.IsNullOrWhiteSpace(values[i]))
-                {
-                    list.Add(values[i]);
-                }
-            }
+                if (!string.IsNullOrWhiteSpace(value: values[index: i]))
+                    list.Add(item: values[index: i]);
 
             return list.ToArray();
         }

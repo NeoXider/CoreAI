@@ -40,7 +40,7 @@ namespace CoreAI.Tests.PlayMode
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -48,7 +48,7 @@ namespace CoreAI.Tests.PlayMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken ct = default)
             {
-                int call = Interlocked.Increment(ref _streamingCalls);
+                int call = Interlocked.Increment(location: ref _streamingCalls);
                 if (call == 1)
                 {
                     yield return new LlmStreamChunk { Text = "first" };
@@ -58,11 +58,8 @@ namespace CoreAI.Tests.PlayMode
 
                 if (call == 2)
                 {
-                    _secondStreamStarted.TrySetResult(true);
-                    while (!ct.IsCancellationRequested)
-                    {
-                        await Task.Yield();
-                    }
+                    _secondStreamStarted.TrySetResult(result: true);
+                    while (!ct.IsCancellationRequested) await Task.Yield();
 
                     ct.ThrowIfCancellationRequested();
                     yield break;
@@ -92,7 +89,7 @@ namespace CoreAI.Tests.PlayMode
 
             public Task<string> RunTaskAsync(AiTaskRequest request, CancellationToken ct = default)
             {
-                return Task.FromResult(string.Empty);
+                return Task.FromResult(result: string.Empty);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -100,72 +97,120 @@ namespace CoreAI.Tests.PlayMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken ct = default)
             {
-                int call = Interlocked.Increment(ref _streamingCalls);
-                Debug.Log($"[CoreAI.Tests.ChatSceneStreaming] stream call {call} started; hint={request.Hint}");
+                int call = Interlocked.Increment(location: ref _streamingCalls);
+                Debug.Log(
+                    message: $"[CoreAI.Tests.ChatSceneStreaming] stream call {call} started; hint={request.Hint}");
 
                 if (call == 1)
                 {
-                    yield return TextChunk(call, "scene-first-a ");
+                    yield return TextChunk(call: call, text: "scene-first-a ");
                     FirstTextChunks++;
                     await Task.Yield();
-                    yield return TextChunk(call, "scene-first-b");
+                    yield return TextChunk(call: call, text: "scene-first-b");
                     FirstTextChunks++;
-                    yield return DoneChunk(call);
+                    yield return DoneChunk(call: call);
                     yield break;
                 }
 
                 if (call == 2)
                 {
-                    yield return TextChunk(call, "scene-stop-a ");
-                    Interlocked.Increment(ref _secondTextChunks);
+                    yield return TextChunk(call: call, text: "scene-stop-a ");
+                    Interlocked.Increment(location: ref _secondTextChunks);
                     await Task.Yield();
-                    yield return TextChunk(call, "scene-stop-b ");
-                    Interlocked.Increment(ref _secondTextChunks);
-                    _secondChunkGate.TrySetResult(true);
+                    yield return TextChunk(call: call, text: "scene-stop-b ");
+                    Interlocked.Increment(location: ref _secondTextChunks);
+                    _secondChunkGate.TrySetResult(result: true);
 
-                    while (!ct.IsCancellationRequested)
-                    {
-                        await Task.Yield();
-                    }
+                    while (!ct.IsCancellationRequested) await Task.Yield();
 
                     SecondCancellationObserved = true;
-                    Debug.Log("[CoreAI.Tests.ChatSceneStreaming] stream call 2 cancellation observed");
+                    Debug.Log(message: "[CoreAI.Tests.ChatSceneStreaming] stream call 2 cancellation observed");
                     ct.ThrowIfCancellationRequested();
                     yield break;
                 }
 
-                yield return TextChunk(call, "scene-third-a ");
+                yield return TextChunk(call: call, text: "scene-third-a ");
                 ThirdTextChunks++;
                 await Task.Yield();
-                yield return TextChunk(call, "scene-third-b");
+                yield return TextChunk(call: call, text: "scene-third-b");
                 ThirdTextChunks++;
-                yield return DoneChunk(call);
+                yield return DoneChunk(call: call);
             }
 
             public void CancelTasks(string scopeId)
             {
-                Debug.Log($"[CoreAI.Tests.ChatSceneStreaming] CancelTasks({scopeId})");
+                Debug.Log(message: $"[CoreAI.Tests.ChatSceneStreaming] CancelTasks({scopeId})");
             }
 
             private static LlmStreamChunk TextChunk(int call, string text)
             {
-                Debug.Log($"[CoreAI.Tests.ChatSceneStreaming] stream call {call} text chunk: {text}");
+                Debug.Log(message: $"[CoreAI.Tests.ChatSceneStreaming] stream call {call} text chunk: {text}");
                 return new LlmStreamChunk { Text = text };
             }
 
             private static LlmStreamChunk DoneChunk(int call)
             {
-                Debug.Log($"[CoreAI.Tests.ChatSceneStreaming] stream call {call} done");
+                Debug.Log(message: $"[CoreAI.Tests.ChatSceneStreaming] stream call {call} done");
                 return new LlmStreamChunk { IsDone = true };
             }
         }
 
         [UnityTest]
-        [Timeout(120000)]
+        public IEnumerator StopAgent_CancelsAnInFlightCompactCommandWithoutAChatTurn()
+        {
+            GameObject go = new(name: "Compact command stop");
+            go.SetActive(value: false);
+            PanelHarness panel = go.AddComponent<PanelHarness>();
+            PendingCompactionOrchestrator orchestrator = new();
+            panel.AssignTest(cfg: null, svc: new CoreAiChatService(orchestrator: orchestrator));
+            SetPrivateField(panel: panel, fieldName: "_cts", value: new CancellationTokenSource());
+            MethodInfo run = typeof(CoreAiChatPanel).GetMethod(name: "TryRunCompactCommand",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.NotNull(anObject: run);
+            Assert.AreEqual(expected: true, actual: run.Invoke(obj: panel, parameters: new object[] { "/compact", false }));
+            yield return null;
+
+            Assert.IsTrue(condition: orchestrator.Started);
+            panel.StopAgent();
+            bool cancelled = orchestrator.Token.IsCancellationRequested;
+            orchestrator.Release.TrySetResult(result: true);
+            yield return null;
+            Object.DestroyImmediate(obj: go);
+            Assert.IsTrue(condition: cancelled);
+        }
+
+        private sealed class PendingCompactionOrchestrator : IAiOrchestrationService
+        {
+            public bool Started { get; private set; }
+            public CancellationToken Token { get; private set; }
+            public TaskCompletionSource<bool> Release { get; } = new();
+
+            public async Task<ConversationCompactionResult> CompactConversationAsync(ConversationCompactionRequest request,
+                CancellationToken cancellationToken = default)
+            {
+                Token = cancellationToken;
+                Started = true;
+                await Release.Task;
+                cancellationToken.ThrowIfCancellationRequested();
+                return new ConversationCompactionResult { Outcome = ConversationCompactionOutcome.NothingToCompact };
+            }
+
+            public void CancelTasks(string cancellationScope)
+            {
+            }
+
+            public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
+            {
+                throw new System.NotSupportedException();
+            }
+        }
+
+        [UnityTest]
+        [Timeout(timeout: 120000)]
         public IEnumerator StopAgent_WhenStreamingRequestActive_CancelsCtsAndUnlocksUiState()
         {
-            GameObject go = new("CoreAiChatPanel_StopAgent_PlayMode_Test");
-            go.SetActive(false);
+            GameObject go = new(name: "CoreAiChatPanel_StopAgent_PlayMode_Test");
+            go.SetActive(value: false);
 
             CoreAiChatPanel panel = go.AddComponent<CoreAiChatPanel>();
             CancellationTokenSource rootCts = new();
@@ -174,11 +219,11 @@ namespace CoreAI.Tests.PlayMode
             // WHY the lifecycle flag: a stop re-arms the root source only on a LIVE panel - on a disabled or
             // destroyed one the replacement would have no owner left to dispose it. This panel is built on an
             // inactive object, so OnEnable never runs; the flag puts it in the state a scene panel is in.
-            SetPrivateField(panel, "_lifecycleActive", true);
-            SetPrivateField(panel, "_cts", rootCts);
-            SetPrivateField(panel, "_isSending", true);
-            SetPrivateField(panel, "_isStreaming", true);
-            SetPrivateField(panel, "_activeRequestCts", activeRequestCts);
+            SetPrivateField(panel: panel, fieldName: "_lifecycleActive", value: true);
+            SetPrivateField(panel: panel, fieldName: "_cts", value: rootCts);
+            SetPrivateField(panel: panel, fieldName: "_isSending", value: true);
+            SetPrivateField(panel: panel, fieldName: "_isStreaming", value: true);
+            SetPrivateField(panel: panel, fieldName: "_activeRequestCts", value: activeRequestCts);
 
             yield return null;
 
@@ -186,85 +231,92 @@ namespace CoreAI.Tests.PlayMode
 
             yield return null;
 
-            Assert.IsTrue(activeRequestCts.IsCancellationRequested,
-                "Active streaming/request CTS should be cancelled.");
-            Assert.IsTrue(rootCts.IsCancellationRequested, "Root CTS should be cancelled and replaced by StopAgent().");
-            Assert.IsFalse(GetPrivateField<bool>(panel, "_isSending"), "Chat panel should no longer be sending.");
-            Assert.IsFalse(GetPrivateField<bool>(panel, "_isStreaming"), "Chat panel should no longer be streaming.");
-            Assert.IsNotNull(GetPrivateField<CancellationTokenSource>(panel, "_cts"),
-                "Root CTS should be recreated for future sends.");
+            Assert.IsTrue(condition: activeRequestCts.IsCancellationRequested,
+                message: "Active streaming/request CTS should be cancelled.");
+            Assert.IsTrue(condition: rootCts.IsCancellationRequested,
+                message: "Root CTS should be cancelled and replaced by StopAgent().");
+            Assert.IsFalse(condition: GetPrivateField<bool>(panel: panel, fieldName: "_isSending"),
+                message: "Chat panel should no longer be sending.");
+            Assert.IsFalse(condition: GetPrivateField<bool>(panel: panel, fieldName: "_isStreaming"),
+                message: "Chat panel should no longer be streaming.");
+            Assert.IsNotNull(anObject: GetPrivateField<CancellationTokenSource>(panel: panel, fieldName: "_cts"),
+                message: "Root CTS should be recreated for future sends.");
 
-            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(obj: go);
         }
 
         [UnityTest]
-        [Timeout(120000)]
+        [Timeout(timeout: 120000)]
         public IEnumerator StopAgent_AfterCancellingStreamingRequest_AllowsNextStreamingSubmit()
         {
-            GameObject go = new("CoreAiChatPanel_StopAgent_Recover_PlayMode_Test");
-            go.SetActive(false);
+            GameObject go = new(name: "CoreAiChatPanel_StopAgent_Recover_PlayMode_Test");
+            go.SetActive(value: false);
 
             PanelHarness panel = go.AddComponent<PanelHarness>();
-            CoreAiChatConfig cfg = CreateChatConfig(true);
+            CoreAiChatConfig cfg = CreateChatConfig(streaming: true);
             CancelThenRecoverStreamingOrchestrator orchestrator = new();
-            CoreAiChatService service = new(orchestrator);
-            panel.AssignTest(cfg, service);
-            SetPrivateField(panel, "_cts", new CancellationTokenSource());
+            CoreAiChatService service = new(orchestrator: orchestrator);
+            panel.AssignTest(cfg: cfg, svc: service);
+            SetPrivateField(panel: panel, fieldName: "_cts", value: new CancellationTokenSource());
             // WHY: This no-UIDocument harness isolates stop/recovery; mark its synthetic lifecycle active
             // so each submit reaches the streaming pipeline instead of the inactive-panel guard.
-            SetPrivateField(panel, "_lifecycleActive", true);
+            SetPrivateField(panel: panel, fieldName: "_lifecycleActive", value: true);
 
             int completedResponses = 0;
             panel.OnAiResponseCompleted += _ => completedResponses++;
 
             Task<string?> first = panel.SubmitMessageFromExternalAsync(
-                "first",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
-                CancellationToken.None);
+                messageText: "first",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
+                cancellationToken: CancellationToken.None);
 
-            yield return AwaitTask(first);
+            yield return AwaitTask(task: first);
 
-            Assert.IsFalse(first.IsFaulted, first.Exception?.ToString());
-            Assert.AreEqual("first", first.Result);
-            Assert.AreEqual(1, completedResponses);
-            Assert.IsFalse(panel.IsBusy, "Panel must be idle after first successful streaming turn.");
+            Assert.IsFalse(condition: first.IsFaulted, message: first.Exception?.ToString());
+            Assert.AreEqual(expected: "first", actual: first.Result);
+            Assert.AreEqual(expected: 1, actual: completedResponses);
+            Assert.IsFalse(condition: panel.IsBusy,
+                message: "Panel must be idle after first successful streaming turn.");
 
             Task<string?> cancelled = panel.SubmitMessageFromExternalAsync(
-                "cancel this stream",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
-                CancellationToken.None);
+                messageText: "cancel this stream",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
+                cancellationToken: CancellationToken.None);
 
-            yield return AwaitTask(orchestrator.SecondStreamStarted);
+            yield return AwaitTask(task: orchestrator.SecondStreamStarted);
 
-            Assert.IsTrue(panel.IsBusy, "Panel must be busy while the second streaming turn is in flight.");
-            Assert.DoesNotThrow(panel.StopAgent, "StopAgent must not throw while cancelling active streaming.");
+            Assert.IsTrue(condition: panel.IsBusy,
+                message: "Panel must be busy while the second streaming turn is in flight.");
+            Assert.DoesNotThrow(code: panel.StopAgent,
+                message: "StopAgent must not throw while cancelling active streaming.");
 
-            yield return AwaitTask(cancelled);
+            yield return AwaitTask(task: cancelled);
 
-            Assert.IsFalse(cancelled.IsFaulted, cancelled.Exception?.ToString());
-            Assert.IsNull(cancelled.Result, "Cancelled streaming turn should return null.");
-            Assert.AreEqual(1, completedResponses,
-                "Stop must not fire OnAiResponseCompleted for a cancelled turn.");
-            Assert.IsFalse(panel.IsBusy, "Panel must unlock after StopAgent cancellation.");
+            Assert.IsFalse(condition: cancelled.IsFaulted, message: cancelled.Exception?.ToString());
+            Assert.IsNull(anObject: cancelled.Result, message: "Cancelled streaming turn should return null.");
+            Assert.AreEqual(expected: 1, actual: completedResponses,
+                message: "Stop must not fire OnAiResponseCompleted for a cancelled turn.");
+            Assert.IsFalse(condition: panel.IsBusy, message: "Panel must unlock after StopAgent cancellation.");
 
             Task<string?> third = panel.SubmitMessageFromExternalAsync(
-                "third",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
-                CancellationToken.None);
+                messageText: "third",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false },
+                cancellationToken: CancellationToken.None);
 
-            yield return AwaitTask(third);
+            yield return AwaitTask(task: third);
 
-            Assert.IsFalse(third.IsFaulted, third.Exception?.ToString());
-            Assert.AreEqual("third", third.Result);
-            Assert.AreEqual(2, completedResponses);
-            Assert.IsFalse(panel.IsBusy, "Panel must remain reusable after post-cancel streaming turn.");
+            Assert.IsFalse(condition: third.IsFaulted, message: third.Exception?.ToString());
+            Assert.AreEqual(expected: "third", actual: third.Result);
+            Assert.AreEqual(expected: 2, actual: completedResponses);
+            Assert.IsFalse(condition: panel.IsBusy,
+                message: "Panel must remain reusable after post-cancel streaming turn.");
 
-            Object.DestroyImmediate(cfg);
-            Object.DestroyImmediate(go);
+            Object.DestroyImmediate(obj: cfg);
+            Object.DestroyImmediate(obj: go);
         }
 
         [UnityTest]
-        [Timeout(120000)]
+        [Timeout(timeout: 120000)]
         public IEnumerator CoreAiChatDemoScene_WithStubOrchestrator_StreamsStopsAndStreamsAgain()
         {
             // WHY: yield once before any skip. Assert.Ignore thrown on the very first MoveNext() of a
@@ -272,13 +324,13 @@ namespace CoreAI.Tests.PlayMode
             // blocks every remaining test in the suite.
             yield return null;
 
-            if (!PlayModeSceneSandbox.IsSceneInBuildSettings("CoreAiChatDemo"))
+            if (!PlayModeSceneSandbox.IsSceneInBuildSettings(sceneName: "CoreAiChatDemo"))
             {
-                Assert.Ignore("CoreAiChatDemo scene is not in Build Settings; skipping the scene test.");
+                Assert.Ignore(message: "CoreAiChatDemo scene is not in Build Settings; skipping the scene test.");
                 yield break;
             }
 
-            SceneManager.LoadScene("CoreAiChatDemo", LoadSceneMode.Single);
+            SceneManager.LoadScene(sceneName: "CoreAiChatDemo", mode: LoadSceneMode.Single);
             yield return null;
             yield return null;
 
@@ -289,11 +341,11 @@ namespace CoreAI.Tests.PlayMode
                 yield return null;
             }
 
-            Assert.IsNotNull(panel, "CoreAiChatDemo scene must contain CoreAiChatPanel.");
-            panel.SetCollapsed(false, false);
+            Assert.IsNotNull(anObject: panel, message: "CoreAiChatDemo scene must contain CoreAiChatPanel.");
+            panel.SetCollapsed(collapsed: false, persist: false);
 
             SceneChatStreamingProbeOrchestrator orchestrator = new();
-            panel.ChatService = new CoreAiChatService(orchestrator);
+            panel.ChatService = new CoreAiChatService(orchestrator: orchestrator);
 
             int completions = 0;
             string lastCompleted = null;
@@ -301,108 +353,110 @@ namespace CoreAI.Tests.PlayMode
             {
                 completions++;
                 lastCompleted = response;
-                Debug.Log($"[CoreAI.Tests.ChatSceneStreaming] completed response {completions}: {response}");
+                Debug.Log(message: $"[CoreAI.Tests.ChatSceneStreaming] completed response {completions}: {response}");
             };
 
-            Debug.Log("[CoreAI.Tests.ChatSceneStreaming] first scene chat send");
+            Debug.Log(message: "[CoreAI.Tests.ChatSceneStreaming] first scene chat send");
             Task<string?> first = panel.SubmitMessageFromExternalAsync(
-                "scene first",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = true },
-                CancellationToken.None);
+                messageText: "scene first",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = true },
+                cancellationToken: CancellationToken.None);
 
-            yield return AwaitTask(first);
+            yield return AwaitTask(task: first);
 
-            Assert.IsFalse(first.IsFaulted, first.Exception?.ToString());
-            Assert.AreEqual("scene-first-a scene-first-b", first.Result);
-            Assert.AreEqual(2, orchestrator.FirstTextChunks);
-            Assert.AreEqual(1, completions);
-            Assert.AreEqual(first.Result, lastCompleted);
-            Assert.IsFalse(panel.IsBusy, "Scene chat panel must be idle after first streaming turn.");
+            Assert.IsFalse(condition: first.IsFaulted, message: first.Exception?.ToString());
+            Assert.AreEqual(expected: "scene-first-a scene-first-b", actual: first.Result);
+            Assert.AreEqual(expected: 2, actual: orchestrator.FirstTextChunks);
+            Assert.AreEqual(expected: 1, actual: completions);
+            Assert.AreEqual(expected: first.Result, actual: lastCompleted);
+            Assert.IsFalse(condition: panel.IsBusy,
+                message: "Scene chat panel must be idle after first streaming turn.");
 
-            Debug.Log("[CoreAI.Tests.ChatSceneStreaming] second scene chat send; will stop after chunks");
+            Debug.Log(message: "[CoreAI.Tests.ChatSceneStreaming] second scene chat send; will stop after chunks");
             Task<string?> cancelled = panel.SubmitMessageFromExternalAsync(
-                "scene stop",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = true },
-                CancellationToken.None);
+                messageText: "scene stop",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = true },
+                cancellationToken: CancellationToken.None);
 
-            yield return AwaitTask(orchestrator.SecondChunkGate);
+            yield return AwaitTask(task: orchestrator.SecondChunkGate);
 
             int chunksAtStop = orchestrator.SecondTextChunks;
-            Assert.GreaterOrEqual(chunksAtStop, 2, "Second streaming turn must emit visible chunks before Stop.");
-            Assert.IsTrue(panel.IsBusy, "Scene chat panel must be busy before StopAgent.");
+            Assert.GreaterOrEqual(arg1: chunksAtStop, arg2: 2,
+                message: "Second streaming turn must emit visible chunks before Stop.");
+            Assert.IsTrue(condition: panel.IsBusy, message: "Scene chat panel must be busy before StopAgent.");
 
             panel.StopAgent();
 
-            yield return AwaitTask(cancelled);
+            yield return AwaitTask(task: cancelled);
 
             int chunksAfterStop = orchestrator.SecondTextChunks;
-            for (int i = 0; i < 10; i++)
-            {
-                yield return null;
-            }
+            for (int i = 0; i < 10; i++) yield return null;
 
-            Assert.IsFalse(cancelled.IsFaulted, cancelled.Exception?.ToString());
-            Assert.IsNull(cancelled.Result, "Stopped scene streaming turn should not complete as assistant response.");
-            Assert.IsTrue(orchestrator.SecondCancellationObserved,
-                "StopAgent must cancel the active scene streaming request.");
-            Assert.AreEqual(chunksAtStop, chunksAfterStop,
-                "No additional chunks should be emitted after StopAgent cancellation.");
-            Assert.AreEqual(1, completions, "Stopped turn must not fire completed response.");
-            Assert.IsFalse(panel.IsBusy, "Scene chat panel must unlock after StopAgent.");
+            Assert.IsFalse(condition: cancelled.IsFaulted, message: cancelled.Exception?.ToString());
+            Assert.IsNull(anObject: cancelled.Result,
+                message: "Stopped scene streaming turn should not complete as assistant response.");
+            Assert.IsTrue(condition: orchestrator.SecondCancellationObserved,
+                message: "StopAgent must cancel the active scene streaming request.");
+            Assert.AreEqual(expected: chunksAtStop, actual: chunksAfterStop,
+                message: "No additional chunks should be emitted after StopAgent cancellation.");
+            Assert.AreEqual(expected: 1, actual: completions,
+                message: "Stopped turn must not fire completed response.");
+            Assert.IsFalse(condition: panel.IsBusy, message: "Scene chat panel must unlock after StopAgent.");
 
-            Debug.Log("[CoreAI.Tests.ChatSceneStreaming] third scene chat send after stop");
+            Debug.Log(message: "[CoreAI.Tests.ChatSceneStreaming] third scene chat send after stop");
             Task<string?> third = panel.SubmitMessageFromExternalAsync(
-                "scene third",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = true },
-                CancellationToken.None);
+                messageText: "scene third",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = true },
+                cancellationToken: CancellationToken.None);
 
-            yield return AwaitTask(third);
+            yield return AwaitTask(task: third);
 
-            Assert.IsFalse(third.IsFaulted, third.Exception?.ToString());
-            Assert.AreEqual("scene-third-a scene-third-b", third.Result);
-            Assert.AreEqual(2, orchestrator.ThirdTextChunks);
-            Assert.AreEqual(2, completions);
-            Assert.AreEqual(third.Result, lastCompleted);
-            Assert.AreEqual(3, orchestrator.StreamingCalls);
-            Assert.IsFalse(panel.IsBusy, "Scene chat panel must remain reusable after stop recovery.");
+            Assert.IsFalse(condition: third.IsFaulted, message: third.Exception?.ToString());
+            Assert.AreEqual(expected: "scene-third-a scene-third-b", actual: third.Result);
+            Assert.AreEqual(expected: 2, actual: orchestrator.ThirdTextChunks);
+            Assert.AreEqual(expected: 2, actual: completions);
+            Assert.AreEqual(expected: third.Result, actual: lastCompleted);
+            Assert.AreEqual(expected: 3, actual: orchestrator.StreamingCalls);
+            Assert.IsFalse(condition: panel.IsBusy,
+                message: "Scene chat panel must remain reusable after stop recovery.");
         }
 
         private static IEnumerator AwaitTask(Task task)
         {
             const int maxFrames = 1200;
             int frames = 0;
-            while (!task.IsCompleted && frames++ < maxFrames)
-            {
-                yield return null;
-            }
+            while (!task.IsCompleted && frames++ < maxFrames) yield return null;
 
-            Assert.IsTrue(task.IsCompleted, "Task did not complete within the test frame budget.");
+            Assert.IsTrue(condition: task.IsCompleted, message: "Task did not complete within the test frame budget.");
         }
 
         private static CoreAiChatConfig CreateChatConfig(bool streaming)
         {
             CoreAiChatConfig cfg = ScriptableObject.CreateInstance<CoreAiChatConfig>();
             FieldInfo field =
-                typeof(CoreAiChatConfig).GetField("_enableStreaming", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field);
-            field.SetValue(cfg, streaming);
+                typeof(CoreAiChatConfig).GetField(name: "_enableStreaming",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field);
+            field.SetValue(obj: cfg, value: streaming);
             return cfg;
         }
 
         private static void SetPrivateField<T>(CoreAiChatPanel panel, string fieldName, T value)
         {
             FieldInfo field =
-                typeof(CoreAiChatPanel).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, $"Private field not found: {fieldName}");
-            field.SetValue(panel, value);
+                typeof(CoreAiChatPanel).GetField(name: fieldName,
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: $"Private field not found: {fieldName}");
+            field.SetValue(obj: panel, value: value);
         }
 
         private static T GetPrivateField<T>(CoreAiChatPanel panel, string fieldName)
         {
             FieldInfo field =
-                typeof(CoreAiChatPanel).GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, $"Private field not found: {fieldName}");
-            return (T)field.GetValue(panel);
+                typeof(CoreAiChatPanel).GetField(name: fieldName,
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: $"Private field not found: {fieldName}");
+            return (T)field.GetValue(obj: panel);
         }
     }
 }

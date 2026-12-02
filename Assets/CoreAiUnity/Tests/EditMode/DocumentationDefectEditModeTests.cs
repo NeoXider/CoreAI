@@ -13,12 +13,12 @@ namespace CoreAI.Tests.EditMode
 {
     public sealed class DocumentationDefectEditModeTests
     {
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void SceneValidation_AcceptsAssignedOrResourcesSettings(bool assigned)
         {
-            GameObject host = new("Validation test");
-            host.SetActive(false);
+            GameObject host = new(name: "Validation test");
+            host.SetActive(value: false);
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             CoreAISettingsAsset previous = CoreAISettingsAsset.Instance;
             try
@@ -26,44 +26,46 @@ namespace CoreAI.Tests.EditMode
                 CoreAILifetimeScope scope = host.AddComponent<CoreAILifetimeScope>();
                 if (assigned)
                 {
-                    SerializedObject serialized = new(scope);
-                    serialized.FindProperty("coreAiSettings").objectReferenceValue = settings;
+                    SerializedObject serialized = new(obj: scope);
+                    serialized.FindProperty(propertyPath: "coreAiSettings").objectReferenceValue = settings;
                     serialized.ApplyModifiedPropertiesWithoutUndo();
                 }
                 else
                 {
-                    CoreAISettingsAsset.SetInstance(settings);
+                    CoreAISettingsAsset.SetInstance(settings: settings);
                 }
 
-                Assert.IsTrue(CoreAIBuildMenu.HasLlmSettings(scope),
+                Assert.IsTrue(condition: CoreAIBuildMenu.HasLlmSettings(scope: scope),
+                    message:
                     "The validator must accept the settings source used by the runtime scope without requiring a scene LLMAgent.");
             }
             finally
             {
-                Object.DestroyImmediate(host);
-                CoreAISettingsAsset.SetInstance(previous);
-                Object.DestroyImmediate(settings);
+                Object.DestroyImmediate(obj: host);
+                CoreAISettingsAsset.SetInstance(settings: previous);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
         [Test]
         public void SceneValidation_RejectsMissingScope()
         {
-            Assert.IsFalse(CoreAIBuildMenu.HasLlmSettings(null));
+            Assert.IsFalse(condition: CoreAIBuildMenu.HasLlmSettings(scope: null));
         }
 
         [Test]
         public void NuGetBootstrapper_VersionMatchesPackagesConfig()
         {
-            FieldInfo version = typeof(CoreAINuGetBootstrapper).GetField("MeaiPackageVersion",
-                BindingFlags.NonPublic | BindingFlags.Static);
-            Assert.IsNotNull(version);
-            string manifest = File.ReadAllText(Path.Combine(Application.dataPath, "packages.config"));
-            Match pin = Regex.Match(manifest,
-                "id=\"Microsoft\\.Extensions\\.AI\"\\s+version=\"([^\"]+)\"");
-            Assert.IsTrue(pin.Success);
-            Assert.AreEqual(pin.Groups[1].Value, version.GetRawConstantValue(),
-                "The installer must not select assemblies that Unity cannot load.");
+            FieldInfo version = typeof(CoreAINuGetBootstrapper).GetField(name: "MeaiPackageVersion",
+                bindingAttr: BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.IsNotNull(anObject: version);
+            string manifest =
+                File.ReadAllText(path: Path.Combine(path1: Application.dataPath, path2: "packages.config"));
+            Match pin = Regex.Match(input: manifest,
+                pattern: "id=\"Microsoft\\.Extensions\\.AI\"\\s+version=\"([^\"]+)\"");
+            Assert.IsTrue(condition: pin.Success);
+            Assert.AreEqual(expected: pin.Groups[groupnum: 1].Value, actual: version.GetRawConstantValue(),
+                message: "The installer must not select assemblies that Unity cannot load.");
         }
 
         [Test]
@@ -74,46 +76,46 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 settings.name = "Host settings";
-                settings.ConfigureHttpApi("https://example.com/v1", "test-key", "cloud-model");
-                settings.ApplyOptions(new CoreAISettingsOptions { MaxTokens = 4096, EnableStreaming = false });
+                settings.ConfigureHttpApi(baseUrl: "https://example.com/v1", key: "test-key", model: "cloud-model");
+                settings.ApplyOptions(options: new CoreAISettingsOptions { MaxTokens = 4096, EnableStreaming = false });
 
-                CoreAISettingsAssetEditor.ResetToDefaults(settings);
+                CoreAISettingsAssetEditor.ResetToDefaults(settings: settings);
 
-                Assert.AreEqual(defaults.BackendType, settings.BackendType);
-                Assert.AreEqual(defaults.ExecutionMode, settings.ExecutionMode);
-                Assert.AreEqual(defaults.ApiBaseUrl, settings.ApiBaseUrl);
-                Assert.AreEqual(defaults.ApiKey, settings.ApiKey);
-                Assert.AreEqual(defaults.ModelName, settings.ModelName);
-                Assert.AreEqual(defaults.MaxTokens, settings.MaxTokens);
-                Assert.AreEqual(defaults.EnableStreaming, settings.EnableStreaming);
-                Assert.AreEqual("Host settings", settings.name);
+                Assert.AreEqual(expected: defaults.BackendType, actual: settings.BackendType);
+                Assert.AreEqual(expected: defaults.ExecutionMode, actual: settings.ExecutionMode);
+                Assert.AreEqual(expected: defaults.ApiBaseUrl, actual: settings.ApiBaseUrl);
+                Assert.AreEqual(expected: defaults.ApiKey, actual: settings.ApiKey);
+                Assert.AreEqual(expected: defaults.ModelName, actual: settings.ModelName);
+                Assert.AreEqual(expected: defaults.MaxTokens, actual: settings.MaxTokens);
+                Assert.AreEqual(expected: defaults.EnableStreaming, actual: settings.EnableStreaming);
+                Assert.AreEqual(expected: "Host settings", actual: settings.name);
             }
             finally
             {
-                Object.DestroyImmediate(settings);
-                Object.DestroyImmediate(defaults);
+                Object.DestroyImmediate(obj: settings);
+                Object.DestroyImmediate(obj: defaults);
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void SettingsApplyOptions_CopiesWorldPrimitivePermission(bool allowed)
         {
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             try
             {
-                SerializedObject serialized = new(settings);
-                serialized.FindProperty("allowWorldPrimitives").boolValue = !allowed;
+                SerializedObject serialized = new(obj: settings);
+                serialized.FindProperty(propertyPath: "allowWorldPrimitives").boolValue = !allowed;
                 serialized.ApplyModifiedPropertiesWithoutUndo();
 
-                settings.ApplyOptions(new CoreAISettingsOptions { AllowWorldPrimitives = allowed });
+                settings.ApplyOptions(options: new CoreAISettingsOptions { AllowWorldPrimitives = allowed });
 
-                Assert.AreEqual(allowed, settings.AllowWorldPrimitives);
-                Assert.AreEqual(allowed, settings.ToOptions().AllowWorldPrimitives);
+                Assert.AreEqual(expected: allowed, actual: settings.AllowWorldPrimitives);
+                Assert.AreEqual(expected: allowed, actual: settings.ToOptions().AllowWorldPrimitives);
             }
             finally
             {
-                Object.DestroyImmediate(settings);
+                Object.DestroyImmediate(obj: settings);
             }
         }
     }

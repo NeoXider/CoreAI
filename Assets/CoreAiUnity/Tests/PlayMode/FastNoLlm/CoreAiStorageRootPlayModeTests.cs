@@ -36,35 +36,40 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator PlayMode_ProductionWorldScopeInitializesAndSavesUnderTheRunRoot()
         {
-            Assert.IsTrue(Application.isPlaying);
-            Assert.IsTrue(CoreAiStorageRoot.IsOverridden, "PlayMode tests must run with the storage root redirected.");
+            Assert.IsTrue(condition: Application.isPlaying);
+            Assert.IsTrue(condition: CoreAiStorageRoot.IsOverridden,
+                message: "PlayMode tests must run with the storage root redirected.");
             string runRoot = CoreAiTestStorageRootRunCallback.ActiveRunRoot;
-            Assert.IsTrue(CoreAiTestStorageRootRunCallback.IsOwnedRunRoot(runRoot), "Unexpected run root: " + runRoot);
-            Assert.AreEqual(Path.GetFullPath(runRoot), Path.GetFullPath(CoreAiStorageRoot.PersistentDataRoot));
+            Assert.IsTrue(condition: CoreAiTestStorageRootRunCallback.IsOwnedRunRoot(root: runRoot),
+                message: "Unexpected run root: " + runRoot);
+            Assert.AreEqual(expected: Path.GetFullPath(path: runRoot),
+                actual: Path.GetFullPath(path: CoreAiStorageRoot.PersistentDataRoot));
 
             CoreAiPrefabRegistryAsset registry = ScriptableObject.CreateInstance<CoreAiPrefabRegistryAsset>();
             ContainerBuilder builder = new();
-            builder.RegisterInstance<IGameLogger>(GameLoggerUnscopedFallback.Instance);
-            builder.RegisterInstance<ILog>(Log.Instance);
-            builder.Register<NoopSink>(Lifetime.Singleton).As<IAiGameCommandSink>();
-            builder.RegisterWorldCommands(registry);
+            builder.RegisterInstance<IGameLogger>(instance: GameLoggerUnscopedFallback.Instance);
+            builder.RegisterInstance<ILog>(instance: Log.Instance);
+            builder.Register<NoopSink>(lifetime: Lifetime.Singleton).As<IAiGameCommandSink>();
+            builder.RegisterWorldCommands(worldPrefabRegistry: registry);
             IObjectResolver container = builder.Build();
             try
             {
                 WorldStateManager manager = container.Resolve<WorldStateManager>();
-                StringAssert.StartsWith(Path.GetFullPath(runRoot), Path.GetFullPath(manager.SaveFilePath),
-                    "A scene-built world manager must default under the run root.");
+                StringAssert.StartsWith(expected: Path.GetFullPath(path: runRoot),
+                    actual: Path.GetFullPath(path: manager.SaveFilePath),
+                    message: "A scene-built world manager must default under the run root.");
 
                 manager.WebGlFlushSync = () => true;
                 manager.Initialize();
                 yield return null;
-                Assert.IsTrue(manager.SaveWithResult().LocalOperationSucceeded);
-                Assert.IsTrue(File.Exists(manager.SaveFilePath), "The save must land under the run root.");
+                Assert.IsTrue(condition: manager.SaveWithResult().LocalOperationSucceeded);
+                Assert.IsTrue(condition: File.Exists(path: manager.SaveFilePath),
+                    message: "The save must land under the run root.");
             }
             finally
             {
                 container.Dispose();
-                Object.Destroy(registry);
+                Object.Destroy(obj: registry);
             }
         }
     }

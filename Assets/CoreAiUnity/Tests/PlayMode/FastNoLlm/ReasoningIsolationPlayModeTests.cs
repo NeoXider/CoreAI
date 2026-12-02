@@ -35,20 +35,20 @@ namespace CoreAI.Tests.PlayMode
             {
                 const string responseJson =
                     "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"final answer\",\"reasoning_content\":\"private chain\"}}]}";
-                using (TestContext context = CreateContext(false, responseJson, ""))
+                using (TestContext context = CreateContext(enableStreaming: false, responseJson: responseJson, sse: ""))
                 {
                     StringBuilder displayed = new();
                     string result = await context.ChatService.SendMessageSmartAsync(
-                        "question",
-                        RoleId,
-                        chunk => displayed.Append(chunk.Text ?? ""));
+                        userText: "question",
+                        roleId: RoleId,
+                        chunk => displayed.Append(value: chunk.Text ?? ""));
 
-                    Assert.AreEqual("final answer", result);
-                    Assert.AreEqual("final answer", displayed.ToString());
-                    Assert.IsNotNull(context.Client.LastCompletion);
-                    Assert.AreEqual("private chain", context.Client.LastCompletion.ReasoningContent);
-                    Assert.AreEqual("final answer", context.MemoryStore.AssistantText);
-                    Assert.AreEqual("final answer", context.CommandSink.LastPayload);
+                    Assert.AreEqual(expected: "final answer", actual: result);
+                    Assert.AreEqual(expected: "final answer", actual: displayed.ToString());
+                    Assert.IsNotNull(anObject: context.Client.LastCompletion);
+                    Assert.AreEqual(expected: "private chain", actual: context.Client.LastCompletion.ReasoningContent);
+                    Assert.AreEqual(expected: "final answer", actual: context.MemoryStore.AssistantText);
+                    Assert.AreEqual(expected: "final answer", actual: context.CommandSink.LastPayload);
                 }
             });
         }
@@ -60,22 +60,36 @@ namespace CoreAI.Tests.PlayMode
             {
                 const string responseJson =
                     "{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"reasoning_content\":\"private chain\"}}]}";
-                using (TestContext context = CreateContext(false, responseJson, ""))
+                using (TestContext context = CreateContext(enableStreaming: false, responseJson: responseJson, sse: ""))
                 {
                     StringBuilder displayed = new();
-                    string result = await context.ChatService.SendMessageSmartAsync(
-                        "question",
-                        RoleId,
-                        chunk => displayed.Append(chunk.Text ?? ""));
+                    // WHY a failure: a reasoning-only reply is an empty turn, and SendMessageSmartAsync throws a failed
+                    // turn (SendMessageSmartResultAsync returns it); the reasoning must not reach the message either.
+                    LlmRequestFailedException failure = null;
+                    string result = "";
+                    try
+                    {
+                        result = await context.ChatService.SendMessageSmartAsync(
+                            userText: "question",
+                            roleId: RoleId,
+                            chunk => displayed.Append(value: chunk.Text ?? ""));
+                    }
+                    catch (LlmRequestFailedException ex)
+                    {
+                        failure = ex;
+                    }
 
-                    Assert.That(result, Does.Not.Contain("private chain"));
-                    Assert.That(displayed.ToString(), Does.Not.Contain("private chain"));
-                    Assert.IsNotNull(context.Client.LastCompletion);
-                    Assert.IsFalse(context.Client.LastCompletion.Ok);
-                    Assert.AreEqual(LlmErrorCode.EmptyResponse, context.Client.LastCompletion.ErrorCode);
-                    Assert.AreEqual("private chain", context.Client.LastCompletion.ReasoningContent);
-                    Assert.AreEqual("", context.MemoryStore.AssistantText);
-                    Assert.AreEqual("", context.CommandSink.LastPayload);
+                    Assert.IsNotNull(anObject: failure, message: "a reasoning-only reply is a failed turn");
+                    Assert.That(actual: failure.Message, expression: Does.Not.Contain(expected: "private chain"));
+                    Assert.That(actual: result, expression: Does.Not.Contain(expected: "private chain"));
+                    Assert.That(actual: displayed.ToString(), expression: Does.Not.Contain(expected: "private chain"));
+                    Assert.IsNotNull(anObject: context.Client.LastCompletion);
+                    Assert.IsFalse(condition: context.Client.LastCompletion.Ok);
+                    Assert.AreEqual(expected: LlmErrorCode.EmptyResponse,
+                        actual: context.Client.LastCompletion.ErrorCode);
+                    Assert.AreEqual(expected: "private chain", actual: context.Client.LastCompletion.ReasoningContent);
+                    Assert.AreEqual(expected: "", actual: context.MemoryStore.AssistantText);
+                    Assert.AreEqual(expected: "", actual: context.CommandSink.LastPayload);
                 }
             });
         }
@@ -91,24 +105,24 @@ namespace CoreAI.Tests.PlayMode
                     "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"chain\"}}]}\n\n" +
                     "data: {\"choices\":[{\"delta\":{\"content\":\"answer\"}}]}\n\n" +
                     "data: [DONE]\n\n";
-                using (TestContext context = CreateContext(true, "", sse))
+                using (TestContext context = CreateContext(enableStreaming: true, responseJson: "", sse: sse))
                 {
                     StringBuilder displayed = new();
                     StringBuilder diagnostics = new();
                     string result = await context.ChatService.SendMessageSmartAsync(
-                        "question",
-                        RoleId,
+                        userText: "question",
+                        roleId: RoleId,
                         chunk =>
                         {
-                            displayed.Append(chunk.Text ?? "");
-                            diagnostics.Append(chunk.ReasoningText ?? "");
+                            displayed.Append(value: chunk.Text ?? "");
+                            diagnostics.Append(value: chunk.ReasoningText ?? "");
                         });
 
-                    Assert.AreEqual("final answer", result);
-                    Assert.AreEqual("final answer", displayed.ToString());
-                    Assert.AreEqual("private chain", diagnostics.ToString());
-                    Assert.AreEqual("final answer", context.MemoryStore.AssistantText);
-                    Assert.AreEqual("final answer", context.CommandSink.LastPayload);
+                    Assert.AreEqual(expected: "final answer", actual: result);
+                    Assert.AreEqual(expected: "final answer", actual: displayed.ToString());
+                    Assert.AreEqual(expected: "private chain", actual: diagnostics.ToString());
+                    Assert.AreEqual(expected: "final answer", actual: context.MemoryStore.AssistantText);
+                    Assert.AreEqual(expected: "final answer", actual: context.CommandSink.LastPayload);
                 }
             });
         }
@@ -122,26 +136,35 @@ namespace CoreAI.Tests.PlayMode
                     "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"private \"}}]}\n\n" +
                     "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"chain\"}}]}\n\n" +
                     "data: [DONE]\n\n";
-                using (TestContext context = CreateContext(true, "", sse))
+                using (TestContext context = CreateContext(enableStreaming: true, responseJson: "", sse: sse))
                 {
                     StringBuilder displayed = new();
                     StringBuilder diagnostics = new();
                     LlmErrorCode terminalError = LlmErrorCode.None;
-                    string result = await context.ChatService.SendMessageSmartAsync(
-                        "question",
-                        RoleId,
-                        chunk =>
-                        {
-                            displayed.Append(chunk.Text ?? "");
-                            diagnostics.Append(chunk.ReasoningText ?? "");
-                            if (chunk.IsDone)
+                    // WHY a failure: the empty turn's terminal chunk makes SendMessageSmartAsync throw.
+                    LlmRequestFailedException failure = null;
+                    string result = "";
+                    try
+                    {
+                        result = await context.ChatService.SendMessageSmartAsync(
+                            userText: "question",
+                            roleId: RoleId,
+                            chunk =>
                             {
-                                terminalError = chunk.ErrorCode;
-                            }
-                        });
+                                displayed.Append(value: chunk.Text ?? "");
+                                diagnostics.Append(value: chunk.ReasoningText ?? "");
+                                if (chunk.IsDone) terminalError = chunk.ErrorCode;
+                            });
+                    }
+                    catch (LlmRequestFailedException ex)
+                    {
+                        failure = ex;
+                    }
 
-                    Assert.AreEqual("", result);
-                    Assert.AreEqual("", displayed.ToString());
+                    Assert.IsNotNull(anObject: failure, message: "a reasoning-only stream is a failed turn");
+                    Assert.That(actual: failure.Message, expression: Does.Not.Contain(expected: "private chain"));
+                    Assert.AreEqual(expected: "", actual: result);
+                    Assert.AreEqual(expected: "", actual: displayed.ToString());
 
                     // WHY: exact-equality here would assert the number of attempts, not the contract.
                     // A reasoning-only stream never commits (IsCommittingChunk looks at Text and tool
@@ -150,58 +173,58 @@ namespace CoreAI.Tests.PlayMode
                     // identical SSE, so diagnostics legitimately carry the reasoning once per attempt.
                     // What must hold is that the reasoning reached the diagnostics channel at all and
                     // stayed out of every visible and persisted surface.
-                    Assert.That(diagnostics.ToString(), Does.Contain("private chain"));
-                    Assert.AreEqual(LlmErrorCode.EmptyResponse, terminalError);
-                    Assert.AreEqual("", context.MemoryStore.AssistantText);
-                    Assert.AreEqual("", context.CommandSink.LastPayload);
+                    Assert.That(actual: diagnostics.ToString(), expression: Does.Contain(expected: "private chain"));
+                    Assert.AreEqual(expected: LlmErrorCode.EmptyResponse, actual: terminalError);
+                    Assert.AreEqual(expected: "", actual: context.MemoryStore.AssistantText);
+                    Assert.AreEqual(expected: "", actual: context.CommandSink.LastPayload);
                 }
             });
         }
 
         private static TestContext CreateContext(bool enableStreaming, string responseJson, string sse)
         {
-            TestSettings settings = new(enableStreaming);
-            FakeOpenAiTransport transport = new(responseJson, sse);
-            MEAI.IChatClient providerClient = new MeaiOpenAiChatClient(settings, transport);
-            MeaiLlmClient meaiClient = new(providerClient,
-                GameLoggerUnscopedFallback.Instance,
-                settings,
+            TestSettings settings = new(enableStreaming: enableStreaming);
+            FakeOpenAiTransport transport = new(responseJson: responseJson, sse: sse);
+            MEAI.IChatClient providerClient = new MeaiOpenAiChatClient(settings: settings, transport: transport);
+            MeaiLlmClient meaiClient = new(innerClient: providerClient,
+                logger: GameLoggerUnscopedFallback.Instance,
+                settings: settings,
                 supportsNativeToolCalling: true);
-            CapturingLlmClient capturingClient = new(meaiClient);
+            CapturingLlmClient capturingClient = new(inner: meaiClient);
             CapturingMemoryStore memoryStore = new();
             CapturingCommandSink commandSink = new();
             AgentMemoryPolicy memoryPolicy = new();
-            memoryPolicy.ConfigureChatHistory(RoleId, true, 4096, true);
-            memoryPolicy.DisableMemoryTool(RoleId);
-            memoryPolicy.SetStreamingEnabled(RoleId, enableStreaming);
+            memoryPolicy.ConfigureChatHistory(roleId: RoleId, enabled: true, tokens: 4096, persist: true);
+            memoryPolicy.DisableMemoryTool(roleId: RoleId);
+            memoryPolicy.SetStreamingEnabled(roleId: RoleId, enabled: enableStreaming);
             AiPromptComposer composer = new(
-                new BuiltInDefaultAgentSystemPromptProvider(),
-                new NoAgentUserPromptTemplateProvider(),
-                new NullLuaScriptVersionStore());
+                systemPrompts: new BuiltInDefaultAgentSystemPromptProvider(),
+                userTemplates: new NoAgentUserPromptTemplateProvider(),
+                luaScriptVersions: new NullLuaScriptVersionStore());
             AiOrchestrator orchestrator = new(
-                new SoloAuthorityHost(),
-                capturingClient,
-                commandSink,
-                new SessionTelemetryCollector(),
-                composer,
-                memoryStore,
-                memoryPolicy,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("reasoning-isolation-test"));
+                authority: new SoloAuthorityHost(),
+                llm: capturingClient,
+                commandSink: commandSink,
+                telemetry: new SessionTelemetryCollector(),
+                promptComposer: composer,
+                memoryStore: memoryStore,
+                memoryPolicy: memoryPolicy,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "reasoning-isolation-test"));
             CoreAiChatService chatService = new(
-                orchestrator,
-                memoryPolicy,
-                settings,
-                memoryStore);
+                orchestrator: orchestrator,
+                memoryPolicy: memoryPolicy,
+                settings: settings,
+                memoryStore: memoryStore);
 
             return new TestContext(
-                providerClient,
-                chatService,
-                capturingClient,
-                memoryStore,
-                commandSink);
+                providerClient: providerClient,
+                chatService: chatService,
+                client: capturingClient,
+                memoryStore: memoryStore,
+                commandSink: commandSink);
         }
 
         private sealed class TestContext : IDisposable
@@ -250,7 +273,7 @@ namespace CoreAI.Tests.PlayMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return CaptureCompletionAsync(request, cancellationToken);
+                return CaptureCompletionAsync(request: request, cancellationToken: cancellationToken);
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -258,17 +281,16 @@ namespace CoreAI.Tests.PlayMode
                 [System.Runtime.CompilerServices.EnumeratorCancellation]
                 CancellationToken cancellationToken = default)
             {
-                await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request, cancellationToken))
-                {
+                await foreach (LlmStreamChunk chunk in _inner.CompleteStreamingAsync(request: request,
+                                   cancellationToken: cancellationToken))
                     yield return chunk;
-                }
             }
 
             private async Task<LlmCompletionResult> CaptureCompletionAsync(
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken)
             {
-                LastCompletion = await _inner.CompleteAsync(request, cancellationToken);
+                LastCompletion = await _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
                 return LastCompletion;
             }
         }
@@ -291,7 +313,7 @@ namespace CoreAI.Tests.PlayMode
                 OpenAiHttpPostRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new OpenAiHttpPostResult
+                return Task.FromResult(result: new OpenAiHttpPostResult
                 {
                     StatusCode = 200,
                     BodyText = _responseJson,
@@ -311,8 +333,8 @@ namespace CoreAI.Tests.PlayMode
                         { "Content-Type", new[] { "text/event-stream" } }
                     }
                 };
-                MemoryStream stream = new(Encoding.UTF8.GetBytes(_sse), false);
-                return Task.FromResult(result.WithRawStream(stream));
+                MemoryStream stream = new(buffer: Encoding.UTF8.GetBytes(s: _sse), writable: false);
+                return Task.FromResult(result: result.WithRawStream(stream: stream));
             }
         }
 
@@ -327,11 +349,9 @@ namespace CoreAI.Tests.PlayMode
                     StringBuilder text = new();
                     for (int i = 0; i < _messages.Count; i++)
                     {
-                        StoredMessage message = _messages[i];
-                        if (string.Equals(message.Role, "assistant", StringComparison.Ordinal))
-                        {
-                            text.Append(message.Content);
-                        }
+                        StoredMessage message = _messages[index: i];
+                        if (string.Equals(a: message.Role, b: "assistant", comparisonType: StringComparison.Ordinal))
+                            text.Append(value: message.Content);
                     }
 
                     return text.ToString();
@@ -359,12 +379,12 @@ namespace CoreAI.Tests.PlayMode
 
             public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
             {
-                _messages.Add(new StoredMessage(role, content));
+                _messages.Add(item: new StoredMessage(role: role, content: content));
             }
 
-            public CoreAI.Ai.ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
+            public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
             {
-                return Array.Empty<CoreAI.Ai.ChatMessage>();
+                return Array.Empty<ChatMessage>();
             }
 
             private sealed class StoredMessage

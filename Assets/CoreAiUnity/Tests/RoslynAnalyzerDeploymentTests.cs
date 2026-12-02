@@ -9,9 +9,11 @@ namespace CoreAI.Tests
         [Test]
         public void CoreAI_UnityAsyncAnalyzers_dll_exists_under_CoreAiUnity()
         {
-            string path = Path.GetFullPath(Path.Combine(Application.dataPath, "CoreAiUnity", "RoslynAnalyzers",
-                "CoreAI.UnityAsyncAnalyzers.dll"));
-            Assert.That(File.Exists(path), Is.True,
+            string path = Path.GetFullPath(path: Path.Combine(path1: Application.dataPath, path2: "CoreAiUnity",
+                path3: "RoslynAnalyzers",
+                path4: "CoreAI.UnityAsyncAnalyzers.dll"));
+            Assert.That(actual: File.Exists(path: path), expression: Is.True,
+                message:
                 "Run Tools/build-analyzers.ps1 at CoreAI repo root, then commit Assets/CoreAiUnity/RoslynAnalyzers.");
         }
     }

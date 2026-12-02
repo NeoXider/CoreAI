@@ -15,298 +15,313 @@ namespace CoreAI.Benchmarking
         {
             ContractResolver = new Newtonsoft.Json.Serialization.CamelCasePropertyNamesContractResolver()
         };
+
         /// <summary>Exact per-result session heading shared by writing and legacy evidence recovery.</summary>
-        public static string SessionHeading(ScenarioResult result) =>
-            $"### {result.Group} \u00b7 {result.ScenarioName}{RepetitionLabel(result)}";
+        public static string SessionHeading(ScenarioResult result)
+        {
+            return $"### {result.Group} \u00b7 {result.ScenarioName}{RepetitionLabel(result: result)}";
+        }
 
         /// <summary>Exact per-result failure heading, including the repetition when needed.</summary>
-        public static string FailureHeading(ScenarioResult result) => $"### {result.ScenarioName}{RepetitionLabel(result)}";
+        public static string FailureHeading(ScenarioResult result)
+        {
+            return $"### {result.ScenarioName}{RepetitionLabel(result: result)}";
+        }
 
         /// <summary>Exact scene heading shared by writing and legacy evidence recovery.</summary>
         public static string SceneHeading(ScenarioResult result)
         {
             if (result.Interrupted || result.ExcludeFromScoring)
-                return $"### {result.Group} \u00b7 {result.ScenarioName}{RepetitionLabel(result)} \u2014 {Verdict(result)}";
+                return
+                    $"### {result.Group} \u00b7 {result.ScenarioName}{RepetitionLabel(result: result)} \u2014 {Verdict(r: result)}";
             string verdict = result.Classification switch
             {
                 BenchmarkClassification.Pass => "\u2705 PASS",
                 BenchmarkClassification.Partial => "\U0001f7e1 PARTIAL",
                 _ => "\u274c FAIL"
             };
-            return $"### {result.Group} \u00b7 {result.ScenarioName}{RepetitionLabel(result)} \u2014 {result.Score.Base:0}/100 {verdict}";
+            return
+                $"### {result.Group} \u00b7 {result.ScenarioName}{RepetitionLabel(result: result)} \u2014 {result.Score.Base:0}/100 {verdict}";
         }
 
-        private static string RepetitionLabel(ScenarioResult result) => result.Repetition > 1 ? $" (run {result.Repetition})" : "";
+        private static string RepetitionLabel(ScenarioResult result)
+        {
+            return result.Repetition > 1 ? $" (run {result.Repetition})" : "";
+        }
 
         public static string ToMarkdown(BenchmarkReport report)
         {
             BenchmarkRunMetadata m = report.Metadata;
             StringBuilder sb = new();
+            bool graded = report.HasGradedScenarios;
 
-            sb.AppendLine($"# 🎮 {m.ModelId} — {F(report.SuiteBaseScore)}/100");
-            sb.AppendLine();
-            sb.AppendLine($"> **{Grade(report.SuiteBaseScore)}** · " +
-                          $"PASS {report.PassCount} / PARTIAL {report.PartialCount} / FAIL {report.FailCount} " +
-                          $"of {report.ScenarioCount} graded scenarios " +
-                          $"· pass-rate {F(report.PassRate * 100)}% · mean bonus {F(report.MeanBonus)} " +
-                          $"· reps {m.Repetitions} · {BenchmarkInfo.SuiteName} {BenchmarkInfo.Version}");
+            if (graded)
+            {
+                sb.AppendLine(value: $"# 🎮 {m.ModelId} — {F(v: report.SuiteBaseScore)}/100");
+                sb.AppendLine();
+                sb.AppendLine(value: $"> **{Grade(suiteBase: report.SuiteBaseScore)}** · " +
+                                     $"PASS {report.PassCount} / PARTIAL {report.PartialCount} / FAIL {report.FailCount} " +
+                                     $"of {report.ScenarioCount} graded scenarios " +
+                                     $"· pass-rate {F(v: report.PassRate * 100)}% · mean bonus {F(v: report.MeanBonus)} " +
+                                     $"· reps {m.Repetitions} · {BenchmarkInfo.SuiteName} {BenchmarkInfo.Version}");
+            }
+            else
+            {
+                sb.AppendLine(value: $"# 🎮 {m.ModelId} — {NoGradedScenarios}");
+                sb.AppendLine();
+                sb.AppendLine(
+                    value: $"> **No graded scenarios** · {UngradedLine(report: report)} · this run has no score " +
+                           $"and is not a model measurement · reps {m.Repetitions} · " +
+                           $"{BenchmarkInfo.SuiteName} {BenchmarkInfo.Version}");
+            }
+
             sb.AppendLine();
 
             if (m.Segments.Count > 0)
             {
-                sb.AppendLine($"- **Resumed:** {m.Resumed}; {m.Segments.Count} segment(s), total active wall time {F(m.TotalWallSeconds)} s.");
+                sb.AppendLine(
+                    value:
+                    $"- **Resumed:** {m.Resumed}; {m.Segments.Count} segment(s), total active wall time {F(v: m.TotalWallSeconds)} s.");
                 for (int segment = 0; segment < m.Segments.Count; segment++)
                 {
-                    BenchmarkRunSegment timing = m.Segments[segment];
-                    sb.AppendLine($"  - Segment {segment + 1}: {timing.StartedUtc}, {F(timing.WallSeconds)} s ({(timing.Finished ? "finished" : "checkpoint lower bound")}).");
+                    BenchmarkRunSegment timing = m.Segments[index: segment];
+                    sb.AppendLine(
+                        value:
+                        $"  - Segment {segment + 1}: {timing.StartedUtc}, {F(v: timing.WallSeconds)} s ({(timing.Finished ? "finished" : "checkpoint lower bound")}).");
                 }
             }
-            foreach (ScenarioResult prefabResult in report.Results)
-            {
-                if (!string.IsNullOrEmpty(prefabResult.CastlePrefabPath))
-                    sb.AppendLine($"- **{prefabResult.ScenarioName} prefab:** [{prefabResult.CastlePrefabPath}](../../../{prefabResult.CastlePrefabPath})");
-            }
-            sb.AppendLine($"- **Scores:** suite **{F(report.SuiteBaseScore)}**/100 · regular tier " +
-                          $"{F(report.RegularBaseScore)}/100 ({report.RegularScenarioCount} scenarios) · " +
-                          (report.HasExtreme
-                              ? $"extreme tier **{F(report.ExtremeBaseScore)}**/100 " +
-                                $"({report.ExtremePassCount}/{report.ExtremeScenarioCount} pass)"
-                              : "extreme tier n/a (no extreme scenario graded)"));
 
-            sb.Append("- **By group:** ");
+            foreach (ScenarioResult prefabResult in report.Results)
+                if (!string.IsNullOrEmpty(value: prefabResult.CastlePrefabPath))
+                    sb.AppendLine(
+                        value:
+                        $"- **{prefabResult.ScenarioName} prefab:** [{prefabResult.CastlePrefabPath}](../../../{prefabResult.CastlePrefabPath})");
+            sb.AppendLine(value: graded
+                ? $"- **Scores:** suite **{F(v: report.SuiteBaseScore)}**/100 · regular tier " +
+                  $"{F(v: report.RegularBaseScore)}/100 ({report.RegularScenarioCount} scenarios) · " +
+                  (report.HasExtreme
+                      ? $"extreme tier **{F(v: report.ExtremeBaseScore)}**/100 " +
+                        $"({report.ExtremePassCount}/{report.ExtremeScenarioCount} pass)"
+                      : "extreme tier n/a (no extreme scenario graded)")
+                : "- **Scores:** unrated — no scenario was graded, so there is no suite, regular or extreme score.");
+
+            sb.Append(value: "- **By group:** ");
             IReadOnlyList<GroupScore> groups = report.GroupBreakdown();
             if (groups.Count == 0)
-            {
-                sb.Append("_No graded groups._");
-            }
+                sb.Append(value: "_No graded groups._");
             else
-            {
                 for (int i = 0; i < groups.Count; i++)
                 {
-                    GroupScore g = groups[i];
-                    sb.Append($"{g.Group} {F(g.MeanBase)}/100 ({g.PassCount}/{g.Count} pass)");
-                    if (i < groups.Count - 1)
-                    {
-                        sb.Append(" · ");
-                    }
+                    GroupScore g = groups[index: i];
+                    sb.Append(value: $"{g.Group} {F(v: g.MeanBase)}/100 ({g.PassCount}/{g.Count} pass)");
+                    if (i < groups.Count - 1) sb.Append(value: " · ");
                 }
-            }
 
             sb.AppendLine();
 
             if (report.Best != null)
-            {
-                sb.AppendLine($"- **Best:** {report.Best.ScenarioName} ({F(report.Best.Score.Base)}) · " +
-                              $"**Worst:** {report.Worst.ScenarioName} ({F(report.Worst.Score.Base)})");
-            }
+                sb.AppendLine(value: $"- **Best:** {report.Best.ScenarioName} ({F(v: report.Best.Score.Base)}) · " +
+                                     $"**Worst:** {report.Worst.ScenarioName} ({F(v: report.Worst.Score.Base)})");
 
-            sb.AppendLine($"- **Cost of run:** {report.TotalTokens} tokens " +
-                          $"({report.TotalCompletionTokens} generated) · {F(report.ClientTurnTokensPerSecond)} tok/s client-turn (includes internal tools) " +
-                          $"(effective {F(report.EffectiveTokensPerSecond)} across the agentic session) · " +
-                          $"${F(report.TotalCostUsd)} · {F(report.TotalLatencyMs / 1000.0)} s total");
+            sb.AppendLine(value: $"- **Cost of run:** {report.TotalTokens} tokens " +
+                                 $"({report.TotalCompletionTokens} generated) · {F(v: report.ClientTurnTokensPerSecond)} tok/s client-turn (includes internal tools) " +
+                                 $"(effective {F(v: report.EffectiveTokensPerSecond)} across the agentic session) · " +
+                                 $"${F(v: report.TotalCostUsd)} · {F(v: report.TotalLatencyMs / 1000.0)} s total");
             // WHY: Speed is a REPORTED metric (see client-turn/effective tok/s above), never a score — a faster
             // model must not look "smarter". The bonus rewards correctness only.
-            sb.AppendLine($"- **Model setup:** backend `{m.Backend}` · native-tools {m.NativeToolCalling} · " +
-                          $"streaming {m.Streaming} · temperature {(m.Temperature.HasValue ? F(m.Temperature.Value) : "provider default")} · " +
-                          $"reasoning {(string.IsNullOrEmpty(m.ReasoningEffort) ? "provider default" : m.ReasoningEffort)} · " +
-                          $"reps {m.Repetitions} · " +
-                          $"parallel-tools {m.MaxParallelToolCalls}");
-            sb.AppendLine($"- **Run:** `{m.RunId}` ({m.TimestampUtc})" +
-                          (string.IsNullOrEmpty(m.UnityVersion)
-                              ? ""
-                              : $" · Unity {m.UnityVersion} · suite {m.SuiteVersion}"));
+            sb.AppendLine(value: $"- **Model setup:** backend `{m.Backend}` · native-tools {m.NativeToolCalling} · " +
+                                 $"streaming {m.Streaming} · temperature {(m.Temperature.HasValue ? F(v: m.Temperature.Value) : "provider default")} · " +
+                                 $"reasoning {(string.IsNullOrEmpty(value: m.ReasoningEffort) ? "provider default" : m.ReasoningEffort)} · " +
+                                 $"reps {m.Repetitions} · " +
+                                 $"parallel-tools {m.MaxParallelToolCalls}");
+            sb.AppendLine(value: $"- **Run:** `{m.RunId}` ({m.TimestampUtc})" +
+                                 (string.IsNullOrEmpty(value: m.UnityVersion)
+                                     ? ""
+                                     : $" · Unity {m.UnityVersion} · suite {m.SuiteVersion}"));
 
             if (report.FrameworkFailures > 0 || report.EnvironmentFailures > 0)
             {
                 sb.AppendLine();
                 sb.AppendLine(
-                    $"> ⚠ **Not a clean model measurement:** {report.FrameworkFailures} framework-failure(s), " +
-                    $"{report.EnvironmentFailures} environment-failure(s) — see details below.");
+                    value: $"> ⚠ **Not a clean model measurement:** {report.FrameworkFailures} framework-failure(s), " +
+                           $"{report.EnvironmentFailures} environment-failure(s) — see details below.");
             }
 
-            AppendGroupTable(sb, groups);
-            AppendExtremeSection(sb, report);
+            AppendGroupTable(sb: sb, groups: groups);
+            AppendExtremeSection(sb: sb, report: report);
 
             IReadOnlyList<DimensionScore> dims = report.DimensionBreakdown();
             sb.AppendLine();
-            sb.AppendLine("## 📐 Summary by dimension");
+            sb.AppendLine(value: "## 📐 Summary by dimension");
             sb.AppendLine();
             if (dims.Count == 0)
             {
-                sb.AppendLine("_No graded checkpoints._");
+                sb.AppendLine(value: "_No graded checkpoints._");
             }
             else
             {
-                sb.AppendLine(DimensionSummarySvg(dims, report.MeanEfficiencyBonus));
+                sb.AppendLine(value: DimensionSummarySvg(dims: dims, meanEfficiencyBonus: report.MeanEfficiencyBonus));
                 sb.AppendLine();
-                sb.AppendLine(DimensionMermaid(dims));
+                sb.AppendLine(value: DimensionMermaid(dims: dims));
             }
 
-            RoleFitness.Result fit = RoleFitness.Evaluate(report);
+            RoleFitness.Result fit = RoleFitness.Evaluate(report: report);
             sb.AppendLine();
             bool anyAssessed = fit.Roles.Any(r => r.Assessed);
-            string overallCell = anyAssessed ? $"{F(fit.Overall)}/10  (best: {fit.BestRole})" : "n/a (partial run)";
-            sb.AppendLine($"## 🎯 Game-fitness — {overallCell}");
+            string overallCell = anyAssessed ? $"{F(v: fit.Overall)}/10  (best: {fit.BestRole})"
+                : graded ? "n/a (partial run)" : "n/a (no graded scenarios)";
+            sb.AppendLine(value: $"## 🎯 Game-fitness — {overallCell}");
             sb.AppendLine();
-            if (fit.TinyModelWarning)
+            if (fit.TinyModelWarning && graded)
             {
-                sb.AppendLine("> ⚠ **Not suitable for agentic game-dev roles** — tool correctness is below the " +
-                              "minimum a model needs to drive tools reliably.");
+                sb.AppendLine(
+                    value: "> ⚠ **Not suitable for agentic game-dev roles** — tool correctness is below the " +
+                           "minimum a model needs to drive tools reliably.");
                 sb.AppendLine();
             }
 
-            if (!anyAssessed)
+            if (!graded)
             {
-                sb.AppendLine("> ℹ Run the full suite (all groups) for a complete role assessment — this run only " +
-                              "measured some dimensions, so each role's score is left unrated below.");
+                sb.AppendLine(value: "> ℹ No scenario was graded, so no role is rated.");
+                sb.AppendLine();
+            }
+            else if (!anyAssessed)
+            {
+                sb.AppendLine(
+                    value: "> ℹ Run the full suite (all groups) for a complete role assessment — this run only " +
+                           "measured some dimensions, so each role's score is left unrated below.");
                 sb.AppendLine();
             }
 
-            sb.AppendLine("| Role | Fit | Verdict | Why |");
-            sb.AppendLine("|---|---:|---|---|");
+            sb.AppendLine(value: "| Role | Fit | Verdict | Why |");
+            sb.AppendLine(value: "|---|---:|---|---|");
             foreach (RoleFitness.RoleScore r in fit.Roles)
             {
-                string fitCell = r.Assessed ? $"**{F(r.Rating)}/10**" : "—";
-                sb.AppendLine($"| {r.Role} | {fitCell} | {RoleVerdict(r.Verdict)} | {r.Reason} |");
+                string fitCell = r.Assessed ? $"**{F(v: r.Rating)}/10**" : "—";
+                sb.AppendLine(value: $"| {r.Role} | {fitCell} | {RoleVerdict(verdict: r.Verdict)} | {r.Reason} |");
             }
 
             sb.AppendLine();
-            sb.AppendLine("## 🔧 Tool-call statistics");
+            sb.AppendLine(value: "## 🔧 Tool-call statistics");
             sb.AppendLine();
-            sb.AppendLine($"- **Total tool calls:** {report.TotalToolCalls} · " +
-                          $"failed {report.TotalFailedToolCalls} · invalid world commands {report.TotalInvalidCommands} · " +
-                          $"error-rate {F(report.ToolErrorRate * 100)}%");
+            sb.AppendLine(value: $"- **Total tool calls:** {report.TotalToolCalls} · " +
+                                 $"failed {report.TotalFailedToolCalls} · invalid world commands {report.TotalInvalidCommands} · " +
+                                 $"error-rate {F(v: report.ToolErrorRate * 100)}%");
             sb.AppendLine();
-            sb.AppendLine("| Scenario | Group | Turns | Tool calls | Failed | Invalid | Tokens |");
-            sb.AppendLine("|---|---|---:|---:|---:|---:|---:|");
+            sb.AppendLine(value: "| Scenario | Group | Turns | Tool calls | Failed | Invalid | Tokens |");
+            sb.AppendLine(value: "|---|---|---:|---:|---:|---:|---:|");
             foreach (ScenarioResult r in report.Results)
             {
                 string tokens = r.TokensFromProvider ? r.TotalTokens.ToString() : $"~{r.TotalTokens}";
-                sb.AppendLine($"| {r.ScenarioName} | {r.Group} | {r.Turns} | {r.ToolCalls} | " +
-                              $"{r.FailedToolCalls} | {r.InvalidCommands} | {tokens} |");
+                sb.AppendLine(value: $"| {r.ScenarioName} | {r.Group} | {r.Turns} | {r.ToolCalls} | " +
+                                     $"{r.FailedToolCalls} | {r.InvalidCommands} | {tokens} |");
             }
 
             IReadOnlyList<ScenarioSummary> summaries = report.Scenarios();
             bool repeated = false;
             foreach (ScenarioSummary s in summaries)
-            {
                 if (s.Repetitions > 1)
                 {
                     repeated = true;
                     break;
                 }
-            }
 
             if (repeated)
             {
                 sb.AppendLine();
-                sb.AppendLine("## 📊 Scenario means (average over repetitions)");
+                sb.AppendLine(value: "## 📊 Scenario means (average over repetitions)");
                 sb.AppendLine();
-                sb.AppendLine("| Scenario | Group | Mean base | Mean bonus | Verdict | Reps | Spread |");
-                sb.AppendLine("|---|---|---:|---:|---|---:|---:|");
+                sb.AppendLine(value: "| Scenario | Group | Mean base | Mean bonus | Verdict | Reps | Spread |");
+                sb.AppendLine(value: "|---|---|---:|---:|---|---:|---:|");
                 foreach (ScenarioSummary s in summaries)
-                {
-                    sb.AppendLine($"| {s.Name} | {s.Group} | {F(s.MeanBase)} | {F(s.MeanBonus)} | " +
-                                  $"{VerdictText(s.Classification)} | {s.Repetitions} | {F(s.Spread)} |");
-                }
+                    sb.AppendLine(value: $"| {s.Name} | {s.Group} | {F(v: s.MeanBase)} | {F(v: s.MeanBonus)} | " +
+                                         $"{VerdictText(c: s.Classification)} | {s.Repetitions} | {F(v: s.Spread)} |");
             }
 
             sb.AppendLine();
-            sb.AppendLine(repeated ? "## 🏁 Scenario scores (per run)" : "## 🏁 Scenario scores");
+            sb.AppendLine(value: repeated ? "## 🏁 Scenario scores (per run)" : "## 🏁 Scenario scores");
             sb.AppendLine();
-            sb.AppendLine("| Scenario | Group | Base | Bonus (eff) | Total | Verdict | s |");
-            sb.AppendLine("|---|---|---:|---:|---:|---|---:|");
+            sb.AppendLine(value: "| Scenario | Group | Base | Bonus (eff) | Total | Verdict | s |");
+            sb.AppendLine(value: "|---|---|---:|---:|---:|---|---:|");
             foreach (ScenarioResult r in report.Results)
-            {
-                sb.AppendLine($"| {r.ScenarioName} | {r.Group} | {F(r.Score.Base)} | " +
-                              $"{F(r.Score.Bonus)} ({F(r.Score.EfficiencyBonus)}) | " +
-                              $"{F(r.Score.Total)} | {Verdict(r)} | {F(r.LatencyMs / 1000.0)} |");
-            }
+                sb.AppendLine(value: $"| {r.ScenarioName} | {r.Group} | {F(v: r.Score.Base)} | " +
+                                     $"{F(v: r.Score.Bonus)} ({F(v: r.Score.EfficiencyBonus)}) | " +
+                                     $"{F(v: r.Score.Total)} | {Verdict(r: r)} | {F(v: r.LatencyMs / 1000.0)} |");
 
             sb.AppendLine();
-            sb.AppendLine("_Base 0..100; Bonus = correctness + efficiency (fewer tokens & less time than budget), " +
-                          "capped 20. `~tokens` = BPE estimate (provider usage unavailable)._");
+            sb.AppendLine(
+                value: "_Base 0..100; Bonus = correctness + efficiency (fewer tokens & less time than budget), " +
+                       "capped 20. `~tokens` = BPE estimate (provider usage unavailable)._");
 
             sb.AppendLine();
-            sb.AppendLine("## Failed checkpoints");
+            sb.AppendLine(value: "## Failed checkpoints");
             bool anyFailure = false;
             foreach (ScenarioResult r in report.Results)
             {
-                if (!string.IsNullOrEmpty(r.ImportedFailureMarkdown))
+                if (!string.IsNullOrEmpty(value: r.ImportedFailureMarkdown))
                 {
                     anyFailure = true;
-                    sb.Append(r.ImportedFailureMarkdown);
+                    sb.Append(value: r.ImportedFailureMarkdown);
                     continue;
-                }
-                List<BenchmarkCheckpoint> failed = new();
-                foreach (BenchmarkCheckpoint cp in r.Checkpoints)
-                {
-                    if (!cp.Passed)
-                    {
-                        failed.Add(cp);
-                    }
                 }
 
-                if (failed.Count == 0 && string.IsNullOrEmpty(r.Failure))
-                {
-                    continue;
-                }
+                List<BenchmarkCheckpoint> failed = new();
+                foreach (BenchmarkCheckpoint cp in r.Checkpoints)
+                    if (!cp.Passed)
+                        failed.Add(item: cp);
+
+                if (failed.Count == 0 && string.IsNullOrEmpty(value: r.Failure)) continue;
 
                 anyFailure = true;
                 sb.AppendLine();
-                sb.AppendLine(FailureHeading(r));
-                if (!string.IsNullOrEmpty(r.Failure))
-                {
-                    sb.AppendLine($"- ❌ run failure ({r.Attribution}): {r.Failure}");
-                }
+                sb.AppendLine(value: FailureHeading(result: r));
+                if (!string.IsNullOrEmpty(value: r.Failure))
+                    sb.AppendLine(value: $"- ❌ run failure ({r.Attribution}): {r.Failure}");
 
                 foreach (BenchmarkCheckpoint cp in failed)
                 {
-                    string detail = string.IsNullOrEmpty(cp.Detail) ? "" : $" — {cp.Detail}";
+                    string detail = string.IsNullOrEmpty(value: cp.Detail) ? "" : $" — {cp.Detail}";
                     sb.AppendLine(
-                        $"- [{(cp.Mandatory ? "MANDATORY" : "opt")}] {cp.Description} (w{F(cp.Weight)}){detail}");
+                        value:
+                        $"- [{(cp.Mandatory ? "MANDATORY" : "opt")}] {cp.Description} (w{F(v: cp.Weight)}){detail}");
                 }
 
                 foreach (BenchmarkPenalty p in r.Penalties)
-                {
-                    sb.AppendLine($"- −{F(p.Points)} penalty: {p.Reason}");
-                }
+                    sb.AppendLine(value: $"- −{F(v: p.Points)} penalty: {p.Reason}");
             }
 
             if (!anyFailure)
             {
                 sb.AppendLine();
-                sb.AppendLine("_None — every checkpoint passed._");
+                sb.AppendLine(value: "_None — every checkpoint passed._");
             }
 
             sb.AppendLine();
-            sb.AppendLine("---");
-            sb.AppendLine("## Full model session");
+            sb.AppendLine(value: "---");
+            sb.AppendLine(value: "## Full model session");
             bool anyTranscript = false;
             foreach (ScenarioResult r in report.Results)
             {
-                if (!string.IsNullOrEmpty(r.ImportedSessionMarkdown))
+                if (!string.IsNullOrEmpty(value: r.ImportedSessionMarkdown))
                 {
                     anyTranscript = true;
-                    sb.Append(r.ImportedSessionMarkdown);
-                    continue;
-                }
-                if (string.IsNullOrWhiteSpace(r.SessionTranscript))
-                {
+                    sb.Append(value: r.ImportedSessionMarkdown);
                     continue;
                 }
 
+                if (string.IsNullOrWhiteSpace(value: r.SessionTranscript)) continue;
+
                 anyTranscript = true;
                 sb.AppendLine();
-                sb.AppendLine(SessionHeading(r));
+                sb.AppendLine(value: SessionHeading(result: r));
                 sb.AppendLine();
-                sb.AppendLine(r.SessionTranscript.TrimEnd());
+                sb.AppendLine(value: r.SessionTranscript.TrimEnd());
             }
 
             if (!anyTranscript)
             {
                 sb.AppendLine();
-                sb.AppendLine("_No session captured._");
+                sb.AppendLine(value: "_No session captured._");
             }
 
             return sb.ToString();
@@ -320,7 +335,7 @@ namespace CoreAI.Benchmarking
         /// </summary>
         public static string ToSvg(BenchmarkReport report)
         {
-            return ResultsCardScene(report).ToSvg();
+            return ResultsCardScene(report: report).ToSvg();
         }
 
         /// <summary>The compact results card of <see cref="ToSvg"/> as a display list.</summary>
@@ -329,40 +344,47 @@ namespace CoreAI.Benchmarking
             BenchmarkRunMetadata m = report.Metadata;
             const double w = 720;
             const double pad = 20;
-            BenchmarkCardScene sc = new(w, 400, $"{BenchmarkInfo.SuiteName} results: {m.ModelId}", Describe(report));
+            BenchmarkCardScene sc = new(width: w, height: 400, title: $"{BenchmarkInfo.SuiteName} results: {m.ModelId}",
+                description: Describe(report: report));
 
-            string meta = SuiteAndDate(m);
-            double metaW = BenchmarkCardScene.TextWidth(meta, 12);
-            sc.Text(w - pad, 34, meta, 12, CardInk.Muted, CardAnchor.End);
-            sc.Text(pad, 34, m.ModelId, 18, CardInk.Ink, CardAnchor.Start, true, w - 2 * pad - metaW - 16);
-            string subtitle = string.IsNullOrEmpty(m.RunId)
+            string meta = SuiteAndDate(m: m);
+            double metaW = BenchmarkCardScene.TextWidth(text: meta, size: 12);
+            sc.Text(x: w - pad, y: 34, text: meta, size: 12, ink: CardInk.Muted, anchor: CardAnchor.End);
+            sc.Text(x: pad, y: 34, text: m.ModelId, size: 18, ink: CardInk.Ink, anchor: CardAnchor.Start, bold: true,
+                maxWidth: w - 2 * pad - metaW - 16);
+            string subtitle = string.IsNullOrEmpty(value: m.RunId)
                 ? BenchmarkInfo.SuiteName
                 : $"{BenchmarkInfo.SuiteName} · run {m.RunId}";
-            sc.Text(pad, 54, subtitle, 12, CardInk.Ink2, CardAnchor.Start, false, w - 2 * pad);
-            sc.Line(pad, 68, w - pad, 68, CardInk.Grid);
+            sc.Text(x: pad, y: 54, text: subtitle, size: 12, ink: CardInk.Ink2, anchor: CardAnchor.Start, bold: false,
+                maxWidth: w - 2 * pad);
+            sc.Line(x1: pad, y1: 68, x2: w - pad, y2: 68, ink: CardInk.Grid);
 
             double tileW = (w - 2 * pad) / 4;
-            KpiTiles(sc, report, pad, 76, tileW, 11.5, 28, 12, 11.5, 2);
-            sc.Line(pad, 154, w - pad, 154, CardInk.Grid);
+            KpiTiles(sc: sc, report: report, x: pad, y: 76, tileW: tileW, labelSize: 11.5, valueSize: 28, unitSize: 12,
+                subSize: 11.5, scale: 2);
+            sc.Line(x1: pad, y1: 154, x2: w - pad, y2: 154, ink: CardInk.Grid);
 
             const double leftW = 384;
             const double rightX = pad + leftW + 28;
             const double rightW = w - pad - rightX;
             const double titleY = 178;
-            sc.Text(pad, titleY, "Score by group", 13, CardInk.Ink, CardAnchor.Start, true);
-            if (report.HasExtreme)
-            {
-                GroupLegend(sc, pad + leftW, titleY, 11);
-            }
+            sc.Text(x: pad, y: titleY, text: "Score by group", size: 13, ink: CardInk.Ink, anchor: CardAnchor.Start,
+                bold: true);
+            if (report.HasExtreme) GroupLegend(sc: sc, right: pad + leftW, baseline: titleY, size: 11);
 
-            double groupsBottom = GroupRows(sc, report.GroupBreakdown(), pad, titleY + 10, leftW, 22, 11.5, 2);
+            double groupsBottom = GroupRows(sc: sc, groups: report.GroupBreakdown(),
+                attempted: AttemptedGroups(report: report), x: pad, y: titleY + 10,
+                width: leftW, rowH: 22, font: 11.5, scale: 2);
 
-            sc.Text(rightX, titleY, "Dimensions", 13, CardInk.Ink, CardAnchor.Start, true);
-            double dimsBottom = DimensionBars(sc, report.DimensionBreakdown(), rightX, titleY + 10, rightW, 22, 11.5);
+            sc.Text(x: rightX, y: titleY, text: "Dimensions", size: 13, ink: CardInk.Ink, anchor: CardAnchor.Start,
+                bold: true);
+            double dimsBottom = DimensionBars(sc: sc, dims: report.DimensionBreakdown(), x: rightX, y: titleY + 10,
+                width: rightW, rowH: 22, font: 11.5);
 
-            double bottom = System.Math.Max(groupsBottom, dimsBottom) + 14;
-            sc.Line(pad, bottom, w - pad, bottom, CardInk.Grid);
-            sc.Text(pad, bottom + 20, SpeedFooter(report), 11, CardInk.Muted, CardAnchor.Start, false, w - 2 * pad);
+            double bottom = System.Math.Max(val1: groupsBottom, val2: dimsBottom) + 14;
+            sc.Line(x1: pad, y1: bottom, x2: w - pad, y2: bottom, ink: CardInk.Grid);
+            sc.Text(x: pad, y: bottom + 20, text: SpeedFooter(report: report), size: 11, ink: CardInk.Muted,
+                anchor: CardAnchor.Start, bold: false, maxWidth: w - 2 * pad);
             sc.Height = bottom + 34;
             return sc;
         }
@@ -379,17 +401,21 @@ namespace CoreAI.Benchmarking
             const double w = 1600;
             const double h = 900;
             const double pad = 48;
-            BenchmarkCardScene sc = new(w, h, $"{BenchmarkInfo.SuiteName} model card: {m.ModelId}", Describe(report));
+            BenchmarkCardScene sc = new(width: w, height: h,
+                title: $"{BenchmarkInfo.SuiteName} model card: {m.ModelId}", description: Describe(report: report));
 
             string brand = BenchmarkInfo.SuiteName;
-            double brandW = BenchmarkCardScene.TextWidth(brand, 24);
-            sc.Text(w - pad, 80, brand, 24, CardInk.Muted, CardAnchor.End);
-            sc.Text(pad, 84, m.ModelId, 46, CardInk.Ink, CardAnchor.Start, true, w - 2 * pad - brandW - 40);
-            sc.Text(pad, 124, ModelCardMetaLine(report), 24, CardInk.Ink2, CardAnchor.Start, false, w - 2 * pad);
-            sc.Line(pad, 150, w - pad, 150, CardInk.Grid, 2);
+            double brandW = BenchmarkCardScene.TextWidth(text: brand, size: 24);
+            sc.Text(x: w - pad, y: 80, text: brand, size: 24, ink: CardInk.Muted, anchor: CardAnchor.End);
+            sc.Text(x: pad, y: 84, text: m.ModelId, size: 46, ink: CardInk.Ink, anchor: CardAnchor.Start, bold: true,
+                maxWidth: w - 2 * pad - brandW - 40);
+            sc.Text(x: pad, y: 124, text: ModelCardMetaLine(report: report), size: 24, ink: CardInk.Ink2,
+                anchor: CardAnchor.Start, bold: false, maxWidth: w - 2 * pad);
+            sc.Line(x1: pad, y1: 150, x2: w - pad, y2: 150, ink: CardInk.Grid, width: 2);
 
-            KpiTiles(sc, report, pad, 172, (w - 2 * pad) / 4, 24, 84, 30, 24, 4);
-            sc.Line(pad, 360, w - pad, 360, CardInk.Grid, 2);
+            KpiTiles(sc: sc, report: report, x: pad, y: 172, tileW: (w - 2 * pad) / 4, labelSize: 24, valueSize: 84,
+                unitSize: 30, subSize: 24, scale: 4);
+            sc.Line(x1: pad, y1: 360, x2: w - pad, y2: 360, ink: CardInk.Grid, width: 2);
 
             const double titleY = 404;
             const double captionY = 436;
@@ -401,45 +427,49 @@ namespace CoreAI.Benchmarking
             const double rolesX = dimsX + dimsW + 48;
             const double rolesW = w - pad - rolesX;
 
-            sc.Text(groupsX, titleY, "Score by group", 28, CardInk.Ink, CardAnchor.Start, true);
+            sc.Text(x: groupsX, y: titleY, text: "Score by group", size: 28, ink: CardInk.Ink, anchor: CardAnchor.Start,
+                bold: true);
             if (report.HasExtreme)
-            {
-                GroupLegend(sc, groupsX + groupsW, captionY, 22);
-            }
+                GroupLegend(sc: sc, right: groupsX + groupsW, baseline: captionY, size: 22);
             else
-            {
-                sc.Text(groupsX, captionY, "mean base per group, 0–100", 22, CardInk.Muted);
-            }
+                sc.Text(x: groupsX, y: captionY, text: "mean base per group, 0–100", size: 22, ink: CardInk.Muted);
 
-            GroupRows(sc, report.GroupBreakdown(), groupsX, rowsTop, groupsW, 42, 24, 4);
+            GroupRows(sc: sc, groups: report.GroupBreakdown(), attempted: AttemptedGroups(report: report), x: groupsX,
+                y: rowsTop, width: groupsW, rowH: 42, font: 24, scale: 4);
 
-            sc.Text(dimsX, titleY, "Dimensions", 28, CardInk.Ink, CardAnchor.Start, true);
-            sc.Text(dimsX, captionY, "dot plot, axis 50–100, line at 90 = pass", 22, CardInk.Muted,
-                CardAnchor.Start, false, dimsW);
-            DimensionDots(sc, report.DimensionBreakdown(), dimsX, rowsTop, dimsW, 56, 24);
+            sc.Text(x: dimsX, y: titleY, text: "Dimensions", size: 28, ink: CardInk.Ink, anchor: CardAnchor.Start,
+                bold: true);
+            sc.Text(x: dimsX, y: captionY, text: "dot plot, axis 50–100, line at 90 = pass", size: 22,
+                ink: CardInk.Muted,
+                anchor: CardAnchor.Start, bold: false, maxWidth: dimsW);
+            DimensionDots(sc: sc, dims: report.DimensionBreakdown(), x: dimsX, y: rowsTop, width: dimsW, rowH: 56,
+                font: 24);
 
-            RoleFitness.Result fit = RoleFitness.Evaluate(report);
-            sc.Text(rolesX, titleY, "Game-fitness by role", 28, CardInk.Ink, CardAnchor.Start, true);
-            sc.Text(rolesX, captionY, "rating 0–10 per game-dev role", 22, CardInk.Muted, CardAnchor.Start, false,
-                rolesW);
-            RoleRows(sc, fit, rolesX, rowsTop, rolesW, 56, 24);
+            RoleFitness.Result fit = RoleFitness.Evaluate(report: report);
+            sc.Text(x: rolesX, y: titleY, text: "Game-fitness by role", size: 28, ink: CardInk.Ink,
+                anchor: CardAnchor.Start, bold: true);
+            sc.Text(x: rolesX, y: captionY, text: "rating 0–10 per game-dev role", size: 22, ink: CardInk.Muted,
+                anchor: CardAnchor.Start, bold: false,
+                maxWidth: rolesW);
+            RoleRows(sc: sc, fit: fit, x: rolesX, y: rowsTop, width: rolesW, rowH: 56, font: 24);
 
-            sc.Line(pad, 846, w - pad, 846, CardInk.Grid, 2);
-            sc.Text(pad, 880, SpeedFooter(report), 22, CardInk.Muted, CardAnchor.Start, false, w - 2 * pad);
+            sc.Line(x1: pad, y1: 846, x2: w - pad, y2: 846, ink: CardInk.Grid, width: 2);
+            sc.Text(x: pad, y: 880, text: SpeedFooter(report: report), size: 22, ink: CardInk.Muted,
+                anchor: CardAnchor.Start, bold: false, maxWidth: w - 2 * pad);
             return sc;
         }
 
         /// <summary>The model card as a vector SVG — the headless twin of the Unity-rendered PNG.</summary>
         public static string ToModelCardSvg(BenchmarkReport report, CardTheme theme = CardTheme.Auto)
         {
-            return ModelCardScene(report).ToSvg(theme);
+            return ModelCardScene(report: report).ToSvg(theme: theme);
         }
 
         /// <summary>Four headline tiles: suite score, extreme tier, scenario verdicts, and game-fit.</summary>
         private static void KpiTiles(BenchmarkCardScene sc, BenchmarkReport report, double x, double y, double tileW,
             double labelSize, double valueSize, double unitSize, double subSize, double scale)
         {
-            RoleFitness.Result fit = RoleFitness.Evaluate(report);
+            RoleFitness.Result fit = RoleFitness.Evaluate(report: report);
             bool anyAssessed = fit.Roles.Any(r => r.Assessed);
             double labelY = y + labelSize;
             double valueY = labelY + valueSize * 0.98;
@@ -449,53 +479,111 @@ namespace CoreAI.Benchmarking
             for (int i = 1; i < 4; i++)
             {
                 double dx = x + i * tileW;
-                sc.Line(dx, y + 2, dx, subY + subSize * 0.3, CardInk.Grid, scale / 2);
+                sc.Line(x1: dx, y1: y + 2, x2: dx, y2: subY + subSize * 0.3, ink: CardInk.Grid, width: scale / 2);
             }
 
-            Tile(sc, x, labelY, valueY, subY, tileW - inner, "Suite score", F1(report.SuiteBaseScore), "/100",
-                $"{Grade(report.SuiteBaseScore)} · regular tier {F1(report.RegularBaseScore)}",
-                labelSize, valueSize, unitSize, subSize);
+            bool graded = report.HasGradedScenarios;
+            if (graded)
+                Tile(sc: sc, x: x, labelY: labelY, valueY: valueY, subY: subY, width: tileW - inner,
+                    label: "Suite score", value: F1(v: report.SuiteBaseScore), unit: "/100",
+                    sub: $"{Grade(suiteBase: report.SuiteBaseScore)} · regular tier {F1(v: report.RegularBaseScore)}",
+                    labelSize: labelSize, valueSize: valueSize, unitSize: unitSize, subSize: subSize);
+            else
+                Tile(sc: sc, x: x, labelY: labelY, valueY: valueY, subY: subY, width: tileW - inner,
+                    label: "Suite score", value: "–", unit: string.Empty,
+                    sub: "no graded scenarios", labelSize: labelSize, valueSize: valueSize, unitSize: unitSize,
+                    subSize: subSize);
 
             double tx = x + tileW + inner;
             if (report.HasExtreme)
             {
-                Tile(sc, tx, labelY, valueY, subY, tileW - 2 * inner, "Extreme tier", F1(report.ExtremeBaseScore),
-                    "/100", $"{report.ExtremePassCount} of {report.ExtremeScenarioCount} scenarios pass",
-                    labelSize, valueSize, unitSize, subSize);
-                double labelW = BenchmarkCardScene.TextWidth("Extreme tier", labelSize);
-                sc.Diamond(tx + labelW + labelSize * 0.75, labelY - labelSize * 0.33, labelSize * 0.36,
-                    CardInk.Extreme);
+                Tile(sc: sc, x: tx, labelY: labelY, valueY: valueY, subY: subY, width: tileW - 2 * inner,
+                    label: "Extreme tier", value: F1(v: report.ExtremeBaseScore),
+                    unit: "/100", sub: $"{report.ExtremePassCount} of {report.ExtremeScenarioCount} scenarios pass",
+                    labelSize: labelSize, valueSize: valueSize, unitSize: unitSize, subSize: subSize);
+                double labelW = BenchmarkCardScene.TextWidth(text: "Extreme tier", size: labelSize);
+                sc.Diamond(cx: tx + labelW + labelSize * 0.75, cy: labelY - labelSize * 0.33, r: labelSize * 0.36,
+                    ink: CardInk.Extreme);
             }
             else
             {
-                Tile(sc, tx, labelY, valueY, subY, tileW - 2 * inner, "Extreme tier", "–", string.Empty,
-                    "not in this run", labelSize, valueSize, unitSize, subSize);
+                Tile(sc: sc, x: tx, labelY: labelY, valueY: valueY, subY: subY, width: tileW - 2 * inner,
+                    label: "Extreme tier", value: "–", unit: string.Empty,
+                    sub: graded ? "not in this run" : "unrated", labelSize: labelSize, valueSize: valueSize,
+                    unitSize: unitSize, subSize: subSize);
             }
 
             tx = x + 2 * tileW + inner;
             int total = report.PassCount + report.PartialCount + report.FailCount;
-            Tile(sc, tx, labelY, valueY, subY, tileW - 2 * inner, "Scenario verdicts",
-                $"{report.PassCount}/{total}", "pass",
-                $"{report.PartialCount} partial · {report.FailCount} fail", labelSize, valueSize, unitSize, subSize);
+            if (graded)
+                Tile(sc: sc, x: tx, labelY: labelY, valueY: valueY, subY: subY, width: tileW - 2 * inner,
+                    label: "Scenario verdicts",
+                    value: $"{report.PassCount}/{total}", unit: "pass",
+                    sub: $"{report.PartialCount} partial · {report.FailCount} fail", labelSize: labelSize,
+                    valueSize: valueSize, unitSize: unitSize,
+                    subSize: subSize);
+            else
+                Tile(sc: sc, x: tx, labelY: labelY, valueY: valueY, subY: subY, width: tileW - 2 * inner,
+                    label: "Scenario verdicts", value: "–", unit: string.Empty,
+                    sub: $"0 of {report.Results.Count} results graded", labelSize: labelSize, valueSize: valueSize,
+                    unitSize: unitSize, subSize: subSize);
+
             double vbY = valueY + subSize * 0.55;
-            VerdictBar(sc, tx, vbY, (tileW - 2 * inner) * 0.8, 3 * scale, report.PassCount, report.PartialCount,
-                report.FailCount);
+            VerdictBar(sc: sc, x: tx, y: vbY, width: (tileW - 2 * inner) * 0.8, height: 3 * scale,
+                pass: report.PassCount, partial: report.PartialCount,
+                fail: report.FailCount);
 
             tx = x + 3 * tileW + inner;
-            Tile(sc, tx, labelY, valueY, subY, tileW - inner, "Game-fit",
-                anyAssessed ? F1(fit.Overall) : "–", anyAssessed ? "/10" : string.Empty,
-                anyAssessed ? $"best: {RoleFitness.ShortName(fit.BestRole)}" : "partial run, roles not rated",
-                labelSize, valueSize, unitSize, subSize);
+            Tile(sc: sc, x: tx, labelY: labelY, valueY: valueY, subY: subY, width: tileW - inner, label: "Game-fit",
+                value: anyAssessed ? F1(v: fit.Overall) : "–", unit: anyAssessed ? "/10" : string.Empty,
+                sub: anyAssessed ? $"best: {RoleFitness.ShortName(role: fit.BestRole)}"
+                : graded ? "partial run, roles not rated" : "no graded scenarios",
+                labelSize: labelSize, valueSize: valueSize, unitSize: unitSize, subSize: subSize);
+        }
+
+        /// <summary>The title, tile and table label of a run without one graded scenario.</summary>
+        public const string NoGradedScenarios = "no graded scenarios";
+
+        /// <summary>
+        /// Why nothing was graded, by attribution: "4 result(s), none graded: 3 environment, 1 framework". Only
+        /// the non-zero causes are named.
+        /// </summary>
+        private static string UngradedLine(BenchmarkReport report)
+        {
+            int environment = report.EnvironmentFailures;
+            int framework = report.FrameworkFailures;
+            int other = System.Math.Max(val1: 0, val2: report.UngradedResults - environment - framework);
+            List<string> causes = new();
+            if (environment > 0) causes.Add(item: $"{environment} environment");
+
+            if (framework > 0) causes.Add(item: $"{framework} framework");
+
+            if (other > 0) causes.Add(item: $"{other} not graded");
+
+            string head = $"{report.Results.Count} result(s), none graded";
+            return causes.Count == 0 ? head : head + ": " + string.Join(separator: ", ", values: causes);
+        }
+
+        /// <summary>Groups that produced at least one result, graded or not.</summary>
+        private static HashSet<string> AttemptedGroups(BenchmarkReport report)
+        {
+            HashSet<string> groups = new(comparer: System.StringComparer.Ordinal);
+            foreach (ScenarioResult result in report.Results) groups.Add(item: result.Group ?? string.Empty);
+
+            return groups;
         }
 
         private static void Tile(BenchmarkCardScene sc, double x, double labelY, double valueY, double subY,
             double width, string label, string value, string unit, string sub, double labelSize, double valueSize,
             double unitSize, double subSize)
         {
-            sc.Text(x, labelY, label, labelSize, CardInk.Muted, CardAnchor.Start, false, width);
-            sc.TextWithSuffix(x, valueY, value, valueSize, CardInk.Ink, true, unit, unitSize, CardInk.Ink2, false,
-                unitSize * 0.3);
-            sc.Text(x, subY, sub, subSize, CardInk.Ink2, CardAnchor.Start, false, width);
+            sc.Text(x: x, y: labelY, text: label, size: labelSize, ink: CardInk.Muted, anchor: CardAnchor.Start,
+                bold: false, maxWidth: width);
+            sc.TextWithSuffix(x: x, y: valueY, text: value, size: valueSize, ink: CardInk.Ink, bold: true, suffix: unit,
+                suffixSize: unitSize, suffixInk: CardInk.Ink2, suffixBold: false,
+                gap: unitSize * 0.3);
+            sc.Text(x: x, y: subY, text: sub, size: subSize, ink: CardInk.Ink2, anchor: CardAnchor.Start, bold: false,
+                maxWidth: width);
         }
 
         /// <summary>Part-to-whole bar of PASS / PARTIAL / FAIL in status colours, with surface gaps between segments.</summary>
@@ -505,7 +593,7 @@ namespace CoreAI.Benchmarking
             int total = pass + partial + fail;
             if (total <= 0)
             {
-                sc.Rect(x, y, width, height, CardInk.Track, height / 2);
+                sc.Rect(x: x, y: y, w: width, h: height, ink: CardInk.Track, radius: height / 2);
                 return;
             }
 
@@ -518,13 +606,11 @@ namespace CoreAI.Benchmarking
             double cx = x;
             for (int i = 0; i < 3; i++)
             {
-                if (counts[i] <= 0)
-                {
-                    continue;
-                }
+                if (counts[i] <= 0) continue;
 
                 double sw = usable * counts[i] / total;
-                sc.Rect(cx, y, sw, height, inks[i], height / 2).Tooltip = $"{counts[i]} {names[i]}";
+                sc.Rect(x: cx, y: y, w: sw, h: height, ink: inks[i], radius: height / 2).Tooltip =
+                    $"{counts[i]} {names[i]}";
                 cx += sw + gap;
             }
         }
@@ -537,102 +623,109 @@ namespace CoreAI.Benchmarking
         {
             const string mean = "group mean";
             const string extreme = "extreme scenario";
-            double extremeW = BenchmarkCardScene.TextWidth(extreme, size);
-            double meanW = BenchmarkCardScene.TextWidth(mean, size);
+            double extremeW = BenchmarkCardScene.TextWidth(text: extreme, size: size);
+            double meanW = BenchmarkCardScene.TextWidth(text: mean, size: size);
             double swatch = size * 0.9;
             double cy = baseline - size * 0.35;
             double ex = right - extremeW;
-            sc.Text(ex, baseline, extreme, size, CardInk.Ink2);
-            sc.Diamond(ex - size * 0.65, cy, size * 0.42, CardInk.Extreme);
+            sc.Text(x: ex, y: baseline, text: extreme, size: size, ink: CardInk.Ink2);
+            sc.Diamond(cx: ex - size * 0.65, cy: cy, r: size * 0.42, ink: CardInk.Extreme);
             double mx = ex - size * 1.2 - size * 1.2 - meanW;
-            sc.Text(mx, baseline, mean, size, CardInk.Ink2);
-            sc.Rect(mx - swatch - size * 0.4, cy - swatch * 0.35, swatch, swatch * 0.7, CardInk.Series, 2);
+            sc.Text(x: mx, y: baseline, text: mean, size: size, ink: CardInk.Ink2);
+            sc.Rect(x: mx - swatch - size * 0.4, y: cy - swatch * 0.35, w: swatch, h: swatch * 0.7, ink: CardInk.Series,
+                radius: 2);
         }
 
         /// <summary>
         /// One row per group G1–G8 (plus any unknown group the run reported): a 0–100 meter for the group mean
         /// with surface notches at 50 and 90, an extreme-scenario diamond on the same scale, and fixed value
-        /// columns so the two numbers never collide. Returns the y below the axis labels.
+        /// columns so the two numbers never collide. A group without a graded scenario stays unrated: "not
+        /// graded" when it produced results (<paramref name="attempted"/>), "not run" otherwise. Returns the y
+        /// below the axis labels.
         /// </summary>
-        private static double GroupRows(BenchmarkCardScene sc, IReadOnlyList<GroupScore> groups, double x, double y,
-            double width, double rowH, double font, double scale)
+        private static double GroupRows(BenchmarkCardScene sc, IReadOnlyList<GroupScore> groups,
+            ICollection<string> attempted, double x, double y, double width, double rowH, double font, double scale)
         {
             Dictionary<string, GroupScore> byId = new();
-            foreach (GroupScore g in groups)
-            {
-                byId[g.Group ?? string.Empty] = g;
-            }
+            foreach (GroupScore g in groups) byId[key: g.Group ?? string.Empty] = g;
 
             List<string> ids = BenchmarkInfo.Groups.ToList();
             foreach (GroupScore g in groups)
-            {
-                if (!ids.Contains(g.Group ?? string.Empty))
-                {
-                    ids.Add(g.Group ?? string.Empty);
-                }
-            }
+                if (!ids.Contains(item: g.Group ?? string.Empty))
+                    ids.Add(item: g.Group ?? string.Empty);
 
             double labelW = 0;
             foreach (string id in ids)
             {
-                double lw = BenchmarkCardScene.TextWidth(id + " ", font, true) +
-                            BenchmarkCardScene.TextWidth(BenchmarkInfo.TitleFor(id), font);
-                labelW = System.Math.Max(labelW, lw);
+                double lw = BenchmarkCardScene.TextWidth(text: id + " ", size: font, bold: true) +
+                            BenchmarkCardScene.TextWidth(text: BenchmarkInfo.TitleFor(group: id), size: font);
+                labelW = System.Math.Max(val1: labelW, val2: lw);
             }
 
-            labelW = System.Math.Min(labelW + font * 0.6, width * 0.42);
-            double meanW = BenchmarkCardScene.TextWidth("100.0", font, true) + font * 0.7;
-            double extW = font * 1.1 + BenchmarkCardScene.TextWidth("100.0", font) + font * 0.3;
+            labelW = System.Math.Min(val1: labelW + font * 0.6, val2: width * 0.42);
+            double meanW = BenchmarkCardScene.TextWidth(text: "100.0", size: font, bold: true) + font * 0.7;
+            double extW = font * 1.1 + BenchmarkCardScene.TextWidth(text: "100.0", size: font) + font * 0.3;
             double barX = x + labelW;
             double barW = width - labelW - meanW - extW;
-            double barH = System.Math.Max(6, System.Math.Round(rowH * 0.34));
+            double barH = System.Math.Max(val1: 6, val2: System.Math.Round(a: rowH * 0.34));
             double dr = barH * 0.62;
 
             for (int i = 0; i < ids.Count; i++)
             {
-                string id = ids[i];
+                string id = ids[index: i];
                 double cy = y + i * rowH + rowH / 2;
                 double baseline = cy + font * 0.35;
-                sc.TextWithSuffix(x, baseline, id, font, CardInk.Ink, true, BenchmarkInfo.TitleFor(id), font,
-                    CardInk.Ink2, false, font * 0.4, CardAnchor.Start, labelW - font * 0.4);
+                sc.TextWithSuffix(x: x, y: baseline, text: id, size: font, ink: CardInk.Ink, bold: true,
+                    suffix: BenchmarkInfo.TitleFor(group: id), suffixSize: font,
+                    suffixInk: CardInk.Ink2, suffixBold: false, gap: font * 0.4, anchor: CardAnchor.Start,
+                    maxWidth: labelW - font * 0.4);
 
-                if (!byId.TryGetValue(id, out GroupScore g))
+                if (!byId.TryGetValue(key: id, value: out GroupScore g))
                 {
-                    sc.Text(barX, baseline, "not run", font * 0.92, CardInk.Muted);
+                    sc.Text(x: barX, y: baseline, text: attempted.Contains(item: id) ? "not graded" : "not run",
+                        size: font * 0.92,
+                        ink: CardInk.Muted);
                     continue;
                 }
 
                 double top = cy - barH / 2;
-                sc.Rect(barX, top, barW, barH, CardInk.SeriesTrack, barH / 2);
-                sc.Rect(barX + barW * 0.5 - scale / 2, top, scale, barH, CardInk.Surface);
-                sc.Rect(barX + barW * 0.9 - scale / 2, top, scale, barH, CardInk.Surface);
-                double mean = Clamp(g.MeanBase, 0, 100);
-                sc.Bar(barX, top, System.Math.Max(barW * mean / 100.0, scale), barH, CardInk.Series,
-                        System.Math.Min(2 * scale, barH / 2)).Tooltip =
-                    $"{id} {BenchmarkInfo.TitleFor(id)}: mean {F1(g.MeanBase)} over {g.Count} scenario(s), {g.PassCount} pass";
-                sc.Text(barX + barW + meanW, baseline, F1(g.MeanBase), font, CardInk.Ink, CardAnchor.End, true)
+                sc.Rect(x: barX, y: top, w: barW, h: barH, ink: CardInk.SeriesTrack, radius: barH / 2);
+                sc.Rect(x: barX + barW * 0.5 - scale / 2, y: top, w: scale, h: barH, ink: CardInk.Surface);
+                sc.Rect(x: barX + barW * 0.9 - scale / 2, y: top, w: scale, h: barH, ink: CardInk.Surface);
+                double mean = Clamp(value: g.MeanBase, min: 0, max: 100);
+                sc.Bar(x: barX, y: top, w: System.Math.Max(val1: barW * mean / 100.0, val2: scale), h: barH,
+                        ink: CardInk.Series,
+                        radius: System.Math.Min(val1: 2 * scale, val2: barH / 2)).Tooltip =
+                    $"{id} {BenchmarkInfo.TitleFor(group: id)}: mean {F1(v: g.MeanBase)} over {g.Count} scenario(s), {g.PassCount} pass";
+                sc.Text(x: barX + barW + meanW, y: baseline, text: F1(v: g.MeanBase), size: font, ink: CardInk.Ink,
+                        anchor: CardAnchor.End, bold: true)
                     .Tabular = true;
 
                 if (g.HasExtreme)
                 {
-                    double ext = Clamp(g.ExtremeMeanBase, 0, 100);
-                    sc.Diamond(barX + barW * ext / 100.0, cy, dr, CardInk.Extreme, scale).Tooltip =
-                        $"{id} extreme scenario: {F1(g.ExtremeMeanBase)}";
-                    sc.Diamond(barX + barW + meanW + font * 0.75, cy, font * 0.3, CardInk.Extreme);
-                    sc.Text(x + width, baseline, F1(g.ExtremeMeanBase), font, CardInk.Ink2, CardAnchor.End)
+                    double ext = Clamp(value: g.ExtremeMeanBase, min: 0, max: 100);
+                    sc.Diamond(cx: barX + barW * ext / 100.0, cy: cy, r: dr, ink: CardInk.Extreme, ring: scale)
+                            .Tooltip =
+                        $"{id} extreme scenario: {F1(v: g.ExtremeMeanBase)}";
+                    sc.Diamond(cx: barX + barW + meanW + font * 0.75, cy: cy, r: font * 0.3, ink: CardInk.Extreme);
+                    sc.Text(x: x + width, y: baseline, text: F1(v: g.ExtremeMeanBase), size: font, ink: CardInk.Ink2,
+                            anchor: CardAnchor.End)
                         .Tabular = true;
                 }
                 else
                 {
-                    sc.Text(x + width, baseline, "–", font, CardInk.Muted, CardAnchor.End);
+                    sc.Text(x: x + width, y: baseline, text: "–", size: font, ink: CardInk.Muted,
+                        anchor: CardAnchor.End);
                 }
             }
 
             double axisY = y + ids.Count * rowH + font * 0.95;
             double tick = font * 0.85;
-            sc.Text(barX, axisY, "0", tick, CardInk.Muted);
-            sc.Text(barX + barW * 0.5, axisY, "50", tick, CardInk.Muted, CardAnchor.Middle);
-            sc.Text(barX + barW * 0.9, axisY, "90 pass", tick, CardInk.Muted, CardAnchor.Middle);
+            sc.Text(x: barX, y: axisY, text: "0", size: tick, ink: CardInk.Muted);
+            sc.Text(x: barX + barW * 0.5, y: axisY, text: "50", size: tick, ink: CardInk.Muted,
+                anchor: CardAnchor.Middle);
+            sc.Text(x: barX + barW * 0.9, y: axisY, text: "90 pass", size: tick, ink: CardInk.Muted,
+                anchor: CardAnchor.Middle);
             return axisY + tick * 0.4;
         }
 
@@ -640,28 +733,33 @@ namespace CoreAI.Benchmarking
         private static double DimensionBars(BenchmarkCardScene sc, IReadOnlyList<DimensionScore> dims, double x,
             double y, double width, double rowH, double font)
         {
-            double labelW = BenchmarkCardScene.TextWidth("Instruction adherence", font) + font * 0.6;
-            double valueW = BenchmarkCardScene.TextWidth("100.0", font, true) + font * 0.5;
+            double labelW = BenchmarkCardScene.TextWidth(text: "Instruction adherence", size: font) + font * 0.6;
+            double valueW = BenchmarkCardScene.TextWidth(text: "100.0", size: font, bold: true) + font * 0.5;
             double barX = x + labelW;
             double barW = width - labelW - valueW;
-            double barH = System.Math.Max(6, System.Math.Round(rowH * 0.3));
+            double barH = System.Math.Max(val1: 6, val2: System.Math.Round(a: rowH * 0.3));
             int i = 0;
             foreach (BenchmarkDimension d in AllDimensions)
             {
                 double cy = y + i * rowH + rowH / 2;
                 double baseline = cy + font * 0.35;
-                sc.Text(x, baseline, DimName(d), font, CardInk.Ink2, CardAnchor.Start, false, labelW - font * 0.3);
+                sc.Text(x: x, y: baseline, text: DimName(d: d), size: font, ink: CardInk.Ink2, anchor: CardAnchor.Start,
+                    bold: false, maxWidth: labelW - font * 0.3);
                 DimensionScore score = dims.FirstOrDefault(s => s.Dimension == d);
                 if (score == null)
                 {
-                    sc.Text(barX, baseline, "not measured", font * 0.92, CardInk.Muted);
+                    sc.Text(x: barX, y: baseline, text: "not measured", size: font * 0.92, ink: CardInk.Muted);
                 }
                 else
                 {
-                    sc.Rect(barX, cy - barH / 2, barW, barH, CardInk.SeriesTrack, barH / 2);
-                    sc.Bar(barX, cy - barH / 2, System.Math.Max(barW * Clamp(score.Score, 0, 100) / 100.0, 2), barH,
-                        CardInk.Series, System.Math.Min(4, barH / 2)).Tooltip = $"{DimName(d)}: {F1(score.Score)}";
-                    sc.Text(x + width, baseline, F1(score.Score), font, CardInk.Ink, CardAnchor.End, true).Tabular =
+                    sc.Rect(x: barX, y: cy - barH / 2, w: barW, h: barH, ink: CardInk.SeriesTrack, radius: barH / 2);
+                    sc.Bar(x: barX, y: cy - barH / 2,
+                            w: System.Math.Max(val1: barW * Clamp(value: score.Score, min: 0, max: 100) / 100.0,
+                                val2: 2), h: barH,
+                            ink: CardInk.Series, radius: System.Math.Min(val1: 4, val2: barH / 2)).Tooltip =
+                        $"{DimName(d: d)}: {F1(v: score.Score)}";
+                    sc.Text(x: x + width, y: baseline, text: F1(v: score.Score), size: font, ink: CardInk.Ink,
+                            anchor: CardAnchor.End, bold: true).Tabular =
                         true;
                 }
 
@@ -680,8 +778,8 @@ namespace CoreAI.Benchmarking
             double y, double width, double rowH, double font)
         {
             const double axisMin = 50;
-            double labelW = BenchmarkCardScene.TextWidth("Task completion", font) + font * 0.8;
-            double valueW = BenchmarkCardScene.TextWidth("100.0", font, true) + font * 0.6;
+            double labelW = BenchmarkCardScene.TextWidth(text: "Task completion", size: font) + font * 0.8;
+            double valueW = BenchmarkCardScene.TextWidth(text: "100.0", size: font, bold: true) + font * 0.6;
             double r = font * 0.38;
             double ax0 = x + labelW + r;
             double ax1 = x + width - valueW - r;
@@ -692,9 +790,10 @@ namespace CoreAI.Benchmarking
             {
                 double gx = ax0 + (ax1 - ax0) * (t - axisMin) / (100 - axisMin);
                 bool pass = t == 90;
-                sc.Line(gx, y + 4, gx, bottom - 4, pass ? CardInk.Muted : CardInk.Grid, 2);
-                sc.Text(gx, bottom + font * 0.95, t.ToString(CultureInfo.InvariantCulture), font * 0.85,
-                    CardInk.Muted, CardAnchor.Middle);
+                sc.Line(x1: gx, y1: y + 4, x2: gx, y2: bottom - 4, ink: pass ? CardInk.Muted : CardInk.Grid, width: 2);
+                sc.Text(x: gx, y: bottom + font * 0.95, text: t.ToString(provider: CultureInfo.InvariantCulture),
+                    size: font * 0.85,
+                    ink: CardInk.Muted, anchor: CardAnchor.Middle);
             }
 
             bool anyBelow = false;
@@ -703,58 +802,65 @@ namespace CoreAI.Benchmarking
             {
                 double cy = y + i * rowH + rowH / 2;
                 double baseline = cy + font * 0.35;
-                sc.Text(x, baseline, DimShortName(d), font, CardInk.Ink2, CardAnchor.Start, false, labelW - font * 0.4);
+                sc.Text(x: x, y: baseline, text: DimShortName(d: d), size: font, ink: CardInk.Ink2,
+                    anchor: CardAnchor.Start, bold: false, maxWidth: labelW - font * 0.4);
                 DimensionScore score = dims.FirstOrDefault(s => s.Dimension == d);
                 if (score == null)
                 {
-                    sc.Text(x + width, baseline, "n/a", font, CardInk.Muted, CardAnchor.End);
+                    sc.Text(x: x + width, y: baseline, text: "n/a", size: font, ink: CardInk.Muted,
+                        anchor: CardAnchor.End);
                     i++;
                     continue;
                 }
 
-                double v = Clamp(score.Score, 0, 100);
+                double v = Clamp(value: score.Score, min: 0, max: 100);
                 anyBelow |= v < axisMin;
-                double px = ax0 + (ax1 - ax0) * (System.Math.Max(v, axisMin) - axisMin) / (100 - axisMin);
-                sc.Circle(px, cy, r, CardInk.Series, 4).Tooltip = $"{DimName(d)}: {F1(score.Score)}";
-                sc.Text(x + width, baseline, F1(score.Score), font, CardInk.Ink, CardAnchor.End, true).Tabular = true;
+                double px = ax0 + (ax1 - ax0) * (System.Math.Max(val1: v, val2: axisMin) - axisMin) / (100 - axisMin);
+                sc.Circle(cx: px, cy: cy, r: r, ink: CardInk.Series, ring: 4).Tooltip =
+                    $"{DimName(d: d)}: {F1(v: score.Score)}";
+                sc.Text(x: x + width, y: baseline, text: F1(v: score.Score), size: font, ink: CardInk.Ink,
+                    anchor: CardAnchor.End, bold: true).Tabular = true;
                 i++;
             }
 
             if (anyBelow)
-            {
-                sc.Text(x, bottom + font * 0.95, "<50 on edge", font * 0.85, CardInk.Muted);
-            }
+                sc.Text(x: x, y: bottom + font * 0.95, text: "<50 on edge", size: font * 0.85, ink: CardInk.Muted);
         }
 
         /// <summary>Role-fitness rows: name, verdict and rating on one line, a 0–10 meter below it.</summary>
         private static void RoleRows(BenchmarkCardScene sc, RoleFitness.Result fit, double x, double y, double width,
             double rowH, double font)
         {
-            double barH = System.Math.Max(6, System.Math.Round(rowH * 0.2));
-            double valueW = BenchmarkCardScene.TextWidth("10.0", font, true);
+            double barH = System.Math.Max(val1: 6, val2: System.Math.Round(a: rowH * 0.2));
+            double valueW = BenchmarkCardScene.TextWidth(text: "10.0", size: font, bold: true);
             for (int i = 0; i < fit.Roles.Count; i++)
             {
-                RoleFitness.RoleScore role = fit.Roles[i];
+                RoleFitness.RoleScore role = fit.Roles[index: i];
                 double top = y + i * rowH;
                 double baseline = top + font * 0.95;
                 string verdict = role.Assessed ? role.Verdict.ToLowerInvariant() : "not assessed";
-                double verdictW = BenchmarkCardScene.TextWidth(verdict, font * 0.85);
-                sc.Text(x, baseline, RoleFitness.ShortName(role.Role), font, CardInk.Ink2, CardAnchor.Start, false,
-                    width - valueW - verdictW - font * 1.4);
-                sc.Text(x + width - valueW - font * 0.6, baseline, verdict, font * 0.85, CardInk.Muted, CardAnchor.End);
+                double verdictW = BenchmarkCardScene.TextWidth(text: verdict, size: font * 0.85);
+                sc.Text(x: x, y: baseline, text: RoleFitness.ShortName(role: role.Role), size: font, ink: CardInk.Ink2,
+                    anchor: CardAnchor.Start, bold: false,
+                    maxWidth: width - valueW - verdictW - font * 1.4);
+                sc.Text(x: x + width - valueW - font * 0.6, y: baseline, text: verdict, size: font * 0.85,
+                    ink: CardInk.Muted, anchor: CardAnchor.End);
                 double barY = baseline + font * 0.45;
-                sc.Rect(x, barY, width, barH, CardInk.SeriesTrack, barH / 2);
+                sc.Rect(x: x, y: barY, w: width, h: barH, ink: CardInk.SeriesTrack, radius: barH / 2);
                 if (role.Assessed)
                 {
-                    double frac = Clamp(role.Rating, 0, 10) / 10.0;
-                    sc.Bar(x, barY, System.Math.Max(width * frac, 2), barH, CardInk.Series, barH / 2).Tooltip =
-                        $"{role.Role}: {F1(role.Rating)}/10, {role.Verdict}";
-                    sc.Text(x + width, baseline, F1(role.Rating), font, CardInk.Ink, CardAnchor.End, true).Tabular =
+                    double frac = Clamp(value: role.Rating, min: 0, max: 10) / 10.0;
+                    sc.Bar(x: x, y: barY, w: System.Math.Max(val1: width * frac, val2: 2), h: barH, ink: CardInk.Series,
+                            radius: barH / 2).Tooltip =
+                        $"{role.Role}: {F1(v: role.Rating)}/10, {role.Verdict}";
+                    sc.Text(x: x + width, y: baseline, text: F1(v: role.Rating), size: font, ink: CardInk.Ink,
+                            anchor: CardAnchor.End, bold: true).Tabular =
                         true;
                 }
                 else
                 {
-                    sc.Text(x + width, baseline, "–", font, CardInk.Muted, CardAnchor.End);
+                    sc.Text(x: x + width, y: baseline, text: "–", size: font, ink: CardInk.Muted,
+                        anchor: CardAnchor.End);
                 }
             }
         }
@@ -768,50 +874,51 @@ namespace CoreAI.Benchmarking
 
         private static string SuiteAndDate(BenchmarkRunMetadata m)
         {
-            string suite = string.IsNullOrEmpty(m.SuiteVersion) ? BenchmarkInfo.Version : "suite v" + m.SuiteVersion;
-            string date = RunDate(m);
-            return string.IsNullOrEmpty(date) ? suite : suite + " · " + date;
+            string suite = string.IsNullOrEmpty(value: m.SuiteVersion)
+                ? BenchmarkInfo.Version
+                : "suite v" + m.SuiteVersion;
+            string date = RunDate(m: m);
+            return string.IsNullOrEmpty(value: date) ? suite : suite + " · " + date;
         }
 
         private static string ModelCardMetaLine(BenchmarkReport report)
         {
             BenchmarkRunMetadata m = report.Metadata;
-            List<string> parts = new() { SuiteAndDate(m) };
-            if (!string.IsNullOrEmpty(m.RunId))
-            {
-                parts.Add("run " + m.RunId);
-            }
+            List<string> parts = new() { SuiteAndDate(m: m) };
+            if (!string.IsNullOrEmpty(value: m.RunId)) parts.Add(item: "run " + m.RunId);
 
-            parts.Add($"{report.ScenarioCount} scenarios × {System.Math.Max(1, m.Repetitions)} rep");
-            if (!string.IsNullOrEmpty(m.Backend))
-            {
-                parts.Add(m.Backend);
-            }
+            parts.Add(item: report.HasGradedScenarios
+                ? $"{report.ScenarioCount} scenarios × {System.Math.Max(val1: 1, val2: m.Repetitions)} rep"
+                : $"0 of {report.Results.Count} results graded");
+            if (!string.IsNullOrEmpty(value: m.Backend)) parts.Add(item: m.Backend);
 
-            return string.Join(" · ", parts);
+            return string.Join(separator: " · ", values: parts);
         }
 
         /// <summary>The run date as yyyy-MM-dd, from the timestamp or else the run id; empty when neither parses.</summary>
         private static string RunDate(BenchmarkRunMetadata m)
         {
-            if (!string.IsNullOrEmpty(m.TimestampUtc) && m.TimestampUtc.Length >= 10 && m.TimestampUtc[4] == '-')
-            {
-                return m.TimestampUtc.Substring(0, 10);
-            }
+            if (!string.IsNullOrEmpty(value: m.TimestampUtc) && m.TimestampUtc.Length >= 10 &&
+                m.TimestampUtc[index: 4] == '-')
+                return m.TimestampUtc.Substring(startIndex: 0, length: 10);
 
             string id = m.RunId ?? string.Empty;
-            if (id.Length >= 8 && id.Take(8).All(char.IsDigit))
-            {
-                return $"{id.Substring(0, 4)}-{id.Substring(4, 2)}-{id.Substring(6, 2)}";
-            }
+            if (id.Length >= 8 && id.Take(count: 8).All(predicate: char.IsDigit))
+                return
+                    $"{id.Substring(startIndex: 0, length: 4)}-{id.Substring(startIndex: 4, length: 2)}-{id.Substring(startIndex: 6, length: 2)}";
 
             return string.Empty;
         }
 
         private static string SpeedFooter(BenchmarkReport report)
         {
-            return $"{N0(report.TotalTokens)} tokens ({N0(report.TotalCompletionTokens)} generated) · " +
-                   $"{F1(report.ClientTurnTokensPerSecond)} tok/s client-turn · {Duration(report.TotalLatencyMs)} · " +
+            if (!report.HasGradedScenarios)
+                return $"No model measurement: {UngradedLine(report: report)} · {N0(v: report.TotalTokens)} tokens · " +
+                       $"{report.TotalToolCalls} tool calls, {report.TotalFailedToolCalls} failed · " +
+                       $"{Duration(ms: report.TotalLatencyMs)}";
+
+            return $"{N0(v: report.TotalTokens)} tokens ({N0(v: report.TotalCompletionTokens)} generated) · " +
+                   $"{F1(v: report.ClientTurnTokensPerSecond)} tok/s client-turn · {Duration(ms: report.TotalLatencyMs)} · " +
                    $"{report.TotalToolCalls} tool calls, {report.TotalFailedToolCalls} failed · " +
                    "speed is reported, never scored";
         }
@@ -819,22 +926,24 @@ namespace CoreAI.Benchmarking
         /// <summary>Plain-text summary of the card for screen readers (SVG <c>&lt;desc&gt;</c>).</summary>
         private static string Describe(BenchmarkReport report)
         {
+            if (!report.HasGradedScenarios)
+                return $"No graded scenarios: {UngradedLine(report: report)}. This run has no suite score.";
+
             StringBuilder sb = new();
-            sb.Append($"Suite score {F1(report.SuiteBaseScore)} of 100 ({Grade(report.SuiteBaseScore)}), regular tier ")
-                .Append(F1(report.RegularBaseScore));
-            sb.Append(report.HasExtreme
-                ? $", extreme tier {F1(report.ExtremeBaseScore)} with {report.ExtremePassCount} of {report.ExtremeScenarioCount} passing"
+            sb.Append(
+                    value:
+                    $"Suite score {F1(v: report.SuiteBaseScore)} of 100 ({Grade(suiteBase: report.SuiteBaseScore)}), regular tier ")
+                .Append(value: F1(v: report.RegularBaseScore));
+            sb.Append(value: report.HasExtreme
+                ? $", extreme tier {F1(v: report.ExtremeBaseScore)} with {report.ExtremePassCount} of {report.ExtremeScenarioCount} passing"
                 : ", no extreme tier");
-            sb.Append($"; {report.PassCount} pass, {report.PartialCount} partial, {report.FailCount} fail.");
+            sb.Append(value: $"; {report.PassCount} pass, {report.PartialCount} partial, {report.FailCount} fail.");
             foreach (GroupScore g in report.GroupBreakdown())
             {
-                sb.Append($" {g.Group} {F1(g.MeanBase)}");
-                if (g.HasExtreme)
-                {
-                    sb.Append($" (extreme {F1(g.ExtremeMeanBase)})");
-                }
+                sb.Append(value: $" {g.Group} {F1(v: g.MeanBase)}");
+                if (g.HasExtreme) sb.Append(value: $" (extreme {F1(v: g.ExtremeMeanBase)})");
 
-                sb.Append('.');
+                sb.Append(value: '.');
             }
 
             return sb.ToString();
@@ -842,13 +951,10 @@ namespace CoreAI.Benchmarking
 
         private static string Duration(double ms)
         {
-            if (!double.IsFinite(ms) || ms <= 0)
-            {
-                return "0 s";
-            }
+            if (!double.IsFinite(d: ms) || ms <= 0) return "0 s";
 
             double s = ms / 1000.0;
-            return s < 120 ? $"{F1(s)} s" : $"{F1(s / 60.0)} min";
+            return s < 120 ? $"{F1(v: s)} s" : $"{F1(v: s / 60.0)} min";
         }
 
         /// <summary>
@@ -861,57 +967,57 @@ namespace CoreAI.Benchmarking
             const double pad = 20;
             const double rowH = 26;
             const double font = 12;
-            BenchmarkCardScene sc = new(w, 0, "Scores by dimension");
-            double bottom = DimensionBars(sc, dims, pad, 12, w - 2 * pad, rowH, font);
+            BenchmarkCardScene sc = new(width: w, height: 0, title: "Scores by dimension");
+            double bottom = DimensionBars(sc: sc, dims: dims, x: pad, y: 12, width: w - 2 * pad, rowH: rowH,
+                font: font);
             double cy = bottom + rowH / 2;
-            double labelW = BenchmarkCardScene.TextWidth("Instruction adherence", font) + font * 0.6;
-            double valueW = BenchmarkCardScene.TextWidth("100.0", font, true) + font * 0.5;
+            double labelW = BenchmarkCardScene.TextWidth(text: "Instruction adherence", size: font) + font * 0.6;
+            double valueW = BenchmarkCardScene.TextWidth(text: "100.0", size: font, bold: true) + font * 0.5;
             double barW = w - 2 * pad - labelW - valueW;
-            double pct = GoalScore.MaxBonus <= 0 ? 0 : Clamp(meanEfficiencyBonus / GoalScore.MaxBonus * 100.0, 0, 100);
-            sc.Text(pad, cy + font * 0.35, "Efficiency bonus", font, CardInk.Ink2);
-            sc.Rect(pad + labelW, cy - 4, barW, 8, CardInk.SeriesTrack, 4);
-            sc.Bar(pad + labelW, cy - 4, System.Math.Max(barW * pct / 100.0, 2), 8, CardInk.Series);
-            sc.Text(w - pad, cy + font * 0.35, $"{F(meanEfficiencyBonus)}/{F(GoalScore.MaxBonus)}", font, CardInk.Ink,
-                CardAnchor.End, true);
+            double pct = GoalScore.MaxBonus <= 0
+                ? 0
+                : Clamp(value: meanEfficiencyBonus / GoalScore.MaxBonus * 100.0, min: 0, max: 100);
+            sc.Text(x: pad, y: cy + font * 0.35, text: "Efficiency bonus", size: font, ink: CardInk.Ink2);
+            sc.Rect(x: pad + labelW, y: cy - 4, w: barW, h: 8, ink: CardInk.SeriesTrack, radius: 4);
+            sc.Bar(x: pad + labelW, y: cy - 4, w: System.Math.Max(val1: barW * pct / 100.0, val2: 2), h: 8,
+                ink: CardInk.Series);
+            sc.Text(x: w - pad, y: cy + font * 0.35, text: $"{F(v: meanEfficiencyBonus)}/{F(v: GoalScore.MaxBonus)}",
+                size: font, ink: CardInk.Ink,
+                anchor: CardAnchor.End, bold: true);
             sc.Height = bottom + rowH + 12;
-            return sc.ToSvg(CardTheme.Auto, "bcdim");
+            return sc.ToSvg(theme: CardTheme.Auto, classPrefix: "bcdim");
         }
 
         private static double Clamp(double value, double min, double max)
         {
-            if (!double.IsFinite(value))
-            {
-                return min;
-            }
+            if (!double.IsFinite(d: value)) return min;
 
             return value < min ? min : value > max ? max : value;
         }
 
         private static string F1(double v)
         {
-            if (!double.IsFinite(v))
-            {
-                v = 0;
-            }
+            if (!double.IsFinite(d: v)) v = 0;
 
-            return v.ToString("0.0", CultureInfo.InvariantCulture);
+            return v.ToString(format: "0.0", provider: CultureInfo.InvariantCulture);
         }
 
         private static string N0(long v)
         {
-            return v.ToString("#,0", CultureInfo.InvariantCulture);
+            return v.ToString(format: "#,0", provider: CultureInfo.InvariantCulture);
         }
 
         /// <summary>Header for the rolling <c>INDEX.md</c> that lists every run (written once, when missing).</summary>
         public static string IndexHeader()
         {
             StringBuilder sb = new();
-            sb.AppendLine($"# {BenchmarkInfo.SuiteName} {BenchmarkInfo.Version} — Index");
+            sb.AppendLine(value: $"# {BenchmarkInfo.SuiteName} {BenchmarkInfo.Version} — Index");
             sb.AppendLine();
-            sb.AppendLine("Newest runs are appended at the bottom. Click a report to open it.");
+            sb.AppendLine(value: "Newest runs are appended at the bottom. Click a report to open it.");
             sb.AppendLine();
-            sb.AppendLine("| Date (UTC) | Model | Score | Verdict (P/PA/F) | Pass-rate | By group | Tokens | Report |");
-            sb.AppendLine("|---|---|---:|---|---:|---|---:|---|");
+            sb.AppendLine(
+                value: "| Date (UTC) | Model | Score | Verdict (P/PA/F) | Pass-rate | By group | Tokens | Report |");
+            sb.AppendLine(value: "|---|---|---:|---|---:|---|---:|---|");
             return sb.ToString();
         }
 
@@ -923,18 +1029,19 @@ namespace CoreAI.Benchmarking
             IReadOnlyList<GroupScore> gs = report.GroupBreakdown();
             for (int i = 0; i < gs.Count; i++)
             {
-                groups.Append($"{gs[i].Group} {F(gs[i].MeanBase)}");
-                if (i < gs.Count - 1)
-                {
-                    groups.Append(", ");
-                }
+                groups.Append(value: $"{gs[index: i].Group} {F(v: gs[index: i].MeanBase)}");
+                if (i < gs.Count - 1) groups.Append(value: ", ");
             }
 
             // WHY: INDEX.md keeps its header from the first run, so the extreme sub-score rides inside the
             // existing Score cell instead of adding a column that older rows would not have.
-            string extreme = report.HasExtreme ? $" (ext {F(report.ExtremeBaseScore)})" : string.Empty;
-            return $"| {m.TimestampUtc} | `{m.ModelId}` | **{F(report.SuiteBaseScore)}**{extreme} | " +
-                   $"{report.PassCount}/{report.PartialCount}/{report.FailCount} | {F(report.PassRate * 100)}% | " +
+            string extreme = report.HasExtreme ? $" (ext {F(v: report.ExtremeBaseScore)})" : string.Empty;
+            string score = report.HasGradedScenarios
+                ? $"**{F(v: report.SuiteBaseScore)}**{extreme}"
+                : $"n/a ({NoGradedScenarios})";
+            string passRate = report.HasGradedScenarios ? $"{F(v: report.PassRate * 100)}%" : "–";
+            return $"| {m.TimestampUtc} | `{m.ModelId}` | {score} | " +
+                   $"{report.PassCount}/{report.PartialCount}/{report.FailCount} | {passRate} | " +
                    $"{groups} | {report.TotalTokens} | [{reportFileName}]({reportFileName}) |";
         }
 
@@ -942,211 +1049,216 @@ namespace CoreAI.Benchmarking
         {
             BenchmarkRunMetadata m = report.Metadata;
             StringBuilder sb = new();
-            sb.Append('{');
-            sb.Append("\"metadata\":{");
-            sb.Append(Str("runId", m.RunId)).Append(',');
-            sb.Append(Str("timestampUtc", m.TimestampUtc)).Append(',');
-            sb.Append(Str("modelId", m.ModelId)).Append(',');
-            sb.Append(Str("backend", m.Backend)).Append(',');
-            sb.Append(Bool("nativeToolCalling", m.NativeToolCalling)).Append(',');
-            sb.Append(Bool("streaming", m.Streaming)).Append(',');
-            sb.Append(Num("maxParallelToolCalls", m.MaxParallelToolCalls)).Append(',');
-            sb.Append(m.Temperature.HasValue ? Num("temperature", m.Temperature.Value) : "\"temperature\":null").Append(',');
-            sb.Append(Str("reasoningEffort", m.ReasoningEffort ?? "")).Append(',');
-            sb.Append(Num("repetitions", m.Repetitions)).Append(',');
-            sb.Append(Str("unityVersion", m.UnityVersion)).Append(',');
-            sb.Append(Str("suiteVersion", m.SuiteVersion)).Append(',');
-            sb.Append(m.ProviderStallSeconds.HasValue ? Num("providerStallSeconds", m.ProviderStallSeconds.Value) : "\"providerStallSeconds\":null").Append(',');
-            sb.Append(Bool("resumed", m.Resumed)).Append(',');
-            sb.Append(Num("segmentCount", m.Segments.Count)).Append(',');
-            sb.Append(Num("totalWallSeconds", m.TotalWallSeconds)).Append(',');
-            sb.Append("\"segments\":").Append(Newtonsoft.Json.JsonConvert.SerializeObject(m.Segments, CamelCaseJson));
-            sb.Append("},");
+            sb.Append(value: '{');
+            sb.Append(value: "\"metadata\":{");
+            sb.Append(value: Str(key: "runId", value: m.RunId)).Append(value: ',');
+            sb.Append(value: Str(key: "timestampUtc", value: m.TimestampUtc)).Append(value: ',');
+            sb.Append(value: Str(key: "modelId", value: m.ModelId)).Append(value: ',');
+            sb.Append(value: Str(key: "backend", value: m.Backend)).Append(value: ',');
+            sb.Append(value: Bool(key: "nativeToolCalling", value: m.NativeToolCalling)).Append(value: ',');
+            sb.Append(value: Bool(key: "streaming", value: m.Streaming)).Append(value: ',');
+            sb.Append(value: Num(key: "maxParallelToolCalls", value: m.MaxParallelToolCalls)).Append(value: ',');
+            sb.Append(value: m.Temperature.HasValue
+                    ? Num(key: "temperature", value: m.Temperature.Value)
+                    : "\"temperature\":null")
+                .Append(value: ',');
+            sb.Append(value: Str(key: "reasoningEffort", value: m.ReasoningEffort ?? "")).Append(value: ',');
+            sb.Append(value: Num(key: "repetitions", value: m.Repetitions)).Append(value: ',');
+            sb.Append(value: Str(key: "unityVersion", value: m.UnityVersion)).Append(value: ',');
+            sb.Append(value: Str(key: "suiteVersion", value: m.SuiteVersion)).Append(value: ',');
+            sb.Append(value: m.ProviderStallSeconds.HasValue
+                ? Num(key: "providerStallSeconds", value: m.ProviderStallSeconds.Value)
+                : "\"providerStallSeconds\":null").Append(value: ',');
+            sb.Append(value: Bool(key: "resumed", value: m.Resumed)).Append(value: ',');
+            sb.Append(value: Num(key: "segmentCount", value: m.Segments.Count)).Append(value: ',');
+            sb.Append(value: Num(key: "totalWallSeconds", value: m.TotalWallSeconds)).Append(value: ',');
+            sb.Append(value: "\"segments\":")
+                .Append(value: Newtonsoft.Json.JsonConvert.SerializeObject(value: m.Segments, settings: CamelCaseJson));
+            sb.Append(value: "},");
 
-            sb.Append("\"summary\":{");
-            sb.Append(Num("suiteBaseScore", report.SuiteBaseScore)).Append(',');
-            sb.Append(Num("meanBonus", report.MeanBonus)).Append(',');
-            sb.Append(Num("passRate", report.PassRate)).Append(',');
-            sb.Append(Num("pass", report.PassCount)).Append(',');
-            sb.Append(Num("partial", report.PartialCount)).Append(',');
-            sb.Append(Num("fail", report.FailCount)).Append(',');
-            sb.Append(Num("frameworkFailures", report.FrameworkFailures)).Append(',');
-            sb.Append(Num("environmentFailures", report.EnvironmentFailures)).Append(',');
-            sb.Append(Num("totalTokens", report.TotalTokens)).Append(',');
-            sb.Append(Num("totalPromptTokens", report.TotalPromptTokens)).Append(',');
-            sb.Append(Num("totalCompletionTokens", report.TotalCompletionTokens)).Append(',');
-            sb.Append(Num("totalGenerationMs", report.TotalGenerationMs)).Append(',');
-            sb.Append(Num("generationTokensPerSecond", report.GenerationTokensPerSecond)).Append(',');
-            sb.Append(Num("totalClientTurnMs", report.TotalClientTurnMs)).Append(',');
-            sb.Append(Num("clientTurnTokensPerSecond", report.ClientTurnTokensPerSecond)).Append(',');
-            sb.Append(Num("totalCostUsd", report.TotalCostUsd)).Append(',');
-            sb.Append(Num("totalLatencyMs", report.TotalLatencyMs)).Append(',');
-            sb.Append(Num("meanEfficiencyBonus", report.MeanEfficiencyBonus)).Append(',');
-            sb.Append(Num("meanTokenBonus", report.MeanTokenBonus)).Append(',');
-            sb.Append(Num("meanTimeBonus", report.MeanTimeBonus)).Append(',');
-            sb.Append(Num("totalToolCalls", report.TotalToolCalls)).Append(',');
-            sb.Append(Num("failedToolCalls", report.TotalFailedToolCalls)).Append(',');
-            sb.Append(Num("invalidCommands", report.TotalInvalidCommands)).Append(',');
-            sb.Append(Num("effectiveTokensPerSecond", report.EffectiveTokensPerSecond)).Append(',');
-            sb.Append(Num("scenarios", report.ScenarioCount)).Append(',');
-            sb.Append(Num("regularBaseScore", report.RegularBaseScore)).Append(',');
-            sb.Append(Num("regularScenarios", report.RegularScenarioCount)).Append(',');
-            sb.Append(Num("extremeBaseScore", report.ExtremeBaseScore)).Append(',');
-            sb.Append(Num("extremeScenarios", report.ExtremeScenarioCount)).Append(',');
-            sb.Append(Num("extremePass", report.ExtremePassCount)).Append(',');
-            sb.Append("\"groups\":{");
+            sb.Append(value: "\"summary\":{");
+            sb.Append(value: Num(key: "suiteBaseScore", value: report.SuiteBaseScore)).Append(value: ',');
+            sb.Append(value: Num(key: "meanBonus", value: report.MeanBonus)).Append(value: ',');
+            sb.Append(value: Num(key: "passRate", value: report.PassRate)).Append(value: ',');
+            sb.Append(value: Num(key: "pass", value: report.PassCount)).Append(value: ',');
+            sb.Append(value: Num(key: "partial", value: report.PartialCount)).Append(value: ',');
+            sb.Append(value: Num(key: "fail", value: report.FailCount)).Append(value: ',');
+            sb.Append(value: Num(key: "frameworkFailures", value: report.FrameworkFailures)).Append(value: ',');
+            sb.Append(value: Num(key: "environmentFailures", value: report.EnvironmentFailures)).Append(value: ',');
+            sb.Append(value: Num(key: "totalTokens", value: report.TotalTokens)).Append(value: ',');
+            sb.Append(value: Num(key: "totalPromptTokens", value: report.TotalPromptTokens)).Append(value: ',');
+            sb.Append(value: Num(key: "totalCompletionTokens", value: report.TotalCompletionTokens)).Append(value: ',');
+            sb.Append(value: Num(key: "totalGenerationMs", value: report.TotalGenerationMs)).Append(value: ',');
+            sb.Append(value: Num(key: "generationTokensPerSecond", value: report.GenerationTokensPerSecond))
+                .Append(value: ',');
+            sb.Append(value: Num(key: "totalClientTurnMs", value: report.TotalClientTurnMs)).Append(value: ',');
+            sb.Append(value: Num(key: "clientTurnTokensPerSecond", value: report.ClientTurnTokensPerSecond))
+                .Append(value: ',');
+            sb.Append(value: Num(key: "totalCostUsd", value: report.TotalCostUsd)).Append(value: ',');
+            sb.Append(value: Num(key: "totalLatencyMs", value: report.TotalLatencyMs)).Append(value: ',');
+            sb.Append(value: Num(key: "meanEfficiencyBonus", value: report.MeanEfficiencyBonus)).Append(value: ',');
+            sb.Append(value: Num(key: "meanTokenBonus", value: report.MeanTokenBonus)).Append(value: ',');
+            sb.Append(value: Num(key: "meanTimeBonus", value: report.MeanTimeBonus)).Append(value: ',');
+            sb.Append(value: Num(key: "totalToolCalls", value: report.TotalToolCalls)).Append(value: ',');
+            sb.Append(value: Num(key: "failedToolCalls", value: report.TotalFailedToolCalls)).Append(value: ',');
+            sb.Append(value: Num(key: "invalidCommands", value: report.TotalInvalidCommands)).Append(value: ',');
+            sb.Append(value: Num(key: "effectiveTokensPerSecond", value: report.EffectiveTokensPerSecond))
+                .Append(value: ',');
+            sb.Append(value: Num(key: "scenarios", value: report.ScenarioCount)).Append(value: ',');
+            sb.Append(value: Num(key: "regularBaseScore", value: report.RegularBaseScore)).Append(value: ',');
+            sb.Append(value: Num(key: "regularScenarios", value: report.RegularScenarioCount)).Append(value: ',');
+            sb.Append(value: Num(key: "extremeBaseScore", value: report.ExtremeBaseScore)).Append(value: ',');
+            sb.Append(value: Num(key: "extremeScenarios", value: report.ExtremeScenarioCount)).Append(value: ',');
+            sb.Append(value: Num(key: "extremePass", value: report.ExtremePassCount)).Append(value: ',');
+            sb.Append(value: "\"groups\":{");
             IReadOnlyList<GroupScore> gjson = report.GroupBreakdown();
             for (int i = 0; i < gjson.Count; i++)
             {
-                GroupScore g = gjson[i];
-                if (i > 0)
-                {
-                    sb.Append(',');
-                }
+                GroupScore g = gjson[index: i];
+                if (i > 0) sb.Append(value: ',');
 
-                sb.Append('"').Append(Escape(g.Group ?? string.Empty)).Append("\":{");
-                sb.Append(Num("meanBase", g.MeanBase)).Append(',');
-                sb.Append(Num("scenarios", g.Count)).Append(',');
-                sb.Append(Num("pass", g.PassCount)).Append(',');
-                sb.Append(Num("regularBase", g.RegularMeanBase)).Append(',');
-                sb.Append(Num("regularScenarios", g.RegularCount)).Append(',');
-                sb.Append(Num("extremeBase", g.ExtremeMeanBase)).Append(',');
-                sb.Append(Num("extremeScenarios", g.ExtremeCount)).Append(',');
-                sb.Append(Num("extremePass", g.ExtremePassCount));
-                sb.Append('}');
+                sb.Append(value: '"').Append(value: Escape(value: g.Group ?? string.Empty)).Append(value: "\":{");
+                sb.Append(value: Num(key: "meanBase", value: g.MeanBase)).Append(value: ',');
+                sb.Append(value: Num(key: "scenarios", value: g.Count)).Append(value: ',');
+                sb.Append(value: Num(key: "pass", value: g.PassCount)).Append(value: ',');
+                sb.Append(value: Num(key: "regularBase", value: g.RegularMeanBase)).Append(value: ',');
+                sb.Append(value: Num(key: "regularScenarios", value: g.RegularCount)).Append(value: ',');
+                sb.Append(value: Num(key: "extremeBase", value: g.ExtremeMeanBase)).Append(value: ',');
+                sb.Append(value: Num(key: "extremeScenarios", value: g.ExtremeCount)).Append(value: ',');
+                sb.Append(value: Num(key: "extremePass", value: g.ExtremePassCount));
+                sb.Append(value: '}');
             }
 
-            sb.Append("},");
-            sb.Append("\"dimensions\":{");
+            sb.Append(value: "},");
+            sb.Append(value: "\"dimensions\":{");
             IReadOnlyList<DimensionScore> djson = report.DimensionBreakdown();
             for (int i = 0; i < djson.Count; i++)
             {
-                if (i > 0)
-                {
-                    sb.Append(',');
-                }
+                if (i > 0) sb.Append(value: ',');
 
-                sb.Append(Num(djson[i].Dimension.ToString(), djson[i].Score));
+                sb.Append(value: Num(key: djson[index: i].Dimension.ToString(), value: djson[index: i].Score));
             }
 
-            sb.Append("},");
+            sb.Append(value: "},");
 
-            RoleFitness.Result fit = RoleFitness.Evaluate(report);
-            sb.Append(Num("gameFitOverall", fit.Overall)).Append(',');
-            sb.Append(Str("bestRole", fit.BestRole)).Append(',');
-            sb.Append("\"roles\":{");
+            RoleFitness.Result fit = RoleFitness.Evaluate(report: report);
+            sb.Append(value: Num(key: "gameFitOverall", value: fit.Overall)).Append(value: ',');
+            sb.Append(value: Str(key: "bestRole", value: fit.BestRole)).Append(value: ',');
+            sb.Append(value: "\"roles\":{");
             bool firstRole = true;
             foreach (RoleFitness.RoleScore r in fit.Roles)
             {
-                if (!r.Assessed)
-                {
-                    continue; // omit unrated roles so the history window does not show them as 0
-                }
+                if (!r.Assessed) continue; // omit unrated roles so the history window does not show them as 0
 
-                if (!firstRole)
-                {
-                    sb.Append(',');
-                }
+                if (!firstRole) sb.Append(value: ',');
 
                 firstRole = false;
-                sb.Append(Num(r.Role, r.Rating));
+                sb.Append(value: Num(key: r.Role, value: r.Rating));
             }
 
-            sb.Append("}");
-            sb.Append("},");
+            sb.Append(value: "}");
+            sb.Append(value: "},");
 
-            sb.Append("\"results\":[");
+            sb.Append(value: "\"results\":[");
             for (int i = 0; i < report.Results.Count; i++)
             {
-                ScenarioResult r = report.Results[i];
-                if (i > 0)
-                {
-                    sb.Append(',');
-                }
+                ScenarioResult r = report.Results[index: i];
+                if (i > 0) sb.Append(value: ',');
 
-                if (!string.IsNullOrEmpty(r.ImportedJson))
+                if (!string.IsNullOrEmpty(value: r.ImportedJson))
                 {
-                    sb.Append(r.ImportedJson);
+                    sb.Append(value: r.ImportedJson);
                     continue;
                 }
-                sb.Append('{');
-                sb.Append(Str("castlePrefabPath", r.CastlePrefabPath)).Append(',');
-                sb.Append(Str("sessionTranscript", r.SessionTranscript)).Append(',');
-                sb.Append(Str("whatItChecks", r.WhatItChecks)).Append(',');
-                sb.Append(Num("failedToolCalls", r.FailedToolCalls)).Append(',');
-                sb.Append(Num("invalidCommands", r.InvalidCommands)).Append(',');
-                sb.Append(Bool("tokensFromProvider", r.TokensFromProvider)).Append(',');
-                sb.Append(Num("correctnessBonus", r.Score.CorrectnessBonus)).Append(',');
-                sb.Append(Num("tokenBonus", r.Score.TokenBonus)).Append(',');
-                sb.Append(Num("timeBonus", r.Score.TimeBonus)).Append(',');
-                sb.Append(Num("efficiencyBonus", r.Score.EfficiencyBonus)).Append(',');
-                sb.Append(Num("mergedBase", r.Score.MergedBase)).Append(',');
-                sb.Append(Num("judgeWeight", r.Score.JudgeWeight)).Append(',');
-                sb.Append(double.IsNaN(r.Score.JudgeScore) ? "\"judgeScore\":null" : Num("judgeScore", r.Score.JudgeScore)).Append(',');
-                sb.Append(r.Score.HardCap.HasValue ? Num("hardCap", r.Score.HardCap.Value) : "\"hardCap\":null").Append(',');
-                sb.Append(r.ProviderPromptTokens.HasValue ? Num("providerPromptTokens", r.ProviderPromptTokens.Value) : "\"providerPromptTokens\":null").Append(',');
-                sb.Append(r.ProviderCompletionTokens.HasValue ? Num("providerCompletionTokens", r.ProviderCompletionTokens.Value) : "\"providerCompletionTokens\":null").Append(',');
-                sb.Append("\"penaltyDetails\":").Append(Newtonsoft.Json.JsonConvert.SerializeObject(r.Penalties, CamelCaseJson)).Append(',');
-                sb.Append(Str("scenarioId", r.ScenarioId)).Append(',');
-                sb.Append(Str("scenarioName", r.ScenarioName)).Append(',');
-                sb.Append(Str("group", r.Group)).Append(',');
-                sb.Append(Bool("extreme", r.Extreme)).Append(',');
-                sb.Append(Str("modelId", r.ModelId)).Append(',');
-                sb.Append(Num("repetition", r.Repetition)).Append(',');
-                sb.Append(Str("classification", r.Classification.ToString())).Append(',');
-                sb.Append(Str("attribution", r.Attribution.ToString())).Append(',');
-                sb.Append(Bool("excludeFromScoring", r.ExcludeFromScoring)).Append(',');
-                sb.Append(Bool("interrupted", r.Interrupted)).Append(',');
-                sb.Append(Num("base", r.Score.Base)).Append(',');
-                sb.Append(Num("bonus", r.Score.Bonus)).Append(',');
-                sb.Append(Num("total", r.Score.Total)).Append(',');
-                sb.Append(Num("checkpointScore", r.Score.CheckpointScore)).Append(',');
-                sb.Append(Num("penalties", r.Score.Penalties)).Append(',');
-                sb.Append(Num("turns", r.Turns)).Append(',');
-                sb.Append(Num("toolCalls", r.ToolCalls)).Append(',');
-                sb.Append(Num("promptTokens", r.PromptTokens)).Append(',');
-                sb.Append(Num("completionTokens", r.CompletionTokens)).Append(',');
-                sb.Append(Num("generationMs", r.GenerationMs)).Append(',');
-                sb.Append(Num("clientTurnMs", r.ClientTurnMs)).Append(',');
-                sb.Append(Num("latencyMs", r.LatencyMs)).Append(',');
-                sb.Append(Num("costUsd", r.CostUsd)).Append(',');
-                sb.Append(Bool("costKnown", r.CostKnown)).Append(',');
-                sb.Append(Bool("timedOut", r.TimedOut)).Append(',');
-                sb.Append(Str("failure", r.Failure)).Append(',');
-                sb.Append("\"checkpoints\":[");
+
+                sb.Append(value: '{');
+                sb.Append(value: Str(key: "castlePrefabPath", value: r.CastlePrefabPath)).Append(value: ',');
+                sb.Append(value: Str(key: "sessionTranscript", value: r.SessionTranscript)).Append(value: ',');
+                sb.Append(value: Str(key: "whatItChecks", value: r.WhatItChecks)).Append(value: ',');
+                sb.Append(value: Num(key: "failedToolCalls", value: r.FailedToolCalls)).Append(value: ',');
+                sb.Append(value: Num(key: "invalidCommands", value: r.InvalidCommands)).Append(value: ',');
+                sb.Append(value: Bool(key: "tokensFromProvider", value: r.TokensFromProvider)).Append(value: ',');
+                sb.Append(value: Num(key: "correctnessBonus", value: r.Score.CorrectnessBonus)).Append(value: ',');
+                sb.Append(value: Num(key: "tokenBonus", value: r.Score.TokenBonus)).Append(value: ',');
+                sb.Append(value: Num(key: "timeBonus", value: r.Score.TimeBonus)).Append(value: ',');
+                sb.Append(value: Num(key: "efficiencyBonus", value: r.Score.EfficiencyBonus)).Append(value: ',');
+                sb.Append(value: Num(key: "mergedBase", value: r.Score.MergedBase)).Append(value: ',');
+                sb.Append(value: Num(key: "judgeWeight", value: r.Score.JudgeWeight)).Append(value: ',');
+                sb.Append(value: double.IsNaN(d: r.Score.JudgeScore)
+                    ? "\"judgeScore\":null"
+                    : Num(key: "judgeScore", value: r.Score.JudgeScore)).Append(value: ',');
+                sb.Append(value: r.Score.HardCap.HasValue
+                        ? Num(key: "hardCap", value: r.Score.HardCap.Value)
+                        : "\"hardCap\":null")
+                    .Append(value: ',');
+                sb.Append(value: r.ProviderPromptTokens.HasValue
+                    ? Num(key: "providerPromptTokens", value: r.ProviderPromptTokens.Value)
+                    : "\"providerPromptTokens\":null").Append(value: ',');
+                sb.Append(value: r.ProviderCompletionTokens.HasValue
+                    ? Num(key: "providerCompletionTokens", value: r.ProviderCompletionTokens.Value)
+                    : "\"providerCompletionTokens\":null").Append(value: ',');
+                sb.Append(value: "\"penaltyDetails\":")
+                    .Append(value: Newtonsoft.Json.JsonConvert.SerializeObject(value: r.Penalties,
+                        settings: CamelCaseJson)).Append(value: ',');
+                sb.Append(value: Str(key: "scenarioId", value: r.ScenarioId)).Append(value: ',');
+                sb.Append(value: Str(key: "scenarioName", value: r.ScenarioName)).Append(value: ',');
+                sb.Append(value: Str(key: "group", value: r.Group)).Append(value: ',');
+                sb.Append(value: Bool(key: "extreme", value: r.Extreme)).Append(value: ',');
+                sb.Append(value: Str(key: "modelId", value: r.ModelId)).Append(value: ',');
+                sb.Append(value: Num(key: "repetition", value: r.Repetition)).Append(value: ',');
+                sb.Append(value: Str(key: "classification", value: r.Classification.ToString())).Append(value: ',');
+                sb.Append(value: Str(key: "attribution", value: r.Attribution.ToString())).Append(value: ',');
+                sb.Append(value: Bool(key: "excludeFromScoring", value: r.ExcludeFromScoring)).Append(value: ',');
+                sb.Append(value: Bool(key: "interrupted", value: r.Interrupted)).Append(value: ',');
+                sb.Append(value: Num(key: "base", value: r.Score.Base)).Append(value: ',');
+                sb.Append(value: Num(key: "bonus", value: r.Score.Bonus)).Append(value: ',');
+                sb.Append(value: Num(key: "total", value: r.Score.Total)).Append(value: ',');
+                sb.Append(value: Num(key: "checkpointScore", value: r.Score.CheckpointScore)).Append(value: ',');
+                sb.Append(value: Num(key: "penalties", value: r.Score.Penalties)).Append(value: ',');
+                sb.Append(value: Num(key: "turns", value: r.Turns)).Append(value: ',');
+                sb.Append(value: Num(key: "toolCalls", value: r.ToolCalls)).Append(value: ',');
+                sb.Append(value: Num(key: "promptTokens", value: r.PromptTokens)).Append(value: ',');
+                sb.Append(value: Num(key: "completionTokens", value: r.CompletionTokens)).Append(value: ',');
+                sb.Append(value: Num(key: "generationMs", value: r.GenerationMs)).Append(value: ',');
+                sb.Append(value: Num(key: "clientTurnMs", value: r.ClientTurnMs)).Append(value: ',');
+                sb.Append(value: Num(key: "latencyMs", value: r.LatencyMs)).Append(value: ',');
+                sb.Append(value: Num(key: "costUsd", value: r.CostUsd)).Append(value: ',');
+                sb.Append(value: Bool(key: "costKnown", value: r.CostKnown)).Append(value: ',');
+                sb.Append(value: Bool(key: "timedOut", value: r.TimedOut)).Append(value: ',');
+                sb.Append(value: Str(key: "failure", value: r.Failure)).Append(value: ',');
+                sb.Append(value: "\"checkpoints\":[");
                 for (int c = 0; c < r.Checkpoints.Count; c++)
                 {
-                    BenchmarkCheckpoint cp = r.Checkpoints[c];
-                    if (c > 0)
-                    {
-                        sb.Append(',');
-                    }
+                    BenchmarkCheckpoint cp = r.Checkpoints[index: c];
+                    if (c > 0) sb.Append(value: ',');
 
-                    sb.Append('{');
-                    sb.Append(Str("id", cp.Id)).Append(',');
-                    sb.Append(Str("description", cp.Description)).Append(',');
-                    sb.Append(Num("weight", cp.Weight)).Append(',');
-                    sb.Append(Bool("passed", cp.Passed)).Append(',');
-                    sb.Append(Bool("mandatory", cp.Mandatory)).Append(',');
-                    sb.Append(Str("dimension", cp.Dimension.ToString())).Append(',');
-                    sb.Append(Str("detail", cp.Detail));
-                    sb.Append('}');
+                    sb.Append(value: '{');
+                    sb.Append(value: Str(key: "id", value: cp.Id)).Append(value: ',');
+                    sb.Append(value: Str(key: "description", value: cp.Description)).Append(value: ',');
+                    sb.Append(value: Num(key: "weight", value: cp.Weight)).Append(value: ',');
+                    sb.Append(value: Bool(key: "passed", value: cp.Passed)).Append(value: ',');
+                    sb.Append(value: Bool(key: "mandatory", value: cp.Mandatory)).Append(value: ',');
+                    sb.Append(value: Str(key: "dimension", value: cp.Dimension.ToString())).Append(value: ',');
+                    sb.Append(value: Str(key: "detail", value: cp.Detail));
+                    sb.Append(value: '}');
                 }
 
-                sb.Append(']');
-                sb.Append('}');
+                sb.Append(value: ']');
+                sb.Append(value: '}');
             }
 
-            sb.Append(']');
-            sb.Append('}');
-            return report.PreserveSummary(sb.ToString());
+            sb.Append(value: ']');
+            sb.Append(value: '}');
+            return report.PreserveSummary(outputJson: sb.ToString());
         }
 
         private static string Verdict(ScenarioResult r)
         {
             if (r.Interrupted) return "INTERRUPTED (not scored)";
             if (r.ExcludeFromScoring || r.Attribution == FailureAttribution.NotGraded) return "NOT GRADED";
-            return VerdictText(r.Classification);
+            if (r.Attribution == FailureAttribution.Environment) return "ENVIRONMENT (not scored)";
+            if (r.Attribution == FailureAttribution.Framework) return "FRAMEWORK (not scored)";
+            return VerdictText(c: r.Classification);
         }
 
         private static string VerdictText(BenchmarkClassification c)
@@ -1173,20 +1285,11 @@ namespace CoreAI.Benchmarking
 
         private static string Grade(double suiteBase)
         {
-            if (suiteBase >= 90)
-            {
-                return "Excellent";
-            }
+            if (suiteBase >= 90) return "Excellent";
 
-            if (suiteBase >= 75)
-            {
-                return "Strong";
-            }
+            if (suiteBase >= 75) return "Strong";
 
-            if (suiteBase >= 50)
-            {
-                return "Mixed";
-            }
+            if (suiteBase >= 50) return "Mixed";
 
             return suiteBase >= 25 ? "Weak" : "Failing";
         }
@@ -1194,14 +1297,11 @@ namespace CoreAI.Benchmarking
         /// <summary>Unicode progress bar for a 0..100 percentage (renders in any Markdown viewer).</summary>
         private static string Bar(double pct, int width = 24)
         {
-            if (double.IsNaN(pct))
-            {
-                pct = 0;
-            }
+            if (double.IsNaN(d: pct)) pct = 0;
 
             pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
-            int filled = (int)System.Math.Round(pct / 100.0 * width);
-            return new string('█', filled) + new string('░', width - filled);
+            int filled = (int)System.Math.Round(a: pct / 100.0 * width);
+            return new string(c: '█', count: filled) + new string(c: '░', count: width - filled);
         }
 
         private static string DimName(BenchmarkDimension d)
@@ -1237,23 +1337,25 @@ namespace CoreAI.Benchmarking
         private static void AppendGroupTable(StringBuilder sb, IReadOnlyList<GroupScore> groups)
         {
             sb.AppendLine();
-            sb.AppendLine("## 🧩 Scores by group");
+            sb.AppendLine(value: "## 🧩 Scores by group");
             sb.AppendLine();
             if (groups.Count == 0)
             {
-                sb.AppendLine("_No graded groups._");
+                sb.AppendLine(value: "_No graded groups._");
                 return;
             }
 
-            sb.AppendLine("| Group | Focus | Scenarios | Mean base | Pass | Extreme |");
-            sb.AppendLine("|---|---|---:|---:|---:|---|");
+            sb.AppendLine(value: "| Group | Focus | Scenarios | Mean base | Pass | Extreme |");
+            sb.AppendLine(value: "|---|---|---:|---:|---:|---|");
             foreach (GroupScore g in groups)
             {
                 string extreme = g.HasExtreme
-                    ? $"{F(g.ExtremeMeanBase)} ({g.ExtremePassCount}/{g.ExtremeCount} pass)"
+                    ? $"{F(v: g.ExtremeMeanBase)} ({g.ExtremePassCount}/{g.ExtremeCount} pass)"
                     : "—";
-                sb.AppendLine($"| {g.Group} | {BenchmarkInfo.TitleFor(g.Group)} | {g.Count} | {F(g.MeanBase)} | " +
-                              $"{g.PassCount}/{g.Count} | {extreme} |");
+                sb.AppendLine(
+                    value:
+                    $"| {g.Group} | {BenchmarkInfo.TitleFor(group: g.Group)} | {g.Count} | {F(v: g.MeanBase)} | " +
+                    $"{g.PassCount}/{g.Count} | {extreme} |");
             }
         }
 
@@ -1263,26 +1365,26 @@ namespace CoreAI.Benchmarking
             sb.AppendLine();
             if (!report.HasExtreme)
             {
-                sb.AppendLine("## 🔥 Extreme tier");
+                sb.AppendLine(value: "## 🔥 Extreme tier");
                 sb.AppendLine();
-                sb.AppendLine("_No extreme-tier scenario was graded in this run._");
+                sb.AppendLine(value: "_No extreme-tier scenario was graded in this run._");
                 return;
             }
 
-            sb.AppendLine($"## 🔥 Extreme tier — {F(report.ExtremeBaseScore)}/100 " +
-                          $"({report.ExtremePassCount}/{report.ExtremeScenarioCount} pass)");
+            sb.AppendLine(value: $"## 🔥 Extreme tier — {F(v: report.ExtremeBaseScore)}/100 " +
+                                 $"({report.ExtremePassCount}/{report.ExtremeScenarioCount} pass)");
             sb.AppendLine();
-            sb.AppendLine("_One deliberately hard scenario per group (G6 has none). The regular tier saturates near " +
-                          "100 for frontier models; this sub-score keeps separating them. It also counts in the " +
-                          "suite score._");
+            sb.AppendLine(
+                value: "_One deliberately hard scenario per group (G6 has none). The regular tier saturates near " +
+                       "100 for frontier models; this sub-score keeps separating them. It also counts in the " +
+                       "suite score._");
             sb.AppendLine();
-            sb.AppendLine("| Group | Scenario | Mean base | Verdict | Reps | Spread |");
-            sb.AppendLine("|---|---|---:|---|---:|---:|");
+            sb.AppendLine(value: "| Group | Scenario | Mean base | Verdict | Reps | Spread |");
+            sb.AppendLine(value: "|---|---|---:|---|---:|---:|");
             foreach (ScenarioSummary s in report.ExtremeScenarios())
-            {
-                sb.AppendLine($"| {s.Group} | {s.Name} | {F(s.MeanBase)} | {VerdictText(s.Classification)} | " +
-                              $"{s.Repetitions} | {F(s.Spread)} |");
-            }
+                sb.AppendLine(
+                    value: $"| {s.Group} | {s.Name} | {F(v: s.MeanBase)} | {VerdictText(c: s.Classification)} | " +
+                           $"{s.Repetitions} | {F(v: s.Spread)} |");
         }
 
         private static string DimShort(BenchmarkDimension d)
@@ -1308,49 +1410,43 @@ namespace CoreAI.Benchmarking
             {
                 if (i > 0)
                 {
-                    x.Append(", ");
-                    y.Append(", ");
+                    x.Append(value: ", ");
+                    y.Append(value: ", ");
                 }
 
-                x.Append($"\"{DimShort(dims[i].Dimension)}\"");
-                y.Append(F(dims[i].Score));
+                x.Append(value: $"\"{DimShort(d: dims[index: i].Dimension)}\"");
+                y.Append(value: F(v: dims[index: i].Score));
             }
 
             StringBuilder sb = new();
-            sb.AppendLine("```mermaid");
-            sb.AppendLine("xychart-beta");
-            sb.AppendLine("    title \"Scores by dimension\"");
-            sb.AppendLine($"    x-axis [{x}]");
-            sb.AppendLine("    y-axis \"Score\" 0 --> 100");
-            sb.AppendLine($"    bar [{y}]");
-            sb.AppendLine("```");
+            sb.AppendLine(value: "```mermaid");
+            sb.AppendLine(value: "xychart-beta");
+            sb.AppendLine(value: "    title \"Scores by dimension\"");
+            sb.AppendLine(value: $"    x-axis [{x}]");
+            sb.AppendLine(value: "    y-axis \"Score\" 0 --> 100");
+            sb.AppendLine(value: $"    bar [{y}]");
+            sb.AppendLine(value: "```");
             return sb.ToString();
         }
 
         private static string F(double v)
         {
-            if (!double.IsFinite(v))
-            {
-                v = 0;
-            }
+            if (!double.IsFinite(d: v)) v = 0;
 
-            return v.ToString("0.#", CultureInfo.InvariantCulture);
+            return v.ToString(format: "0.#", provider: CultureInfo.InvariantCulture);
         }
 
         private static string Str(string key, string value)
         {
-            return $"\"{key}\":\"{Escape(value ?? string.Empty)}\"";
+            return $"\"{key}\":\"{Escape(value: value ?? string.Empty)}\"";
         }
 
         private static string Num(string key, double value)
         {
             // WHY: JSON has no NaN/Infinity literal — emit 0 so the document stays parseable.
-            if (double.IsNaN(value) || double.IsInfinity(value))
-            {
-                value = 0;
-            }
+            if (double.IsNaN(d: value) || double.IsInfinity(d: value)) value = 0;
 
-            return $"\"{key}\":{value.ToString("0.######", CultureInfo.InvariantCulture)}";
+            return $"\"{key}\":{value.ToString(format: "0.######", provider: CultureInfo.InvariantCulture)}";
         }
 
         private static string Bool(string key, bool value)
@@ -1360,39 +1456,34 @@ namespace CoreAI.Benchmarking
 
         private static string Escape(string value)
         {
-            StringBuilder sb = new(value.Length);
+            StringBuilder sb = new(capacity: value.Length);
             foreach (char c in value)
-            {
                 switch (c)
                 {
                     case '"':
-                        sb.Append("\\\"");
+                        sb.Append(value: "\\\"");
                         break;
                     case '\\':
-                        sb.Append("\\\\");
+                        sb.Append(value: "\\\\");
                         break;
                     case '\n':
-                        sb.Append("\\n");
+                        sb.Append(value: "\\n");
                         break;
                     case '\r':
-                        sb.Append("\\r");
+                        sb.Append(value: "\\r");
                         break;
                     case '\t':
-                        sb.Append("\\t");
+                        sb.Append(value: "\\t");
                         break;
                     default:
                         if (c < 0x20)
-                        {
-                            sb.Append("\\u").Append(((int)c).ToString("x4", CultureInfo.InvariantCulture));
-                        }
+                            sb.Append(value: "\\u")
+                                .Append(value: ((int)c).ToString(format: "x4", provider: CultureInfo.InvariantCulture));
                         else
-                        {
-                            sb.Append(c);
-                        }
+                            sb.Append(value: c);
 
                         break;
                 }
-            }
 
             return sb.ToString();
         }

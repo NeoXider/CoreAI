@@ -25,82 +25,83 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteAsync_NoPerRequestValue_FallsBackToSettingsMaxTokens()
         {
             CapturingChatClient capturing = new();
-            MeaiLlmClient client = new(capturing,
-                GameLoggerUnscopedFallback.Instance,
-                new StubSettings { MaxTokensValue = 1234 },
+            MeaiLlmClient client = new(innerClient: capturing,
+                logger: GameLoggerUnscopedFallback.Instance,
+                settings: new StubSettings { MaxTokensValue = 1234 },
                 supportsNativeToolCalling: true);
 
-            await client.CompleteAsync(new LlmCompletionRequest
+            await client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Test",
                 SystemPrompt = "sys",
                 UserPayload = "hi"
-            }, CancellationToken.None);
+            }, cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(1234, capturing.LastOptions?.MaxOutputTokens,
-                "Settings MaxTokens must back-fill ChatOptions.MaxOutputTokens.");
+            Assert.AreEqual(expected: 1234, actual: capturing.LastOptions?.MaxOutputTokens,
+                message: "Settings MaxTokens must back-fill ChatOptions.MaxOutputTokens.");
         }
 
         [Test]
         public async Task CompleteAsync_PerRequestValueWinsOverSettings()
         {
             CapturingChatClient capturing = new();
-            MeaiLlmClient client = new(capturing,
-                GameLoggerUnscopedFallback.Instance,
-                new StubSettings { MaxTokensValue = 1234 },
+            MeaiLlmClient client = new(innerClient: capturing,
+                logger: GameLoggerUnscopedFallback.Instance,
+                settings: new StubSettings { MaxTokensValue = 1234 },
                 supportsNativeToolCalling: true);
 
-            await client.CompleteAsync(new LlmCompletionRequest
+            await client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Test",
                 SystemPrompt = "sys",
                 UserPayload = "hi",
                 MaxOutputTokens = 99
-            }, CancellationToken.None);
+            }, cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(99, capturing.LastOptions?.MaxOutputTokens,
-                "Per-request MaxOutputTokens must override settings default.");
+            Assert.AreEqual(expected: 99, actual: capturing.LastOptions?.MaxOutputTokens,
+                message: "Per-request MaxOutputTokens must override settings default.");
         }
 
         [Test]
         public async Task CompleteAsync_PerRequestZero_MeansExplicitlyUnlimited()
         {
             CapturingChatClient capturing = new();
-            MeaiLlmClient client = new(capturing,
-                GameLoggerUnscopedFallback.Instance,
-                new StubSettings { MaxTokensValue = 1234 },
+            MeaiLlmClient client = new(innerClient: capturing,
+                logger: GameLoggerUnscopedFallback.Instance,
+                settings: new StubSettings { MaxTokensValue = 1234 },
                 supportsNativeToolCalling: true);
 
-            await client.CompleteAsync(new LlmCompletionRequest
+            await client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Test",
                 SystemPrompt = "sys",
                 UserPayload = "hi",
                 MaxOutputTokens = 0
-            }, CancellationToken.None);
+            }, cancellationToken: CancellationToken.None);
 
-            Assert.IsNull(capturing.LastOptions?.MaxOutputTokens,
-                "Explicit 0 means unlimited: no max_tokens is sent and the settings fallback is skipped " +
-                "(a reasoning model's thinking must never eat the answer budget).");
+            Assert.IsNull(anObject: capturing.LastOptions?.MaxOutputTokens,
+                message: "Explicit 0 means unlimited: no max_tokens is sent and the settings fallback is skipped " +
+                         "(a reasoning model's thinking must never eat the answer budget).");
         }
 
         [Test]
         public async Task CompleteAsync_SettingsZero_LeavesProviderDefault()
         {
             CapturingChatClient capturing = new();
-            MeaiLlmClient client = new(capturing,
-                GameLoggerUnscopedFallback.Instance,
-                new StubSettings { MaxTokensValue = 0 },
+            MeaiLlmClient client = new(innerClient: capturing,
+                logger: GameLoggerUnscopedFallback.Instance,
+                settings: new StubSettings { MaxTokensValue = 0 },
                 supportsNativeToolCalling: true);
 
-            await client.CompleteAsync(new LlmCompletionRequest
+            await client.CompleteAsync(request: new LlmCompletionRequest
             {
                 AgentRoleId = "Test",
                 SystemPrompt = "sys",
                 UserPayload = "hi"
-            }, CancellationToken.None);
+            }, cancellationToken: CancellationToken.None);
 
-            Assert.IsNull(capturing.LastOptions?.MaxOutputTokens,
+            Assert.IsNull(anObject: capturing.LastOptions?.MaxOutputTokens,
+                message:
                 "When neither request nor settings specify a value, MaxOutputTokens stays null (provider default).");
         }
 
@@ -108,28 +109,25 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteStreamingAsync_FallsBackToSettingsMaxTokens()
         {
             CapturingChatClient capturing = new();
-            MeaiLlmClient client = new(capturing,
-                GameLoggerUnscopedFallback.Instance,
-                new StubSettings { MaxTokensValue = 777 },
+            MeaiLlmClient client = new(innerClient: capturing,
+                logger: GameLoggerUnscopedFallback.Instance,
+                settings: new StubSettings { MaxTokensValue = 777 },
                 supportsNativeToolCalling: true);
 
             int chunks = 0;
-            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(new LlmCompletionRequest
+            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: new LlmCompletionRequest
                            {
                                AgentRoleId = "Test",
                                SystemPrompt = "sys",
                                UserPayload = "hi"
-                           }, CancellationToken.None))
+                           }, cancellationToken: CancellationToken.None))
             {
                 chunks++;
-                if (chunks > 16)
-                {
-                    break;
-                }
+                if (chunks > 16) break;
             }
 
-            Assert.AreEqual(777, capturing.LastStreamingOptions?.MaxOutputTokens,
-                "Streaming path must apply the same MaxTokens fallback.");
+            Assert.AreEqual(expected: 777, actual: capturing.LastStreamingOptions?.MaxOutputTokens,
+                message: "Streaming path must apply the same MaxTokens fallback.");
         }
 
         // ===================== Test doubles =====================
@@ -170,8 +168,8 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 LastOptions = options;
-                MEAI.ChatMessage reply = new(MEAI.ChatRole.Assistant, "ok");
-                return Task.FromResult(new MEAI.ChatResponse(reply));
+                MEAI.ChatMessage reply = new(role: MEAI.ChatRole.Assistant, content: "ok");
+                return Task.FromResult(result: new MEAI.ChatResponse(message: reply));
             }
 
             public async IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -181,7 +179,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 LastStreamingOptions = options;
-                yield return new MEAI.ChatResponseUpdate(MEAI.ChatRole.Assistant, "ok");
+                yield return new MEAI.ChatResponseUpdate(role: MEAI.ChatRole.Assistant, content: "ok");
                 await Task.CompletedTask;
             }
 

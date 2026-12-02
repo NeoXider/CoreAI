@@ -17,14 +17,14 @@ namespace CoreAI.Tests.EditMode
         private static CancellationTokenSource ReadCts(WorldStateManager manager)
         {
             FieldInfo field = typeof(WorldStateManager).GetField(
-                "_autoSaveCts", BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(field, "_autoSaveCts field not found.");
-            return (CancellationTokenSource)field.GetValue(manager);
+                name: "_autoSaveCts", bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: field, message: "_autoSaveCts field not found.");
+            return (CancellationTokenSource)field.GetValue(obj: manager);
         }
 
         private static WorldStateManager NewManager()
         {
-            return new WorldStateManager(GameLoggerUnscopedFallback.Instance);
+            return new WorldStateManager(logger: GameLoggerUnscopedFallback.Instance);
         }
 
         [Test]
@@ -32,19 +32,19 @@ namespace CoreAI.Tests.EditMode
         {
             using WorldStateManager manager = NewManager();
 
-            manager.StartAutoSave(60f);
-            CancellationTokenSource first = ReadCts(manager);
-            Assert.IsNotNull(first, "First StartAutoSave should create a source.");
+            manager.StartAutoSave(intervalSeconds: 60f);
+            CancellationTokenSource first = ReadCts(manager: manager);
+            Assert.IsNotNull(anObject: first, message: "First StartAutoSave should create a source.");
             CancellationToken firstToken = first.Token;
-            Assert.IsFalse(firstToken.IsCancellationRequested);
+            Assert.IsFalse(condition: firstToken.IsCancellationRequested);
 
-            manager.StartAutoSave(60f);
-            CancellationTokenSource second = ReadCts(manager);
+            manager.StartAutoSave(intervalSeconds: 60f);
+            CancellationTokenSource second = ReadCts(manager: manager);
 
-            Assert.IsFalse(ReferenceEquals(first, second),
-                "A re-start must swap in a fresh source, not reuse the disposed one.");
-            Assert.IsTrue(firstToken.IsCancellationRequested,
-                "A second StartAutoSave must cancel the first loop's token.");
+            Assert.IsFalse(condition: ReferenceEquals(objA: first, objB: second),
+                message: "A re-start must swap in a fresh source, not reuse the disposed one.");
+            Assert.IsTrue(condition: firstToken.IsCancellationRequested,
+                message: "A second StartAutoSave must cancel the first loop's token.");
         }
 
         [Test]
@@ -54,11 +54,8 @@ namespace CoreAI.Tests.EditMode
 
             Assert.DoesNotThrow(() =>
             {
-                for (int i = 0; i < 5; i++)
-                {
-                    manager.StartAutoSave(60f);
-                }
-            }, "Repeated StartAutoSave must not surface ObjectDisposedException.");
+                for (int i = 0; i < 5; i++) manager.StartAutoSave(intervalSeconds: 60f);
+            }, message: "Repeated StartAutoSave must not surface ObjectDisposedException.");
         }
 
         [Test]
@@ -66,37 +63,37 @@ namespace CoreAI.Tests.EditMode
         {
             using WorldStateManager manager = NewManager();
 
-            manager.StartAutoSave(60f);
-            Assert.IsNotNull(ReadCts(manager));
+            manager.StartAutoSave(intervalSeconds: 60f);
+            Assert.IsNotNull(anObject: ReadCts(manager: manager));
 
-            manager.StartAutoSave(0f);
-            Assert.IsNull(ReadCts(manager),
-                "A non-positive interval must stop the loop and clear the source.");
+            manager.StartAutoSave(intervalSeconds: 0f);
+            Assert.IsNull(anObject: ReadCts(manager: manager),
+                message: "A non-positive interval must stop the loop and clear the source.");
         }
 
         [Test]
         public void Dispose_AfterStartAutoSave_ClearsSourceWithoutThrowing()
         {
             WorldStateManager manager = NewManager();
-            manager.StartAutoSave(60f);
+            manager.StartAutoSave(intervalSeconds: 60f);
 
-            Assert.DoesNotThrow(manager.Dispose,
-                "Dispose must cancel and dispose the auto-save source without throwing.");
-            Assert.IsNull(ReadCts(manager),
-                "Dispose must clear the auto-save source reference.");
+            Assert.DoesNotThrow(code: manager.Dispose,
+                message: "Dispose must cancel and dispose the auto-save source without throwing.");
+            Assert.IsNull(anObject: ReadCts(manager: manager),
+                message: "Dispose must clear the auto-save source reference.");
         }
 
         [Test]
         public void Dispose_IsIdempotent()
         {
             WorldStateManager manager = NewManager();
-            manager.StartAutoSave(60f);
+            manager.StartAutoSave(intervalSeconds: 60f);
 
             Assert.DoesNotThrow(() =>
             {
                 manager.Dispose();
                 manager.Dispose();
-            }, "A second Dispose must be a safe no-op.");
+            }, message: "A second Dispose must be a safe no-op.");
         }
 
         [Test]
@@ -105,9 +102,9 @@ namespace CoreAI.Tests.EditMode
             WorldStateManager manager = NewManager();
             manager.Dispose();
 
-            Assert.DoesNotThrow(() => manager.StartAutoSave(60f));
-            Assert.IsNull(ReadCts(manager),
-                "StartAutoSave must not create a source once disposed.");
+            Assert.DoesNotThrow(() => manager.StartAutoSave(intervalSeconds: 60f));
+            Assert.IsNull(anObject: ReadCts(manager: manager),
+                message: "StartAutoSave must not create a source once disposed.");
         }
     }
 }

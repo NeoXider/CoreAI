@@ -20,13 +20,13 @@ namespace CoreAI.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         [Test]
@@ -42,86 +42,89 @@ namespace CoreAI.Tests.EditMode
                 }
             };
 
-            store.Save("role", input);
+            store.Save(roleId: "role", state: input);
             input.Memory = "mutated caller";
             input.Versions[0].ContentAfter = "mutated caller version";
 
-            Assert.IsTrue(store.TryLoad("role", out AgentMemoryState first));
-            Assert.AreEqual("original", first.Memory);
-            Assert.AreEqual("original", first.Versions[0].ContentAfter);
+            Assert.IsTrue(condition: store.TryLoad(roleId: "role", state: out AgentMemoryState first));
+            Assert.AreEqual(expected: "original", actual: first.Memory);
+            Assert.AreEqual(expected: "original", actual: first.Versions[0].ContentAfter);
 
             first.Memory = "mutated loaded copy";
             first.Versions[0].ContentAfter = "mutated loaded version";
-            Assert.IsTrue(store.TryLoad("role", out AgentMemoryState second));
-            Assert.AreEqual("original", second.Memory);
-            Assert.AreEqual("original", second.Versions[0].ContentAfter);
+            Assert.IsTrue(condition: store.TryLoad(roleId: "role", state: out AgentMemoryState second));
+            Assert.AreEqual(expected: "original", actual: second.Memory);
+            Assert.AreEqual(expected: "original", actual: second.Versions[0].ContentAfter);
         }
 
         [Test]
         public void ChatAndTranscript_AreBoundedChronological_AndClearedTogether()
         {
-            InMemoryAgentMemoryStore store = new(2, 2);
+            InMemoryAgentMemoryStore store = new(maxChatHistoryMessages: 2, maxTranscriptEntries: 2);
             for (int i = 1; i <= 3; i++)
             {
-                store.AppendChatMessage("role", "user", $"chat-{i}", true);
-                store.AppendTranscriptEntry("role", new ConversationEntry
+                store.AppendChatMessage(roleId: "role", role: "user", content: $"chat-{i}", persistToDisk: true);
+                store.AppendTranscriptEntry(roleId: "role", entry: new ConversationEntry
                 {
                     Kind = ConversationEntryKind.User,
                     Key = "user",
                     Content = $"transcript-{i}"
-                }, true);
+                }, persistToDisk: true);
             }
 
-            ChatMessage[] chat = store.GetChatHistory("role");
-            Assert.AreEqual(2, chat.Length);
-            Assert.AreEqual("chat-2", chat[0].Content);
-            Assert.AreEqual("chat-3", chat[1].Content);
-            Assert.AreEqual("chat-3", store.GetChatHistory("role", 1)[0].Content);
+            ChatMessage[] chat = store.GetChatHistory(roleId: "role");
+            Assert.AreEqual(expected: 2, actual: chat.Length);
+            Assert.AreEqual(expected: "chat-2", actual: chat[0].Content);
+            Assert.AreEqual(expected: "chat-3", actual: chat[1].Content);
+            Assert.AreEqual(expected: "chat-3",
+                actual: store.GetChatHistory(roleId: "role", maxMessages: 1)[0].Content);
 
-            IReadOnlyList<ConversationEntry> transcript = store.GetTranscriptEntries("role", 0);
-            Assert.AreEqual(2, transcript.Count);
-            Assert.AreEqual("transcript-2", transcript[0].Content);
-            Assert.AreEqual("transcript-3", transcript[1].Content);
-            transcript[0].Content = "mutated caller";
-            Assert.AreEqual("transcript-2", store.GetTranscriptEntries("role", 0)[0].Content);
+            IReadOnlyList<ConversationEntry> transcript = store.GetTranscriptEntries(roleId: "role", maxEntries: 0);
+            Assert.AreEqual(expected: 2, actual: transcript.Count);
+            Assert.AreEqual(expected: "transcript-2", actual: transcript[index: 0].Content);
+            Assert.AreEqual(expected: "transcript-3", actual: transcript[index: 1].Content);
+            transcript[index: 0].Content = "mutated caller";
+            Assert.AreEqual(expected: "transcript-2",
+                actual: store.GetTranscriptEntries(roleId: "role", maxEntries: 0)[index: 0].Content);
 
-            store.ClearChatHistory("role");
-            Assert.AreEqual(0, store.GetChatHistory("role").Length);
-            Assert.AreEqual(0, store.GetTranscriptEntries("role", 0).Count);
+            store.ClearChatHistory(roleId: "role");
+            Assert.AreEqual(expected: 0, actual: store.GetChatHistory(roleId: "role").Length);
+            Assert.AreEqual(expected: 0, actual: store.GetTranscriptEntries(roleId: "role", maxEntries: 0).Count);
         }
 
         [Test]
         public void Clear_PreservesConversation_AndAtomicMutationPersistsMemory()
         {
             InMemoryAgentMemoryStore store = new();
-            store.AppendChatMessage("role", "user", "keep chat");
-            store.AppendTranscriptEntry("role", new ConversationEntry { Content = "keep transcript" });
-            store.Save("role", new AgentMemoryState { Memory = "clear me" });
+            store.AppendChatMessage(roleId: "role", role: "user", content: "keep chat");
+            store.AppendTranscriptEntry(roleId: "role", entry: new ConversationEntry { Content = "keep transcript" });
+            store.Save(roleId: "role", state: new AgentMemoryState { Memory = "clear me" });
 
-            store.Clear("role");
+            store.Clear(roleId: "role");
 
-            Assert.AreEqual(AgentMemoryLoadStatus.NotFound,
-                store.TryLoadDetailed("role", out AgentMemoryState cleared));
-            Assert.IsNull(cleared);
-            Assert.AreEqual("keep chat", store.GetChatHistory("role")[0].Content);
-            Assert.AreEqual("keep transcript", store.GetTranscriptEntries("role", 0)[0].Content);
+            Assert.AreEqual(expected: AgentMemoryLoadStatus.NotFound,
+                actual: store.TryLoadDetailed(roleId: "role", state: out AgentMemoryState cleared));
+            Assert.IsNull(anObject: cleared);
+            Assert.AreEqual(expected: "keep chat", actual: store.GetChatHistory(roleId: "role")[0].Content);
+            Assert.AreEqual(expected: "keep transcript",
+                actual: store.GetTranscriptEntries(roleId: "role", maxEntries: 0)[index: 0].Content);
 
-            int result = store.MutateAsync("role", state =>
+            int result = store.MutateAsync(roleId: "role", state =>
                     {
                         state.Memory = "atomic";
                         return 42;
                     },
-                    CancellationToken.None)
+                    cancellationToken: CancellationToken.None)
                 .GetAwaiter()
                 .GetResult();
 
-            Assert.AreEqual(42, result);
-            Assert.IsTrue(store.TryLoad("role", out AgentMemoryState mutated));
-            Assert.AreEqual("atomic", mutated.Memory);
+            Assert.AreEqual(expected: 42, actual: result);
+            Assert.IsTrue(condition: store.TryLoad(roleId: "role", state: out AgentMemoryState mutated));
+            Assert.AreEqual(expected: "atomic", actual: mutated.Memory);
             Assert.Throws<OperationCanceledException>(() => store.MutateAsync(
-                    "role",
+                    roleId: "role",
                     _ => 0,
-                    new CancellationToken(true))
+                    cancellationToken: new CancellationToken(canceled: true))
                 .GetAwaiter()
                 .GetResult());
         }

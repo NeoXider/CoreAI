@@ -18,7 +18,7 @@ namespace CoreAI.Infrastructure.Llm
     /// <summary>
     /// LLM tool that converts model requests into world commands.
     /// </summary>
-    public sealed class WorldLlmTool : LlmToolBase, IAIFunctionLlmTool
+    public sealed class WorldLlmTool : LlmToolBase, IAIFunctionLlmTool, ILlmToolCallEffects
     {
         private readonly ICoreAiWorldCommandExecutor _executor;
         private readonly ICoreAISettings _settings;
@@ -32,13 +32,24 @@ namespace CoreAI.Infrastructure.Llm
         public WorldLlmTool(ICoreAiWorldCommandExecutor executor, ICoreAISettings settings, IGameLogger logger,
             Func<string> liveResultNote = null)
         {
-            _executor = executor ?? throw new ArgumentNullException(nameof(executor));
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _executor = executor ?? throw new ArgumentNullException(paramName: nameof(executor));
+            _settings = settings ?? throw new ArgumentNullException(paramName: nameof(settings));
+            _logger = logger ?? throw new ArgumentNullException(paramName: nameof(logger));
             _liveResultNote = liveResultNote;
         }
 
         public override string Name => "world_command";
+
+        /// <inheritdoc />
+        /// <remarks>
+        /// The <c>list_*</c> actions only read, so one repeated after a change in the same request runs again; every
+        /// other action, an unknown one included, counts as a change.
+        /// </remarks>
+        public bool ChangesState(string functionName, IDictionary<string, object> arguments)
+        {
+            string action = LlmToolCallArguments.GetAction(arguments: arguments);
+            return action != "list_prefabs" && action != "list_animations" && action != "list_objects";
+        }
 
         // WHY: World mutations must be idempotent across turns: an echoed or blind-retried identical spawn
         // would create a second object. AllowDuplicates=false lets ToolExecutionPolicy suppress only a
@@ -130,185 +141,174 @@ namespace CoreAI.Infrastructure.Llm
                 Name = Name,
                 Description = Description
             };
-            return AIFunctionFactory.Create(func, options);
+            return AIFunctionFactory.Create(method: func, options: options);
         }
 
         private delegate Task<string> ExecuteWorldCommandDelegate(
             [Description(
+                description:
                 "Command: spawn, spawn_batch, list_prefabs, change, set_color, destroy, load_scene, reload_scene, set_active, play_animation, stop_animation, list_animations, play_sound, set_volume, show_text, hide_panel, apply_force, set_velocity, list_objects")]
             string action,
             [Description(
+                description:
                 "X coordinate in meters for spawn/change: local when parent is set and worldPositionStays=false; otherwise world. Omit on change to leave X unchanged.")]
             float? x = null,
             [Description(
+                description:
                 "Y coordinate in meters for spawn/change: local when parent is set and worldPositionStays=false; otherwise world. Y is height; omit on change to leave Y unchanged.")]
             float? y = null,
             [Description(
+                description:
                 "Z coordinate in meters for spawn/change: local when parent is set and worldPositionStays=false; otherwise world. Omit on change to leave Z unchanged.")]
             float? z = null,
             [Description(
-                "Rotation X in degrees for spawn/change. Also Force X for apply_force.")]
+                description: "Rotation X in degrees for spawn/change. Also Force X for apply_force.")]
             float? fx = null,
             [Description(
-                "Rotation Y in degrees for spawn/change. Also Force Y for apply_force.")]
+                description: "Rotation Y in degrees for spawn/change. Also Force Y for apply_force.")]
             float? fy = null,
             [Description(
-                "Rotation Z in degrees for spawn/change. Also Force Z for apply_force.")]
+                description: "Rotation Z in degrees for spawn/change. Also Force Z for apply_force.")]
             float? fz = null,
             [Description(
-                "Uniform size for spawn/change. Omit or 0 = default on spawn, unchanged on change.")]
+                description: "Uniform size for spawn/change. Omit or 0 = default on spawn, unchanged on change.")]
             float? scale = null,
-            [Description("Optional local X size/scale for non-uniform objects.")]
+            [Description(description: "Optional local X size/scale for non-uniform objects.")]
             float? scaleX = null,
-            [Description("Optional local Y size/scale for non-uniform objects.")]
+            [Description(description: "Optional local Y size/scale for non-uniform objects.")]
             float? scaleY = null,
-            [Description("Optional local Z size/scale for non-uniform objects.")]
+            [Description(description: "Optional local Z size/scale for non-uniform objects.")]
             float? scaleZ = null,
             [Description(
+                description:
                 "What to spawn: a built-in primitive (cube, sphere, cylinder, capsule, empty) or a registered prefab key. " +
                 "Unscaled sizes: cube/sphere are 1m; cylinder/capsule are 2m tall (not 1m) at 1m diameter.")]
             string? prefabKey = null,
-            [Description("Object name to target or spawn.")]
+            [Description(description: "Object name to target or spawn.")]
             string? targetName = null,
             [Description(
+                description:
                 "Generic string value. For spawn/change this is the parent object name; for set_color it is an HTML color; for list_objects it is the search pattern.")]
             string? stringValue = null,
             [Description(
+                description:
                 "Parenting transform policy for spawn/change. Default false: coordinates are local to parent. True: preserve world transform. Ignored without parent.")]
             bool worldPositionStays = false,
-            [Description("Name of the animation to play/stop")]
+            [Description(description: "Name of the animation to play/stop")]
             string? animationName = null,
-            [Description("Text for show_text")]
+            [Description(description: "Text for show_text")]
             string? textToDisplay = null,
-            [Description("Volume level 0.0-1.0 for set_volume")]
+            [Description(description: "Volume level 0.0-1.0 for set_volume")]
             float volume = 1f,
             [Description(
+                description:
                 "spawn_batch only: JSON array of up to 100 items, each {prefabKey?,name?,x,y,z,rx?,ry?,rz?,scale?|scaleX/Y/Z?,parent?,worldPositionStays?,color?}.")]
             string? itemsJson = null,
             CancellationToken cancellationToken = default);
 
         public async Task<string> ExecuteAsync(
             [Description(
+                description:
                 "Command: spawn, spawn_batch, list_prefabs, change, set_color, destroy, load_scene, reload_scene, set_active, play_animation, stop_animation, list_animations, play_sound, set_volume, show_text, hide_panel, apply_force, set_velocity, list_objects")]
             string action,
             [Description(
+                description:
                 "X coordinate in meters for spawn/change: local when parent is set and worldPositionStays=false; otherwise world. Omit on change to leave X unchanged.")]
             float? x = null,
             [Description(
+                description:
                 "Y coordinate in meters for spawn/change: local when parent is set and worldPositionStays=false; otherwise world. Y is height; omit on change to leave Y unchanged.")]
             float? y = null,
             [Description(
+                description:
                 "Z coordinate in meters for spawn/change: local when parent is set and worldPositionStays=false; otherwise world. Omit on change to leave Z unchanged.")]
             float? z = null,
             [Description(
-                "Rotation X in degrees for spawn/change. Also Force X for apply_force.")]
+                description: "Rotation X in degrees for spawn/change. Also Force X for apply_force.")]
             float? fx = null,
             [Description(
-                "Rotation Y in degrees for spawn/change. Also Force Y for apply_force.")]
+                description: "Rotation Y in degrees for spawn/change. Also Force Y for apply_force.")]
             float? fy = null,
             [Description(
-                "Rotation Z in degrees for spawn/change. Also Force Z for apply_force.")]
+                description: "Rotation Z in degrees for spawn/change. Also Force Z for apply_force.")]
             float? fz = null,
             [Description(
-                "Uniform local size for spawn/change. Omit or 0 = default on spawn, unchanged on change.")]
+                description: "Uniform local size for spawn/change. Omit or 0 = default on spawn, unchanged on change.")]
             float? scale = null,
             [Description(
+                description:
                 "Optional local X size/scale for non-uniform objects. Use for wall length, bridge width, or platform width.")]
             float? scaleX = null,
             [Description(
-                "Optional local Y size/scale for non-uniform objects. Use for height.")]
+                description: "Optional local Y size/scale for non-uniform objects. Use for height.")]
             float? scaleY = null,
             [Description(
-                "Optional local Z size/scale for non-uniform objects. Use for wall thickness/depth.")]
+                description: "Optional local Z size/scale for non-uniform objects. Use for wall thickness/depth.")]
             float? scaleZ = null,
             [Description(
+                description:
                 "What to spawn: a built-in primitive (cube, sphere, cylinder, capsule, empty) or a registered prefab key. " +
                 "Unscaled sizes: cube/sphere are 1m; cylinder/capsule are 2m tall (not 1m) at 1m diameter.")]
             string? prefabKey = null,
             [Description(
-                "Object name to target or create. Required for spawn and most object actions.")]
+                description: "Object name to target or create. Required for spawn and most object actions.")]
             string? targetName = null,
             [Description(
+                description:
                 "Generic string value (search pattern for list_objects, clip name for play_sound, parent object name for spawn/change, HTML color for set_color)")]
             string? stringValue = null,
             [Description(
+                description:
                 "Parenting transform policy for spawn/change. Default false: coordinates are local to parent. True: preserve world transform. Ignored without parent.")]
             bool worldPositionStays = false,
-            [Description("Name of the animation to play/stop")]
+            [Description(description: "Name of the animation to play/stop")]
             string? animationName = null,
-            [Description("Text for show_text")]
+            [Description(description: "Text for show_text")]
             string? textToDisplay = null,
-            [Description("Volume level 0.0-1.0 for set_volume")]
+            [Description(description: "Volume level 0.0-1.0 for set_volume")]
             float volume = 1f,
             [Description(
+                description:
                 "spawn_batch only: JSON array of up to 100 items, each {prefabKey?,name?,x,y,z,rx?,ry?,rz?,scale?|scaleX/Y/Z?,parent?,worldPositionStays?,color?}.")]
             string? itemsJson = null,
             CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrEmpty(action))
-            {
-                return SerializeResult(false,
-                    $"Action is required. Valid actions: {ValidActionsText}");
-            }
+            if (string.IsNullOrEmpty(value: action))
+                return SerializeResult(success: false,
+                    message: $"Action is required. Valid actions: {ValidActionsText}");
 
             if (_settings.LogToolCalls)
-            {
-                _logger.LogInfo(GameLogFeature.MessagePipe, $"[Tool Call] world_command: action={action}");
-            }
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message: $"[Tool Call] world_command: action={action}");
 
             if (_settings.LogToolCallArguments)
             {
                 StringBuilder args = new();
-                if (!string.IsNullOrEmpty(targetName))
+                if (!string.IsNullOrEmpty(value: targetName)) args.Append(value: $" targetName={targetName}");
+
+                if (!string.IsNullOrEmpty(value: prefabKey)) args.Append(value: $" prefabKey={prefabKey}");
+
+                if (x.HasValue || y.HasValue || z.HasValue) args.Append(value: $" pos=({x},{y},{z})");
+
+                if (fx.HasValue || fy.HasValue || fz.HasValue) args.Append(value: $" force=({fx},{fy},{fz})");
+
+                if (Positive(value: scale) || Positive(value: scaleX) || Positive(value: scaleY) ||
+                    Positive(value: scaleZ))
+                    args.Append(value: $" scale=({scale},{scaleX},{scaleY},{scaleZ})");
+
+                if (!string.IsNullOrEmpty(value: stringValue))
                 {
-                    args.Append($" targetName={targetName}");
+                    args.Append(value: $" stringValue={stringValue}");
+                    args.Append(value: $" worldPositionStays={worldPositionStays}");
                 }
 
-                if (!string.IsNullOrEmpty(prefabKey))
-                {
-                    args.Append($" prefabKey={prefabKey}");
-                }
+                if (!string.IsNullOrEmpty(value: animationName)) args.Append(value: $" animationName={animationName}");
 
-                if (x.HasValue || y.HasValue || z.HasValue)
-                {
-                    args.Append($" pos=({x},{y},{z})");
-                }
+                if (!string.IsNullOrEmpty(value: textToDisplay)) args.Append(value: $" textToDisplay={textToDisplay}");
 
-                if (fx.HasValue || fy.HasValue || fz.HasValue)
-                {
-                    args.Append($" force=({fx},{fy},{fz})");
-                }
+                if (!string.IsNullOrEmpty(value: itemsJson)) args.Append(value: $" itemsJson.len={itemsJson.Length}");
 
-                if (Positive(scale) || Positive(scaleX) || Positive(scaleY) || Positive(scaleZ))
-                {
-                    args.Append($" scale=({scale},{scaleX},{scaleY},{scaleZ})");
-                }
-
-                if (!string.IsNullOrEmpty(stringValue))
-                {
-                    args.Append($" stringValue={stringValue}");
-                    args.Append($" worldPositionStays={worldPositionStays}");
-                }
-
-                if (!string.IsNullOrEmpty(animationName))
-                {
-                    args.Append($" animationName={animationName}");
-                }
-
-                if (!string.IsNullOrEmpty(textToDisplay))
-                {
-                    args.Append($" textToDisplay={textToDisplay}");
-                }
-
-                if (!string.IsNullOrEmpty(itemsJson))
-                {
-                    args.Append($" itemsJson.len={itemsJson.Length}");
-                }
-
-                if (args.Length > 0)
-                {
-                    _logger.LogInfo(GameLogFeature.MessagePipe, $"  args:{args}");
-                }
+                if (args.Length > 0) _logger.LogInfo(feature: GameLogFeature.MessagePipe, message: $"  args:{args}");
             }
 
             action = action.Trim().ToLowerInvariant();
@@ -316,80 +316,81 @@ namespace CoreAI.Infrastructure.Llm
             try
             {
                 if (action == "spawn_batch")
-                {
-                    return await ExecuteSpawnBatchAsync(prefabKey, targetName, x, y, z, fx, fy, fz, scale, scaleX,
-                        scaleY, scaleZ, stringValue, worldPositionStays, itemsJson, cancellationToken);
-                }
+                    return await ExecuteSpawnBatchAsync(prefabKey: prefabKey, namePrefix: targetName, x: x, y: y, z: z,
+                        fx: fx, fy: fy, fz: fz, scale: scale, scaleX: scaleX,
+                        scaleY: scaleY, scaleZ: scaleZ, parent: stringValue, worldPositionStays: worldPositionStays,
+                        itemsJson: itemsJson, cancellationToken: cancellationToken);
 
                 if (action == "list_prefabs")
-                {
-                    return await ExecuteListPrefabsAsync(cancellationToken);
-                }
+                    return await ExecuteListPrefabsAsync(cancellationToken: cancellationToken);
 
                 CoreAiWorldCommandEnvelope envelope = action switch
                 {
-                    "spawn" => CreateSpawnCommand(prefabKey, targetName, x, y, z, fx, fy, fz, scale, scaleX, scaleY,
-                        scaleZ, stringValue, worldPositionStays),
-                    "change" => CreateChangeCommand(targetName, x, y, z, fx, fy, fz, scale, scaleX, scaleY, scaleZ,
-                        stringValue, worldPositionStays),
-                    "set_color" => CreateSetColorCommand(targetName, stringValue),
-                    "destroy" => CreateDestroyCommand(targetName),
-                    "load_scene" => CreateLoadSceneCommand(stringValue),
+                    "spawn" => CreateSpawnCommand(prefabKey: prefabKey, targetName: targetName, x: x, y: y, z: z,
+                        fx: fx, fy: fy, fz: fz, scale: scale, scaleX: scaleX, scaleY: scaleY,
+                        scaleZ: scaleZ, parentName: stringValue, worldPositionStays: worldPositionStays),
+                    "change" => CreateChangeCommand(targetName: targetName, x: x, y: y, z: z, fx: fx, fy: fy, fz: fz,
+                        scale: scale, scaleX: scaleX, scaleY: scaleY, scaleZ: scaleZ,
+                        parentName: stringValue, worldPositionStays: worldPositionStays),
+                    "set_color" => CreateSetColorCommand(targetName: targetName, htmlColor: stringValue),
+                    "destroy" => CreateDestroyCommand(targetName: targetName),
+                    "load_scene" => CreateLoadSceneCommand(sceneName: stringValue),
                     "reload_scene" => CreateReloadSceneCommand(),
-                    "set_active" => CreateSetActiveCommand(targetName, true),
-                    "play_animation" => CreatePlayAnimationCommand(targetName, animationName ?? stringValue),
-                    "stop_animation" => CreateStopAnimationCommand(targetName),
-                    "list_animations" => CreateListAnimationsCommand(targetName),
-                    "play_sound" => CreatePlaySoundCommand(targetName, stringValue, volume),
-                    "set_volume" => CreateSetVolumeCommand(targetName, volume),
-                    "show_text" => CreateShowTextCommand(targetName, textToDisplay ?? stringValue),
-                    "hide_panel" => CreateHidePanelCommand(targetName),
-                    "apply_force" => CreateApplyForceCommand(targetName, fx, fy, fz),
-                    "set_velocity" => CreateSetVelocityCommand(targetName, fx, fy, fz),
-                    "list_objects" => CreateListObjectsCommand(stringValue),
+                    "set_active" => CreateSetActiveCommand(targetName: targetName, active: true),
+                    "play_animation" => CreatePlayAnimationCommand(targetName: targetName,
+                        animationName: animationName ?? stringValue),
+                    "stop_animation" => CreateStopAnimationCommand(targetName: targetName),
+                    "list_animations" => CreateListAnimationsCommand(targetName: targetName),
+                    "play_sound" => CreatePlaySoundCommand(targetName: targetName, clipName: stringValue,
+                        volume: volume),
+                    "set_volume" => CreateSetVolumeCommand(targetName: targetName, volume: volume),
+                    "show_text" => CreateShowTextCommand(targetName: targetName, text: textToDisplay ?? stringValue),
+                    "hide_panel" => CreateHidePanelCommand(targetName: targetName),
+                    "apply_force" => CreateApplyForceCommand(targetName: targetName, x: fx, y: fy, z: fz),
+                    "set_velocity" => CreateSetVelocityCommand(targetName: targetName, fx: fx, fy: fy, fz: fz),
+                    "list_objects" => CreateListObjectsCommand(searchPattern: stringValue),
                     _ => null
                 };
 
                 if (envelope == null)
                 {
-                    if (!IsKnownWorldAction(action))
-                    {
+                    if (!IsKnownWorldAction(action: action))
                         throw new ArgumentException(
-                            $"Unknown action: '{action}'. Valid actions: {ValidActionsText}");
-                    }
+                            message: $"Unknown action: '{action}'. Valid actions: {ValidActionsText}");
 
-                    return SerializeResult(false, MissingRequiredParametersMessage(action), action);
+                    return SerializeResult(success: false, message: MissingRequiredParametersMessage(action: action),
+                        action: action);
                 }
 
                 // WHY: World executors commonly touch Unity APIs; always marshal to the Unity main thread.
-                string json = Newtonsoft.Json.JsonConvert.SerializeObject(envelope);
+                string json = Newtonsoft.Json.JsonConvert.SerializeObject(value: envelope);
                 cancellationToken.ThrowIfCancellationRequested();
-                await UniTask.SwitchToMainThread(cancellationToken);
-                bool success = _executor.TryExecute(new CoreAI.Messaging.ApplyAiGameCommand
+                await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
+                bool success = _executor.TryExecute(cmd: new CoreAI.Messaging.ApplyAiGameCommand
                 {
                     CommandTypeId = CoreAI.Messaging.AiGameCommandTypeIds.WorldCommand,
                     JsonPayload = json
                 });
 
                 if (_settings.LogToolCallResults)
-                {
-                    _logger.LogInfo(GameLogFeature.MessagePipe,
-                        $"[Tool Call] world_command: {(success ? "SUCCESS" : "FAILED")} - {action}");
-                }
+                    _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                        message: $"[Tool Call] world_command: {(success ? "SUCCESS" : "FAILED")} - {action}");
 
                 if (success && action == "list_animations")
                 {
                     string[] anims = _executor.LastListedAnimations ?? Array.Empty<string>();
-                    return SerializeResult(true, $"Found {anims.Length} animations: {string.Join(", ", anims)}",
-                        action);
+                    return SerializeResult(success: true,
+                        message: $"Found {anims.Length} animations: {string.Join(separator: ", ", value: anims)}",
+                        action: action);
                 }
 
                 if (success && action == "list_objects")
                 {
                     List<Dictionary<string, object>> objs = _executor.LastListedObjects ??
                                                             new List<Dictionary<string, object>>();
-                    return SerializeResult(true, $"Found {objs.Count} matching objects.\n" +
-                                                 Newtonsoft.Json.JsonConvert.SerializeObject(objs), action);
+                    return SerializeResult(success: true, message: $"Found {objs.Count} matching objects.\n" +
+                                                                   Newtonsoft.Json.JsonConvert.SerializeObject(
+                                                                       value: objs), action: action);
                 }
 
                 // WHY: For spawn, echo the actually-applied transform (incl. rotation/scale when the model passed
@@ -398,39 +399,41 @@ namespace CoreAI.Infrastructure.Llm
                 if (success && action == "spawn")
                 {
                     bool hasRot = fx.HasValue || fy.HasValue || fz.HasValue;
-                    bool hasScale = Positive(scale);
-                    bool hasAxisScale = Positive(scaleX) || Positive(scaleY) || Positive(scaleZ);
-                    string extra = string.Format(CultureInfo.InvariantCulture, " at ({0:0.##},{1:0.##},{2:0.##})",
-                                       x ?? 0f, y ?? 0f, z ?? 0f)
+                    bool hasScale = Positive(value: scale);
+                    bool hasAxisScale = Positive(value: scaleX) || Positive(value: scaleY) || Positive(value: scaleZ);
+                    string extra = string.Format(provider: CultureInfo.InvariantCulture,
+                                       format: " at ({0:0.##},{1:0.##},{2:0.##})",
+                                       arg0: x ?? 0f, arg1: y ?? 0f, arg2: z ?? 0f)
                                    + (hasRot
-                                       ? string.Format(CultureInfo.InvariantCulture, " rot=({0:0.#},{1:0.#},{2:0.#})",
-                                           fx ?? 0f, fy ?? 0f, fz ?? 0f)
+                                       ? string.Format(provider: CultureInfo.InvariantCulture,
+                                           format: " rot=({0:0.#},{1:0.#},{2:0.#})",
+                                           arg0: fx ?? 0f, arg1: fy ?? 0f, arg2: fz ?? 0f)
                                        : "")
                                    + (hasScale
-                                       ? string.Format(CultureInfo.InvariantCulture, " scale={0:0.##}", scale ?? 0f)
+                                       ? string.Format(provider: CultureInfo.InvariantCulture,
+                                           format: " scale={0:0.##}", arg0: scale ?? 0f)
                                        : "")
                                    + (hasAxisScale
-                                       ? string.Format(CultureInfo.InvariantCulture,
-                                           " scaleXYZ=({0:0.##},{1:0.##},{2:0.##})", scaleX ?? 0f, scaleY ?? 0f,
-                                           scaleZ ?? 0f)
+                                       ? string.Format(provider: CultureInfo.InvariantCulture,
+                                           format: " scaleXYZ=({0:0.##},{1:0.##},{2:0.##})", arg0: scaleX ?? 0f,
+                                           arg1: scaleY ?? 0f,
+                                           arg2: scaleZ ?? 0f)
                                        : "");
-                    return SerializeResult(true,
-                        $"World command 'spawn' executed successfully{extra}{LiveNote()}", action);
+                    return SerializeResult(success: true,
+                        message: $"World command 'spawn' executed successfully{extra}{LiveNote()}", action: action);
                 }
 
                 // WHY: A failed spawn (most commonly an unknown prefabKey) carries a self-correcting detail —
                 // e.g. the available registered/primitive keys — on the executor; surface it instead of the
                 // generic message so the model can fix the call in one round without a blind retry.
-                if (!success && !string.IsNullOrEmpty(_executor.LastErrorMessage))
-                {
-                    return SerializeResult(false, _executor.LastErrorMessage, action);
-                }
+                if (!success && !string.IsNullOrEmpty(value: _executor.LastErrorMessage))
+                    return SerializeResult(success: false, message: _executor.LastErrorMessage, action: action);
 
-                return SerializeResult(success,
-                    success
+                return SerializeResult(success: success,
+                    message: success
                         ? $"World command '{action}' executed successfully"
                         : $"Failed to execute world command '{action}'",
-                    action);
+                    action: action);
             }
             catch (OperationCanceledException)
             {
@@ -439,11 +442,10 @@ namespace CoreAI.Infrastructure.Llm
             catch (Exception ex)
             {
                 if (_settings.LogToolCallResults)
-                {
-                    _logger.LogError(GameLogFeature.MessagePipe, $"[Tool Call] world_command: FAILED - {ex.Message}");
-                }
+                    _logger.LogError(feature: GameLogFeature.MessagePipe,
+                        message: $"[Tool Call] world_command: FAILED - {ex.Message}");
 
-                return SerializeResult(false, $"World command failed: {ex.Message}", action);
+                return SerializeResult(success: false, message: $"World command failed: {ex.Message}", action: action);
             }
         }
 
@@ -460,26 +462,22 @@ namespace CoreAI.Infrastructure.Llm
         {
             const string action = "spawn_batch";
 
-            if (string.IsNullOrWhiteSpace(itemsJson))
-            {
-                return SerializeResult(false,
+            if (string.IsNullOrWhiteSpace(value: itemsJson))
+                return SerializeResult(success: false,
+                    message:
                     "Missing required parameters for action 'spawn_batch': itemsJson must be a JSON array with at least one item.",
-                    action);
-            }
+                    action: action);
 
             List<CoreAiSpawnBatchItem> items;
             try
             {
-                Newtonsoft.Json.Linq.JArray rawItems = Newtonsoft.Json.Linq.JArray.Parse(itemsJson);
+                Newtonsoft.Json.Linq.JArray rawItems = Newtonsoft.Json.Linq.JArray.Parse(json: itemsJson);
                 items = rawItems.ToObject<List<CoreAiSpawnBatchItem>>() ?? new List<CoreAiSpawnBatchItem>();
                 for (int i = 0; i < items.Count && i < rawItems.Count; i++)
-                {
-                    if (rawItems[i] is Newtonsoft.Json.Linq.JObject rawItem &&
-                        rawItem.TryGetValue("worldPositionStays", StringComparison.OrdinalIgnoreCase, out _))
-                    {
-                        items[i].hasWorldPositionStays = true;
-                    }
-                }
+                    if (rawItems[index: i] is Newtonsoft.Json.Linq.JObject rawItem &&
+                        rawItem.TryGetValue(propertyName: "worldPositionStays",
+                            comparison: StringComparison.OrdinalIgnoreCase, value: out _))
+                        items[index: i].hasWorldPositionStays = true;
             }
             catch (OperationCanceledException)
             {
@@ -487,63 +485,60 @@ namespace CoreAI.Infrastructure.Llm
             }
             catch (Exception ex)
             {
-                return SerializeResult(false, $"spawn_batch: itemsJson is not a valid JSON array: {ex.Message}",
-                    action);
+                return SerializeResult(success: false,
+                    message: $"spawn_batch: itemsJson is not a valid JSON array: {ex.Message}",
+                    action: action);
             }
 
             if (items.Count == 0)
-            {
-                return SerializeResult(false,
+                return SerializeResult(success: false,
+                    message:
                     "Missing required parameters for action 'spawn_batch': itemsJson must contain at least one item.",
-                    action);
-            }
+                    action: action);
 
             if (items.Count > CoreAiWorldCommandExecutor.MaxSpawnBatchSize)
-            {
-                return SerializeResult(false,
+                return SerializeResult(success: false,
+                    message:
                     $"spawn_batch exceeds maximum of {CoreAiWorldCommandExecutor.MaxSpawnBatchSize} items ({items.Count} given).",
-                    action);
-            }
+                    action: action);
 
             CoreAiWorldCommandEnvelope envelope = CoreAiWorldCommandEnvelope.SpawnBatch(
-                prefabKey ?? "",
-                namePrefix ?? "",
-                new Vector3(x ?? 0f, y ?? 0f, z ?? 0f),
-                new Vector3(fx ?? 0f, fy ?? 0f, fz ?? 0f),
-                Positive(scale) ? scale.Value : 0f,
-                new Vector3(Positive(scaleX) ? scaleX.Value : 0f, Positive(scaleY) ? scaleY.Value : 0f,
-                    Positive(scaleZ) ? scaleZ.Value : 0f),
-                parent ?? "",
-                items.ToArray(),
-                worldPositionStays);
+                defaultPrefabKeyOrName: prefabKey ?? "",
+                namePrefix: namePrefix ?? "",
+                defaultPos: new Vector3(x: x ?? 0f, y: y ?? 0f, z: z ?? 0f),
+                defaultEulerAngles: new Vector3(x: fx ?? 0f, y: fy ?? 0f, z: fz ?? 0f),
+                defaultUniformScale: Positive(value: scale) ? scale.Value : 0f,
+                defaultNonUniformScale: new Vector3(x: Positive(value: scaleX) ? scaleX.Value : 0f,
+                    y: Positive(value: scaleY) ? scaleY.Value : 0f,
+                    z: Positive(value: scaleZ) ? scaleZ.Value : 0f),
+                defaultParent: parent ?? "",
+                items: items.ToArray(),
+                worldPositionStays: worldPositionStays);
 
-            string json = Newtonsoft.Json.JsonConvert.SerializeObject(envelope);
+            string json = Newtonsoft.Json.JsonConvert.SerializeObject(value: envelope);
             cancellationToken.ThrowIfCancellationRequested();
-            await UniTask.SwitchToMainThread(cancellationToken);
-            bool dispatched = _executor.TryExecute(new CoreAI.Messaging.ApplyAiGameCommand
+            await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
+            bool dispatched = _executor.TryExecute(cmd: new CoreAI.Messaging.ApplyAiGameCommand
             {
                 CommandTypeId = CoreAI.Messaging.AiGameCommandTypeIds.WorldCommand,
                 JsonPayload = json
             });
 
             if (_settings.LogToolCallResults)
-            {
-                _logger.LogInfo(GameLogFeature.MessagePipe,
-                    $"[Tool Call] world_command: {(dispatched ? "SUCCESS" : "FAILED")} - {action}");
-            }
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message: $"[Tool Call] world_command: {(dispatched ? "SUCCESS" : "FAILED")} - {action}");
 
             if (!dispatched)
-            {
-                return SerializeResult(false, "Failed to execute world command 'spawn_batch'", action);
-            }
+                return SerializeResult(success: false, message: "Failed to execute world command 'spawn_batch'",
+                    action: action);
 
             CoreAiSpawnBatchResult result = _executor.LastSpawnBatchResult;
             int spawned = result?.Spawned ?? 0;
             int failed = result?.Failed ?? 0;
             List<string> names = result?.Names ?? new List<string>();
             bool ok = spawned > 0;
-            string resultJson = Newtonsoft.Json.JsonConvert.SerializeObject(new { ok, spawned, failed, names });
-            return SerializeResult(ok, resultJson, action);
+            string resultJson = Newtonsoft.Json.JsonConvert.SerializeObject(value: new { ok, spawned, failed, names });
+            return SerializeResult(success: ok, message: resultJson, action: action);
         }
 
         /// <summary>Lists registered prefab keys plus built-in primitive names, so a model can self-correct
@@ -553,28 +548,26 @@ namespace CoreAI.Infrastructure.Llm
             const string action = "list_prefabs";
 
             cancellationToken.ThrowIfCancellationRequested();
-            await UniTask.SwitchToMainThread(cancellationToken);
-            bool success = _executor.TryExecute(new CoreAI.Messaging.ApplyAiGameCommand
+            await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
+            bool success = _executor.TryExecute(cmd: new CoreAI.Messaging.ApplyAiGameCommand
             {
                 CommandTypeId = CoreAI.Messaging.AiGameCommandTypeIds.WorldCommand,
-                JsonPayload = Newtonsoft.Json.JsonConvert.SerializeObject(CoreAiWorldCommandEnvelope.ListPrefabs())
+                JsonPayload =
+                    Newtonsoft.Json.JsonConvert.SerializeObject(value: CoreAiWorldCommandEnvelope.ListPrefabs())
             });
 
             if (_settings.LogToolCallResults)
-            {
-                _logger.LogInfo(GameLogFeature.MessagePipe,
-                    $"[Tool Call] world_command: {(success ? "SUCCESS" : "FAILED")} - {action}");
-            }
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message: $"[Tool Call] world_command: {(success ? "SUCCESS" : "FAILED")} - {action}");
 
             if (!success)
-            {
-                return SerializeResult(false, "Failed to execute world command 'list_prefabs'", action);
-            }
+                return SerializeResult(success: false, message: "Failed to execute world command 'list_prefabs'",
+                    action: action);
 
             IReadOnlyList<string> prefabs = _executor.LastListedPrefabKeys ?? Array.Empty<string>();
-            string[] primitives = CoreAiPrimitiveFactory.SupportedKeys.Split(", ");
-            string resultJson = Newtonsoft.Json.JsonConvert.SerializeObject(new { prefabs, primitives });
-            return SerializeResult(true, resultJson, action);
+            string[] primitives = CoreAiPrimitiveFactory.SupportedKeys.Split(separator: ", ");
+            string resultJson = Newtonsoft.Json.JsonConvert.SerializeObject(value: new { prefabs, primitives });
+            return SerializeResult(success: true, message: resultJson, action: action);
         }
 
         private CoreAiWorldCommandEnvelope CreateSpawnCommand(string? prefabKey, string? targetName, float? x,
@@ -583,35 +576,35 @@ namespace CoreAI.Infrastructure.Llm
             string? parentName,
             bool worldPositionStays)
         {
-            if (string.IsNullOrEmpty(prefabKey) || string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: prefabKey) || string.IsNullOrEmpty(value: targetName)) return null;
 
             string name = targetName.Trim();
 
-            Vector3 pos = new(x ?? 0f, y ?? 0f, z ?? 0f);
+            Vector3 pos = new(x: x ?? 0f, y: y ?? 0f, z: z ?? 0f);
 
             // WHY: Only take the rotation+scale overload when the model actually asked for orientation or sizing,
             // so a plain spawn keeps the default rotation/scale (uniformScale <= 0 = leave at default).
             bool hasRotation = fx.HasValue || fy.HasValue || fz.HasValue;
-            bool hasScale = Positive(scale) || Positive(scaleX) || Positive(scaleY) || Positive(scaleZ);
+            bool hasScale = Positive(value: scale) || Positive(value: scaleX) || Positive(value: scaleY) ||
+                            Positive(value: scaleZ);
             if (hasRotation || hasScale)
             {
                 CoreAiWorldCommandEnvelope env = CoreAiWorldCommandEnvelope.Spawn(
-                    prefabKey,
-                    name,
-                    pos,
-                    new Vector3(fx ?? 0f, fy ?? 0f, fz ?? 0f),
-                    Positive(scale) ? scale.Value : 0f,
-                    new Vector3(Positive(scaleX) ? scaleX.Value : 0f, Positive(scaleY) ? scaleY.Value : 0f,
-                        Positive(scaleZ) ? scaleZ.Value : 0f));
+                    prefabKeyOrName: prefabKey,
+                    targetName: name,
+                    pos: pos,
+                    eulerAngles: new Vector3(x: fx ?? 0f, y: fy ?? 0f, z: fz ?? 0f),
+                    uniformScale: Positive(value: scale) ? scale.Value : 0f,
+                    nonUniformScale: new Vector3(x: Positive(value: scaleX) ? scaleX.Value : 0f,
+                        y: Positive(value: scaleY) ? scaleY.Value : 0f,
+                        z: Positive(value: scaleZ) ? scaleZ.Value : 0f));
                 env.stringValue = parentName ?? "";
                 env.worldPositionStays = worldPositionStays;
                 return env;
             }
 
-            CoreAiWorldCommandEnvelope plain = CoreAiWorldCommandEnvelope.Spawn(prefabKey, name, pos);
+            CoreAiWorldCommandEnvelope plain =
+                CoreAiWorldCommandEnvelope.Spawn(prefabKeyOrName: prefabKey, targetName: name, pos: pos);
             plain.stringValue = parentName ?? "";
             plain.worldPositionStays = worldPositionStays;
             return plain;
@@ -622,58 +615,48 @@ namespace CoreAI.Infrastructure.Llm
             string? parentName,
             bool worldPositionStays)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
             bool hasPosition = x.HasValue || y.HasValue || z.HasValue;
             bool hasRotation = fx.HasValue || fy.HasValue || fz.HasValue;
-            bool hasScale = Positive(scale) || Positive(scaleX) || Positive(scaleY) || Positive(scaleZ);
-            bool hasParent = !string.IsNullOrWhiteSpace(parentName);
-            if (!hasPosition && !hasRotation && !hasScale && !hasParent)
-            {
-                return null;
-            }
+            bool hasScale = Positive(value: scale) || Positive(value: scaleX) || Positive(value: scaleY) ||
+                            Positive(value: scaleZ);
+            bool hasParent = !string.IsNullOrWhiteSpace(value: parentName);
+            if (!hasPosition && !hasRotation && !hasScale && !hasParent) return null;
 
             return CoreAiWorldCommandEnvelope.Change(
-                targetName,
-                new Vector3(x ?? 0f, y ?? 0f, z ?? 0f),
-                hasPosition,
-                x.HasValue,
-                y.HasValue,
-                z.HasValue,
-                new Vector3(fx ?? 0f, fy ?? 0f, fz ?? 0f),
-                hasRotation,
-                fx.HasValue,
-                fy.HasValue,
-                fz.HasValue,
-                Positive(scale) ? scale.Value : 0f,
-                new Vector3(Positive(scaleX) ? scaleX.Value : 0f, Positive(scaleY) ? scaleY.Value : 0f,
-                    Positive(scaleZ) ? scaleZ.Value : 0f),
-                hasScale,
-                parentName,
-                worldPositionStays);
+                targetName: targetName,
+                pos: new Vector3(x: x ?? 0f, y: y ?? 0f, z: z ?? 0f),
+                hasPosition: hasPosition,
+                hasX: x.HasValue,
+                hasY: y.HasValue,
+                hasZ: z.HasValue,
+                eulerAngles: new Vector3(x: fx ?? 0f, y: fy ?? 0f, z: fz ?? 0f),
+                hasRotation: hasRotation,
+                hasFx: fx.HasValue,
+                hasFy: fy.HasValue,
+                hasFz: fz.HasValue,
+                uniformScale: Positive(value: scale) ? scale.Value : 0f,
+                nonUniformScale: new Vector3(x: Positive(value: scaleX) ? scaleX.Value : 0f,
+                    y: Positive(value: scaleY) ? scaleY.Value : 0f,
+                    z: Positive(value: scaleZ) ? scaleZ.Value : 0f),
+                hasScale: hasScale,
+                parentName: parentName,
+                worldPositionStays: worldPositionStays);
         }
 
         private static CoreAiWorldCommandEnvelope CreateDestroyCommand(string? targetName)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
-            return CoreAiWorldCommandEnvelope.Destroy(targetName);
+            return CoreAiWorldCommandEnvelope.Destroy(targetName: targetName);
         }
 
         private static CoreAiWorldCommandEnvelope CreateLoadSceneCommand(string? sceneName)
         {
-            if (string.IsNullOrEmpty(sceneName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: sceneName)) return null;
 
-            return CoreAiWorldCommandEnvelope.LoadScene(sceneName);
+            return CoreAiWorldCommandEnvelope.LoadScene(sceneName: sceneName);
         }
 
         private static CoreAiWorldCommandEnvelope CreateReloadSceneCommand()
@@ -683,139 +666,99 @@ namespace CoreAI.Infrastructure.Llm
 
         private static CoreAiWorldCommandEnvelope CreateSetActiveCommand(string? targetName, bool active)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
-            return CoreAiWorldCommandEnvelope.SetActive(targetName, active);
+            return CoreAiWorldCommandEnvelope.SetActive(targetName: targetName, active: active);
         }
 
         private static CoreAiWorldCommandEnvelope CreatePlayAnimationCommand(string? targetName, string? animationName)
         {
-            if (string.IsNullOrEmpty(animationName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: animationName)) return null;
 
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
-            return CoreAiWorldCommandEnvelope.PlayAnimation(targetName, animationName);
+            return CoreAiWorldCommandEnvelope.PlayAnimation(targetName: targetName, animationName: animationName);
         }
 
         private static CoreAiWorldCommandEnvelope CreateShowTextCommand(string? targetName, string? text)
         {
-            if (string.IsNullOrEmpty(targetName) || string.IsNullOrEmpty(text))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName) || string.IsNullOrEmpty(value: text)) return null;
 
-            return CoreAiWorldCommandEnvelope.ShowText(targetName, text);
+            return CoreAiWorldCommandEnvelope.ShowText(targetName: targetName, text: text);
         }
 
         private static CoreAiWorldCommandEnvelope CreateApplyForceCommand(string? targetName, float? x, float? y,
             float? z)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
             // WHY: Require at least one force component. A fully-omitted vector is a model mistake, not a zero-force
             // request; an explicit 0 (e.g. fx=0) still counts as provided and is honored.
-            if (x is null && y is null && z is null)
-            {
-                return null;
-            }
+            if (x is null && y is null && z is null) return null;
 
-            return CoreAiWorldCommandEnvelope.ApplyForce(targetName, new Vector3(x ?? 0f, y ?? 0f, z ?? 0f));
+            return CoreAiWorldCommandEnvelope.ApplyForce(targetName: targetName,
+                force: new Vector3(x: x ?? 0f, y: y ?? 0f, z: z ?? 0f));
         }
 
         private static CoreAiWorldCommandEnvelope CreateSetColorCommand(string? targetName, string? htmlColor)
         {
-            if (string.IsNullOrEmpty(targetName) || string.IsNullOrEmpty(htmlColor))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName) || string.IsNullOrEmpty(value: htmlColor)) return null;
 
-            return CoreAiWorldCommandEnvelope.SetColor(targetName, htmlColor);
+            return CoreAiWorldCommandEnvelope.SetColor(targetName: targetName, htmlColor: htmlColor);
         }
 
         private static CoreAiWorldCommandEnvelope CreateListObjectsCommand(string? searchPattern)
         {
-            return CoreAiWorldCommandEnvelope.ListObjects(searchPattern ?? "");
+            return CoreAiWorldCommandEnvelope.ListObjects(searchPattern: searchPattern ?? "");
         }
 
         private static CoreAiWorldCommandEnvelope CreateStopAnimationCommand(string? targetName)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
-            return CoreAiWorldCommandEnvelope.StopAnimation(targetName);
+            return CoreAiWorldCommandEnvelope.StopAnimation(targetName: targetName);
         }
 
         private static CoreAiWorldCommandEnvelope CreatePlaySoundCommand(string? targetName, string? clipName,
             float volume)
         {
-            if (string.IsNullOrEmpty(targetName) || string.IsNullOrEmpty(clipName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName) || string.IsNullOrEmpty(value: clipName)) return null;
 
-            return CoreAiWorldCommandEnvelope.PlaySound(targetName, clipName, volume);
+            return CoreAiWorldCommandEnvelope.PlaySound(targetName: targetName, clipName: clipName, volume: volume);
         }
 
         private static CoreAiWorldCommandEnvelope CreateSetVolumeCommand(string? targetName, float volume)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
-            return CoreAiWorldCommandEnvelope.SetVolume(targetName, volume);
+            return CoreAiWorldCommandEnvelope.SetVolume(targetName: targetName, volume: volume);
         }
 
         private static CoreAiWorldCommandEnvelope CreateHidePanelCommand(string? targetName)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
-            return CoreAiWorldCommandEnvelope.HidePanel(targetName);
+            return CoreAiWorldCommandEnvelope.HidePanel(targetName: targetName);
         }
 
         private static CoreAiWorldCommandEnvelope CreateSetVelocityCommand(string? targetName, float? fx, float? fy,
             float? fz)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
             // WHY: Require at least one velocity component. A fully-omitted vector is a model mistake; an explicit
             // 0 on any axis still counts as provided, so an intentional stop (fx=0, fy=0, fz=0) is honored.
-            if (fx is null && fy is null && fz is null)
-            {
-                return null;
-            }
+            if (fx is null && fy is null && fz is null) return null;
 
-            return CoreAiWorldCommandEnvelope.SetVelocity(targetName, new Vector3(fx ?? 0f, fy ?? 0f, fz ?? 0f));
+            return CoreAiWorldCommandEnvelope.SetVelocity(targetName: targetName,
+                velocity: new Vector3(x: fx ?? 0f, y: fy ?? 0f, z: fz ?? 0f));
         }
 
         private static CoreAiWorldCommandEnvelope CreateListAnimationsCommand(string? targetName)
         {
-            if (string.IsNullOrEmpty(targetName))
-            {
-                return null;
-            }
+            if (string.IsNullOrEmpty(value: targetName)) return null;
 
-            return CoreAiWorldCommandEnvelope.ListAnimations(targetName);
+            return CoreAiWorldCommandEnvelope.ListAnimations(targetName: targetName);
         }
 
         private static bool Positive(float? value)
@@ -877,15 +820,12 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>Live note (e.g. time-remaining) appended to a successful result, or "" when none set.</summary>
         private string LiveNote()
         {
-            if (_liveResultNote == null)
-            {
-                return "";
-            }
+            if (_liveResultNote == null) return "";
 
             try
             {
                 string note = _liveResultNote();
-                return string.IsNullOrWhiteSpace(note) ? "" : " — " + note.Trim();
+                return string.IsNullOrWhiteSpace(value: note) ? "" : " — " + note.Trim();
             }
             catch
             {
@@ -895,7 +835,7 @@ namespace CoreAI.Infrastructure.Llm
 
         private static string SerializeResult(bool success, string message, string? action = null)
         {
-            return Newtonsoft.Json.JsonConvert.SerializeObject(new WorldResult
+            return Newtonsoft.Json.JsonConvert.SerializeObject(value: new WorldResult
             {
                 Success = success,
                 Message = message,

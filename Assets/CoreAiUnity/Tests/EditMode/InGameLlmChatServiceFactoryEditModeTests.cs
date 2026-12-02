@@ -19,105 +19,100 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task Resolve_TwoActors_HaveIndependentHistories()
         {
-            StubLlmClient llm = new StubLlmClient();
-            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm);
-            IInGameLlmChatService actorA = factory.Resolve(CreateActor("actor-a"));
-            IInGameLlmChatService actorB = factory.Resolve(CreateActor("actor-b"));
+            StubLlmClient llm = new();
+            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm: llm);
+            IInGameLlmChatService actorA = factory.Resolve(actorContext: CreateActor(actorId: "actor-a"));
+            IInGameLlmChatService actorB = factory.Resolve(actorContext: CreateActor(actorId: "actor-b"));
 
-            await actorA.SendPlayerMessageAsync("message-a");
+            await actorA.SendPlayerMessageAsync(message: "message-a");
 
-            Assert.AreEqual(1, actorA.HistoryPairCount);
-            Assert.AreEqual(0, actorB.HistoryPairCount);
+            Assert.AreEqual(expected: 1, actual: actorA.HistoryPairCount);
+            Assert.AreEqual(expected: 0, actual: actorB.HistoryPairCount);
 
-            await actorB.SendPlayerMessageAsync("message-b");
+            await actorB.SendPlayerMessageAsync(message: "message-b");
 
-            Assert.AreEqual(1, actorA.HistoryPairCount);
-            Assert.AreEqual(1, actorB.HistoryPairCount);
+            Assert.AreEqual(expected: 1, actual: actorA.HistoryPairCount);
+            Assert.AreEqual(expected: 1, actual: actorB.HistoryPairCount);
         }
 
         [Test]
         public async Task ClearHistory_ActorA_LeavesActorBHistoryIntact()
         {
-            StubLlmClient llm = new StubLlmClient();
-            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm);
-            IInGameLlmChatService actorA = factory.Resolve(CreateActor("actor-a"));
-            IInGameLlmChatService actorB = factory.Resolve(CreateActor("actor-b"));
-            await actorA.SendPlayerMessageAsync("message-a");
-            await actorB.SendPlayerMessageAsync("message-b");
+            StubLlmClient llm = new();
+            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm: llm);
+            IInGameLlmChatService actorA = factory.Resolve(actorContext: CreateActor(actorId: "actor-a"));
+            IInGameLlmChatService actorB = factory.Resolve(actorContext: CreateActor(actorId: "actor-b"));
+            await actorA.SendPlayerMessageAsync(message: "message-a");
+            await actorB.SendPlayerMessageAsync(message: "message-b");
 
             actorA.ClearHistory();
 
-            Assert.AreEqual(0, actorA.HistoryPairCount);
-            Assert.AreEqual(1, actorB.HistoryPairCount);
+            Assert.AreEqual(expected: 0, actual: actorA.HistoryPairCount);
+            Assert.AreEqual(expected: 1, actual: actorB.HistoryPairCount);
         }
 
         [Test]
         public async Task RateLimit_ActorAIsThrottled_ActorBRemainsAvailable()
         {
-            StubLlmClient llm = new StubLlmClient();
-            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm, 1);
-            IInGameLlmChatService actorA = factory.Resolve(CreateActor("actor-a"));
-            IInGameLlmChatService actorB = factory.Resolve(CreateActor("actor-b"));
+            StubLlmClient llm = new();
+            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm: llm, maxRequestsPerWindow: 1);
+            IInGameLlmChatService actorA = factory.Resolve(actorContext: CreateActor(actorId: "actor-a"));
+            IInGameLlmChatService actorB = factory.Resolve(actorContext: CreateActor(actorId: "actor-b"));
 
-            LlmCompletionResult firstA = await actorA.SendPlayerMessageAsync("first-a");
-            LlmCompletionResult blockedA = await actorA.SendPlayerMessageAsync("second-a");
-            LlmCompletionResult firstB = await actorB.SendPlayerMessageAsync("first-b");
+            LlmCompletionResult firstA = await actorA.SendPlayerMessageAsync(message: "first-a");
+            LlmCompletionResult blockedA = await actorA.SendPlayerMessageAsync(message: "second-a");
+            LlmCompletionResult firstB = await actorB.SendPlayerMessageAsync(message: "first-b");
 
-            Assert.IsTrue(firstA.Ok);
-            Assert.IsFalse(blockedA.Ok);
-            StringAssert.StartsWith("rate_limited", blockedA.Error);
-            Assert.IsTrue(firstB.Ok);
-            Assert.AreEqual(2, llm.CallCount);
+            Assert.IsTrue(condition: firstA.Ok);
+            Assert.IsFalse(condition: blockedA.Ok);
+            StringAssert.StartsWith(expected: "rate_limited", actual: blockedA.Error);
+            Assert.IsTrue(condition: firstB.Ok);
+            Assert.AreEqual(expected: 2, actual: llm.CallCount);
         }
 
         [Test]
         public void InGameChatPanel_ReconnectOldDeparture_DoesNotEvictLiveActorAndFinalDepartureFreesCapacity()
         {
-            StubLlmClient llm = new StubLlmClient();
-            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm, 10, 1);
-            LocalActorIdentityProvider oldIdentity = CreateIdentity("actor-a", "session-old");
-            LocalActorIdentityProvider newIdentity = CreateIdentity("actor-a", "session-new");
-            ActorContext oldActor = oldIdentity.GetActorContext(BuiltInAgentRoleIds.SmartChat);
-            ActorContext actorB = CreateIdentity("actor-b", "session-b")
-                .GetActorContext(BuiltInAgentRoleIds.SmartChat);
-            using IObjectResolver oldResolver = CreatePanelResolver(factory, oldIdentity);
-            using IObjectResolver newResolver = CreatePanelResolver(factory, newIdentity);
-            GameObject oldPanelObject = new GameObject("old-session-chat-panel");
-            GameObject newPanelObject = new GameObject("new-session-chat-panel");
+            StubLlmClient llm = new();
+            ActorKeyedInGameLlmChatServiceFactory factory =
+                CreateFactory(llm: llm, maxRequestsPerWindow: 10, maxActorInstances: 1);
+            LocalActorIdentityProvider oldIdentity = CreateIdentity(actorId: "actor-a", sessionId: "session-old");
+            LocalActorIdentityProvider newIdentity = CreateIdentity(actorId: "actor-a", sessionId: "session-new");
+            ActorContext oldActor = oldIdentity.GetActorContext(roleId: BuiltInAgentRoleIds.SmartChat);
+            ActorContext actorB = CreateIdentity(actorId: "actor-b", sessionId: "session-b")
+                .GetActorContext(roleId: BuiltInAgentRoleIds.SmartChat);
+            using IObjectResolver oldResolver = CreatePanelResolver(factory: factory, identityProvider: oldIdentity);
+            using IObjectResolver newResolver = CreatePanelResolver(factory: factory, identityProvider: newIdentity);
+            GameObject oldPanelObject = new(name: "old-session-chat-panel");
+            GameObject newPanelObject = new(name: "new-session-chat-panel");
 
             try
             {
                 InGameChatPanel oldPanel = oldPanelObject.AddComponent<InGameChatPanel>();
                 InGameChatPanel newPanel = newPanelObject.AddComponent<InGameChatPanel>();
-                oldPanel.ResolveCurrentActorChat(oldResolver);
-                newPanel.ResolveCurrentActorChat(newResolver);
+                oldPanel.ResolveCurrentActorChat(resolver: oldResolver);
+                newPanel.ResolveCurrentActorChat(resolver: newResolver);
 
-                Assert.AreSame(factory.Resolve(oldActor), oldPanel.BoundChatService);
-                Assert.AreSame(oldPanel.BoundChatService, newPanel.BoundChatService);
+                Assert.AreSame(expected: factory.Resolve(actorContext: oldActor), actual: oldPanel.BoundChatService);
+                Assert.AreSame(expected: oldPanel.BoundChatService, actual: newPanel.BoundChatService);
 
                 oldPanel.ReleaseCurrentActorChat();
-                UnityEngine.Object.DestroyImmediate(oldPanelObject);
+                UnityEngine.Object.DestroyImmediate(obj: oldPanelObject);
                 oldPanelObject = null;
 
-                Assert.Throws<InvalidOperationException>(() => factory.Resolve(actorB));
+                Assert.Throws<InvalidOperationException>(() => factory.Resolve(actorContext: actorB));
 
                 newPanel.ReleaseCurrentActorChat();
-                UnityEngine.Object.DestroyImmediate(newPanelObject);
+                UnityEngine.Object.DestroyImmediate(obj: newPanelObject);
                 newPanelObject = null;
 
-                Assert.IsNotNull(factory.Resolve(actorB));
+                Assert.IsNotNull(anObject: factory.Resolve(actorContext: actorB));
             }
             finally
             {
-                if (oldPanelObject != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(oldPanelObject);
-                }
+                if (oldPanelObject != null) UnityEngine.Object.DestroyImmediate(obj: oldPanelObject);
 
-                if (newPanelObject != null)
-                {
-                    UnityEngine.Object.DestroyImmediate(newPanelObject);
-                }
+                if (newPanelObject != null) UnityEngine.Object.DestroyImmediate(obj: newPanelObject);
 
                 factory.Dispose();
             }
@@ -126,51 +121,56 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task InGameChatPanel_TwoActors_CannotObserveClearOrConsumeEachOthersChatState()
         {
-            StubLlmClient llm = new StubLlmClient();
-            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm, 1);
-            IInGameLlmChatService legacySingleton = factory.Resolve(CreateActor("legacy-singleton"));
-            LocalActorIdentityProvider identityA = CreateIdentity("actor-a", "session-a");
-            LocalActorIdentityProvider identityB = CreateIdentity("actor-b", "session-b");
-            using IObjectResolver resolverA = CreatePanelResolver(factory, identityA, legacySingleton);
-            using IObjectResolver resolverB = CreatePanelResolver(factory, identityB, legacySingleton);
+            StubLlmClient llm = new();
+            ActorKeyedInGameLlmChatServiceFactory factory = CreateFactory(llm: llm, maxRequestsPerWindow: 1);
+            IInGameLlmChatService legacySingleton =
+                factory.Resolve(actorContext: CreateActor(actorId: "legacy-singleton"));
+            LocalActorIdentityProvider identityA = CreateIdentity(actorId: "actor-a", sessionId: "session-a");
+            LocalActorIdentityProvider identityB = CreateIdentity(actorId: "actor-b", sessionId: "session-b");
+            using IObjectResolver resolverA = CreatePanelResolver(factory: factory, identityProvider: identityA,
+                legacySingleton: legacySingleton);
+            using IObjectResolver resolverB = CreatePanelResolver(factory: factory, identityProvider: identityB,
+                legacySingleton: legacySingleton);
 
             try
             {
                 IInGameLlmChatService chatA = InGameChatPanel.ResolveCurrentActorChatService(
-                    resolverA, out ActorContext actorA, out IInGameLlmChatServiceFactory resolvedFactoryA);
+                    resolver: resolverA, actor: out ActorContext actorA,
+                    factory: out IInGameLlmChatServiceFactory resolvedFactoryA);
                 IInGameLlmChatService chatB = InGameChatPanel.ResolveCurrentActorChatService(
-                    resolverB, out ActorContext actorB, out IInGameLlmChatServiceFactory resolvedFactoryB);
+                    resolver: resolverB, actor: out ActorContext actorB,
+                    factory: out IInGameLlmChatServiceFactory resolvedFactoryB);
 
-                Assert.AreSame(factory, resolvedFactoryA);
-                Assert.AreSame(factory, resolvedFactoryB);
-                Assert.AreEqual("actor-a", actorA.ActorId);
-                Assert.AreEqual("actor-b", actorB.ActorId);
-                Assert.AreNotSame(legacySingleton, chatA);
-                Assert.AreNotSame(legacySingleton, chatB);
-                Assert.AreNotSame(chatA, chatB);
+                Assert.AreSame(expected: factory, actual: resolvedFactoryA);
+                Assert.AreSame(expected: factory, actual: resolvedFactoryB);
+                Assert.AreEqual(expected: "actor-a", actual: actorA.ActorId);
+                Assert.AreEqual(expected: "actor-b", actual: actorB.ActorId);
+                Assert.AreNotSame(expected: legacySingleton, actual: chatA);
+                Assert.AreNotSame(expected: legacySingleton, actual: chatB);
+                Assert.AreNotSame(expected: chatA, actual: chatB);
 
-                LlmCompletionResult firstA = await chatA.SendPlayerMessageAsync("message-a");
-                LlmCompletionResult blockedA = await chatA.SendPlayerMessageAsync("message-a-over-limit");
+                LlmCompletionResult firstA = await chatA.SendPlayerMessageAsync(message: "message-a");
+                LlmCompletionResult blockedA = await chatA.SendPlayerMessageAsync(message: "message-a-over-limit");
 
-                Assert.IsTrue(firstA.Ok);
-                Assert.IsFalse(blockedA.Ok);
-                Assert.AreEqual(1, chatA.HistoryPairCount);
-                Assert.AreEqual(0, chatB.HistoryPairCount);
-                Assert.AreEqual(0, chatB.GetRateLimiterMetrics().AcceptedInWindow);
-                Assert.AreEqual(0, chatB.GetRateLimiterMetrics().TotalRejected);
+                Assert.IsTrue(condition: firstA.Ok);
+                Assert.IsFalse(condition: blockedA.Ok);
+                Assert.AreEqual(expected: 1, actual: chatA.HistoryPairCount);
+                Assert.AreEqual(expected: 0, actual: chatB.HistoryPairCount);
+                Assert.AreEqual(expected: 0, actual: chatB.GetRateLimiterMetrics().AcceptedInWindow);
+                Assert.AreEqual(expected: 0, actual: chatB.GetRateLimiterMetrics().TotalRejected);
 
-                LlmCompletionResult firstB = await chatB.SendPlayerMessageAsync("message-b");
-                Assert.IsTrue(firstB.Ok);
-                Assert.AreEqual(1, chatA.HistoryPairCount);
-                Assert.AreEqual(1, chatB.HistoryPairCount);
-                Assert.AreEqual(1, chatB.GetRateLimiterMetrics().AcceptedInWindow);
-                Assert.AreEqual(0, chatB.GetRateLimiterMetrics().TotalRejected);
+                LlmCompletionResult firstB = await chatB.SendPlayerMessageAsync(message: "message-b");
+                Assert.IsTrue(condition: firstB.Ok);
+                Assert.AreEqual(expected: 1, actual: chatA.HistoryPairCount);
+                Assert.AreEqual(expected: 1, actual: chatB.HistoryPairCount);
+                Assert.AreEqual(expected: 1, actual: chatB.GetRateLimiterMetrics().AcceptedInWindow);
+                Assert.AreEqual(expected: 0, actual: chatB.GetRateLimiterMetrics().TotalRejected);
 
                 chatA.ClearHistory();
 
-                Assert.AreEqual(0, chatA.HistoryPairCount);
-                Assert.AreEqual(1, chatB.HistoryPairCount,
-                    "Actor A's shipped clear path must never clear actor B's history.");
+                Assert.AreEqual(expected: 0, actual: chatA.HistoryPairCount);
+                Assert.AreEqual(expected: 1, actual: chatB.HistoryPairCount,
+                    message: "Actor A's shipped clear path must never clear actor B's history.");
             }
             finally
             {
@@ -181,22 +181,22 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void RegisterCorePortable_DefaultSinglePlayerServiceResolvesFromFactory()
         {
-            ContainerBuilder builder = new ContainerBuilder();
-            builder.RegisterInstance<ILlmClient>(new StubLlmClient());
-            builder.RegisterInstance<IAgentSystemPromptProvider>(new StubPromptProvider());
+            ContainerBuilder builder = new();
+            builder.RegisterInstance<ILlmClient>(instance: new StubLlmClient());
+            builder.RegisterInstance<IAgentSystemPromptProvider>(instance: new StubPromptProvider());
             builder.RegisterCorePortable();
 
             using IObjectResolver container = builder.Build();
             IInGameLlmChatService defaultService = container.Resolve<IInGameLlmChatService>();
             IInGameLlmChatServiceFactory factory = container.Resolve<IInGameLlmChatServiceFactory>();
             ActorContext defaultActor = container.Resolve<IActorIdentityProvider>()
-                .GetActorContext(BuiltInAgentRoleIds.SmartChat);
+                .GetActorContext(roleId: BuiltInAgentRoleIds.SmartChat);
 
-            Assert.IsNotNull(defaultService);
-            Assert.AreSame(defaultService, factory.Resolve(defaultActor));
-            Assert.AreSame(defaultService, container.Resolve<IInGameLlmChatService>());
-            Assert.AreEqual(LocalActorIdentityProvider.DefaultActorId, defaultActor.ActorId);
-            Assert.IsTrue(defaultActor.Grants.IsUnrestricted);
+            Assert.IsNotNull(anObject: defaultService);
+            Assert.AreSame(expected: defaultService, actual: factory.Resolve(actorContext: defaultActor));
+            Assert.AreSame(expected: defaultService, actual: container.Resolve<IInGameLlmChatService>());
+            Assert.AreEqual(expected: LocalActorIdentityProvider.DefaultActorId, actual: defaultActor.ActorId);
+            Assert.IsTrue(condition: defaultActor.Grants.IsUnrestricted);
         }
 
         private static ActorKeyedInGameLlmChatServiceFactory CreateFactory(
@@ -204,26 +204,27 @@ namespace CoreAI.Tests.EditMode
             int maxRequestsPerWindow = 10,
             int maxActorInstances = ActorKeyedInGameLlmChatServiceFactory.DefaultMaxActorInstances)
         {
-            StubPromptProvider prompts = new StubPromptProvider();
+            StubPromptProvider prompts = new();
             return new ActorKeyedInGameLlmChatServiceFactory(
-                () => new InGameLlmChatService(llm, prompts, 24, maxRequestsPerWindow, 60),
-                maxActorInstances);
+                () => new InGameLlmChatService(llm: llm, systemPrompts: prompts, maxMessages: 24,
+                    maxRequestsPerWindow: maxRequestsPerWindow, rateLimitWindowSeconds: 60),
+                maxActorInstances: maxActorInstances);
         }
 
         private static ActorContext CreateActor(string actorId)
         {
-            LocalActorIdentityProvider provider = new LocalActorIdentityProvider(actorId);
-            return provider.GetActorContext(BuiltInAgentRoleIds.SmartChat);
+            LocalActorIdentityProvider provider = new(actorId: actorId);
+            return provider.GetActorContext(roleId: BuiltInAgentRoleIds.SmartChat);
         }
 
         private static LocalActorIdentityProvider CreateIdentity(string actorId, string sessionId)
         {
             return new LocalActorIdentityProvider(
-                actorId,
-                sessionId,
-                "",
-                ActorGrantSet.None,
-                AgentMemoryScope.Empty);
+                actorId: actorId,
+                sessionId: sessionId,
+                worldId: "",
+                grants: ActorGrantSet.None,
+                memoryScope: AgentMemoryScope.Empty);
         }
 
         private static IObjectResolver CreatePanelResolver(
@@ -231,13 +232,10 @@ namespace CoreAI.Tests.EditMode
             IActorIdentityProvider identityProvider,
             IInGameLlmChatService legacySingleton = null)
         {
-            ContainerBuilder builder = new ContainerBuilder();
-            builder.RegisterInstance(factory);
-            builder.RegisterInstance(identityProvider);
-            if (legacySingleton != null)
-            {
-                builder.RegisterInstance<IInGameLlmChatService>(legacySingleton);
-            }
+            ContainerBuilder builder = new();
+            builder.RegisterInstance(instance: factory);
+            builder.RegisterInstance(instance: identityProvider);
+            if (legacySingleton != null) builder.RegisterInstance<IInGameLlmChatService>(instance: legacySingleton);
 
             return builder.Build();
         }
@@ -251,7 +249,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 CallCount++;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "reply" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "reply" });
             }
         }
 

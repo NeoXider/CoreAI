@@ -14,7 +14,7 @@ namespace CoreAI.Authority
         /// <param name="policy">The policy value.</param>
         public NetworkedAuthorityHost(IAiNetworkPeer peer, AiNetworkExecutionPolicy policy)
         {
-            _peer = peer ?? throw new ArgumentNullException(nameof(peer));
+            _peer = peer ?? throw new ArgumentNullException(paramName: nameof(peer));
             _policy = policy;
         }
 

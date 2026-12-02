@@ -21,11 +21,11 @@ namespace CoreAI.Infrastructure.Messaging
         private static int _activeRouterCount;
         private static long _generation;
 
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        [RuntimeInitializeOnLoadMethod(loadType: RuntimeInitializeLoadType.SubsystemRegistration)]
         internal static void ResetStatics()
         {
             _activeRouterCount = 0;
-            System.Threading.Interlocked.Increment(ref _generation);
+            System.Threading.Interlocked.Increment(location: ref _generation);
             CommandReceived = null;
         }
 
@@ -45,41 +45,37 @@ namespace CoreAI.Infrastructure.Messaging
             _subscriber = subscriber;
             _logger = logger;
             _worldExecutor = worldExecutor;
-            _generationToken = System.Threading.Volatile.Read(ref _generation);
-            System.Threading.Interlocked.Increment(ref _activeRouterCount);
+            _generationToken = System.Threading.Volatile.Read(location: ref _generation);
+            System.Threading.Interlocked.Increment(location: ref _activeRouterCount);
         }
 
         public void Start()
         {
             _subscription = _subscriber.Subscribe(cmd =>
             {
-                if (cmd == null)
-                {
-                    return;
-                }
+                if (cmd == null) return;
 
                 ApplyAiGameCommand captured = cmd;
                 UniTask.Void(async () =>
                 {
                     await UniTask.SwitchToMainThread();
-                    if (System.Threading.Volatile.Read(ref _disposeState) != 0)
-                    {
-                        return;
-                    }
+                    if (System.Threading.Volatile.Read(location: ref _disposeState) != 0) return;
 
                     try
                     {
-                        _worldExecutor?.TryExecute(captured);
-                        CommandReceived?.Invoke(captured);
+                        _worldExecutor?.TryExecute(cmd: captured);
+                        CommandReceived?.Invoke(obj: captured);
                         string pay = captured.JsonPayload ?? "";
-                        string shortPay = pay.Length > 200 ? pay.Substring(0, 200) + "..." : pay;
-                        string trace = string.IsNullOrWhiteSpace(captured.TraceId) ? "-" : captured.TraceId;
-                        _logger.LogInfo(GameLogFeature.MessagePipe,
+                        string shortPay = pay.Length > 200 ? pay.Substring(startIndex: 0, length: 200) + "..." : pay;
+                        string trace = string.IsNullOrWhiteSpace(value: captured.TraceId) ? "-" : captured.TraceId;
+                        _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                            message:
                             $"ApplyAiGameCommand traceId={trace} type={captured.CommandTypeId} role={captured.SourceRoleId} gen={captured.LuaRepairGeneration} payload={shortPay}");
                     }
                     catch (Exception ex)
                     {
-                        _logger.LogError(GameLogFeature.MessagePipe, $"ApplyAiGameCommand handler: {ex.Message}");
+                        _logger.LogError(feature: GameLogFeature.MessagePipe,
+                            message: $"ApplyAiGameCommand handler: {ex.Message}");
                     }
                 });
             });
@@ -88,10 +84,7 @@ namespace CoreAI.Infrastructure.Messaging
         /// <summary>Releases subscriptions and runtime resources held by this object.</summary>
         public void Dispose()
         {
-            if (System.Threading.Interlocked.Exchange(ref _disposeState, 1) != 0)
-            {
-                return;
-            }
+            if (System.Threading.Interlocked.Exchange(location1: ref _disposeState, value: 1) != 0) return;
 
             _subscription?.Dispose();
 
@@ -104,23 +97,17 @@ namespace CoreAI.Infrastructure.Messaging
             // static reset (or after the next generation's router started) would observe 1 -> 0 and
             // steal the live router's subscription. The generation token confines the clear to the
             // current generation.
-            if (_generationToken != System.Threading.Volatile.Read(ref _generation))
-            {
-                return;
-            }
+            if (_generationToken != System.Threading.Volatile.Read(location: ref _generation)) return;
 
-            int observedCount = System.Threading.Volatile.Read(ref _activeRouterCount);
+            int observedCount = System.Threading.Volatile.Read(location: ref _activeRouterCount);
             while (observedCount > 0)
             {
                 int nextCount = observedCount - 1;
                 int originalCount = System.Threading.Interlocked.CompareExchange(
-                    ref _activeRouterCount, nextCount, observedCount);
+                    location1: ref _activeRouterCount, value: nextCount, comparand: observedCount);
                 if (originalCount == observedCount)
                 {
-                    if (nextCount == 0)
-                    {
-                        CommandReceived = null;
-                    }
+                    if (nextCount == 0) CommandReceived = null;
 
                     break;
                 }

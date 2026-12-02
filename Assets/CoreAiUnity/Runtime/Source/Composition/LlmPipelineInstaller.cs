@@ -30,7 +30,8 @@ namespace CoreAI.Composition
             CoreAISettingsAsset settings,
             LlmRoutingManifest routingManifest)
         {
-            RegisterLlmPipelineForPlatform(builder, settings, routingManifest, Application.platform);
+            RegisterLlmPipelineForPlatform(builder: builder, settings: settings, routingManifest: routingManifest,
+                platform: Application.platform);
         }
 
         internal static void RegisterLlmPipelineForPlatform(
@@ -42,6 +43,9 @@ namespace CoreAI.Composition
         {
             float llmTimeout = settings != null ? settings.LlmRequestTimeoutSeconds : 15f;
             ILlmAsyncMarshaler asyncMarshaler = UnityMainThreadLlmAsyncMarshaler.Instance;
+            LlmModuleGate.WarnWhenLlmModuleMissing(settings: settings,
+                moduleCompiled: LlmModuleGate.IsLlmModuleCompiled,
+                logger: GameLoggerUnscopedFallback.Instance);
 #if COREAI_LLM
             // WHY: every OpenAI-compatible client built by the static factories (and hot-swapped ones)
             // must back off and time out through the player loop; a Task.Delay is dead on WebGL.
@@ -56,8 +60,10 @@ namespace CoreAI.Composition
 #endif
 
 #if COREAI_LLM
-            builder.Register<UnityWebRequestOpenAiReadinessProbe>(Lifetime.Singleton)
-                .As<ILlmEndpointReadinessProbe>();
+            // WHY: the container picks the constructor with the most parameters, non-public ones included, and the
+            // probe's test constructor takes an HTTP seam nothing registers; build it through the public one.
+            builder.Register<ILlmEndpointReadinessProbe>(implementationConfiguration: _ =>
+                new UnityWebRequestOpenAiReadinessProbe(), lifetime: Lifetime.Singleton);
 #endif
 
             builder.Register(c =>
@@ -69,21 +75,22 @@ namespace CoreAI.Composition
 #else
                     ILlmEndpointReadinessProbe readinessProbe = c.Resolve<ILlmEndpointReadinessProbe>();
 #endif
-                    c.TryResolve(out IUnityGatewayClientBinding gatewayBinding);
+                    c.TryResolve(resolved: out IUnityGatewayClientBinding gatewayBinding);
                     LlmClientRegistry reg = new(
-                        c.Resolve<IGameLogger>(),
-                        settings,
-                        c.Resolve<IAgentMemoryStore>(),
-                        endpointRegistryStore ?? (c.TryResolve(out ILlmEndpointRegistryStore configuredRegistryStore)
-                            ? configuredRegistryStore
-                            : new FileLlmEndpointRegistryStore()),
-                        new LlmEndpointClientFactory(
-                            settings,
-                            c.Resolve<IGameLogger>(),
-                            c.Resolve<IAgentMemoryStore>(),
-                            readinessProbe),
-                        null,
-                        gatewayBinding);
+                        logger: c.Resolve<IGameLogger>(),
+                        settings: settings,
+                        memoryStore: c.Resolve<IAgentMemoryStore>(),
+                        persistenceStore: endpointRegistryStore ??
+                                          (c.TryResolve(resolved: out ILlmEndpointRegistryStore configuredRegistryStore)
+                                              ? configuredRegistryStore
+                                              : new FileLlmEndpointRegistryStore()),
+                        endpointClientFactory: new LlmEndpointClientFactory(
+                            settings: settings,
+                            logger: c.Resolve<IGameLogger>(),
+                            memoryStore: c.Resolve<IAgentMemoryStore>(),
+                            readinessProbe: readinessProbe),
+                        secretProvider: null,
+                        gatewayBinding: gatewayBinding);
                     try
                     {
                         ILlmAgentProvider agentProvider = null;
@@ -94,31 +101,37 @@ namespace CoreAI.Composition
                         }
 #endif
                         ILlmClient primaryClient = BuildRoutedPrimaryClientForPlatform(
-                            settings,
-                            c.Resolve<IGameLogger>(),
-                            c.Resolve<IAgentMemoryStore>(),
-                            agentProvider,
-                            c.Resolve<ILog>(),
-                            platform,
-                            gatewayBinding);
+                            settings: settings,
+                            logger: c.Resolve<IGameLogger>(),
+                            memoryStore: c.Resolve<IAgentMemoryStore>(),
+                            agentProvider: agentProvider,
+                            log: c.Resolve<ILog>(),
+                            platform: platform,
+                            gatewayBinding: gatewayBinding);
 
-                        reg.SetLegacyFallback(primaryClient);
-                        reg.ApplyManifest(routingManifest);
+                        reg.SetLegacyFallback(legacy: primaryClient);
+                        reg.ApplyManifest(manifest: routingManifest);
                         return reg;
                     }
                     catch
                     {
-                        try { reg.Dispose(); }
-                        catch { }
+                        try
+                        {
+                            reg.Dispose();
+                        }
+                        catch
+                        {
+                        }
+
                         throw;
                     }
-                }, Lifetime.Singleton)
+                }, lifetime: Lifetime.Singleton)
                 .As<ILlmClientRegistry>()
                 .As<ILlmRoutingController>()
                 .As<ILlmEndpointRegistry>()
                 .AsSelf();
 
-            builder.Register<CoreAiRoutingUiAttachment>(Lifetime.Singleton).AsSelf();
+            builder.Register<CoreAiRoutingUiAttachment>(lifetime: Lifetime.Singleton).AsSelf();
             builder.RegisterBuildCallback(container => container.Resolve<CoreAiRoutingUiAttachment>());
 
             int maxRetries = settings != null ? settings.MaxLlmRequestRetries : 0;
@@ -140,58 +153,55 @@ namespace CoreAI.Composition
                     settings == null || settings.LogLlmOutput,
                     asyncMarshaler), Lifetime.Singleton);
 #else
+            LlmTransientRetrySettings transientRetrySettings = new();
+            builder.RegisterInstance(instance: transientRetrySettings);
             builder.Register<ILlmClient>(c =>
                 // WHY: Unity injects its PlayerLoop delay into every retry/timeout decorator so the
                 // portable pipeline remains live on WebGL without System.Threading timers.
                 new TimeoutLlmClientDecorator(
-                    new LoggingLlmClientDecorator(
-                        // WHY: Streaming-path retry (pre-commit only) — the logging decorator's HTTP retry covers
-                        // the non-streaming path; this closes the streaming single-shot gap.
-                        new RetryingStreamingLlmClientDecorator(
-                            new RoutingLlmClient(
-                                c.Resolve<ILlmClientRegistry>(),
-                                c.Resolve<IPublisher<LlmBackendSelected>>(),
-                                c.Resolve<IPublisher<LlmRequestStarted>>(),
-                                c.Resolve<IPublisher<LlmRequestCompleted>>(),
-                                c.Resolve<IPublisher<LlmUsageReported>>()),
-                            maxRetries,
-                            attempt => TimeSpan.FromSeconds(Math.Min(1 << attempt, 8)),
-                            msg => c.Resolve<ILog>().Warn(msg, LogTag.Llm),
-                            asyncMarshaler),
-                        c.Resolve<ILog>(),
-                        llmTimeout,
-                        maxRetries,
-                        settings == null || settings.LogLlmInput,
-                        settings == null || settings.LogLlmOutput,
-                        asyncMarshaler),
+                    inner: new LoggingLlmClientDecorator(
+                        // WHY: One live policy owns both completion paths and suppresses lower-level transient retries.
+                        inner: new RetryingStreamingLlmClientDecorator(
+                            inner: new RoutingLlmClient(
+                                registry: c.Resolve<ILlmClientRegistry>(),
+                                backendSelectedPublisher: c.Resolve<IPublisher<LlmBackendSelected>>(),
+                                requestStartedPublisher: c.Resolve<IPublisher<LlmRequestStarted>>(),
+                                requestCompletedPublisher: c.Resolve<IPublisher<LlmRequestCompleted>>(),
+                                usageReportedPublisher: c.Resolve<IPublisher<LlmUsageReported>>()),
+                            settings: transientRetrySettings,
+                            msg => c.Resolve<ILog>().Warn(message: msg, tag: LogTag.Llm),
+                            asyncMarshaler: asyncMarshaler),
+                        logger: c.Resolve<ILog>(),
+                        requestTimeoutSeconds: llmTimeout,
+                        maxHttpRetryAttempts: 0,
+                        logPromptContent: settings == null || settings.LogLlmInput,
+                        logResponseContent: settings == null || settings.LogLlmOutput,
+                        asyncMarshaler: asyncMarshaler),
                     () => settings != null ? settings.LlmRequestTimeoutSeconds : 0f,
-                    asyncMarshaler), Lifetime.Singleton);
+                    asyncMarshaler: asyncMarshaler), lifetime: Lifetime.Singleton);
 #endif
 
-            int maxConcurrent = settings != null ? settings.MaxConcurrentOrchestrations : 2;
-            builder.RegisterInstance(new AiOrchestrationQueueOptions
+            int maxConcurrent = settings != null ? settings.MaxConcurrentOrchestrations : 0;
+            builder.RegisterInstance(instance: new AiOrchestrationQueueOptions
             {
                 MaxConcurrent = maxConcurrent
             });
 
             bool logMetrics = settings != null && settings.LogOrchestrationMetrics;
             if (logMetrics)
-            {
                 builder.Register<IAiOrchestrationMetrics>(c =>
-                        new LoggingAiOrchestrationMetrics(c.Resolve<IGameLogger>(), c.Resolve<IGameLogSettings>()),
-                    Lifetime.Singleton);
-            }
+                        new LoggingAiOrchestrationMetrics(logger: c.Resolve<IGameLogger>(),
+                            settings: c.Resolve<IGameLogSettings>()),
+                    lifetime: Lifetime.Singleton);
             else
-            {
                 // WHY: Record metrics in-memory even without the logging sink, so the Hub's Statistics page can
                 // surface live completion/latency/per-role stats. Exposed AsSelf for that concrete resolve.
                 // WHY the factory: the type also has a bounded-limits constructor, and VContainer picks the
                 // longest one — it then fails resolving its int parameters. CoreAI.Core references nothing,
                 // so [Inject] is unavailable there (gate G9); naming the constructor here is the fix.
-                builder.Register(_ => new InMemoryAiOrchestrationMetrics(), Lifetime.Singleton)
+                builder.Register(_ => new InMemoryAiOrchestrationMetrics(), lifetime: Lifetime.Singleton)
                     .AsImplementedInterfaces()
                     .AsSelf();
-            }
         }
 
         /// <summary>
@@ -209,13 +219,13 @@ namespace CoreAI.Composition
             IUnityGatewayClientBinding gatewayBinding = null)
         {
             return BuildRoutedPrimaryClientForPlatform(
-                settings,
-                logger,
-                memoryStore,
-                agentProvider,
-                log,
-                Application.platform,
-                gatewayBinding);
+                settings: settings,
+                logger: logger,
+                memoryStore: memoryStore,
+                agentProvider: agentProvider,
+                log: log,
+                platform: Application.platform,
+                gatewayBinding: gatewayBinding);
         }
 
         internal static ILlmClient BuildRoutedPrimaryClientForPlatform(
@@ -228,32 +238,31 @@ namespace CoreAI.Composition
             IUnityGatewayClientBinding gatewayBinding = null)
         {
             ILlmClient primaryClient = ResolveLlmClientForPlatform(
-                settings,
-                logger,
-                memoryStore,
-                agentProvider,
-                platform,
-                gatewayBinding);
+                settings: settings,
+                logger: logger,
+                memoryStore: memoryStore,
+                agentProvider: agentProvider,
+                platform: platform,
+                gatewayBinding: gatewayBinding);
 
             IOwnedGatewayClient ownedGateway = primaryClient as IOwnedGatewayClient;
 
             if (settings != null && settings.HasValidFallbackBackend)
-            {
                 try
                 {
-                    ILlmClient secondaryClient = BuildSecondaryHttpClient(settings, memoryStore);
-                    primaryClient = new FallbackLlmClientDecorator(primaryClient, secondaryClient, log);
+                    ILlmClient secondaryClient = BuildSecondaryHttpClient(settings: settings, memoryStore: memoryStore);
+                    primaryClient = new FallbackLlmClientDecorator(primary: primaryClient, secondary: secondaryClient,
+                        logger: log);
                 }
                 catch
                 {
                     if (ownedGateway?.OwnsGatewayResources == true) ownedGateway.Dispose();
                     throw;
                 }
-            }
 
 #if COREAI_LLM
             return ownedGateway?.OwnsGatewayResources == true
-                ? new OwnedGatewayClientChain(primaryClient, ownedGateway)
+                ? new OwnedGatewayClientChain(inner: primaryClient, owned: ownedGateway)
                 : primaryClient;
 #else
             return primaryClient;
@@ -270,11 +279,11 @@ namespace CoreAI.Composition
             ILlmAgentProvider agentProvider)
         {
             return ResolveLlmClientForPlatform(
-                settings,
-                logger,
-                memoryStore,
-                agentProvider,
-                Application.platform);
+                settings: settings,
+                logger: logger,
+                memoryStore: memoryStore,
+                agentProvider: agentProvider,
+                platform: Application.platform);
         }
 
         internal static ILlmClient ResolveLlmClientForPlatform(
@@ -285,60 +294,67 @@ namespace CoreAI.Composition
             RuntimePlatform platform,
             IUnityGatewayClientBinding gatewayBinding = null)
         {
-            if (!LocalModelPlatformSupport.IsSupported(platform))
+            if (!LocalModelPlatformSupport.IsSupported(platform: platform))
             {
                 LlmExecutionMode unsupportedMode =
                     settings != null ? settings.ExecutionMode : LlmExecutionMode.Auto;
-                if (IsHttpMode(unsupportedMode))
-                {
-                    return BuildHttpClient(settings, unsupportedMode, memoryStore, gatewayBinding);
-                }
+                if (IsHttpMode(mode: unsupportedMode))
+                    return BuildHttpClient(settings: settings, mode: unsupportedMode, memoryStore: memoryStore,
+                        gatewayBinding: gatewayBinding);
 
-                if (unsupportedMode == LlmExecutionMode.Offline)
-                {
-                    return BuildOfflineClient(settings);
-                }
+                if (unsupportedMode == LlmExecutionMode.Offline) return BuildOfflineClient(settings: settings);
 
                 if (unsupportedMode == LlmExecutionMode.LocalModel)
-                {
-                    return new UnsupportedLocalModelLlmClient(platform);
-                }
+                    return new UnsupportedLocalModelLlmClient(platform: platform);
 
-                return TryResolveHttpApiClient(settings, LlmExecutionMode.Auto, memoryStore) ??
-                       BuildOfflineClient(settings);
+                return TryResolveHttpApiClient(settings: settings, mode: LlmExecutionMode.Auto,
+                           memoryStore: memoryStore) ??
+                       BuildOfflineClient(settings: settings);
             }
 
 #if !COREAI_LLM
-            if (settings != null && settings.ExecutionMode == LlmExecutionMode.Offline)
-            {
-                return BuildOfflineClient(settings);
-            }
-
-            return new StubLlmClient();
+            return ResolveClientWithoutLlmModule(settings);
 #else
             if (settings != null)
-            {
                 switch (settings.ExecutionMode)
                 {
                     case LlmExecutionMode.ClientOwnedApi:
                     case LlmExecutionMode.ClientLimited:
                     case LlmExecutionMode.ServerManagedApi:
-                        return BuildHttpClient(settings, settings.ExecutionMode, memoryStore, gatewayBinding);
+                        return BuildHttpClient(settings: settings, mode: settings.ExecutionMode,
+                            memoryStore: memoryStore, gatewayBinding: gatewayBinding);
                     case LlmExecutionMode.Offline:
-                        return BuildOfflineClient(settings);
+                        return BuildOfflineClient(settings: settings);
                     case LlmExecutionMode.Auto:
-                        return TryResolveAutoClient(settings, logger, memoryStore, agentProvider);
+                        return TryResolveAutoClient(settings: settings, logger: logger, memoryStore: memoryStore,
+                            agentProvider: agentProvider);
                     case LlmExecutionMode.LocalModel:
-                        return ResolveLlmUnityClient(settings, logger, memoryStore, agentProvider);
+                        return ResolveLlmUnityClient(settings: settings, logger: logger, memoryStore: memoryStore,
+                            agentProvider: agentProvider);
                 }
-            }
 
 #if COREAI_HAS_LLMUNITY
-            return ResolveLlmUnityClient(settings, logger, memoryStore, agentProvider);
+            return ResolveLlmUnityClient(settings: settings, logger: logger, memoryStore: memoryStore,
+                agentProvider: agentProvider);
 #else
             return new StubLlmClient();
 #endif
 #endif
+        }
+
+        /// <summary>
+        /// The primary client of a build without <c>COREAI_LLM</c>: the offline client for Offline, and for Auto with
+        /// no model (the module would serve the same offline client there); a <see cref="NotConfiguredLlmClient"/>
+        /// that names the fix for every mode that needs the module. Compiled in both configurations, so the define-off
+        /// branch is testable in a define-on build. A missing asset keeps the legacy stub.
+        /// </summary>
+        internal static ILlmClient ResolveClientWithoutLlmModule(CoreAISettingsAsset settings)
+        {
+            if (settings == null) return new StubLlmClient();
+
+            return LlmModuleGate.RequiresLlmModule(settings: settings)
+                ? new NotConfiguredLlmClient(mode: settings.ExecutionMode)
+                : BuildOfflineClient(settings: settings);
         }
 
         internal static bool ShouldRegisterLocalModelProvider(RuntimePlatform platform)
@@ -357,8 +373,9 @@ namespace CoreAI.Composition
             ILlmAgentProvider agentProvider)
         {
 #if UNITY_WEBGL
-            ILlmClient http = TryResolveHttpApiClient(settings, LlmExecutionMode.Auto, memoryStore);
-            return http ?? BuildOfflineClient(settings);
+            ILlmClient http = TryResolveHttpApiClient(settings: settings, mode: LlmExecutionMode.Auto,
+                memoryStore: memoryStore);
+            return http ?? BuildOfflineClient(settings: settings);
 #else
             bool httpFirst = settings != null && settings.AutoPriority == LlmAutoPriority.HttpFirst;
 
@@ -401,14 +418,16 @@ namespace CoreAI.Composition
             IAgentMemoryStore memoryStore = null)
         {
 #if !COREAI_LLM
-            return null;
+            return settings != null && !string.IsNullOrEmpty(settings.ApiBaseUrl) &&
+                   !string.IsNullOrEmpty(settings.ModelName)
+                ? new NotConfiguredLlmClient(mode == LlmExecutionMode.Auto ? settings.ExecutionMode : mode)
+                : null;
 #else
-            if (settings != null && !string.IsNullOrEmpty(settings.ApiBaseUrl) &&
-                !string.IsNullOrEmpty(settings.ModelName))
-            {
-                return BuildHttpClient(settings, mode == LlmExecutionMode.Auto ? settings.ExecutionMode : mode,
-                    memoryStore);
-            }
+            if (settings != null && !string.IsNullOrEmpty(value: settings.ApiBaseUrl) &&
+                !string.IsNullOrEmpty(value: settings.ModelName))
+                return BuildHttpClient(settings: settings,
+                    mode: mode == LlmExecutionMode.Auto ? settings.ExecutionMode : mode,
+                    memoryStore: memoryStore);
 
             return null;
 #endif
@@ -418,29 +437,30 @@ namespace CoreAI.Composition
             IAgentMemoryStore memoryStore = null, IUnityGatewayClientBinding gatewayBinding = null)
         {
 #if !COREAI_LLM
-            return new StubLlmClient();
+            return new NotConfiguredLlmClient(mode);
 #else
             if (mode == LlmExecutionMode.ServerManagedApi)
             {
                 if (gatewayBinding != null)
-                {
-                    return new ServerManagedLlmClient(new ServerManagedCoreSettingsAdapter(settings),
-                        settings, GameLoggerUnscopedFallback.Instance, memoryStore, gatewayBinding);
-                }
+                    return new ServerManagedLlmClient(
+                        settings: new ServerManagedCoreSettingsAdapter(settings: settings),
+                        coreSettings: settings, logger: GameLoggerUnscopedFallback.Instance, memoryStore: memoryStore,
+                        gatewayBinding: gatewayBinding);
                 ILlmClient serverClient = new ServerManagedLlmClient(
-                    new ServerManagedCoreSettingsAdapter(settings),
-                    settings,
-                    GameLoggerUnscopedFallback.Instance,
-                    memoryStore);
-                return new RefreshOnUnauthorizedDecorator(serverClient);
+                    settings: new ServerManagedCoreSettingsAdapter(settings: settings),
+                    coreSettings: settings,
+                    logger: GameLoggerUnscopedFallback.Instance,
+                    memoryStore: memoryStore);
+                return new RefreshOnUnauthorizedDecorator(inner: serverClient);
             }
 
-            ILlmClient client = new OpenAiChatLlmClient(settings, supportsNativeToolCalling: true, memoryStore: memoryStore);
+            ILlmClient client = new OpenAiChatLlmClient(settings: settings, supportsNativeToolCalling: true,
+                memoryStore: memoryStore);
             return mode == LlmExecutionMode.ClientLimited
                 ? new ClientLimitedLlmClientDecorator(
-                    client,
-                    settings != null ? settings.MaxClientLimitedRequestsPerSession : 0,
-                    settings != null ? settings.MaxClientLimitedPromptChars : 0)
+                    inner: client,
+                    maxRequestsPerSession: settings != null ? settings.MaxClientLimitedRequestsPerSession : 0,
+                    maxPromptChars: settings != null ? settings.MaxClientLimitedPromptChars : 0)
                 : client;
 #endif
         }
@@ -451,13 +471,15 @@ namespace CoreAI.Composition
         internal static ILlmClient BuildSecondaryHttpClient(CoreAISettingsAsset settings, IAgentMemoryStore memoryStore)
         {
 #if !COREAI_LLM
-            return new StubLlmClient();
+            // WHY: without the module there is no fallback backend either; a stub here would answer any failover
+            // with canned Ok = true text.
+            return new NotConfiguredLlmClient(LlmExecutionMode.ClientOwnedApi);
 #else
             // WHY: the role's system prompt keeps listing `memory` after a failover; a store-less secondary
             // client would advertise the tool and then strip every call to it without execution.
-            return new OpenAiChatLlmClient(new SecondarySettingsAdapter(settings),
-                settings,
-                GameLoggerUnscopedFallback.Instance,
+            return new OpenAiChatLlmClient(settings: new SecondarySettingsAdapter(s: settings),
+                coreSettings: settings,
+                logger: GameLoggerUnscopedFallback.Instance,
                 supportsNativeToolCalling: true,
                 memoryStore: memoryStore);
 #endif
@@ -505,7 +527,7 @@ namespace CoreAI.Composition
 
         private static ILlmClient BuildOfflineClient(CoreAISettingsAsset settings)
         {
-            return settings != null ? new OfflineLlmClient(settings) : new StubLlmClient();
+            return settings != null ? new OfflineLlmClient(settings: settings) : new StubLlmClient();
         }
 
         private static ILlmClient TryResolveLlmUnityClient(
@@ -570,12 +592,13 @@ namespace CoreAI.Composition
             IAgentMemoryStore memoryStore,
             ILlmAgentProvider agentProvider)
         {
-            ILlmClient client = TryResolveLlmUnityClient(settings, logger, memoryStore, agentProvider);
+            ILlmClient client = TryResolveLlmUnityClient(settings: settings, logger: logger, memoryStore: memoryStore,
+                agentProvider: agentProvider);
             return client ?? new StubLlmClient();
         }
 
 #if COREAI_LLM
-        internal sealed class ServerManagedCoreSettingsAdapter : IOpenAiHttpSettings
+        internal sealed class ServerManagedCoreSettingsAdapter : IOpenAiHttpSettings, IDefaultVisionRoute
         {
             private readonly CoreAISettingsAsset _settings;
 
@@ -584,10 +607,12 @@ namespace CoreAI.Composition
                 _settings = settings;
             }
 
-            public string ApiBaseUrl => ResolveSameOriginBaseUrl(_settings.ApiBaseUrl);
+            public string ApiBaseUrl => ResolveSameOriginBaseUrl(configured: _settings.ApiBaseUrl);
             public string ApiKey => _settings.ApiKey;
             public string AuthorizationHeader => "";
             public string Model => _settings.ModelName;
+            public bool SupportsVision => _settings.IsVisionEnabled;
+            public VisionSupportMode VisionMode => _settings.VisionSupport;
 
             /// <summary>
             /// Always ServerManagedApi: this adapter exists only for that path, and the HTTP client reads
@@ -633,30 +658,21 @@ namespace CoreAI.Composition
             /// </summary>
             private static string ResolveSameOriginBaseUrl(string configured)
             {
-                if (string.IsNullOrWhiteSpace(configured))
-                {
-                    return configured ?? "";
-                }
+                if (string.IsNullOrWhiteSpace(value: configured)) return configured ?? "";
 
                 string trimmed = configured.Trim();
-                bool isRelative = trimmed.StartsWith("/", StringComparison.Ordinal)
-                                  && !trimmed.StartsWith("//", StringComparison.Ordinal);
-                if (!isRelative)
-                {
-                    return trimmed;
-                }
+                bool isRelative = trimmed.StartsWith(value: "/", comparisonType: StringComparison.Ordinal)
+                                  && !trimmed.StartsWith(value: "//", comparisonType: StringComparison.Ordinal);
+                if (!isRelative) return trimmed;
 
                 string host = Application.absoluteURL;
-                if (string.IsNullOrEmpty(host))
-                {
-                    return trimmed;
-                }
+                if (string.IsNullOrEmpty(value: host)) return trimmed;
 
                 try
                 {
-                    Uri baseUri = new(host);
-                    Uri resolved = new(baseUri, trimmed);
-                    return resolved.ToString().TrimEnd('/');
+                    Uri baseUri = new(uriString: host);
+                    Uri resolved = new(baseUri: baseUri, relativeUri: trimmed);
+                    return resolved.ToString().TrimEnd(trimChar: '/');
                 }
                 catch
                 {

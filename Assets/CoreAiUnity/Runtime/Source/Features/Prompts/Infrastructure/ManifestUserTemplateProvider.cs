@@ -9,7 +9,7 @@ namespace CoreAI.Infrastructure.Prompts
 
         /// <param name="manifest">The manifest value.</param>
         public ManifestUserTemplateProvider(AgentPromptsManifest manifest)
-            : this(manifest != null ? manifest.ToDefinition() : null)
+            : this(definition: manifest != null ? manifest.ToDefinition() : null)
         {
         }
 
@@ -23,22 +23,14 @@ namespace CoreAI.Infrastructure.Prompts
         public bool TryGetUserTemplate(string roleId, out string template)
         {
             template = null;
-            if (_definition == null || string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (_definition == null || string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             foreach (AgentPromptEntryDefinition e in _definition.EnumerateEntries())
             {
-                if (e == null || string.IsNullOrWhiteSpace(e.RoleId) || string.IsNullOrWhiteSpace(e.UserPromptTemplate))
-                {
-                    continue;
-                }
+                if (e == null || string.IsNullOrWhiteSpace(value: e.RoleId) ||
+                    string.IsNullOrWhiteSpace(value: e.UserPromptTemplate)) continue;
 
-                if (e.RoleId.Trim() != roleId.Trim())
-                {
-                    continue;
-                }
+                if (e.RoleId.Trim() != roleId.Trim()) continue;
 
                 template = e.UserPromptTemplate;
                 return true;

@@ -1,4 +1,5 @@
-﻿using System;
+using System;
+using CoreAI.Diagnostics;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.ExceptionServices;
@@ -116,13 +117,23 @@ namespace CoreAI.Infrastructure.AiMemory
         /// <summary>Default transcript row cap.</summary>
         public const int DefaultMaxTranscriptEntries = 2000;
 
+        /// <summary>Hard per-role history byte ceiling, including JSON escaping and row metadata.</summary>
+        public const int MaxRetainedHistoryBytes = 8 * 1024 * 1024;
+
+        private const int HistoryPreambleBytes = 3;
+
         private static readonly SharedPathStateRegistry<HistoryPathState> MutationLocks = new();
+
         /// <summary>Path states retained by resident partitions, admitted operations and queued waiters.</summary>
         public static int SharedPathStateCount => MutationLocks.Count;
+
         private sealed class HistoryPathState
         {
-            public HistoryPathState() { }
-            internal readonly SemaphoreSlim Gate = new(1, 1);
+            public HistoryPathState()
+            {
+            }
+
+            internal readonly SemaphoreSlim Gate = new(initialCount: 1, maxCount: 1);
             internal long Revision;
             internal long ClearRevision;
             internal long Order;
@@ -156,39 +167,64 @@ namespace CoreAI.Infrastructure.AiMemory
         /// <summary>One line of the conversation file. The short names are the file format, not a style choice.</summary>
         private sealed class HistoryLine
         {
-            [JsonProperty("k")] public int Kind;
-            [JsonProperty("r")] public string Key;
-            [JsonProperty("c")] public string Content;
-            [JsonProperty("id", NullValueHandling = NullValueHandling.Ignore)] public string CallId;
-            [JsonProperty("t")] public long Timestamp;
+            [JsonProperty(propertyName: "k")]
+            public int Kind;
+
+            [JsonProperty(propertyName: "r")]
+            public string Key;
+
+            [JsonProperty(propertyName: "c")]
+            public string Content;
+
+            [JsonProperty(propertyName: "id", NullValueHandling = NullValueHandling.Ignore)]
+            public string CallId;
+
+            [JsonProperty(propertyName: "t")]
+            public long Timestamp;
+
             // Additive ordering metadata: legacy rows default to zero and retain their file order.
             // Unlike Unix seconds, this distinguishes concurrent turns and session-only rows.
-            [JsonProperty("o", DefaultValueHandling = DefaultValueHandling.Ignore)] public long Order;
+            [JsonProperty(propertyName: "o", DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public long Order;
+
+            [JsonProperty(propertyName: "covered", NullValueHandling = NullValueHandling.Ignore)]
+            public long? CoveredThrough;
 
             /// <summary>The row is at the same time a message of the flat chat history.</summary>
-            [JsonProperty("m")] public bool IsChatMessage;
+            [JsonProperty(propertyName: "m")]
+            public bool IsChatMessage;
 
             /// <summary>
             /// In this process only (<c>persistToDisk=false</c>): the row lives in memory and is never
             /// written to the file. Not serialized - by definition no such row exists on disk.
             /// </summary>
-            [JsonIgnore] public bool Persisted = true;
-            [JsonIgnore] public bool PendingWrite;
+            [JsonIgnore]
+            public bool Persisted = true;
+
+            [JsonIgnore]
+            public bool PendingWrite;
 
             /// <summary>
             /// The row is inside the chat window (the last <c>maxChatHistoryMessages</c> messages).
             /// Recomputed on every load, hence not serialized.
             /// </summary>
-            [JsonIgnore] public bool InChatView;
+            [JsonIgnore]
+            public bool InChatView;
 
             /// <summary>The row is inside the transcript window (the last <c>maxTranscriptEntries</c> rows).</summary>
-            [JsonIgnore] public bool InTranscriptView;
+            [JsonIgnore]
+            public bool InTranscriptView;
+
+            // WHY: each UTF-16 unit can expand to a six-byte JSON escape. The fixed allowance covers row metadata.
+            [JsonIgnore]
+            public long RetentionBytes => 256L + 6L * ((Key?.Length ?? 0L) + (Content?.Length ?? 0L) + (CallId?.Length ?? 0L));
         }
 
         /// <summary>One role's loaded conversation plus the bookkeeping of what its file holds.</summary>
         private sealed class RoleHistory
         {
             public readonly List<HistoryLine> Lines = new();
+
             /// <summary>How many chat messages are currently inside the chat window.</summary>
             public int ChatCount;
 
@@ -200,6 +236,9 @@ namespace CoreAI.Infrastructure.AiMemory
 
             /// <summary>How many rows physically sit in the file, already-trimmed and unreadable ones included.</summary>
             public int FileLineCount;
+
+            public long RetainedBytes;
+            public long FileBytesUpperBound;
 
             /// <summary>
             /// The file must be rewritten from memory on the next write: it holds unreadable lines, or an
@@ -215,6 +254,7 @@ namespace CoreAI.Infrastructure.AiMemory
 
             /// <summary>The role's first trim has already been noted in the log.</summary>
             public bool TrimLogged;
+
             public long Revision;
         }
 
@@ -242,17 +282,24 @@ namespace CoreAI.Infrastructure.AiMemory
 
         /// <summary>The resolved storage directory; internal test seam for storage-root checks.</summary>
         internal string StoragePath => _dir;
-        private readonly Dictionary<string, RoleHistory> _histories = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, SharedPathStateRegistry<HistoryPathState>.Lease> _historyLeases = new(StringComparer.Ordinal);
+
+        private readonly Dictionary<string, RoleHistory> _histories = new(comparer: StringComparer.Ordinal);
+
+        private readonly Dictionary<string, SharedPathStateRegistry<HistoryPathState>.Lease> _historyLeases =
+            new(comparer: StringComparer.Ordinal);
+
         private readonly object _lifeLock = new();
         private int _activeOperations;
         private bool _disposed;
         private int _residentHistoryCount;
         private readonly int _maxResidentHistories;
+
         /// <summary>Number of conversation partitions currently retained by this instance.</summary>
-        public int ResidentHistoryCount => Volatile.Read(ref _residentHistoryCount);
+        public int ResidentHistoryCount => Volatile.Read(location: ref _residentHistoryCount);
+
         /// <summary>Maximum resident partitions; transient-only data is never silently evicted.</summary>
         public int MaxResidentHistories => _maxResidentHistories;
+
         private readonly ILog _log;
         private readonly Func<CancellationToken, Task<bool>> _persistenceConfirmation;
         private readonly int _maxChatHistoryMessages;
@@ -284,7 +331,7 @@ namespace CoreAI.Infrastructure.AiMemory
         /// scheduled at all, let alone onto a thread pool WebGL doesn't have.
         /// </para>
         /// </summary>
-        private readonly SemaphoreSlim _gate = new(1, 1);
+        private readonly SemaphoreSlim _gate = new(initialCount: 1, maxCount: 1);
 
         /// <summary>Creates a file-backed agent memory store under CoreAI persistent data.</summary>
         /// <param name="log">Optional logger.</param>
@@ -298,7 +345,9 @@ namespace CoreAI.Infrastructure.AiMemory
             int maxChatHistoryMessages = DefaultMaxChatHistoryMessages,
             int maxTranscriptEntries = DefaultMaxTranscriptEntries,
             int maxResidentHistories = 128)
-            : this(log, rootDirectory, maxChatHistoryMessages, maxTranscriptEntries, maxResidentHistories, null)
+            : this(log: log, rootDirectory: rootDirectory, maxChatHistoryMessages: maxChatHistoryMessages,
+                maxTranscriptEntries: maxTranscriptEntries, maxResidentHistories: maxResidentHistories,
+                persistenceConfirmation: null)
         {
         }
 
@@ -307,18 +356,20 @@ namespace CoreAI.Infrastructure.AiMemory
             int maxTranscriptEntries, int maxResidentHistories,
             Func<CancellationToken, Task<bool>> persistenceConfirmation)
         {
-            _dir = Path.GetFullPath(!string.IsNullOrWhiteSpace(rootDirectory)
+            _dir = Path.GetFullPath(path: !string.IsNullOrWhiteSpace(value: rootDirectory)
                 ? rootDirectory.Trim()
                 : CoreAiStorageRoot.Combine(CoreAiPersistentPaths.AgentMemory));
             _log = log;
-            _maxChatHistoryMessages = Math.Max(1, maxChatHistoryMessages);
-            _maxTranscriptEntries = Math.Max(1, maxTranscriptEntries);
-            _maxResidentHistories = Math.Max(1, maxResidentHistories);
+            _maxChatHistoryMessages = Math.Max(val1: 1, val2: maxChatHistoryMessages);
+            _maxTranscriptEntries = Math.Max(val1: 1, val2: maxTranscriptEntries);
+            _maxResidentHistories = Math.Max(val1: 1, val2: maxResidentHistories);
             _persistenceConfirmation = persistenceConfirmation ?? ConfirmAutomaticPersistence;
         }
 
-        private static Task<bool> ConfirmAutomaticPersistence(CancellationToken cancellationToken) =>
-            CoreAiWebGlPersistence.SyncAsync(cancellationToken).AsTask();
+        private static Task<bool> ConfirmAutomaticPersistence(CancellationToken cancellationToken)
+        {
+            return CoreAiWebGlPersistence.SyncAsync(cancellationToken: cancellationToken).AsTask();
+        }
 
         /// <summary>
         /// Raised after every conversation trim, already outside the store's internal locks, so a handler
@@ -337,7 +388,7 @@ namespace CoreAI.Infrastructure.AiMemory
         /// compacted. Lower means more full rewrites, higher means more junk on disk; readers never see
         /// that junk.
         /// </summary>
-        internal int CompactionSlack => Math.Max(16, _maxTranscriptEntries / 8);
+        internal int CompactionSlack => Math.Max(val1: 16, val2: _maxTranscriptEntries / 8);
 
         /// <summary>
         /// Runs file I/O on the thread pool so large reads/writes do not stall the Unity main thread.
@@ -349,7 +400,7 @@ namespace CoreAI.Infrastructure.AiMemory
             action();
             return Task.CompletedTask;
 #else
-            return Task.Run(action);
+            return Task.Run(action: action);
 #endif
         }
 
@@ -359,7 +410,7 @@ namespace CoreAI.Infrastructure.AiMemory
 #if UNITY_WEBGL && !UNITY_EDITOR
             return Task.FromResult(func());
 #else
-            return Task.Run(func);
+            return Task.Run(function: func);
 #endif
         }
 
@@ -371,8 +422,11 @@ namespace CoreAI.Infrastructure.AiMemory
         public Task<bool> FlushAsync(CancellationToken cancellationToken = default)
         {
             lock (_lifeLock)
-                if (_disposed) throw new ObjectDisposedException(nameof(FileAgentMemoryStore));
-            return CoreAiWebGlPersistence.SyncAsync(cancellationToken).AsTask();
+            {
+                if (_disposed) throw new ObjectDisposedException(objectName: nameof(FileAgentMemoryStore));
+            }
+
+            return CoreAiWebGlPersistence.SyncAsync(cancellationToken: cancellationToken).AsTask();
         }
 
         /// <summary>
@@ -381,35 +435,33 @@ namespace CoreAI.Infrastructure.AiMemory
         /// </summary>
         private async Task ConfirmDurableAsync(CancellationToken cancellationToken)
         {
-            bool durable = await _persistenceConfirmation(cancellationToken);
+            bool durable = await _persistenceConfirmation(arg: cancellationToken);
             if (!durable)
-            {
                 throw new IOException(
+                    message:
                     "[FileAgentMemoryStore] The write reached the in-memory filesystem, but this browser page " +
                     "has no durable storage armed, so it will not survive a reload.");
-            }
         }
 
         private void SettleSyncMigration(MigrationReceipt receipt)
         {
-            if (receipt != null && receipt.Mutated)
-            {
-                QueueFlush();
-            }
+            if (receipt != null && receipt.Mutated) QueueFlush();
         }
 
         private async Task SettleAsync(MigrationReceipt receipt, bool wrote, Exception failure, string operation)
         {
             if (receipt.Mutated || wrote)
-            {
-                try { await ConfirmDurableAsync(CancellationToken.None); }
+                try
+                {
+                    await ConfirmDurableAsync(cancellationToken: CancellationToken.None);
+                }
                 catch (Exception confirmationFailure)
                 {
                     if (failure == null) throw;
-                    LogStorageFailure(operation, confirmationFailure);
+                    LogStorageFailure(operation: operation, ex: confirmationFailure);
                 }
-            }
-            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+
+            if (failure != null) ExceptionDispatchInfo.Capture(source: failure).Throw();
         }
 
         #region Memory document
@@ -417,7 +469,7 @@ namespace CoreAI.Infrastructure.AiMemory
         /// <inheritdoc />
         public bool TryLoad(string roleId, out AgentMemoryState state)
         {
-            return TryLoadDetailed(roleId, out state) == AgentMemoryLoadStatus.Loaded;
+            return TryLoadDetailed(roleId: roleId, state: out state) == AgentMemoryLoadStatus.Loaded;
         }
 
         /// <inheritdoc />
@@ -425,20 +477,21 @@ namespace CoreAI.Infrastructure.AiMemory
         {
             MigrationReceipt receipt = new();
             AgentMemoryLoadStatus status;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
                 mutationGate.Wait();
                 _gate.Wait();
                 try
                 {
-                    status = TryLoadDetailedCore(roleId, out state, receipt);
+                    status = TryLoadDetailedCore(roleId: roleId, state: out state, receipt: receipt);
                 }
                 finally
                 {
                     _gate.Release();
                 }
             }
-            SettleSyncMigration(receipt);
+
+            SettleSyncMigration(receipt: receipt);
             return status;
         }
 
@@ -452,24 +505,25 @@ namespace CoreAI.Infrastructure.AiMemory
             MigrationReceipt receipt = new();
             AgentMemoryState state = null;
             Exception failure = null;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
-                await mutationGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                await _gate.WaitAsync().ConfigureAwait(false);
+                await mutationGate.WaitAsync(token: CancellationToken.None)
+                    .ConfigureAwait(continueOnCapturedContext: false);
+                await _gate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
                 try
                 {
                     try
                     {
                         state = await RunOffThread(() =>
                         {
-                            AgentMemoryLoadStatus status = TryLoadDetailedCore(roleId, out AgentMemoryState loaded, receipt);
+                            AgentMemoryLoadStatus status =
+                                TryLoadDetailedCore(roleId: roleId, state: out AgentMemoryState loaded,
+                                    receipt: receipt);
                             if (status == AgentMemoryLoadStatus.Failed)
-                            {
-                                throw new AgentMemoryLoadException(roleId);
-                            }
+                                throw new AgentMemoryLoadException(roleId: roleId);
 
                             return loaded;
-                        }).ConfigureAwait(false);
+                        }).ConfigureAwait(continueOnCapturedContext: false);
                     }
                     catch (Exception ex)
                     {
@@ -480,9 +534,11 @@ namespace CoreAI.Infrastructure.AiMemory
                 {
                     _gate.Release();
                 }
+
                 mutationGate.Release();
-                await SettleAsync(receipt, false, failure, "load memory");
+                await SettleAsync(receipt: receipt, wrote: false, failure: failure, operation: "load memory");
             }
+
             return state;
         }
 
@@ -492,11 +548,11 @@ namespace CoreAI.Infrastructure.AiMemory
             state = null;
             try
             {
-                EnsureLegacyFiles(roleId, receipt);
-                string path = GetMemoryPath(roleId);
-                if (!File.Exists(path)) return AgentMemoryLoadStatus.NotFound;
-                Persisted p = ReadPersisted(path);
-                ValidateRecordIdentity(p, roleId);
+                EnsureLegacyFiles(roleId: roleId, receipt: receipt);
+                string path = GetMemoryPath(roleId: roleId);
+                if (!File.Exists(path: path)) return AgentMemoryLoadStatus.NotFound;
+                Persisted p = ReadPersisted(path: path);
+                ValidateRecordIdentity(record: p, roleId: roleId);
                 state = new AgentMemoryState
                 {
                     LastSystemPrompt = p.lastSystemPrompt ?? "",
@@ -506,7 +562,7 @@ namespace CoreAI.Infrastructure.AiMemory
                     MaxMemoryVersions = p.maxMemoryVersions > 0
                         ? p.maxMemoryVersions
                         : AgentMemoryState.DefaultMaxMemoryVersions,
-                    Versions = DeserializeVersions(p.versionsJson)
+                    Versions = DeserializeVersions(versionsJson: p.versionsJson)
                 };
                 return AgentMemoryLoadStatus.Loaded;
             }
@@ -515,7 +571,7 @@ namespace CoreAI.Infrastructure.AiMemory
                 // WHY: the file IS there, but what is inside it is unknown. This is not "no memory": a
                 // caller that takes emptiness for the truth and saves would erase the document and every
                 // version it holds.
-                LogStorageFailure("load memory", ex);
+                LogStorageFailure(operation: "load memory", ex: ex);
                 return AgentMemoryLoadStatus.Failed;
             }
         }
@@ -523,55 +579,53 @@ namespace CoreAI.Infrastructure.AiMemory
         /// <summary>Reads the memory document; any defect in the file is an exception, not an empty document.</summary>
         private static Persisted ReadPersisted(string path)
         {
-            string json = File.ReadAllText(path);
-            JObject document = JObject.Parse(json);
-            Persisted p = JsonUtility.FromJson<Persisted>(json);
-            if (p == null)
-            {
-                throw new InvalidDataException("Memory document is empty or is not a JSON object.");
-            }
+            string json = File.ReadAllText(path: path);
+            JObject document = JObject.Parse(json: json);
+            Persisted p = JsonUtility.FromJson<Persisted>(json: json);
+            if (p == null) throw new InvalidDataException(message: "Memory document is empty or is not a JSON object.");
 
-            JProperty identity = document.Property("roleId");
+            JProperty identity = document.Property(name: "roleId");
             if (identity == null)
-            {
                 p.roleId = null;
-            }
             else if (identity.Value.Type == JTokenType.String)
-            {
                 p.roleId = identity.Value.Value<string>();
-            }
             else
+                throw new InvalidDataException(message: "Memory record identity must be a string when present.");
+
+            if (!string.IsNullOrWhiteSpace(value: p.versionsJson))
             {
-                throw new InvalidDataException("Memory record identity must be a string when present.");
+                RequireEmbeddedArray(json: p.versionsJson, field: "memory versions");
+                _ = JsonConvert.DeserializeObject<AgentMemoryVersionSnapshot[]>(value: p.versionsJson);
             }
 
-            if (!string.IsNullOrWhiteSpace(p.versionsJson))
+            if (!string.IsNullOrWhiteSpace(value: p.transcriptEntriesJson))
             {
-                RequireEmbeddedArray(p.versionsJson, "memory versions");
-                _ = JsonConvert.DeserializeObject<AgentMemoryVersionSnapshot[]>(p.versionsJson);
+                RequireEmbeddedArray(json: p.transcriptEntriesJson, field: "legacy transcript");
+                _ = JsonConvert.DeserializeObject<ConversationEntry[]>(value: p.transcriptEntriesJson);
             }
-            if (!string.IsNullOrWhiteSpace(p.transcriptEntriesJson))
+
+            if (!string.IsNullOrWhiteSpace(value: p.chatHistoryJson))
             {
-                RequireEmbeddedArray(p.transcriptEntriesJson, "legacy transcript");
-                _ = JsonConvert.DeserializeObject<ConversationEntry[]>(p.transcriptEntriesJson);
-            }
-            if (!string.IsNullOrWhiteSpace(p.chatHistoryJson))
-            {
-                JObject chat = JObject.Parse(p.chatHistoryJson);
-                if (!(chat["Items"] is JArray items))
-                    throw new InvalidDataException("Embedded legacy chat history must contain an Items array.");
+                JObject chat = JObject.Parse(json: p.chatHistoryJson);
+                if (!(chat[propertyName: "Items"] is JArray items))
+                    throw new InvalidDataException(
+                        message: "Embedded legacy chat history must contain an Items array.");
                 foreach (JToken item in items)
-                    if (!(item is JObject)) throw new InvalidDataException("Embedded legacy chat history contains an invalid record.");
-                _ = JsonConvert.DeserializeObject<ChatMessageArrayWrapper>(p.chatHistoryJson);
+                    if (!(item is JObject))
+                        throw new InvalidDataException(
+                            message: "Embedded legacy chat history contains an invalid record.");
+                _ = JsonConvert.DeserializeObject<ChatMessageArrayWrapper>(value: p.chatHistoryJson);
             }
+
             return p;
         }
 
         private static void RequireEmbeddedArray(string json, string field)
         {
-            JArray rows = JArray.Parse(json);
+            JArray rows = JArray.Parse(json: json);
             foreach (JToken row in rows)
-                if (!(row is JObject)) throw new InvalidDataException($"Embedded {field} contains an invalid record.");
+                if (!(row is JObject))
+                    throw new InvalidDataException(message: $"Embedded {field} contains an invalid record.");
         }
 
         /// <inheritdoc />
@@ -585,7 +639,7 @@ namespace CoreAI.Infrastructure.AiMemory
         {
             MigrationReceipt receipt = new();
             bool queued = false;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
                 mutationGate.Wait();
                 try
@@ -593,12 +647,12 @@ namespace CoreAI.Infrastructure.AiMemory
                     _gate.Wait();
                     try
                     {
-                        SaveCore(roleId, state, true, receipt);
+                        SaveCore(roleId: roleId, state: state, queueFlush: true, receipt: receipt);
                         queued = true;
                     }
                     catch (Exception ex)
                     {
-                        LogStorageFailure("save memory", ex);
+                        LogStorageFailure(operation: "save memory", ex: ex);
                     }
                     finally
                     {
@@ -610,7 +664,8 @@ namespace CoreAI.Infrastructure.AiMemory
                     mutationGate.Release();
                 }
             }
-            if (!queued) SettleSyncMigration(receipt);
+
+            if (!queued) SettleSyncMigration(receipt: receipt);
         }
 
         /// <summary>
@@ -619,17 +674,19 @@ namespace CoreAI.Infrastructure.AiMemory
         /// without claiming that the browser's IndexedDB transaction has completed.
         /// </summary>
         /// <exception cref="IOException">The write failed or was not confirmed.</exception>
-        public async Task SaveAsync(string roleId, AgentMemoryState state, CancellationToken cancellationToken = default)
+        public async Task SaveAsync(string roleId, AgentMemoryState state,
+            CancellationToken cancellationToken = default)
         {
             MigrationReceipt receipt = new();
             bool wrote = false;
             Exception failure = null;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
-                await mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await mutationGate.WaitAsync(token: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 try
                 {
-                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    await _gate.WaitAsync(cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                     try
                     {
                         try
@@ -637,8 +694,8 @@ namespace CoreAI.Infrastructure.AiMemory
                             await RunOffThread(() =>
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                SaveCore(roleId, state, false, receipt);
-                            }).ConfigureAwait(false);
+                                SaveCore(roleId: roleId, state: state, queueFlush: false, receipt: receipt);
+                            }).ConfigureAwait(continueOnCapturedContext: false);
                             wrote = true;
                         }
                         catch (Exception ex)
@@ -655,7 +712,8 @@ namespace CoreAI.Infrastructure.AiMemory
                 {
                     mutationGate.Release();
                 }
-                await SettleAsync(receipt, wrote, failure, "save memory");
+
+                await SettleAsync(receipt: receipt, wrote: wrote, failure: failure, operation: "save memory");
             }
         }
 
@@ -674,21 +732,19 @@ namespace CoreAI.Infrastructure.AiMemory
             Func<AgentMemoryState, TResult> mutator,
             CancellationToken cancellationToken = default)
         {
-            if (mutator == null)
-            {
-                throw new ArgumentNullException(nameof(mutator));
-            }
+            if (mutator == null) throw new ArgumentNullException(paramName: nameof(mutator));
 
             TResult result = default;
             MigrationReceipt receipt = new();
             bool wrote = false;
             Exception failure = null;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
-                await mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await mutationGate.WaitAsync(token: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 try
                 {
-                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    await _gate.WaitAsync(cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                     try
                     {
                         try
@@ -696,20 +752,20 @@ namespace CoreAI.Infrastructure.AiMemory
                             result = await RunOffThread(() =>
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                AgentMemoryLoadStatus status = TryLoadDetailedCore(roleId, out AgentMemoryState state, receipt);
+                                AgentMemoryLoadStatus status =
+                                    TryLoadDetailedCore(roleId: roleId, state: out AgentMemoryState state,
+                                        receipt: receipt);
                                 if (status == AgentMemoryLoadStatus.Failed)
-                                {
                                     // WHY: this used to read `TryLoadCore(roleId) ?? new AgentMemoryState()`: a
                                     // transient read failure turned into a mutation of an EMPTY document, and then
                                     // a successful write replaced the real memory and all of its versions with it.
-                                    throw new AgentMemoryLoadException(roleId);
-                                }
+                                    throw new AgentMemoryLoadException(roleId: roleId);
 
                                 state ??= new AgentMemoryState();
-                                TResult mutated = mutator(state);
-                                SaveCore(roleId, state, false, receipt);
+                                TResult mutated = mutator(arg: state);
+                                SaveCore(roleId: roleId, state: state, queueFlush: false, receipt: receipt);
                                 return mutated;
-                            }).ConfigureAwait(false);
+                            }).ConfigureAwait(continueOnCapturedContext: false);
                             wrote = true;
                         }
                         catch (Exception ex)
@@ -726,8 +782,10 @@ namespace CoreAI.Infrastructure.AiMemory
                 {
                     mutationGate.Release();
                 }
-                await SettleAsync(receipt, wrote, failure, "save memory");
+
+                await SettleAsync(receipt: receipt, wrote: wrote, failure: failure, operation: "save memory");
             }
+
             return result;
         }
 
@@ -738,13 +796,14 @@ namespace CoreAI.Infrastructure.AiMemory
         private void SaveCore(string roleId, AgentMemoryState state, bool queueFlush, MigrationReceipt receipt)
         {
             state ??= new AgentMemoryState();
-            EnsureLegacyFiles(roleId, receipt);
-            string existingPath = GetMemoryPath(roleId);
-            if (File.Exists(existingPath)) ValidateRecordIdentity(ReadPersisted(existingPath), roleId);
+            EnsureLegacyFiles(roleId: roleId, receipt: receipt);
+            string existingPath = GetMemoryPath(roleId: roleId);
+            if (File.Exists(path: existingPath))
+                ValidateRecordIdentity(record: ReadPersisted(path: existingPath), roleId: roleId);
             // WHY: a v1-format file may still carry the conversation in the document's fields. Move it out
             // into its own file BEFORE rewriting the document - otherwise Save would erase the student's
             // history along with those fields.
-            EnsureHistoryLoaded(roleId, receipt);
+            EnsureHistoryLoaded(roleId: roleId, receipt: receipt);
             EnsureDir();
             Persisted p = new()
             {
@@ -754,13 +813,10 @@ namespace CoreAI.Infrastructure.AiMemory
                 systemPromptMemorySnapshot = state.SystemPromptMemorySnapshot,
                 systemPromptMemoryVersion = state.SystemPromptMemoryVersion,
                 maxMemoryVersions = state.MaxMemoryVersions,
-                versionsJson = SerializeVersions(state.Versions)
+                versionsJson = SerializeVersions(versions: state.Versions)
             };
-            AtomicWriteAllText(GetMemoryPath(roleId), JsonUtility.ToJson(p));
-            if (queueFlush)
-            {
-                QueueFlush();
-            }
+            AtomicWriteAllText(path: GetMemoryPath(roleId: roleId), contents: JsonUtility.ToJson(obj: p));
+            if (queueFlush) QueueFlush();
         }
 
         /// <inheritdoc />
@@ -774,7 +830,7 @@ namespace CoreAI.Infrastructure.AiMemory
         {
             MigrationReceipt receipt = new();
             bool queued = false;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
                 mutationGate.Wait();
                 try
@@ -782,11 +838,11 @@ namespace CoreAI.Infrastructure.AiMemory
                     _gate.Wait();
                     try
                     {
-                        queued = ClearCore(roleId, true, receipt);
+                        queued = ClearCore(roleId: roleId, queueFlush: true, receipt: receipt);
                     }
                     catch (Exception ex)
                     {
-                        LogStorageFailure("clear memory", ex);
+                        LogStorageFailure(operation: "clear memory", ex: ex);
                     }
                     finally
                     {
@@ -798,7 +854,8 @@ namespace CoreAI.Infrastructure.AiMemory
                     mutationGate.Release();
                 }
             }
-            if (!queued) SettleSyncMigration(receipt);
+
+            if (!queued) SettleSyncMigration(receipt: receipt);
         }
 
         /// <summary>
@@ -811,12 +868,13 @@ namespace CoreAI.Infrastructure.AiMemory
             MigrationReceipt receipt = new();
             bool wrote = false;
             Exception failure = null;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
-                await mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await mutationGate.WaitAsync(token: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 try
                 {
-                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    await _gate.WaitAsync(cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                     try
                     {
                         try
@@ -824,8 +882,8 @@ namespace CoreAI.Infrastructure.AiMemory
                             await RunOffThread(() =>
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                ClearCore(roleId, false, receipt);
-                            }).ConfigureAwait(false);
+                                ClearCore(roleId: roleId, queueFlush: false, receipt: receipt);
+                            }).ConfigureAwait(continueOnCapturedContext: false);
                             wrote = true;
                         }
                         catch (Exception ex)
@@ -842,7 +900,8 @@ namespace CoreAI.Infrastructure.AiMemory
                 {
                     mutationGate.Release();
                 }
-                await SettleAsync(receipt, wrote, failure, "clear memory");
+
+                await SettleAsync(receipt: receipt, wrote: wrote, failure: failure, operation: "clear memory");
             }
         }
 
@@ -850,24 +909,22 @@ namespace CoreAI.Infrastructure.AiMemory
         {
             // WHY: first move the conversation out of the v1 file (if it lives there), and only then delete
             // the document.
-            try { EnsureHistoryLoaded(roleId, receipt); }
-            catch (InvalidDataException) { }
-            string path = GetMemoryPath(roleId);
-            if (!File.Exists(path))
+            try
             {
-                return false;
+                EnsureHistoryLoaded(roleId: roleId, receipt: receipt);
+            }
+            catch (InvalidDataException)
+            {
             }
 
-            if (TryLoadDetailedCore(roleId, out _, receipt) == AgentMemoryLoadStatus.Failed)
-            {
-                _log?.Warn("[FileAgentMemoryStore] Removing an unreadable memory document on clear.");
-            }
+            string path = GetMemoryPath(roleId: roleId);
+            if (!File.Exists(path: path)) return false;
 
-            File.Delete(path);
-            if (queueFlush)
-            {
-                QueueFlush();
-            }
+            if (TryLoadDetailedCore(roleId: roleId, state: out _, receipt: receipt) == AgentMemoryLoadStatus.Failed)
+                _log?.Warn(message: "[FileAgentMemoryStore] Removing an unreadable memory document on clear.");
+
+            File.Delete(path: path);
+            if (queueFlush) QueueFlush();
             return queueFlush;
         }
 
@@ -880,7 +937,7 @@ namespace CoreAI.Infrastructure.AiMemory
         {
             MigrationReceipt receipt = new();
             bool queued = false;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
                 mutationGate.Wait();
                 try
@@ -888,11 +945,11 @@ namespace CoreAI.Infrastructure.AiMemory
                     _gate.Wait();
                     try
                     {
-                        queued = ClearChatHistoryCore(roleId, true, receipt);
+                        queued = ClearChatHistoryCore(roleId: roleId, queueFlush: true, receipt: receipt);
                     }
                     catch (Exception ex)
                     {
-                        LogStorageFailure("clear chat history", ex);
+                        LogStorageFailure(operation: "clear chat history", ex: ex);
                     }
                     finally
                     {
@@ -904,7 +961,8 @@ namespace CoreAI.Infrastructure.AiMemory
                     mutationGate.Release();
                 }
             }
-            if (!queued) SettleSyncMigration(receipt);
+
+            if (!queued) SettleSyncMigration(receipt: receipt);
         }
 
         /// <summary>
@@ -917,12 +975,13 @@ namespace CoreAI.Infrastructure.AiMemory
             MigrationReceipt receipt = new();
             bool wrote = false;
             Exception failure = null;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
-                await mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await mutationGate.WaitAsync(token: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 try
                 {
-                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    await _gate.WaitAsync(cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                     try
                     {
                         try
@@ -930,8 +989,8 @@ namespace CoreAI.Infrastructure.AiMemory
                             await RunOffThread(() =>
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                ClearChatHistoryCore(roleId, false, receipt);
-                            }).ConfigureAwait(false);
+                                ClearChatHistoryCore(roleId: roleId, queueFlush: false, receipt: receipt);
+                            }).ConfigureAwait(continueOnCapturedContext: false);
                             wrote = true;
                         }
                         catch (Exception ex)
@@ -948,7 +1007,8 @@ namespace CoreAI.Infrastructure.AiMemory
                 {
                     mutationGate.Release();
                 }
-                await SettleAsync(receipt, wrote, failure, "clear chat history");
+
+                await SettleAsync(receipt: receipt, wrote: wrote, failure: failure, operation: "clear chat history");
             }
         }
 
@@ -956,44 +1016,41 @@ namespace CoreAI.Infrastructure.AiMemory
         {
             // WHY: the v1 migration must happen before the delete - otherwise the conversation would stay
             // in the memory document's fields and "resurrect" itself on the next access.
-            EnsureHistoryLoaded(roleId, receipt);
+            EnsureHistoryLoaded(roleId: roleId, receipt: receipt);
             // A previous migration may have written history but failed to remove the legacy fields.
             // Remove those fields before deleting history, or the next store would resurrect it.
-            string memoryPath = GetMemoryPath(roleId);
-            if (File.Exists(memoryPath))
+            string memoryPath = GetMemoryPath(roleId: roleId);
+            if (File.Exists(path: memoryPath))
             {
-                Persisted legacy = ReadPersisted(memoryPath);
-                ValidateRecordIdentity(legacy, roleId);
-                if (!string.IsNullOrEmpty(legacy.chatHistoryJson) ||
-                    !string.IsNullOrEmpty(legacy.transcriptEntriesJson))
+                Persisted legacy = ReadPersisted(path: memoryPath);
+                ValidateRecordIdentity(record: legacy, roleId: roleId);
+                if (!string.IsNullOrEmpty(value: legacy.chatHistoryJson) ||
+                    !string.IsNullOrEmpty(value: legacy.transcriptEntriesJson))
                 {
                     legacy.chatHistoryJson = null;
                     legacy.transcriptEntriesJson = null;
                     legacy.roleId = roleId;
-                    AtomicWriteAllText(memoryPath, JsonUtility.ToJson(legacy));
+                    AtomicWriteAllText(path: memoryPath, contents: JsonUtility.ToJson(obj: legacy));
                 }
             }
 
-            string path = GetHistoryPath(roleId);
-            if (!File.Exists(path))
+            string path = GetHistoryPath(roleId: roleId);
+            if (!File.Exists(path: path))
             {
-                _histories.Remove(roleId);
-                _historyLeases[roleId].State.ClearRevision = AdvanceHistoryRevision(roleId);
-                ReleaseHistoryLease(roleId);
+                _histories.Remove(key: roleId);
+                _historyLeases[key: roleId].State.ClearRevision = AdvanceHistoryRevision(roleId: roleId);
+                ReleaseHistoryLease(roleId: roleId);
                 return false;
             }
 
             // WHY: the in-memory copy is dropped only after the file delete succeeded. The other way round
             // (forget first, delete second) turned a disk failure into a "successful" reset: reads returned
             // nothing while the file stayed put, and the history "resurrected" itself on the next load.
-            File.Delete(path);
-            _histories.Remove(roleId);
-            _historyLeases[roleId].State.ClearRevision = AdvanceHistoryRevision(roleId);
-            ReleaseHistoryLease(roleId);
-            if (queueFlush)
-            {
-                QueueFlush();
-            }
+            File.Delete(path: path);
+            _histories.Remove(key: roleId);
+            _historyLeases[key: roleId].State.ClearRevision = AdvanceHistoryRevision(roleId: roleId);
+            ReleaseHistoryLease(roleId: roleId);
+            if (queueFlush) QueueFlush();
             return queueFlush;
         }
 
@@ -1006,31 +1063,41 @@ namespace CoreAI.Infrastructure.AiMemory
         /// <see cref="AppendChatMessageAsync"/>.</remarks>
         public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
         {
-            if (string.IsNullOrWhiteSpace(content))
-            {
-                return;
-            }
+            AppendChatMessage(roleId: roleId, role: role, content: content, persistToDisk: persistToDisk,
+                coveredThrough: null);
+        }
+
+        /// <inheritdoc />
+        public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk, long coveredThrough)
+        {
+            AppendChatMessage(roleId: roleId, role: role, content: content, persistToDisk: persistToDisk,
+                coveredThrough: (long?)coveredThrough);
+        }
+
+        private void AppendChatMessage(string roleId, string role, string content, bool persistToDisk,
+            long? coveredThrough)
+        {
+            if (string.IsNullOrWhiteSpace(value: content)) return;
 
             // WHY: same as AppendTranscriptEntry: an empty role id would yield the shared stem
             // ".history.jsonl", where unrelated callers would mix together, and a null would break the call
             // with an exception out of SanitizedFileStem.
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             AgentHistoryTrimmedEventArgs? trimmed = null;
             MigrationReceipt receipt = new();
             bool covered = false;
             Exception failure = null;
-            using MutationLease mutationGate = GetMutationGate(roleId);
+            using MutationLease mutationGate = GetMutationGate(roleId: roleId);
             try
             {
                 mutationGate.Wait();
                 _gate.Wait();
                 try
                 {
-                    AppendOutcome outcome = AppendLineCore(roleId, ChatLine(role, content), persistToDisk, true, true, receipt);
+                    AppendOutcome outcome = AppendLineCore(roleId: roleId, line: ChatLine(role: role, content: content, coveredThrough: coveredThrough),
+                        persistToDisk: persistToDisk, queueFlush: true, swallowWriteFailure: true,
+                        receipt: receipt);
                     trimmed = outcome.Trimmed;
                     covered = outcome.Wrote;
                 }
@@ -1047,10 +1114,11 @@ namespace CoreAI.Infrastructure.AiMemory
             {
                 mutationGate.Release();
             }
-            if (!covered) SettleSyncMigration(receipt);
-            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
 
-            RaiseTrimmed(trimmed);
+            if (!covered) SettleSyncMigration(receipt: receipt);
+            if (failure != null) ExceptionDispatchInfo.Capture(source: failure).Throw();
+
+            RaiseTrimmed(trimmed: trimmed);
         }
 
         /// <summary>
@@ -1061,41 +1129,35 @@ namespace CoreAI.Infrastructure.AiMemory
         public async Task AppendChatMessageAsync(string roleId, string role, string content,
             bool persistToDisk = true, CancellationToken cancellationToken = default)
         {
-            if (string.IsNullOrWhiteSpace(content))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: content)) return;
 
             // WHY: same as AppendChatMessage: an empty role id routes to nobody's file.
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
-            await AppendLineAsync(roleId, ChatLine(role, content), persistToDisk, cancellationToken);
+            await AppendLineAsync(roleId: roleId, line: ChatLine(role: role, content: content),
+                persistToDisk: persistToDisk, cancellationToken: cancellationToken);
         }
 
         /// <inheritdoc />
         /// <remarks>Best-effort, as its <c>void</c> contract implies, like <see cref="AppendChatMessage"/>.</remarks>
         public void AppendTranscriptEntry(string roleId, ConversationEntry entry, bool persistToDisk = true)
         {
-            if (entry == null || string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (entry == null || string.IsNullOrWhiteSpace(value: roleId)) return;
 
             AgentHistoryTrimmedEventArgs? trimmed = null;
             MigrationReceipt receipt = new();
             bool covered = false;
             Exception failure = null;
-            using MutationLease mutationGate = GetMutationGate(roleId);
+            using MutationLease mutationGate = GetMutationGate(roleId: roleId);
             try
             {
                 mutationGate.Wait();
                 _gate.Wait();
                 try
                 {
-                    AppendOutcome outcome = AppendLineCore(roleId, TranscriptLine(entry), persistToDisk, true, true, receipt);
+                    AppendOutcome outcome =
+                        AppendLineCore(roleId: roleId, line: TranscriptLine(entry: entry), persistToDisk: persistToDisk,
+                            queueFlush: true, swallowWriteFailure: true, receipt: receipt);
                     trimmed = outcome.Trimmed;
                     covered = outcome.Wrote;
                 }
@@ -1112,10 +1174,11 @@ namespace CoreAI.Infrastructure.AiMemory
             {
                 mutationGate.Release();
             }
-            if (!covered) SettleSyncMigration(receipt);
-            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
 
-            RaiseTrimmed(trimmed);
+            if (!covered) SettleSyncMigration(receipt: receipt);
+            if (failure != null) ExceptionDispatchInfo.Capture(source: failure).Throw();
+
+            RaiseTrimmed(trimmed: trimmed);
         }
 
         /// <summary>
@@ -1126,12 +1189,10 @@ namespace CoreAI.Infrastructure.AiMemory
         public async Task AppendTranscriptEntryAsync(string roleId, ConversationEntry entry,
             bool persistToDisk = true, CancellationToken cancellationToken = default)
         {
-            if (entry == null || string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (entry == null || string.IsNullOrWhiteSpace(value: roleId)) return;
 
-            await AppendLineAsync(roleId, TranscriptLine(entry), persistToDisk, cancellationToken);
+            await AppendLineAsync(roleId: roleId, line: TranscriptLine(entry: entry), persistToDisk: persistToDisk,
+                cancellationToken: cancellationToken);
         }
 
         private async Task AppendLineAsync(string roleId, HistoryLine line, bool persistToDisk,
@@ -1142,12 +1203,13 @@ namespace CoreAI.Infrastructure.AiMemory
             AppendOutcome outcome = default;
             MigrationReceipt receipt = new();
             Exception failure = null;
-            using (MutationLease mutationGate = GetMutationGate(roleId))
+            using (MutationLease mutationGate = GetMutationGate(roleId: roleId))
             {
-                await mutationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                await mutationGate.WaitAsync(token: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 try
                 {
-                    await _gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                    await _gate.WaitAsync(cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                     try
                     {
                         try
@@ -1155,8 +1217,9 @@ namespace CoreAI.Infrastructure.AiMemory
                             outcome = await RunOffThread(() =>
                             {
                                 cancellationToken.ThrowIfCancellationRequested();
-                                return AppendLineCore(roleId, line, persistToDisk, false, false, receipt);
-                            }).ConfigureAwait(false);
+                                return AppendLineCore(roleId: roleId, line: line, persistToDisk: persistToDisk,
+                                    queueFlush: false, swallowWriteFailure: false, receipt: receipt);
+                            }).ConfigureAwait(continueOnCapturedContext: false);
                             trimmed = outcome.Trimmed;
                         }
                         catch (Exception ex)
@@ -1176,26 +1239,35 @@ namespace CoreAI.Infrastructure.AiMemory
 
                 // WHY: a host callback must not skip settlement of an observed write or replace its primary failure.
                 Exception callbackFailure = null;
-                try { await RaiseTrimmedAsync(trimmed, callbackContext); }
-                catch (Exception ex) { callbackFailure = ex; }
-                await SettleAsync(receipt, outcome.Wrote, failure, "append conversation history");
-                if (callbackFailure != null) ExceptionDispatchInfo.Capture(callbackFailure).Throw();
+                try
+                {
+                    await RaiseTrimmedAsync(trimmed: trimmed, callbackContext: callbackContext);
+                }
+                catch (Exception ex)
+                {
+                    callbackFailure = ex;
+                }
+
+                await SettleAsync(receipt: receipt, wrote: outcome.Wrote, failure: failure,
+                    operation: "append conversation history");
+                if (callbackFailure != null) ExceptionDispatchInfo.Capture(source: callbackFailure).Throw();
             }
         }
 
-        private static HistoryLine ChatLine(string role, string content)
+        private static HistoryLine ChatLine(string role, string content, long? coveredThrough = null)
         {
             // WHY: the timestamp unit is the same one the ChatMessage constructor and InMemoryAgentMemoryStore
             // use (Unix seconds); the file store used to write milliseconds, so the unit depended on which
             // implementation you got.
-            ChatMessage message = new(role ?? "", content);
+            ChatMessage message = new(role: role ?? "", content: content);
             return new HistoryLine
             {
-                Kind = (int)MapSpeakerKind(message.Role),
+                Kind = (int)MapSpeakerKind(role: message.Role),
                 Key = message.Role,
                 Content = message.Content,
                 Timestamp = message.Timestamp,
-                IsChatMessage = true
+                IsChatMessage = true,
+                CoveredThrough = coveredThrough
             };
         }
 
@@ -1206,7 +1278,7 @@ namespace CoreAI.Infrastructure.AiMemory
                 Kind = (int)entry.Kind,
                 Key = entry.Key ?? "",
                 Content = entry.Content ?? "",
-                CallId = string.IsNullOrEmpty(entry.CallId) ? null : entry.CallId,
+                CallId = string.IsNullOrEmpty(value: entry.CallId) ? null : entry.CallId,
                 Timestamp = entry.Timestamp,
                 IsChatMessage = false
             };
@@ -1224,66 +1296,61 @@ namespace CoreAI.Infrastructure.AiMemory
         private AppendOutcome AppendLineCore(string roleId, HistoryLine line, bool persistToDisk,
             bool queueFlush, bool swallowWriteFailure, MigrationReceipt receipt)
         {
-            RoleHistory previous = EnsureHistoryLoaded(roleId, receipt);
+            RoleHistory previous = EnsureHistoryLoaded(roleId: roleId, receipt: receipt);
             // Trimming mutates line flags as well as counts. Work on a private candidate so a failed
             // confirmed append leaves both the previous cache and the durable view unchanged.
-            RoleHistory history = CopyHistory(previous);
+            RoleHistory history = CopyHistory(source: previous);
             long lastOrder = 0;
-            foreach (HistoryLine retained in history.Lines)
-            {
-                lastOrder = Math.Max(lastOrder, retained.Order);
-            }
-            HistoryPathState pathState = _historyLeases[roleId].State;
-            line.Order = pathState.Order = Math.Max(pathState.Order, lastOrder) + 1;
+            foreach (HistoryLine retained in history.Lines) lastOrder = Math.Max(val1: lastOrder, val2: retained.Order);
+            HistoryPathState pathState = _historyLeases[key: roleId].State;
+            line.Order = pathState.Order = Math.Max(val1: pathState.Order, val2: lastOrder) + 1;
             line.Persisted = persistToDisk;
-            Track(history, line);
+            if (line.IsChatMessage)
+            {
+                long? priorCoverage = ResolveCoveredThrough(history: history);
+                if (priorCoverage.HasValue)
+                    line.CoveredThrough = Math.Max(val1: priorCoverage.Value,
+                        val2: line.CoveredThrough ?? long.MinValue);
+            }
+            Track(history: history, line: line);
 
-            AgentHistoryTrimmedEventArgs? trimmed = TrimRetained(history);
+            AgentHistoryTrimmedEventArgs? trimmed = TrimRetained(history: history, keepNewest: true);
             // WHY: a role's first trim goes to the log right away, without waiting for a file compaction:
             // otherwise the first lost turns (including those of a role whose history lives in the process
             // only) disappear silently.
             if (!persistToDisk)
             {
-                if (trimmed.HasValue && !history.TrimLogged)
-                {
-                    LogTrim(history, trimmed.Value);
-                }
-                _histories[roleId] = history;
-                return new AppendOutcome(trimmed, false);
+                if (trimmed.HasValue && !history.TrimLogged) LogTrim(history: history, trimmed: trimmed.Value);
+                _histories[key: roleId] = history;
+                return new AppendOutcome(trimmed: trimmed, wrote: false);
             }
 
             try
             {
                 bool compactNow = !history.LoadFailed &&
                                   (history.NeedsRewrite ||
-                                   history.FileLineCount - history.PersistedCount >= CompactionSlack);
+                                   history.FileLineCount - history.PersistedCount >= CompactionSlack ||
+                                   history.FileBytesUpperBound + line.RetentionBytes > MaxRetainedHistoryBytes);
                 if (compactNow)
                 {
-                    RewriteHistoryFile(roleId, history);
+                    RewriteHistoryFile(roleId: roleId, history: history);
                 }
                 else
                 {
-                    AppendHistoryLine(roleId, line);
+                    AppendHistoryLine(roleId: roleId, line: line);
                     history.FileLineCount++;
+                    history.FileBytesUpperBound += line.RetentionBytes;
                 }
 
                 if (trimmed.HasValue && (compactNow || !history.TrimLogged))
-                {
-                    LogTrim(history, trimmed.Value);
-                }
+                    LogTrim(history: history, trimmed: trimmed.Value);
 
-                foreach (HistoryLine retained in history.Lines)
-                {
-                    retained.PendingWrite = false;
-                }
-                history.Revision = AdvanceHistoryRevision(roleId);
-                _histories[roleId] = history;
+                foreach (HistoryLine retained in history.Lines) retained.PendingWrite = false;
+                history.Revision = AdvanceHistoryRevision(roleId: roleId);
+                _histories[key: roleId] = history;
 
-                if (queueFlush)
-                {
-                    QueueFlush();
-                }
-                return new AppendOutcome(trimmed, true);
+                if (queueFlush) QueueFlush();
+                return new AppendOutcome(trimmed: trimmed, wrote: true);
             }
             catch (Exception ex) when (swallowWriteFailure)
             {
@@ -1291,13 +1358,10 @@ namespace CoreAI.Infrastructure.AiMemory
                 // write rewrites the whole file from memory and puts the row back on disk.
                 history.NeedsRewrite = true;
                 line.PendingWrite = true;
-                _histories[roleId] = history;
-                if (trimmed.HasValue && !history.TrimLogged)
-                {
-                    LogTrim(history, trimmed.Value);
-                }
-                LogStorageFailure("append conversation history", ex);
-                return new AppendOutcome(trimmed, false);
+                _histories[key: roleId] = history;
+                if (trimmed.HasValue && !history.TrimLogged) LogTrim(history: history, trimmed: trimmed.Value);
+                LogStorageFailure(operation: "append conversation history", ex: ex);
+                return new AppendOutcome(trimmed: trimmed, wrote: false);
             }
         }
 
@@ -1309,21 +1373,22 @@ namespace CoreAI.Infrastructure.AiMemory
                 TranscriptCount = source.TranscriptCount,
                 PersistedCount = source.PersistedCount,
                 FileLineCount = source.FileLineCount,
+                RetainedBytes = source.RetainedBytes,
+                FileBytesUpperBound = source.FileBytesUpperBound,
                 NeedsRewrite = source.NeedsRewrite,
                 LoadFailed = source.LoadFailed,
                 TrimLogged = source.TrimLogged,
                 Revision = source.Revision
             };
             foreach (HistoryLine line in source.Lines)
-            {
-                copy.Lines.Add(new HistoryLine
+                copy.Lines.Add(item: new HistoryLine
                 {
                     Kind = line.Kind, Key = line.Key, Content = line.Content, CallId = line.CallId,
                     Timestamp = line.Timestamp, Order = line.Order, IsChatMessage = line.IsChatMessage,
+                    CoveredThrough = line.CoveredThrough,
                     Persisted = line.Persisted, PendingWrite = line.PendingWrite,
                     InChatView = line.InChatView, InTranscriptView = line.InTranscriptView
                 });
-            }
             return copy;
         }
 
@@ -1332,17 +1397,20 @@ namespace CoreAI.Infrastructure.AiMemory
         {
             line.InChatView = line.IsChatMessage;
             line.InTranscriptView = true;
-            history.Lines.Add(line);
+            history.Lines.Add(item: line);
+            history.RetainedBytes += line.RetentionBytes;
             history.TranscriptCount++;
-            if (line.IsChatMessage)
-            {
-                history.ChatCount++;
-            }
+            if (line.IsChatMessage) history.ChatCount++;
 
-            if (line.Persisted)
-            {
-                history.PersistedCount++;
-            }
+            if (line.Persisted) history.PersistedCount++;
+        }
+
+        private static long? ResolveCoveredThrough(RoleHistory history)
+        {
+            for (int i = history.Lines.Count - 1; i >= 0; i--)
+                if (history.Lines[index: i].CoveredThrough.HasValue)
+                    return history.Lines[index: i].CoveredThrough;
+            return null;
         }
 
         /// <summary>
@@ -1353,18 +1421,17 @@ namespace CoreAI.Infrastructure.AiMemory
         /// transcript window stays alive until it falls out of the chat window - precisely how the two
         /// independent copies used to live.
         /// </summary>
-        private AgentHistoryTrimmedEventArgs? TrimRetained(RoleHistory history)
+        private AgentHistoryTrimmedEventArgs? TrimRetained(RoleHistory history, bool keepNewest = false)
         {
             List<HistoryLine> lines = history.Lines;
+            long coverage = ResolveCoveredThrough(history: history) ?? long.MaxValue;
             int droppedChat = 0;
             for (int i = 0; i < lines.Count && history.ChatCount > _maxChatHistoryMessages; i++)
             {
-                if (!lines[i].InChatView)
-                {
-                    continue;
-                }
+                if (lines[index: i].Order > coverage) break;
+                if (!lines[index: i].InChatView) continue;
 
-                lines[i].InChatView = false;
+                lines[index: i].InChatView = false;
                 history.ChatCount--;
                 droppedChat++;
             }
@@ -1372,64 +1439,86 @@ namespace CoreAI.Infrastructure.AiMemory
             int droppedTranscript = 0;
             for (int i = 0; i < lines.Count && history.TranscriptCount > _maxTranscriptEntries; i++)
             {
-                if (!lines[i].InTranscriptView)
-                {
-                    continue;
-                }
+                if (!lines[index: i].InTranscriptView) continue;
 
-                lines[i].InTranscriptView = false;
+                lines[index: i].InTranscriptView = false;
                 history.TranscriptCount--;
                 droppedTranscript++;
             }
 
-            if (droppedChat == 0 && droppedTranscript == 0)
+            if (history.RetainedBytes > MaxRetainedHistoryBytes - HistoryPreambleBytes)
             {
-                return null;
+                long remaining = history.RetainedBytes;
+                foreach (HistoryLine line in lines)
+                    if (!line.InChatView && !line.InTranscriptView) remaining -= line.RetentionBytes;
+
+                int evictableCount = keepNewest ? lines.Count - 1 : lines.Count;
+                for (int i = 0; i < evictableCount && remaining > MaxRetainedHistoryBytes - HistoryPreambleBytes; i++)
+                {
+                    HistoryLine line = lines[index: i];
+                    if ((!line.InChatView && !line.InTranscriptView) || (line.InChatView && line.Order > coverage))
+                        continue;
+
+                    if (line.InChatView)
+                    {
+                        line.InChatView = false;
+                        history.ChatCount--;
+                        droppedChat++;
+                    }
+                    if (line.InTranscriptView)
+                    {
+                        line.InTranscriptView = false;
+                        history.TranscriptCount--;
+                        droppedTranscript++;
+                    }
+                    remaining -= line.RetentionBytes;
+                    history.NeedsRewrite |= line.Persisted;
+                }
+
+                if (remaining > MaxRetainedHistoryBytes - HistoryPreambleBytes)
+                    throw new IOException(message: "The conversation history byte limit would discard an uncovered or new message.");
             }
+
+            if (droppedChat == 0 && droppedTranscript == 0) return null;
 
             int write = 0;
             for (int i = 0; i < lines.Count; i++)
             {
-                HistoryLine line = lines[i];
+                HistoryLine line = lines[index: i];
                 if (line.InChatView || line.InTranscriptView)
                 {
-                    lines[write++] = line;
+                    lines[index: write++] = line;
                     continue;
                 }
 
-                if (line.Persisted)
-                {
-                    history.PersistedCount--;
-                }
+                if (line.Persisted) history.PersistedCount--;
+                history.RetainedBytes -= line.RetentionBytes;
             }
 
-            lines.RemoveRange(write, lines.Count - write);
+            lines.RemoveRange(index: write, count: lines.Count - write);
             return new AgentHistoryTrimmedEventArgs(
-                droppedChat,
-                droppedTranscript,
-                history.ChatCount,
-                history.TranscriptCount,
-                _maxChatHistoryMessages,
-                _maxTranscriptEntries);
+                droppedChatMessages: droppedChat,
+                droppedTranscriptEntries: droppedTranscript,
+                retainedChatMessages: history.ChatCount,
+                retainedTranscriptEntries: history.TranscriptCount,
+                maxChatHistoryMessages: _maxChatHistoryMessages,
+                maxTranscriptEntries: _maxTranscriptEntries);
         }
 
         private void LogTrim(RoleHistory history, AgentHistoryTrimmedEventArgs trimmed)
         {
             history.TrimLogged = true;
             _log?.Warn(
-                "[FileAgentMemoryStore] Conversation history of one role reached its cap: " +
-                $"{trimmed.DroppedChatMessages} chat message(s) / {trimmed.DroppedTranscriptEntries} transcript " +
-                $"row(s) dropped (caps: {_maxChatHistoryMessages} chat messages, {_maxTranscriptEntries} transcript " +
-                "rows). Older turns are gone from this role's history; raise the caps on CoreAILifetimeScope " +
-                "(SetConversationHistoryCaps) if the host must keep them.");
+                message: "[FileAgentMemoryStore] Conversation history of one role reached its cap: " +
+                         $"{trimmed.DroppedChatMessages} chat message(s) / {trimmed.DroppedTranscriptEntries} transcript " +
+                         $"row(s) dropped (caps: {_maxChatHistoryMessages} chat messages, {_maxTranscriptEntries} transcript " +
+                         "rows). Older turns are gone from this role's history; raise the caps on CoreAILifetimeScope " +
+                         "(SetConversationHistoryCaps) if the host must keep them.");
         }
 
         private void RaiseTrimmed(AgentHistoryTrimmedEventArgs? trimmed)
         {
-            if (trimmed.HasValue)
-            {
-                HistoryTrimmed?.Invoke(trimmed.Value);
-            }
+            if (trimmed.HasValue) HistoryTrimmed?.Invoke(obj: trimmed.Value);
         }
 
         private Task RaiseTrimmedAsync(AgentHistoryTrimmedEventArgs? trimmed, SynchronizationContext callbackContext)
@@ -1438,9 +1527,9 @@ namespace CoreAI.Infrastructure.AiMemory
             // read there could be waiting for these locks. Only host callbacks return to that context,
             // after the locks are free. WebGL executes IO inline and retains its original context.
             if (!trimmed.HasValue || callbackContext == null ||
-                ReferenceEquals(callbackContext, SynchronizationContext.Current))
+                ReferenceEquals(objA: callbackContext, objB: SynchronizationContext.Current))
             {
-                RaiseTrimmed(trimmed);
+                RaiseTrimmed(trimmed: trimmed);
                 return Task.CompletedTask;
             }
 
@@ -1452,14 +1541,14 @@ namespace CoreAI.Infrastructure.AiMemory
             {
                 try
                 {
-                    RaiseTrimmed(trimmed);
-                    completion.TrySetResult(true);
+                    RaiseTrimmed(trimmed: trimmed);
+                    completion.TrySetResult(result: true);
                 }
                 catch (Exception error)
                 {
-                    completion.TrySetException(error);
+                    completion.TrySetException(exception: error);
                 }
-            }, null);
+            }, state: null);
             return completion.Task;
         }
 
@@ -1471,24 +1560,26 @@ namespace CoreAI.Infrastructure.AiMemory
             Exception failure = null;
             try
             {
-                using MutationLease mutationGate = GetMutationGate(roleId);
+                using MutationLease mutationGate = GetMutationGate(roleId: roleId);
                 mutationGate.Wait();
                 _gate.Wait();
                 try
                 {
-                    RoleHistory history = EnsureHistoryLoaded(roleId, receipt);
+                    RoleHistory history = EnsureHistoryLoaded(roleId: roleId, receipt: receipt);
                     List<HistoryLine> lines = history.Lines;
                     // WHY: rows outside the transcript window are always older than rows inside it (rows leave
                     // the window from the head and the order never changes), so the window is the tail of the
                     // list, TranscriptCount rows long.
-                    int take = maxEntries > 0 ? Math.Min(maxEntries, history.TranscriptCount) : history.TranscriptCount;
+                    int take = maxEntries > 0
+                        ? Math.Min(val1: maxEntries, val2: history.TranscriptCount)
+                        : history.TranscriptCount;
                     if (take > 0)
                     {
-                        List<ConversationEntry> entries = new(take);
+                        List<ConversationEntry> entries = new(capacity: take);
                         for (int i = lines.Count - take; i < lines.Count; i++)
                         {
-                            HistoryLine line = lines[i];
-                            entries.Add(new ConversationEntry
+                            HistoryLine line = lines[index: i];
+                            entries.Add(item: new ConversationEntry
                             {
                                 Kind = (ConversationEntryKind)line.Kind,
                                 Key = line.Key ?? "",
@@ -1510,8 +1601,9 @@ namespace CoreAI.Infrastructure.AiMemory
             {
                 failure = ex;
             }
-            SettleSyncMigration(receipt);
-            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+
+            SettleSyncMigration(receipt: receipt);
+            if (failure != null) ExceptionDispatchInfo.Capture(source: failure).Throw();
             return result;
         }
 
@@ -1525,30 +1617,30 @@ namespace CoreAI.Infrastructure.AiMemory
             Exception failure = null;
             try
             {
-                using MutationLease mutationGate = GetMutationGate(roleId);
+                using MutationLease mutationGate = GetMutationGate(roleId: roleId);
                 mutationGate.Wait();
                 _gate.Wait();
                 try
                 {
-                    RoleHistory history = EnsureHistoryLoaded(roleId, receipt);
-                    int take = maxMessages > 0 ? Math.Min(maxMessages, history.ChatCount) : history.ChatCount;
+                    RoleHistory history = EnsureHistoryLoaded(roleId: roleId, receipt: receipt);
+                    int take = maxMessages > 0
+                        ? Math.Min(val1: maxMessages, val2: history.ChatCount)
+                        : history.ChatCount;
                     if (take > 0)
                     {
                         ChatMessage[] messages = new ChatMessage[take];
                         int write = take - 1;
                         for (int i = history.Lines.Count - 1; i >= 0 && write >= 0; i--)
                         {
-                            HistoryLine line = history.Lines[i];
-                            if (!line.InChatView)
-                            {
-                                continue;
-                            }
+                            HistoryLine line = history.Lines[index: i];
+                            if (!line.InChatView) continue;
 
                             messages[write--] = new ChatMessage
                             {
                                 Role = line.Key,
                                 Content = line.Content,
-                                Timestamp = line.Timestamp
+                                Timestamp = line.Timestamp,
+                                Sequence = line.Order
                             };
                         }
 
@@ -1564,8 +1656,9 @@ namespace CoreAI.Infrastructure.AiMemory
             {
                 failure = ex;
             }
-            SettleSyncMigration(receipt);
-            if (failure != null) ExceptionDispatchInfo.Capture(failure).Throw();
+
+            SettleSyncMigration(receipt: receipt);
+            if (failure != null) ExceptionDispatchInfo.Capture(source: failure).Throw();
             return result;
         }
 
@@ -1575,58 +1668,48 @@ namespace CoreAI.Infrastructure.AiMemory
         /// </summary>
         private RoleHistory EnsureHistoryLoaded(string roleId, MigrationReceipt receipt)
         {
-            EnsureLegacyFiles(roleId, receipt);
-            using SharedPathStateRegistry<HistoryPathState>.Lease readLease = MutationLocks.Acquire(GetMemoryPath(roleId));
+            EnsureLegacyFiles(roleId: roleId, receipt: receipt);
+            using SharedPathStateRegistry<HistoryPathState>.Lease readLease =
+                MutationLocks.Acquire(path: GetMemoryPath(roleId: roleId));
             long revision = readLease.State.Revision;
-            if (_histories.TryGetValue(roleId, out RoleHistory cached) && cached.Revision == revision)
-            {
+            if (_histories.TryGetValue(key: roleId, value: out RoleHistory cached) && cached.Revision == revision)
                 return cached;
-            }
 
             RoleHistory history = new() { Revision = revision, TrimLogged = cached?.TrimLogged ?? false };
-            string historyPath = GetHistoryPath(roleId);
-            if (File.Exists(historyPath))
-            {
-                LoadHistoryFile(history, historyPath);
-            }
+            string historyPath = GetHistoryPath(roleId: roleId);
+            if (File.Exists(path: historyPath))
+                LoadHistoryFile(history: history, path: historyPath);
             else
-            {
-                MigrateLegacyConversation(roleId, history, receipt);
-            }
+                MigrateLegacyConversation(roleId: roleId, history: history, receipt: receipt);
 
             if (history.LoadFailed && cached != null)
-            {
                 // A peer changed the file but it is temporarily unreadable. Retain our recoverable
                 // cache and retry on the next access; never overwrite an unknown disk snapshot.
-                throw new IOException("The current conversation history could not be reloaded.");
-            }
+                throw new IOException(message: "The current conversation history could not be reloaded.");
 
             long clearedAt = readLease.State.ClearRevision;
             if (cached != null && cached.Revision >= clearedAt)
-            {
                 foreach (HistoryLine local in cached.Lines)
-                {
                     if (!local.Persisted || local.PendingWrite)
                     {
-                        Track(history, local);
+                        Track(history: history, line: local);
                         // Insert the local row at its original position relative to peer commits.
                         // Moving only this row preserves the order of legacy rows with order zero.
                         int index = history.Lines.Count - 1;
-                        while (index > 0 && history.Lines[index - 1].Order > local.Order)
+                        while (index > 0 && history.Lines[index: index - 1].Order > local.Order)
                         {
-                            history.Lines[index] = history.Lines[index - 1];
+                            history.Lines[index: index] = history.Lines[index: index - 1];
                             index--;
                         }
-                        history.Lines[index] = local;
+
+                        history.Lines[index: index] = local;
                         history.NeedsRewrite |= local.PendingWrite;
                     }
-                }
-            }
 
-            TrimRetained(history);
-            RetainHistoryLease(roleId);
-            _histories[roleId] = history;
-            Volatile.Write(ref _residentHistoryCount, _histories.Count);
+            TrimRetained(history: history);
+            RetainHistoryLease(roleId: roleId);
+            _histories[key: roleId] = history;
+            Volatile.Write(location: ref _residentHistoryCount, value: _histories.Count);
             return history;
         }
 
@@ -1635,29 +1718,27 @@ namespace CoreAI.Infrastructure.AiMemory
             string[] rawLines;
             try
             {
-                rawLines = File.ReadAllLines(path);
+                history.FileBytesUpperBound = new FileInfo(fileName: path).Length;
+                rawLines = File.ReadAllLines(path: path);
             }
             catch (Exception ex)
             {
                 // WHY: the file's contents are unknown - it must not be rewritten from memory (see LoadFailed).
                 history.LoadFailed = true;
-                LogStorageFailure("read conversation history", ex);
+                LogStorageFailure(operation: "read conversation history", ex: ex);
                 return;
             }
 
             int unreadable = 0;
             foreach (string raw in rawLines)
             {
-                if (string.IsNullOrWhiteSpace(raw))
-                {
-                    continue;
-                }
+                if (string.IsNullOrWhiteSpace(value: raw)) continue;
 
                 history.FileLineCount++;
                 HistoryLine line = null;
                 try
                 {
-                    line = JsonConvert.DeserializeObject<HistoryLine>(raw, HistoryJson);
+                    line = JsonConvert.DeserializeObject<HistoryLine>(value: raw, settings: HistoryJson);
                 }
                 catch (JsonException)
                 {
@@ -1670,8 +1751,14 @@ namespace CoreAI.Infrastructure.AiMemory
                     continue;
                 }
 
+                if (line.Order == 0)
+                {
+                    // WHY: Old rows come before all rows with an existing positive order.
+                    line.Order = long.MinValue + history.FileLineCount;
+                    history.NeedsRewrite = true;
+                }
                 line.Persisted = true;
-                Track(history, line);
+                Track(history: history, line: line);
             }
 
             if (unreadable > 0)
@@ -1680,6 +1767,7 @@ namespace CoreAI.Infrastructure.AiMemory
                 // skipped, the rest is read, and the file is rewritten from scratch on the next write.
                 history.NeedsRewrite = true;
                 _log?.Warn(
+                    message:
                     $"[FileAgentMemoryStore] Skipped {unreadable} unreadable line(s) in one role's conversation " +
                     "history; the file will be rewritten on the next write.");
             }
@@ -1695,113 +1783,105 @@ namespace CoreAI.Infrastructure.AiMemory
         /// </summary>
         private void MigrateLegacyConversation(string roleId, RoleHistory history, MigrationReceipt receipt)
         {
-            string memoryPath = GetMemoryPath(roleId);
-            if (!File.Exists(memoryPath))
-            {
-                return;
-            }
+            string memoryPath = GetMemoryPath(roleId: roleId);
+            if (!File.Exists(path: memoryPath)) return;
 
             Persisted p;
-            try { _ = JObject.Parse(File.ReadAllText(memoryPath)); }
+            try
+            {
+                _ = JObject.Parse(json: File.ReadAllText(path: memoryPath));
+            }
             catch (JsonException ex)
             {
                 // WHY: independent history appends do not replace an unreadable outer memory document.
-                LogStorageFailure("inspect legacy memory document", ex);
+                LogStorageFailure(operation: "inspect legacy memory document", ex: ex);
                 return;
             }
+
             try
             {
-                p = ReadPersisted(memoryPath);
-                ValidateRecordIdentity(p, roleId);
+                p = ReadPersisted(path: memoryPath);
+                ValidateRecordIdentity(record: p, roleId: roleId);
             }
             catch (Exception ex)
             {
                 // WHY: the v1 document does not read - the conversation inside it is just as unreachable as
                 // the memory. Leave the document alone: TryLoadDetailed reports its state (Failed).
-                LogStorageFailure("migrate legacy conversation", ex);
-                throw new InvalidDataException("Legacy conversation is unreadable; its source was preserved.", ex);
+                LogStorageFailure(operation: "migrate legacy conversation", ex: ex);
+                throw new InvalidDataException(message: "Legacy conversation is unreadable; its source was preserved.",
+                    innerException: ex);
             }
 
-            if (string.IsNullOrEmpty(p.chatHistoryJson) && string.IsNullOrEmpty(p.transcriptEntriesJson))
-            {
-                return;
-            }
+            if (string.IsNullOrEmpty(value: p.chatHistoryJson) &&
+                string.IsNullOrEmpty(value: p.transcriptEntriesJson)) return;
 
             List<ChatMessage> chat = new();
-            if (!string.IsNullOrEmpty(p.chatHistoryJson))
-            {
+            if (!string.IsNullOrEmpty(value: p.chatHistoryJson))
                 try
                 {
-                    ChatMessageArrayWrapper wrapper = JsonUtility.FromJson<ChatMessageArrayWrapper>(p.chatHistoryJson);
-                    if (wrapper.Items != null)
-                    {
-                        chat.AddRange(wrapper.Items);
-                    }
+                    ChatMessageArrayWrapper wrapper =
+                        JsonUtility.FromJson<ChatMessageArrayWrapper>(json: p.chatHistoryJson);
+                    if (wrapper.Items != null) chat.AddRange(collection: wrapper.Items);
                 }
                 catch (Exception ex)
                 {
-                    throw new InvalidDataException("Embedded legacy chat history is corrupt; its source was preserved.", ex);
+                    throw new InvalidDataException(
+                        message: "Embedded legacy chat history is corrupt; its source was preserved.",
+                        innerException: ex);
                 }
-            }
 
             List<ConversationEntry> transcript = new();
-            if (!string.IsNullOrEmpty(p.transcriptEntriesJson))
-            {
+            if (!string.IsNullOrEmpty(value: p.transcriptEntriesJson))
                 try
                 {
                     List<ConversationEntry> loaded =
-                        JsonConvert.DeserializeObject<List<ConversationEntry>>(p.transcriptEntriesJson);
-                    if (loaded != null)
-                    {
-                        transcript.AddRange(loaded);
-                    }
+                        JsonConvert.DeserializeObject<List<ConversationEntry>>(value: p.transcriptEntriesJson);
+                    if (loaded != null) transcript.AddRange(collection: loaded);
                 }
                 catch (Exception ex)
                 {
-                    throw new InvalidDataException("Embedded legacy transcript is corrupt; its source was preserved.", ex);
+                    throw new InvalidDataException(
+                        message: "Embedded legacy transcript is corrupt; its source was preserved.",
+                        innerException: ex);
                 }
-            }
 
             int chatCursor = 0;
             foreach (ConversationEntry entry in transcript)
             {
-                if (entry == null)
-                {
-                    continue;
-                }
+                if (entry == null) continue;
 
-                bool isChat = chatCursor < chat.Count && SameMessage(chat[chatCursor], entry);
-                if (isChat)
-                {
-                    chatCursor++;
-                }
+                bool isChat = chatCursor < chat.Count && SameMessage(message: chat[index: chatCursor], entry: entry);
+                if (isChat) chatCursor++;
 
-                Track(history, new HistoryLine
+                Track(history: history, line: new HistoryLine
                 {
                     Kind = (int)entry.Kind,
                     Key = entry.Key ?? "",
                     Content = entry.Content ?? "",
-                    CallId = string.IsNullOrEmpty(entry.CallId) ? null : entry.CallId,
-                    Timestamp = NormalizeToUnixSeconds(entry.Timestamp),
+                    CallId = string.IsNullOrEmpty(value: entry.CallId) ? null : entry.CallId,
+                    Timestamp = NormalizeToUnixSeconds(timestamp: entry.Timestamp),
                     IsChatMessage = isChat
                 });
             }
 
             for (; chatCursor < chat.Count; chatCursor++)
             {
-                ChatMessage message = chat[chatCursor];
-                Track(history, new HistoryLine
+                ChatMessage message = chat[index: chatCursor];
+                Track(history: history, line: new HistoryLine
                 {
-                    Kind = (int)MapSpeakerKind(message.Role),
+                    Kind = (int)MapSpeakerKind(role: message.Role),
                     Key = message.Role ?? "",
                     Content = message.Content ?? "",
-                    Timestamp = NormalizeToUnixSeconds(message.Timestamp),
+                    Timestamp = NormalizeToUnixSeconds(timestamp: message.Timestamp),
                     IsChatMessage = true
                 });
             }
 
-            TrimRetained(history);
-            RewriteHistoryFile(roleId, history);
+            for (int i = 0; i < history.Lines.Count; i++)
+                history.Lines[index: i].Order = long.MinValue + i + 1;
+
+            TrimRetained(history: history);
+            RewriteHistoryFile(roleId: roleId, history: history);
             receipt?.ObserveMutation();
 
             // WHY: the conversation now lives in its own file; the memory document is rewritten without the
@@ -1809,17 +1889,19 @@ namespace CoreAI.Infrastructure.AiMemory
             p.chatHistoryJson = null;
             p.transcriptEntriesJson = null;
             p.roleId = roleId;
-            AtomicWriteAllText(memoryPath, JsonUtility.ToJson(p));
+            AtomicWriteAllText(path: memoryPath, contents: JsonUtility.ToJson(obj: p));
             receipt?.ObserveMutation();
-            _log?.Info("[FileAgentMemoryStore] Migrated one role's conversation from the v1 memory document " +
-                       "into its own history file.");
+            _log?.Info(message: "[FileAgentMemoryStore] Migrated one role's conversation from the v1 memory document " +
+                                "into its own history file.");
         }
 
         private static bool SameMessage(ChatMessage message, ConversationEntry entry)
         {
-            return string.Equals(message.Role ?? "", entry.Key ?? "", StringComparison.Ordinal) &&
-                   string.Equals(message.Content ?? "", entry.Content ?? "", StringComparison.Ordinal) &&
-                   NormalizeToUnixSeconds(message.Timestamp) == NormalizeToUnixSeconds(entry.Timestamp);
+            return string.Equals(a: message.Role ?? "", b: entry.Key ?? "", comparisonType: StringComparison.Ordinal) &&
+                   string.Equals(a: message.Content ?? "", b: entry.Content ?? "",
+                       comparisonType: StringComparison.Ordinal) &&
+                   NormalizeToUnixSeconds(timestamp: message.Timestamp) ==
+                   NormalizeToUnixSeconds(timestamp: entry.Timestamp);
         }
 
         /// <summary>
@@ -1834,10 +1916,8 @@ namespace CoreAI.Infrastructure.AiMemory
 
         private static ConversationEntryKind MapSpeakerKind(string role)
         {
-            if (string.Equals(role, "assistant", StringComparison.OrdinalIgnoreCase))
-            {
+            if (string.Equals(a: role, b: "assistant", comparisonType: StringComparison.OrdinalIgnoreCase))
                 return ConversationEntryKind.Assistant;
-            }
 
             return ConversationEntryKind.User;
         }
@@ -1850,21 +1930,29 @@ namespace CoreAI.Infrastructure.AiMemory
 
         private void AppendHistoryLine(string roleId, HistoryLine line)
         {
+            using RuntimeLongFrame.Measurement work = RuntimeLongFrame.Measure(work: RuntimeFrameWork.HistoryWrite);
             EnsureDir();
-            byte[] bytes = new UTF8Encoding(false).GetBytes(JsonConvert.SerializeObject(line, HistoryJson) + "\n");
-            using FileStream file = new(GetHistoryPath(roleId), FileMode.OpenOrCreate, FileAccess.Write, FileShare.Read);
+            byte[] bytes =
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(
+                    s: JsonConvert.SerializeObject(value: line, settings: HistoryJson) + "\n");
+            using FileStream file = new(path: GetHistoryPath(roleId: roleId), mode: FileMode.OpenOrCreate,
+                access: FileAccess.Write,
+                share: FileShare.Read);
             long originalLength = file.Length;
+            if (originalLength > MaxRetainedHistoryBytes - bytes.Length)
+                throw new IOException(message: "The existing history file is too large to append safely.");
+
             try
             {
                 file.Position = originalLength;
-                file.Write(bytes, 0, bytes.Length);
+                file.Write(array: bytes, offset: 0, count: bytes.Length);
                 file.Flush();
             }
             catch
             {
                 // A failed write may have appended a partial JSON record. Restore the last durable
                 // boundary before allowing a retry, otherwise a later append could duplicate it.
-                file.SetLength(originalLength);
+                file.SetLength(value: originalLength);
                 throw;
             }
         }
@@ -1872,20 +1960,21 @@ namespace CoreAI.Infrastructure.AiMemory
         /// <summary>Rewrites the conversation file from memory: only the rows meant for the disk.</summary>
         private void RewriteHistoryFile(string roleId, RoleHistory history)
         {
+            using RuntimeLongFrame.Measurement work = RuntimeLongFrame.Measure(work: RuntimeFrameWork.HistoryWrite);
             EnsureDir();
-            StringBuilder sb = new(history.PersistedCount * 128);
+            StringBuilder sb = new(capacity: history.PersistedCount * 128);
+            long bytesUpperBound = HistoryPreambleBytes;
             foreach (HistoryLine line in history.Lines)
             {
-                if (!line.Persisted)
-                {
-                    continue;
-                }
+                if (!line.Persisted) continue;
 
-                sb.Append(JsonConvert.SerializeObject(line, HistoryJson)).Append('\n');
+                sb.Append(value: JsonConvert.SerializeObject(value: line, settings: HistoryJson)).Append(value: '\n');
+                bytesUpperBound += line.RetentionBytes;
             }
 
-            AtomicWriteAllText(GetHistoryPath(roleId), sb.ToString());
+            AtomicWriteAllText(path: GetHistoryPath(roleId: roleId), contents: sb.ToString());
             history.FileLineCount = history.PersistedCount;
+            history.FileBytesUpperBound = bytesUpperBound;
             history.NeedsRewrite = false;
         }
 
@@ -1895,23 +1984,34 @@ namespace CoreAI.Infrastructure.AiMemory
 
         private string GetMemoryPath(string roleId)
         {
-            return EnsureWithinRoot(Path.Combine(_dir, $"{SanitizedFileStem(roleId)}.json"));
+            return EnsureWithinRoot(combinedPath: Path.Combine(path1: _dir,
+                path2: $"{SanitizedFileStem(roleId: roleId)}.json"));
         }
 
         private string GetHistoryPath(string roleId)
         {
-            return EnsureWithinRoot(Path.Combine(_dir, $"{SanitizedFileStem(roleId)}.history.jsonl"));
+            return EnsureWithinRoot(combinedPath: Path.Combine(path1: _dir,
+                path2: $"{SanitizedFileStem(roleId: roleId)}.history.jsonl"));
         }
 
         private MutationLease GetMutationGate(string roleId)
         {
             lock (_lifeLock)
             {
-                if (_disposed) throw new ObjectDisposedException(nameof(FileAgentMemoryStore));
+                if (_disposed) throw new ObjectDisposedException(objectName: nameof(FileAgentMemoryStore));
                 _activeOperations++;
             }
-            try { return new MutationLease(this, MutationLocks.Acquire(GetMemoryPath(roleId))); }
-            catch { ExitOperation(); throw; }
+
+            try
+            {
+                return new MutationLease(owner: this,
+                    lease: MutationLocks.Acquire(path: GetMemoryPath(roleId: roleId)));
+            }
+            catch
+            {
+                ExitOperation();
+                throw;
+            }
         }
 
         private sealed class MutationLease : IDisposable
@@ -1919,15 +2019,38 @@ namespace CoreAI.Infrastructure.AiMemory
             private FileAgentMemoryStore _owner;
             private readonly SharedPathStateRegistry<HistoryPathState>.Lease _lease;
             private bool _held;
+
             internal MutationLease(FileAgentMemoryStore owner, SharedPathStateRegistry<HistoryPathState>.Lease lease)
-            { _owner = owner; _lease = lease; }
-            internal void Wait() { _lease.State.Gate.Wait(); _held = true; }
+            {
+                _owner = owner;
+                _lease = lease;
+            }
+
+            internal void Wait()
+            {
+                _lease.State.Gate.Wait();
+                _held = true;
+            }
+
             internal async Task WaitAsync(CancellationToken token)
-            { await _lease.State.Gate.WaitAsync(token).ConfigureAwait(false); _held = true; }
-            internal void Release() { if (_held) { _held = false; _lease.State.Gate.Release(); } }
+            {
+                await _lease.State.Gate.WaitAsync(cancellationToken: token)
+                    .ConfigureAwait(continueOnCapturedContext: false);
+                _held = true;
+            }
+
+            internal void Release()
+            {
+                if (_held)
+                {
+                    _held = false;
+                    _lease.State.Gate.Release();
+                }
+            }
+
             public void Dispose()
             {
-                FileAgentMemoryStore owner = Interlocked.Exchange(ref _owner, null);
+                FileAgentMemoryStore owner = Interlocked.Exchange(location1: ref _owner, value: null);
                 if (owner == null) return;
                 Release();
                 _lease.Dispose();
@@ -1937,12 +2060,12 @@ namespace CoreAI.Infrastructure.AiMemory
 
         private long AdvanceHistoryRevision(string roleId)
         {
-            return ++_historyLeases[roleId].State.Revision;
+            return ++_historyLeases[key: roleId].State.Revision;
         }
 
         private void RetainHistoryLease(string roleId)
         {
-            if (_historyLeases.ContainsKey(roleId)) return;
+            if (_historyLeases.ContainsKey(key: roleId)) return;
             if (_historyLeases.Count >= _maxResidentHistories)
             {
                 string victim = null;
@@ -1951,31 +2074,48 @@ namespace CoreAI.Infrastructure.AiMemory
                     bool evictable = !pair.Value.LoadFailed;
                     foreach (HistoryLine line in pair.Value.Lines)
                         evictable &= line.Persisted && !line.PendingWrite;
-                    if (evictable) { victim = pair.Key; break; }
+                    if (evictable)
+                    {
+                        victim = pair.Key;
+                        break;
+                    }
                 }
+
                 if (victim == null)
-                    throw new InvalidOperationException("Resident history capacity contains unsaved or transient data; persist or clear a partition before admitting another.");
-                _histories.Remove(victim);
-                ReleaseHistoryLease(victim);
+                    throw new InvalidOperationException(
+                        message:
+                        "Resident history capacity contains unsaved or transient data; persist or clear a partition before admitting another.");
+                _histories.Remove(key: victim);
+                ReleaseHistoryLease(roleId: victim);
             }
-            _historyLeases[roleId] = MutationLocks.Acquire(GetMemoryPath(roleId));
+
+            _historyLeases[key: roleId] = MutationLocks.Acquire(path: GetMemoryPath(roleId: roleId));
         }
 
         private void ReleaseHistoryLease(string roleId)
         {
-            if (_historyLeases.TryGetValue(roleId, out SharedPathStateRegistry<HistoryPathState>.Lease lease))
-            { _historyLeases.Remove(roleId); lease.Dispose(); }
-            Volatile.Write(ref _residentHistoryCount, _histories.Count);
+            if (_historyLeases.TryGetValue(key: roleId,
+                    value: out SharedPathStateRegistry<HistoryPathState>.Lease lease))
+            {
+                _historyLeases.Remove(key: roleId);
+                lease.Dispose();
+            }
+
+            Volatile.Write(location: ref _residentHistoryCount, value: _histories.Count);
         }
 
         private string EnsureWithinRoot(string combinedPath)
         {
-            string root = Path.GetFullPath(_dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                + Path.DirectorySeparatorChar;
-            string fullPath = Path.GetFullPath(combinedPath);
-            StringComparison comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (!fullPath.StartsWith(root, comparison))
-                throw new InvalidOperationException("[FileAgentMemoryStore] Role id resolves outside the store root.");
+            string root = Path.GetFullPath(path: _dir)
+                              .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                          + Path.DirectorySeparatorChar;
+            string fullPath = Path.GetFullPath(path: combinedPath);
+            StringComparison comparison = Path.DirectorySeparatorChar == '\\'
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            if (!fullPath.StartsWith(value: root, comparisonType: comparison))
+                throw new InvalidOperationException(
+                    message: "[FileAgentMemoryStore] Role id resolves outside the store root.");
             return fullPath;
         }
 
@@ -1999,6 +2139,7 @@ namespace CoreAI.Infrastructure.AiMemory
         }
 
         private bool _resourcesReleased;
+
         private void ReleaseResources()
         {
             if (_resourcesReleased) return;
@@ -2006,43 +2147,48 @@ namespace CoreAI.Infrastructure.AiMemory
             _histories.Clear();
             foreach (SharedPathStateRegistry<HistoryPathState>.Lease lease in _historyLeases.Values) lease.Dispose();
             _historyLeases.Clear();
-            Volatile.Write(ref _residentHistoryCount, 0);
+            Volatile.Write(location: ref _residentHistoryCount, value: 0);
             _gate.Dispose();
         }
 
-        private static string SanitizedFileStem(string roleId) => AgentMemoryFileKey.FileStem(roleId);
+        private static string SanitizedFileStem(string roleId)
+        {
+            return AgentMemoryFileKey.FileStem(roleId: roleId);
+        }
 
         private static void ValidateRecordIdentity(Persisted record, string roleId)
         {
-            if (record.roleId != null && !string.Equals(record.roleId, roleId, StringComparison.Ordinal))
-                throw new InvalidDataException("Memory record identity does not match its requested key.");
+            if (record.roleId != null &&
+                !string.Equals(a: record.roleId, b: roleId, comparisonType: StringComparison.Ordinal))
+                throw new InvalidDataException(message: "Memory record identity does not match its requested key.");
         }
 
         private void EnsureLegacyFiles(string roleId, MigrationReceipt receipt)
         {
-            AgentMemoryFileKey.MigrateLegacy(_dir, roleId, ".json", path =>
+            AgentMemoryFileKey.MigrateLegacy(directory: _dir, roleId: roleId, extension: ".json", path =>
             {
-                Persisted record = ReadPersisted(path);
-                ValidateRecordIdentity(record, roleId);
-                if (string.IsNullOrEmpty(record.roleId) && !AgentMemoryFileKey.CanAdoptUntaggedLegacy(roleId, path, ".json"))
-                    throw new InvalidDataException("Legacy memory identity is ambiguous; explicit identity repair is required.");
-            }, receipt, null);
-            AgentMemoryFileKey.MigrateLegacy(_dir, roleId, ".history.jsonl", path =>
+                Persisted record = ReadPersisted(path: path);
+                ValidateRecordIdentity(record: record, roleId: roleId);
+                if (string.IsNullOrEmpty(value: record.roleId) &&
+                    !AgentMemoryFileKey.CanAdoptUntaggedLegacy(roleId: roleId, path: path, extension: ".json"))
+                    throw new InvalidDataException(
+                        message: "Legacy memory identity is ambiguous; explicit identity repair is required.");
+            }, receipt: receipt, beforeMutation: null);
+            AgentMemoryFileKey.MigrateLegacy(directory: _dir, roleId: roleId, extension: ".history.jsonl", path =>
             {
-                if (!AgentMemoryFileKey.CanAdoptUntaggedLegacy(roleId, path, ".history.jsonl"))
-                    throw new InvalidDataException("Legacy history identity is ambiguous; explicit identity repair is required.");
-                foreach (string line in File.ReadLines(path))
-                    if (!string.IsNullOrWhiteSpace(line) && JsonConvert.DeserializeObject<HistoryLine>(line, HistoryJson) == null)
-                        throw new InvalidDataException("Legacy history contains an invalid record.");
-            }, receipt, null);
+                if (!AgentMemoryFileKey.CanAdoptUntaggedLegacy(roleId: roleId, path: path, extension: ".history.jsonl"))
+                    throw new InvalidDataException(
+                        message: "Legacy history identity is ambiguous; explicit identity repair is required.");
+                foreach (string line in File.ReadLines(path: path))
+                    if (!string.IsNullOrWhiteSpace(value: line) &&
+                        JsonConvert.DeserializeObject<HistoryLine>(value: line, settings: HistoryJson) == null)
+                        throw new InvalidDataException(message: "Legacy history contains an invalid record.");
+            }, receipt: receipt, beforeMutation: null);
         }
 
         private void EnsureDir()
         {
-            if (!Directory.Exists(_dir))
-            {
-                Directory.CreateDirectory(_dir);
-            }
+            if (!Directory.Exists(path: _dir)) Directory.CreateDirectory(path: _dir);
         }
 
         /// <summary>
@@ -2052,12 +2198,9 @@ namespace CoreAI.Infrastructure.AiMemory
         /// </summary>
         private static string SerializeVersions(AgentMemoryVersionSnapshot[] versions)
         {
-            if (versions == null || versions.Length == 0)
-            {
-                return "";
-            }
+            if (versions == null || versions.Length == 0) return "";
 
-            return JsonConvert.SerializeObject(versions, CompactJson);
+            return JsonConvert.SerializeObject(value: versions, settings: CompactJson);
         }
 
         /// <summary>
@@ -2067,18 +2210,16 @@ namespace CoreAI.Infrastructure.AiMemory
         /// </summary>
         private AgentMemoryVersionSnapshot[] DeserializeVersions(string versionsJson)
         {
-            if (string.IsNullOrWhiteSpace(versionsJson))
-            {
-                return null;
-            }
+            if (string.IsNullOrWhiteSpace(value: versionsJson)) return null;
 
             try
             {
-                return JsonConvert.DeserializeObject<AgentMemoryVersionSnapshot[]>(versionsJson);
+                return JsonConvert.DeserializeObject<AgentMemoryVersionSnapshot[]>(value: versionsJson);
             }
             catch (Exception ex)
             {
-                throw new InvalidDataException("Embedded memory versions are corrupt; the document was preserved.", ex);
+                throw new InvalidDataException(
+                    message: "Embedded memory versions are corrupt; the document was preserved.", innerException: ex);
             }
         }
 
@@ -2088,39 +2229,30 @@ namespace CoreAI.Infrastructure.AiMemory
         /// </summary>
         private static void AtomicWriteAllText(string path, string contents)
         {
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
-            {
-                Directory.CreateDirectory(dir);
-            }
+            string dir = Path.GetDirectoryName(path: path);
+            if (!string.IsNullOrEmpty(value: dir) && !Directory.Exists(path: dir)) Directory.CreateDirectory(path: dir);
 
             string tmpPath = path + ".tmp";
-            File.WriteAllText(tmpPath, contents, Encoding.UTF8);
+            File.WriteAllText(path: tmpPath, contents: contents, encoding: Encoding.UTF8);
 
             try
             {
-                if (File.Exists(path))
-                {
-                    File.Replace(tmpPath, path, null);
-                }
+                if (File.Exists(path: path))
+                    File.Replace(sourceFileName: tmpPath, destinationFileName: path, destinationBackupFileName: null);
                 else
-                {
-                    File.Move(tmpPath, path);
-                }
+                    File.Move(sourceFileName: tmpPath, destFileName: path);
             }
             catch
             {
-                if (File.Exists(tmpPath))
-                {
+                if (File.Exists(path: tmpPath))
                     try
                     {
-                        File.Delete(tmpPath);
+                        File.Delete(path: tmpPath);
                     }
                     catch
                     {
                         /* best-effort cleanup */
                     }
-                }
 
                 throw;
             }
@@ -2134,10 +2266,8 @@ namespace CoreAI.Infrastructure.AiMemory
         private void QueueFlush()
         {
             if (!CoreAiWebGlPersistence.Sync())
-            {
-                _log?.Warn("[FileAgentMemoryStore] This browser page has no durable storage armed; the last " +
-                           "write will not survive a reload.");
-            }
+                _log?.Warn(message: "[FileAgentMemoryStore] This browser page has no durable storage armed; the last " +
+                                    "write will not survive a reload.");
         }
 
         private void LogStorageFailure(string operation, Exception ex, bool warning = false)
@@ -2146,13 +2276,9 @@ namespace CoreAI.Infrastructure.AiMemory
             // filesystem path. Report only the operation and exception kind so logs disclose neither.
             string message = $"[FileAgentMemoryStore] Failed to {operation} ({ex.GetType().Name}).";
             if (warning)
-            {
-                _log?.Warn(message);
-            }
+                _log?.Warn(message: message);
             else
-            {
-                _log?.Error(message);
-            }
+                _log?.Error(message: message);
         }
 
         #endregion

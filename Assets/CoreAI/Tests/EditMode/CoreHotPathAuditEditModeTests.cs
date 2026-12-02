@@ -40,13 +40,13 @@ namespace CoreAI.Core.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         // ------------------------------------------------------------------------------------
@@ -67,7 +67,7 @@ namespace CoreAI.Core.Tests.EditMode
         public void TimeoutDecorator_AsynchronousChunks_AddNoHeapTrafficPerChunk()
         {
 #if UNITY_5_3_OR_NEWER
-            Assert.Ignore("Allocation accounting is asserted on the portable .NET leg of the suite.");
+            Assert.Ignore(message: "Allocation accounting is asserted on the portable .NET leg of the suite.");
 #else
             const int chunks = 4000;
             SingleThreadPump pump = new();
@@ -99,49 +99,53 @@ namespace CoreAI.Core.Tests.EditMode
         {
             ManualMoveClient inner = new();
             PendingDelayMarshaler clock = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 60f, clock);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 60f, asyncMarshaler: clock);
             SingleThreadPump pump = new();
             SynchronizationContext previous = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(pump);
+            SynchronizationContext.SetSynchronizationContext(syncContext: pump);
             try
             {
-                IAsyncEnumerator<LlmStreamChunk> stream = sut.CompleteStreamingAsync(Req()).GetAsyncEnumerator();
+                IAsyncEnumerator<LlmStreamChunk> stream =
+                    sut.CompleteStreamingAsync(request: Req()).GetAsyncEnumerator();
                 Task<bool> first = stream.MoveNextAsync().AsTask();
                 pump.DrainUntil(() => inner.PendingMoves == 1);
-                Assert.IsFalse(first.IsCompleted, "the first move is pending, so the loop is parked on the race");
+                Assert.IsFalse(condition: first.IsCompleted,
+                    message: "the first move is pending, so the loop is parked on the race");
 
                 clock.ReleaseAll();
                 pump.DrainUntil(() => inner.Token.IsCancellationRequested);
-                Assert.IsFalse(first.IsCompleted, "the deadline fired but the parked loop has not resumed yet");
+                Assert.IsFalse(condition: first.IsCompleted,
+                    message: "the deadline fired but the parked loop has not resumed yet");
 
                 // The inner answers in the same instant the deadline fires: its move completes BEFORE the
                 // loop gets to observe the lost race.
-                inner.CompletePendingMove(true, new LlmStreamChunk { Text = "late" });
+                inner.CompletePendingMove(hasNext: true, chunk: new LlmStreamChunk { Text = "late" });
                 pump.DrainUntil(() => first.IsCompleted);
 
-                Assert.IsTrue(first.Result);
-                Assert.AreEqual("late", stream.Current.Text,
-                    "an answer that already exists must win over reporting a timeout");
+                Assert.IsTrue(condition: first.Result);
+                Assert.AreEqual(expected: "late", actual: stream.Current.Text,
+                    message: "an answer that already exists must win over reporting a timeout");
 
                 Task<bool> second = stream.MoveNextAsync().AsTask();
                 pump.DrainUntil(() => second.IsCompleted);
-                Assert.IsTrue(second.Result);
-                Assert.AreEqual(LlmErrorCode.Timeout, stream.Current.ErrorCode,
-                    "with the deadline already passed, the next stall is the library timeout");
+                Assert.IsTrue(condition: second.Result);
+                Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: stream.Current.ErrorCode,
+                    message: "with the deadline already passed, the next stall is the library timeout");
 
                 Task<bool> third = stream.MoveNextAsync().AsTask();
                 pump.DrainUntil(() => third.IsCompleted);
-                Assert.IsFalse(third.Result);
+                Assert.IsFalse(condition: third.Result);
 
                 Task disposal = stream.DisposeAsync().AsTask();
                 pump.DrainUntil(() => disposal.IsCompleted);
-                Assert.AreEqual(0, inner.DisposeCount, "an abandoned move keeps the inner enumerator undisposed");
-                inner.CompletePendingMove(false, null);
+                Assert.AreEqual(expected: 0, actual: inner.DisposeCount,
+                    message: "an abandoned move keeps the inner enumerator undisposed");
+                inner.CompletePendingMove(hasNext: false, chunk: null);
                 pump.DrainUntil(() => inner.DisposeCount == 1);
             }
             finally
             {
-                SynchronizationContext.SetSynchronizationContext(previous);
+                SynchronizationContext.SetSynchronizationContext(syncContext: previous);
             }
         }
 
@@ -153,7 +157,7 @@ namespace CoreAI.Core.Tests.EditMode
         public void QueuedOrchestrator_ParkedReader_AddsNoHeapTrafficPerChunk()
         {
 #if UNITY_5_3_OR_NEWER
-            Assert.Ignore("Allocation accounting is asserted on the portable .NET leg of the suite.");
+            Assert.Ignore(message: "Allocation accounting is asserted on the portable .NET leg of the suite.");
 #else
             const int chunks = 4000;
             SingleThreadPump pump = new();
@@ -172,12 +176,12 @@ namespace CoreAI.Core.Tests.EditMode
 #endif
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void QueueWriter_AvailableCapacity_AllocatesNothingPerChunk(bool cancellable)
         {
 #if UNITY_5_3_OR_NEWER
-            Assert.Ignore("Allocation accounting is asserted on the portable .NET leg of the suite.");
+            Assert.Ignore(message: "Allocation accounting is asserted on the portable .NET leg of the suite.");
 #else
             const int chunks = 4000;
             QueuedAiOrchestrator.AsyncChunkQueue queue = new(1, 1024);
@@ -200,12 +204,14 @@ namespace CoreAI.Core.Tests.EditMode
         {
             for (int index = 0; index < chunks; index++)
             {
-                ValueTask write = queue.WriteAsync(chunk, token);
+                ValueTask write = queue.WriteAsync(chunk: chunk, cancellationToken: token);
                 if (!write.IsCompletedSuccessfully)
-                    throw new InvalidOperationException("A write to an empty queue with capacity must complete synchronously.");
+                    throw new InvalidOperationException(
+                        message: "A write to an empty queue with capacity must complete synchronously.");
                 write.GetAwaiter().GetResult();
-                if (!queue.TryTake(out LlmStreamChunk taken) || !ReferenceEquals(chunk, taken))
-                    throw new InvalidOperationException("Each available-capacity write must deliver its original chunk.");
+                if (!queue.TryTake(chunk: out LlmStreamChunk taken) || !ReferenceEquals(objA: chunk, objB: taken))
+                    throw new InvalidOperationException(
+                        message: "Each available-capacity write must deliver its original chunk.");
             }
         }
 
@@ -222,15 +228,14 @@ namespace CoreAI.Core.Tests.EditMode
             ScriptedChunkSource source = new();
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in QueuedAiOrchestrator.ReadStreamingQueue(source))
-            {
-                chunks.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in QueuedAiOrchestrator.ReadStreamingQueue(queue: source))
+                chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count,
-                "the terminal chunk written just before completion was dropped by the queue reader");
-            Assert.IsTrue(chunks[0].IsDone);
-            Assert.AreEqual(0, source.Parks, "once completion is observed the reader must not park");
+            Assert.AreEqual(expected: 1, actual: chunks.Count,
+                message: "the terminal chunk written just before completion was dropped by the queue reader");
+            Assert.IsTrue(condition: chunks[index: 0].IsDone);
+            Assert.AreEqual(expected: 0, actual: source.Parks,
+                message: "once completion is observed the reader must not park");
         }
 
         // ------------------------------------------------------------------------------------
@@ -240,107 +245,112 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void CallSkillTool_LiveCatalog_BuildsToolBindingsOncePerCatalogVersion()
         {
-            CountingTool tool = new("count_me");
+            CountingTool tool = new(name: "count_me");
             MutableSkillCatalog catalog = new();
-            catalog.AddOrReplace(new SkillSet("Counting", "counts", tool));
-            ILlmTool callSkillTool = CallSkillToolLlmTool.Create(catalog);
+            catalog.AddOrReplace(skill: new SkillSet(name: "Counting", description: "counts", tool));
+            ILlmTool callSkillTool = CallSkillToolLlmTool.Create(skills: catalog);
             int afterConstruction = tool.FunctionsCreated;
 
             ISkillSetMetaLlmTool meta = (ISkillSetMetaLlmTool)callSkillTool;
             IResolvedLlmToolCallProvider provider = (IResolvedLlmToolCallProvider)callSkillTool;
             for (int i = 0; i < 25; i++)
             {
-                Assert.IsTrue(meta.ContainsSkillTool("count_me"));
-                Assert.IsTrue(provider.TryResolveInvocation(Args("count_me", "{\"input\":\"x\"}"), out _, out string error),
-                    error);
+                Assert.IsTrue(condition: meta.ContainsSkillTool(toolName: "count_me"));
+                Assert.IsTrue(
+                    condition: provider.TryResolveInvocation(
+                        arguments: Args(toolName: "count_me", argumentsJson: "{\"input\":\"x\"}"), invocation: out _,
+                        error: out string error),
+                    message: error);
             }
 
-            Assert.AreEqual(afterConstruction + 1, tool.FunctionsCreated,
-                "the live tool map is built once and reused while the catalog version stands still; it used " +
-                "to be rebuilt - every skill tool's MEAI function re-created by reflection - on every call");
+            Assert.AreEqual(expected: afterConstruction + 1, actual: tool.FunctionsCreated,
+                message: "the live tool map is built once and reused while the catalog version stands still; it used " +
+                         "to be rebuilt - every skill tool's MEAI function re-created by reflection - on every call");
 
-            catalog.AddOrReplace(new SkillSet("Other", "other", new CountingTool("other_tool")));
-            Assert.IsTrue(meta.ContainsSkillTool("other_tool"), "a catalog change is visible on the next call");
+            catalog.AddOrReplace(skill: new SkillSet(name: "Other", description: "other",
+                new CountingTool(name: "other_tool")));
+            Assert.IsTrue(condition: meta.ContainsSkillTool(toolName: "other_tool"),
+                message: "a catalog change is visible on the next call");
             int afterChange = tool.FunctionsCreated;
-            for (int i = 0; i < 25; i++)
-            {
-                Assert.IsTrue(meta.ContainsSkillTool("count_me"));
-            }
+            for (int i = 0; i < 25; i++) Assert.IsTrue(condition: meta.ContainsSkillTool(toolName: "count_me"));
 
-            Assert.AreEqual(afterChange, tool.FunctionsCreated, "no rebuild without a catalog change");
+            Assert.AreEqual(expected: afterChange, actual: tool.FunctionsCreated,
+                message: "no rebuild without a catalog change");
         }
 
         [Test]
         public void ReadSkill_LiveCatalog_IndexesOncePerCatalogVersion_AndCachesItsSchema()
         {
-            CountingTool tool = new("count_me");
+            CountingTool tool = new(name: "count_me");
             MutableSkillCatalog catalog = new();
-            catalog.AddOrReplace(new SkillSet("Counting", "counts", tool));
-            ILlmTool readSkill = ReadSkillLlmTool.Create(catalog);
+            catalog.AddOrReplace(skill: new SkillSet(name: "Counting", description: "counts", tool));
+            ILlmTool readSkill = ReadSkillLlmTool.Create(skills: catalog);
             int afterConstruction = tool.FunctionsCreated;
 
             ISkillSetMetaLlmTool meta = (ISkillSetMetaLlmTool)readSkill;
-            for (int i = 0; i < 25; i++)
-            {
-                Assert.IsTrue(meta.ContainsSkillTool("count_me"));
-            }
+            for (int i = 0; i < 25; i++) Assert.IsTrue(condition: meta.ContainsSkillTool(toolName: "count_me"));
 
-            Assert.AreEqual(afterConstruction + 1, tool.FunctionsCreated,
-                "the live skill index is built once per catalog version");
+            Assert.AreEqual(expected: afterConstruction + 1, actual: tool.FunctionsCreated,
+                message: "the live skill index is built once per catalog version");
 
             string schema = readSkill.ParametersSchema;
-            Assert.AreSame(schema, readSkill.ParametersSchema,
+            Assert.AreSame(expected: schema, actual: readSkill.ParametersSchema,
+                message:
                 "read_skill's schema is derived by reflection from a fixed delegate; it is read several times " +
                 "per request and must be computed once");
-            StringAssert.Contains("skill_name", schema);
+            StringAssert.Contains(expected: "skill_name", actual: schema);
         }
 
         [Test]
         public async Task ResolvedSkillCall_KeepsItsParsedArguments_ForSignatureAndInvocation()
         {
-            RecordingJsonTool tool = new("echo_json");
+            RecordingJsonTool tool = new(name: "echo_json");
             MutableSkillCatalog catalog = new();
-            catalog.AddOrReplace(new SkillSet("Echo", "echoes", tool));
+            catalog.AddOrReplace(skill: new SkillSet(name: "Echo", description: "echoes", tool));
             IResolvedLlmToolCallProvider provider =
-                (IResolvedLlmToolCallProvider)CallSkillToolLlmTool.Create(catalog);
+                (IResolvedLlmToolCallProvider)CallSkillToolLlmTool.Create(skills: catalog);
             const string json = "{ \"b\" : [1, 2], \"a\": {\"k\": \"v\"}, \"n\": 3, \"s\": \"text\" }";
 
-            Assert.IsTrue(provider.TryResolveInvocation(Args("echo_json", json),
-                out ResolvedLlmToolInvocation invocation, out string error), error);
+            Assert.IsTrue(condition: provider.TryResolveInvocation(
+                arguments: Args(toolName: "echo_json", argumentsJson: json),
+                invocation: out ResolvedLlmToolInvocation invocation, error: out string error), message: error);
 
             IDictionary<string, object> arguments = invocation.Arguments;
-            Assert.AreEqual("[1,2]", arguments["b"], "nested tokens normalize to compact JSON strings");
-            Assert.AreEqual("{\"k\":\"v\"}", arguments["a"]);
-            Assert.AreEqual(3L, arguments["n"]);
-            Assert.AreEqual("text", arguments["s"]);
-            CollectionAssert.AreEquivalent(arguments.Keys, invocation.Arguments.Keys,
-                "the argument view can be taken more than once");
+            Assert.AreEqual(expected: "[1,2]", actual: arguments[key: "b"],
+                message: "nested tokens normalize to compact JSON strings");
+            Assert.AreEqual(expected: "{\"k\":\"v\"}", actual: arguments[key: "a"]);
+            Assert.AreEqual(expected: 3L, actual: arguments[key: "n"]);
+            Assert.AreEqual(expected: "text", actual: arguments[key: "s"]);
+            CollectionAssert.AreEquivalent(expected: arguments.Keys, actual: invocation.Arguments.Keys,
+                message: "the argument view can be taken more than once");
 
-            await invocation.InvokeAsync(CancellationToken.None);
-            Assert.AreEqual(JObject.Parse(json).ToString(Formatting.None), tool.LastArgumentsJson,
-                "a JSON-invocable tool still receives the compact form of exactly what the model sent");
+            await invocation.InvokeAsync(cancellationToken: CancellationToken.None);
+            Assert.AreEqual(expected: JObject.Parse(json: json).ToString(formatting: Formatting.None),
+                actual: tool.LastArgumentsJson,
+                message: "a JSON-invocable tool still receives the compact form of exactly what the model sent");
         }
 
         [Test]
         public void MutableSkillCatalog_VersionMovesOnlyWhenTheCatalogChanges()
         {
             MutableSkillCatalog catalog = new();
-            Assert.AreEqual(0, catalog.Version);
+            Assert.AreEqual(expected: 0, actual: catalog.Version);
 
-            catalog.AddOrReplace(null);
-            Assert.AreEqual(0, catalog.Version, "a rejected add is not a change");
+            catalog.AddOrReplace(skill: null);
+            Assert.AreEqual(expected: 0, actual: catalog.Version, message: "a rejected add is not a change");
 
-            catalog.AddOrReplace(new SkillSet("A", "a"));
-            Assert.AreEqual(1, catalog.Version);
+            catalog.AddOrReplace(skill: new SkillSet(name: "A", description: "a"));
+            Assert.AreEqual(expected: 1, actual: catalog.Version);
 
-            catalog.AddOrReplace(new SkillSet("a", "replaced"));
-            Assert.AreEqual(2, catalog.Version, "replacing under the same (case-insensitive) name is a change");
+            catalog.AddOrReplace(skill: new SkillSet(name: "a", description: "replaced"));
+            Assert.AreEqual(expected: 2, actual: catalog.Version,
+                message: "replacing under the same (case-insensitive) name is a change");
 
-            Assert.IsFalse(catalog.Remove("missing"));
-            Assert.AreEqual(2, catalog.Version, "removing nothing is not a change");
+            Assert.IsFalse(condition: catalog.Remove(name: "missing"));
+            Assert.AreEqual(expected: 2, actual: catalog.Version, message: "removing nothing is not a change");
 
-            Assert.IsTrue(catalog.Remove("A"));
-            Assert.AreEqual(3, catalog.Version);
+            Assert.IsTrue(condition: catalog.Remove(name: "A"));
+            Assert.AreEqual(expected: 3, actual: catalog.Version);
         }
 
         // ------------------------------------------------------------------------------------
@@ -349,34 +359,40 @@ namespace CoreAI.Core.Tests.EditMode
 
         private static IEnumerable<TestCaseData> PartsCases()
         {
-            yield return new TestCaseData(new object[] { new[] { "hello", "\n", "world" } }).SetName("Parts_PlainAscii");
-            yield return new TestCaseData(new object[] { new[] { "система: учитель", "\n", "ученик: привет" } })
-                .SetName("Parts_Cyrillic");
-            yield return new TestCaseData(new object[] { new[] { "a\uD83D", "\uDE00b" } })
-                .SetName("Parts_SurrogatePairSplitAcrossParts");
-            yield return new TestCaseData(new object[] { new[] { new string('x', 1023) + "😀y" } })
-                .SetName("Parts_SurrogatePairStraddlingTheEncodingChunk");
-            yield return new TestCaseData(new object[] { new[] { "tail\uD83D" } }).SetName("Parts_LoneHighSurrogateAtEnd");
-            yield return new TestCaseData(new object[] { new[] { "\uDE00head", "x" } }).SetName("Parts_LoneLowSurrogateAtStart");
-            yield return new TestCaseData(new object[] { new[] { null, "", "only", null } }).SetName("Parts_NullAndEmptyParts");
-            yield return new TestCaseData(new object[] { new[] { new string('я', 5000), "\n", new string('z', 3000) } })
-                .SetName("Parts_MultiChunkParts");
+            yield return
+                new TestCaseData(args: new object[] { new[] { "hello", "\n", "world" } }).SetName(
+                    name: "Parts_PlainAscii");
+            yield return new TestCaseData(args: new object[] { new[] { "система: учитель", "\n", "ученик: привет" } })
+                .SetName(name: "Parts_Cyrillic");
+            yield return new TestCaseData(args: new object[] { new[] { "a\uD83D", "\uDE00b" } })
+                .SetName(name: "Parts_SurrogatePairSplitAcrossParts");
+            yield return new TestCaseData(args: new object[] { new[] { new string(c: 'x', count: 1023) + "😀y" } })
+                .SetName(name: "Parts_SurrogatePairStraddlingTheEncodingChunk");
+            yield return new TestCaseData(args: new object[] { new[] { "tail\uD83D" } }).SetName(
+                name: "Parts_LoneHighSurrogateAtEnd");
+            yield return new TestCaseData(args: new object[] { new[] { "\uDE00head", "x" } }).SetName(
+                name: "Parts_LoneLowSurrogateAtStart");
+            yield return new TestCaseData(args: new object[] { new[] { null, "", "only", null } }).SetName(
+                name: "Parts_NullAndEmptyParts");
+            yield return new TestCaseData(args: new object[]
+                    { new[] { new string(c: 'я', count: 5000), "\n", new string(c: 'z', count: 3000) } })
+                .SetName(name: "Parts_MultiChunkParts");
         }
 
-        [TestCaseSource(nameof(PartsCases))]
+        [TestCaseSource(sourceName: nameof(PartsCases))]
         public void AuditHash_ComputeParts_MatchesTheDigestOfTheJoinedString(string[] parts)
         {
-            string joined = string.Concat(parts);
-            Assert.AreEqual(AuditHash.Compute(joined), AuditHash.ComputeParts(parts),
-                "hashing part by part must give the digest of the joined string, including surrogate pairs " +
-                "split across parts or encoding chunks");
+            string joined = string.Concat(values: parts);
+            Assert.AreEqual(expected: AuditHash.Compute(input: joined), actual: AuditHash.ComputeParts(parts: parts),
+                message: "hashing part by part must give the digest of the joined string, including surrogate pairs " +
+                         "split across parts or encoding chunks");
         }
 
         [Test]
         public void AuditHash_ComputeParts_EmptyInput_MatchesTheSingleStringForm()
         {
-            Assert.AreEqual("", AuditHash.ComputeParts(null));
-            Assert.AreEqual("", AuditHash.ComputeParts(new[] { "", null }));
+            Assert.AreEqual(expected: "", actual: AuditHash.ComputeParts(parts: null));
+            Assert.AreEqual(expected: "", actual: AuditHash.ComputeParts(parts: new[] { "", null }));
         }
 
         [Test]
@@ -384,41 +400,42 @@ namespace CoreAI.Core.Tests.EditMode
         {
             List<Microsoft.Extensions.AI.ChatMessage> history = new()
             {
-                new(ChatRole.User, "first question"),
-                new(ChatRole.Assistant, "first answer")
+                new Microsoft.Extensions.AI.ChatMessage(role: ChatRole.User, content: "first question"),
+                new Microsoft.Extensions.AI.ChatMessage(role: ChatRole.Assistant, content: "first answer")
             };
-            string hash = AiOrchestrator.ComputePromptHash("system", "user", history);
+            string hash = AiOrchestrator.ComputePromptHash(system: "system", user: "user", chatHistory: history);
 
             Assert.AreEqual(
-                AuditHash.Compute("system\nuser\nfirst question\nfirst answer"), hash,
-                "the fingerprint is system, user and every history message, newline-separated");
+                expected: AuditHash.Compute(input: "system\nuser\nfirst question\nfirst answer"), actual: hash,
+                message: "the fingerprint is system, user and every history message, newline-separated");
 
-            history[1] = new Microsoft.Extensions.AI.ChatMessage(ChatRole.Assistant, "a different answer");
-            Assert.AreNotEqual(hash, AiOrchestrator.ComputePromptHash("system", "user", history),
-                "a different conversation must produce a different prompt hash - it used to hash the " +
-                "history list's type name, so every turn with the same system and user text collided");
+            history[index: 1] =
+                new Microsoft.Extensions.AI.ChatMessage(role: ChatRole.Assistant, content: "a different answer");
+            Assert.AreNotEqual(expected: hash,
+                actual: AiOrchestrator.ComputePromptHash(system: "system", user: "user", chatHistory: history),
+                message: "a different conversation must produce a different prompt hash - it used to hash the " +
+                         "history list's type name, so every turn with the same system and user text collided");
 
-            Assert.AreEqual(AuditHash.Compute("system\nuser\n"),
-                AiOrchestrator.ComputePromptHash("system", "user", null),
-                "no history contributes nothing");
+            Assert.AreEqual(expected: AuditHash.Compute(input: "system\nuser\n"),
+                actual: AiOrchestrator.ComputePromptHash(system: "system", user: "user", chatHistory: null),
+                message: "no history contributes nothing");
         }
 
         [Test]
         public void AuditContext_WithoutCleanup_StaysBounded()
         {
-            string prefix = "hot-path-audit-" + Guid.NewGuid().ToString("N") + "-";
+            string prefix = "hot-path-audit-" + Guid.NewGuid().ToString(format: "N") + "-";
             int total = AuditContext.MaxTrackedTraces * 3;
-            for (int i = 0; i < total; i++)
-            {
-                AuditContext.SetPromptHash(prefix + i, "hash-" + i);
-            }
+            for (int i = 0; i < total; i++) AuditContext.SetPromptHash(traceId: prefix + i, promptHash: "hash-" + i);
 
-            Assert.LessOrEqual(AuditContext.TrackedTraceCount, AuditContext.MaxTrackedTraces,
-                "hosts without the audit interceptor never call Cleanup; retention must not grow with the " +
-                "number of requests");
-            Assert.AreEqual("hash-" + (total - 1), AuditContext.GetPromptHash(prefix + (total - 1)),
-                "the newest trace is the one still in flight and must survive");
-            Assert.AreEqual("", AuditContext.GetPromptHash(prefix + 0), "the oldest trace is the one dropped");
+            Assert.LessOrEqual(arg1: AuditContext.TrackedTraceCount, arg2: AuditContext.MaxTrackedTraces,
+                message: "hosts without the audit interceptor never call Cleanup; retention must not grow with the " +
+                         "number of requests");
+            Assert.AreEqual(expected: "hash-" + (total - 1),
+                actual: AuditContext.GetPromptHash(traceId: prefix + (total - 1)),
+                message: "the newest trace is the one still in flight and must survive");
+            Assert.AreEqual(expected: "", actual: AuditContext.GetPromptHash(traceId: prefix + 0),
+                message: "the oldest trace is the one dropped");
         }
 
         // ------------------------------------------------------------------------------------
@@ -429,29 +446,32 @@ namespace CoreAI.Core.Tests.EditMode
         public void ExtractToolTraceMessage_PlainTextResult_DoesNotThrowInternally()
         {
             int thrown = 0;
-            EventHandler<FirstChanceExceptionEventArgs> counter = (_, _) => Interlocked.Increment(ref thrown);
+            EventHandler<FirstChanceExceptionEventArgs> counter = (_, _) => Interlocked.Increment(location: ref thrown);
             AppDomain.CurrentDomain.FirstChanceException += counter;
             string plain;
             string bracketed;
             try
             {
-                plain = AiOrchestrator.ExtractToolTraceMessage("card shown, waiting for the student");
-                bracketed = AiOrchestrator.ExtractToolTraceMessage("[1, 2, 3]");
+                plain = AiOrchestrator.ExtractToolTraceMessage(detail: "card shown, waiting for the student");
+                bracketed = AiOrchestrator.ExtractToolTraceMessage(detail: "[1, 2, 3]");
             }
             finally
             {
                 AppDomain.CurrentDomain.FirstChanceException -= counter;
             }
 
-            Assert.AreEqual("card shown, waiting for the student", plain);
-            Assert.AreEqual("[1, 2, 3]", bracketed);
-            Assert.AreEqual(0, thrown,
-                "a plain-text tool result is the common case and must not cost a thrown-and-caught exception");
+            Assert.AreEqual(expected: "card shown, waiting for the student", actual: plain);
+            Assert.AreEqual(expected: "[1, 2, 3]", actual: bracketed);
+            Assert.AreEqual(expected: 0, actual: thrown,
+                message: "a plain-text tool result is the common case and must not cost a thrown-and-caught exception");
 
-            Assert.AreEqual("boom", AiOrchestrator.ExtractToolTraceMessage("  {\"success\":false,\"message\":\"boom\"}  "));
-            Assert.AreEqual("bad", AiOrchestrator.ExtractToolTraceMessage("{\"Error\":\"bad\"}"));
-            Assert.AreEqual("{\"other\":1}", AiOrchestrator.ExtractToolTraceMessage("{\"other\":1}"),
-                "an object without a message field falls through to the raw text exactly as before");
+            Assert.AreEqual(expected: "boom",
+                actual: AiOrchestrator.ExtractToolTraceMessage(detail: "  {\"success\":false,\"message\":\"boom\"}  "));
+            Assert.AreEqual(expected: "bad",
+                actual: AiOrchestrator.ExtractToolTraceMessage(detail: "{\"Error\":\"bad\"}"));
+            Assert.AreEqual(expected: "{\"other\":1}",
+                actual: AiOrchestrator.ExtractToolTraceMessage(detail: "{\"other\":1}"),
+                message: "an object without a message field falls through to the raw text exactly as before");
         }
 
         // ------------------------------------------------------------------------------------
@@ -463,28 +483,28 @@ namespace CoreAI.Core.Tests.EditMode
         {
             List<ILlmTool> tools = new()
             {
-                new FakeTool("spawn_quiz", "Show a quiz\tcard to the\nstudent", "{\"type\":\"object\", \"properties\": {}}"),
-                new FakeTool("nameonly", null, null),
-                new FakeTool("  spaced  ", "   ", " {} "),
+                new FakeTool(name: "spawn_quiz", description: "Show a quiz\tcard to the\nstudent",
+                    schema: "{\"type\":\"object\", \"properties\": {}}"),
+                new FakeTool(name: "nameonly", description: null, schema: null),
+                new FakeTool(name: "  spaced  ", description: "   ", schema: " {} "),
                 null,
-                new FakeTool("wait", "Pause for N seconds", "{\"type\":\"object\"}")
+                new FakeTool(name: "wait", description: "Pause for N seconds", schema: "{\"type\":\"object\"}")
             };
 
             StringBuilder blob = new();
             foreach (ILlmTool t in tools)
             {
-                if (t == null)
-                {
-                    continue;
-                }
+                if (t == null) continue;
 
-                blob.Append(t.Name).Append(' ').Append(t.Description).Append(' ').Append(t.ParametersSchema).Append(' ');
+                blob.Append(value: t.Name).Append(value: ' ').Append(value: t.Description).Append(value: ' ')
+                    .Append(value: t.ParametersSchema)
+                    .Append(value: ' ');
             }
 
-            Assert.AreEqual(LoggingLlmClientDecorator.CountWords(blob.ToString()),
-                LoggingLlmClientDecorator.CountToolsCatalogWords(tools),
-                "counting per field must equal counting the space-joined catalog it replaced");
-            Assert.AreEqual(0, LoggingLlmClientDecorator.CountToolsCatalogWords(null));
+            Assert.AreEqual(expected: LoggingLlmClientDecorator.CountWords(text: blob.ToString()),
+                actual: LoggingLlmClientDecorator.CountToolsCatalogWords(tools: tools),
+                message: "counting per field must equal counting the space-joined catalog it replaced");
+            Assert.AreEqual(expected: 0, actual: LoggingLlmClientDecorator.CountToolsCatalogWords(tools: null));
         }
 
         // ------------------------------------------------------------------------------------
@@ -494,37 +514,55 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void ScopedMemoryKey_IsMemoized_AndStillTheExactDigest()
         {
-            AgentMemoryScope scope = new("tenant", "user", "session", "topic");
-            string first = AgentMemoryScopeKey.Resolve(scope, "Teacher");
-            string second = AgentMemoryScopeKey.Resolve(scope, "Teacher");
+            AgentMemoryScope scope = new(tenantId: "tenant", userId: "user", sessionId: "session", topicId: "topic");
+            string first = AgentMemoryScopeKey.Resolve(scope: scope, roleId: "Teacher");
+            string second = AgentMemoryScopeKey.Resolve(scope: scope, roleId: "Teacher");
 
-            Assert.AreSame(first, second, "the same tuple must not be hashed again on every store call");
-            Assert.AreEqual(AgentMemoryScopeKey.ScopedKeyPrefix + Sha256Hex("6:tenant;4:user;7:session;5:topic;7:Teacher;"),
-                first, "memoization must not change the persisted key encoding");
+            Assert.AreSame(expected: first, actual: second,
+                message: "the same tuple must not be hashed again on every store call");
+            Assert.AreEqual(
+                expected: AgentMemoryScopeKey.ScopedKeyPrefix +
+                          Sha256Hex(value: "6:tenant;4:user;7:session;5:topic;7:Teacher;"),
+                actual: first, message: "memoization must not change the persisted key encoding");
         }
 
         [Test]
         public void FoldMarker_SharedHasherOverload_MatchesThePublicDigest()
         {
-            ChatMessage message = new("assistant", "  the answer is 42\n");
-            string expected = Sha256Hex("assistant\nthe answer is 42").Substring(0, 12);
+            ChatMessage message = new(role: "assistant", content: "  the answer is 42\n");
+            string expected = Sha256Hex(value: "assistant\nthe answer is 42").Substring(startIndex: 0, length: 12);
             using SHA256 sha = SHA256.Create();
 
-            Assert.AreEqual(expected, ConversationFoldMarker.HashMessage(message));
-            Assert.AreEqual(expected, ConversationFoldMarker.HashMessage(sha, message));
-            Assert.AreEqual(expected, ConversationFoldMarker.HashMessage(sha, message), "the hasher is reusable");
+            Assert.AreEqual(expected: expected, actual: ConversationFoldMarker.HashMessage(message: message));
+            Assert.AreEqual(expected: expected, actual: ConversationFoldMarker.HashMessage(sha: sha, message: message));
+            Assert.AreEqual(expected: expected, actual: ConversationFoldMarker.HashMessage(sha: sha, message: message),
+                message: "the hasher is reusable");
         }
 
         [Test]
         public void CanonicalSchema_IsMemoized_AndStillKeySorted()
         {
             const string schema = "{\"b\":1,\"a\":{\"d\":2,\"c\":3}}";
-            string first = AiToolContractPromptFormatter.CanonicalizeSchemaOrRaw(schema);
-            string second = AiToolContractPromptFormatter.CanonicalizeSchemaOrRaw(schema);
+            string first = AiToolContractPromptFormatter.CanonicalizeSchemaOrRaw(schema: schema);
+            string second = AiToolContractPromptFormatter.CanonicalizeSchemaOrRaw(schema: schema);
 
-            Assert.AreEqual("{\"a\":{\"c\":3,\"d\":2},\"b\":1}", first);
-            Assert.AreSame(first, second, "the same schema text must not be parsed again on every request");
-            Assert.AreEqual("not json", AiToolContractPromptFormatter.CanonicalizeSchemaOrRaw("not json"));
+            Assert.AreEqual(expected: "{\"a\":{\"c\":3,\"d\":2},\"b\":1}", actual: first);
+            Assert.AreSame(expected: first, actual: second,
+                message: "the same schema text must not be parsed again on every request");
+            Assert.AreEqual(expected: "not json",
+                actual: AiToolContractPromptFormatter.CanonicalizeSchemaOrRaw(schema: "not json"));
+        }
+
+        [Test]
+        public void JsonParams_EscapesNamesAndDescriptions()
+        {
+            string schema = new SchemaTool().ParametersSchema;
+            JObject parsed = JObject.Parse(json: schema);
+            JToken property = parsed["properties"]?["a\"b\\c"];
+
+            Assert.IsNotNull(anObject: property);
+            Assert.AreEqual(expected: "line\nquote \" and slash \\",
+                actual: (string)property?["description"]);
         }
 
         // ------------------------------------------------------------------------------------
@@ -540,20 +578,17 @@ namespace CoreAI.Core.Tests.EditMode
         {
             return new Dictionary<string, object>
             {
-                ["tool_name"] = toolName,
-                ["arguments_json"] = argumentsJson
+                [key: "tool_name"] = toolName,
+                [key: "arguments_json"] = argumentsJson
             };
         }
 
         private static string Sha256Hex(string value)
         {
             using SHA256 sha = SHA256.Create();
-            byte[] digest = sha.ComputeHash(Encoding.UTF8.GetBytes(value));
-            StringBuilder sb = new(digest.Length * 2);
-            foreach (byte b in digest)
-            {
-                sb.Append(b.ToString("x2"));
-            }
+            byte[] digest = sha.ComputeHash(buffer: Encoding.UTF8.GetBytes(s: value));
+            StringBuilder sb = new(capacity: digest.Length * 2);
+            foreach (byte b in digest) sb.Append(value: b.ToString(format: "x2"));
 
             return sb.ToString();
         }
@@ -561,10 +596,7 @@ namespace CoreAI.Core.Tests.EditMode
         private static async Task<int> DrainAsync(ILlmClient client)
         {
             int count = 0;
-            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(Req()))
-            {
-                count++;
-            }
+            await foreach (LlmStreamChunk _ in client.CompleteStreamingAsync(request: Req())) count++;
 
             return count;
         }
@@ -572,10 +604,7 @@ namespace CoreAI.Core.Tests.EditMode
         private static async Task<int> DrainAsync(IAiOrchestrationService orchestrator)
         {
             int count = 0;
-            await foreach (LlmStreamChunk _ in orchestrator.RunStreamingAsync(new AiTaskRequest()))
-            {
-                count++;
-            }
+            await foreach (LlmStreamChunk _ in orchestrator.RunStreamingAsync(task: new AiTaskRequest())) count++;
 
             return count;
         }
@@ -583,12 +612,12 @@ namespace CoreAI.Core.Tests.EditMode
         private static long MeasureBytesPerChunk(SingleThreadPump pump, Func<Task<int>> drain, int chunks)
         {
             // Two warm-up passes settle JIT tiering and buffer growth; the third pass is the measurement.
-            pump.Run(drain);
-            pump.Run(drain);
+            pump.Run(body: drain);
+            pump.Run(body: drain);
             long before = GC.GetAllocatedBytesForCurrentThread();
-            int delivered = pump.Run(drain);
+            int delivered = pump.Run(body: drain);
             long after = GC.GetAllocatedBytesForCurrentThread();
-            Assert.GreaterOrEqual(delivered, chunks, "every chunk must be delivered");
+            Assert.GreaterOrEqual(arg1: delivered, arg2: chunks, message: "every chunk must be delivered");
             return (after - before) / chunks;
         }
 
@@ -600,26 +629,26 @@ namespace CoreAI.Core.Tests.EditMode
         /// </summary>
         private sealed class SingleThreadPump : SynchronizationContext
         {
-            private readonly Queue<(SendOrPostCallback Callback, object State)> _queue = new(1024);
+            private readonly Queue<(SendOrPostCallback Callback, object State)> _queue = new(capacity: 1024);
             private readonly object _gate = new();
 
             public override void Post(SendOrPostCallback d, object state)
             {
                 lock (_gate)
                 {
-                    _queue.Enqueue((d, state));
+                    _queue.Enqueue(item: (d, state));
                 }
             }
 
             public override void Send(SendOrPostCallback d, object state)
             {
-                d(state);
+                d(state: state);
             }
 
             public T Run<T>(Func<Task<T>> body)
             {
                 SynchronizationContext previous = Current;
-                SetSynchronizationContext(this);
+                SetSynchronizationContext(syncContext: this);
                 try
                 {
                     Task<T> task = body();
@@ -628,25 +657,21 @@ namespace CoreAI.Core.Tests.EditMode
                 }
                 finally
                 {
-                    SetSynchronizationContext(previous);
+                    SetSynchronizationContext(syncContext: previous);
                 }
             }
 
             public void DrainUntil(Func<bool> condition)
             {
-                DateTime deadline = DateTime.UtcNow.AddSeconds(20);
+                DateTime deadline = DateTime.UtcNow.AddSeconds(value: 20);
                 while (!condition())
-                {
                     if (!TryRunOne())
                     {
                         if (DateTime.UtcNow > deadline)
-                        {
-                            Assert.Fail("The pumped work did not reach the expected state within 20 s.");
-                        }
+                            Assert.Fail(message: "The pumped work did not reach the expected state within 20 s.");
 
                         Thread.Yield();
                     }
-                }
             }
 
             private bool TryRunOne()
@@ -654,15 +679,12 @@ namespace CoreAI.Core.Tests.EditMode
                 (SendOrPostCallback Callback, object State) item;
                 lock (_gate)
                 {
-                    if (_queue.Count == 0)
-                    {
-                        return false;
-                    }
+                    if (_queue.Count == 0) return false;
 
                     item = _queue.Dequeue();
                 }
 
-                item.Callback(item.State);
+                item.Callback(state: item.State);
                 return true;
             }
         }
@@ -677,8 +699,9 @@ namespace CoreAI.Core.Tests.EditMode
 
             public Task DelayAsync(int milliseconds, CancellationToken cancellationToken)
             {
-                TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+                TaskCompletionSource<bool> tcs =
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+                cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken: cancellationToken));
                 return tcs.Task;
             }
         }
@@ -696,10 +719,10 @@ namespace CoreAI.Core.Tests.EditMode
             public Task DelayAsync(int milliseconds, CancellationToken cancellationToken)
             {
                 TaskCompletionSource<bool> tcs = new();
-                cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken));
+                cancellationToken.Register(() => tcs.TrySetCanceled(cancellationToken: cancellationToken));
                 lock (_pending)
                 {
-                    _pending.Add(tcs);
+                    _pending.Add(item: tcs);
                 }
 
                 return tcs.Task;
@@ -709,10 +732,7 @@ namespace CoreAI.Core.Tests.EditMode
             {
                 lock (_pending)
                 {
-                    foreach (TaskCompletionSource<bool> tcs in _pending)
-                    {
-                        tcs.TrySetResult(true);
-                    }
+                    foreach (TaskCompletionSource<bool> tcs in _pending) tcs.TrySetResult(result: true);
                 }
             }
         }
@@ -725,12 +745,13 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
                 LlmCompletionRequest request,
-                [EnumeratorCancellation] CancellationToken cancellationToken = default)
+                [EnumeratorCancellation]
+                CancellationToken cancellationToken = default)
             {
                 for (int i = 0; i < ChunkCount; i++)
                 {
@@ -756,7 +777,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                throw new NotSupportedException("streaming-only stub");
+                throw new NotSupportedException(message: "streaming-only stub");
             }
 
             public IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -775,13 +796,13 @@ namespace CoreAI.Core.Tests.EditMode
             {
                 _move = new TaskCompletionSource<bool>();
                 PendingMoves++;
-                return new ValueTask<bool>(_move.Task);
+                return new ValueTask<bool>(task: _move.Task);
             }
 
             public void CompletePendingMove(bool hasNext, LlmStreamChunk chunk)
             {
                 Current = chunk;
-                _move.TrySetResult(hasNext);
+                _move.TrySetResult(result: hasNext);
             }
 
             public ValueTask DisposeAsync()
@@ -797,12 +818,13 @@ namespace CoreAI.Core.Tests.EditMode
 
             public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult("done");
+                return Task.FromResult(result: "done");
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
                 AiTaskRequest task,
-                [EnumeratorCancellation] CancellationToken cancellationToken = default)
+                [EnumeratorCancellation]
+                CancellationToken cancellationToken = default)
             {
                 for (int i = 0; i < ChunkCount; i++)
                 {
@@ -836,7 +858,7 @@ namespace CoreAI.Core.Tests.EditMode
                     if (!_producerRan)
                     {
                         _producerRan = true;
-                        _items.Enqueue(new LlmStreamChunk { IsDone = true, Text = "done" });
+                        _items.Enqueue(item: new LlmStreamChunk { IsDone = true, Text = "done" });
                         _completed = true;
                     }
 
@@ -859,7 +881,7 @@ namespace CoreAI.Core.Tests.EditMode
             public ValueTask<bool> WaitForSignalAsync()
             {
                 Parks++;
-                return new ValueTask<bool>(true);
+                return new ValueTask<bool>(result: true);
             }
         }
 
@@ -888,8 +910,8 @@ namespace CoreAI.Core.Tests.EditMode
                 // AIFunctionFactory.Create call site in the repository already states its delegate type.
                 Func<string, string> body = input => "ok:" + input;
                 return AIFunctionFactory.Create(
-                    body,
-                    new AIFunctionFactoryOptions { Name = _name, Description = Description });
+                    method: body,
+                    options: new AIFunctionFactoryOptions { Name = _name, Description = Description });
             }
         }
 
@@ -909,8 +931,17 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<object> InvokeJsonAsync(string argumentsJson, CancellationToken cancellationToken = default)
             {
                 LastArgumentsJson = argumentsJson;
-                return Task.FromResult<object>("ok");
+                return Task.FromResult<object>(result: "ok");
             }
+        }
+
+        private sealed class SchemaTool : LlmToolBase
+        {
+            public override string Name => "schema";
+            public override string Description => "Builds an escaped parameter schema.";
+
+            public override string ParametersSchema => JsonParams(
+                ("a\"b\\c", "string", true, "line\nquote \" and slash \\"));
         }
 
         private sealed class FakeTool : LlmToolBase

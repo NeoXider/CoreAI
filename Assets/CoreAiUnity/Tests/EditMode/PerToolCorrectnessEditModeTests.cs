@@ -18,104 +18,107 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void DelegateLlmTool_ParameterizedDelegate_ExposesGeneratedSchema()
         {
-            DelegateLlmTool tool = new("echo_value", "Echo a value.", new Func<string, string>(EchoValue));
+            DelegateLlmTool tool = new(name: "echo_value", description: "Echo a value.",
+                action: new Func<string, string>(EchoValue));
 
-            Assert.AreNotEqual("{}", tool.ParametersSchema);
+            Assert.AreNotEqual(expected: "{}", actual: tool.ParametersSchema);
 
-            JObject schema = JObject.Parse(tool.ParametersSchema);
-            Assert.IsNotNull(schema["properties"]?["value"]);
+            JObject schema = JObject.Parse(json: tool.ParametersSchema);
+            Assert.IsNotNull(anObject: schema[propertyName: "properties"]?["value"]);
         }
 
         [Test]
         public void DelegateLlmTool_NoParameterDelegate_KeepsEmptySchema()
         {
-            DelegateLlmTool tool = new("mark_done", "Mark done.", new Action(() => { }));
+            DelegateLlmTool tool = new(name: "mark_done", description: "Mark done.", action: new Action(() => { }));
 
-            Assert.AreEqual("{}", tool.ParametersSchema);
+            Assert.AreEqual(expected: "{}", actual: tool.ParametersSchema);
         }
 
         [Test]
         public void InventoryLlmTool_NullProvider_ThrowsAtConstruction()
         {
-            Assert.Throws<ArgumentNullException>(() => new InventoryLlmTool(null));
+            Assert.Throws<ArgumentNullException>(() => new InventoryLlmTool(provider: null));
         }
 
         [Test]
         public void CompatibilityLlmTool_DescriptionRequestsJsonArray()
         {
-            CompatibilityLlmTool tool = new(new CompatibilityChecker());
+            CompatibilityLlmTool tool = new(checker: new CompatibilityChecker());
 
-            StringAssert.Contains("JSON array", tool.Description);
-            StringAssert.DoesNotContain("comma-separated", tool.Description);
-            StringAssert.Contains("JSON array", tool.ParametersSchema);
+            StringAssert.Contains(expected: "JSON array", actual: tool.Description);
+            StringAssert.DoesNotContain(expected: "comma-separated", actual: tool.Description);
+            StringAssert.Contains(expected: "JSON array", actual: tool.ParametersSchema);
         }
 
         [Test]
         public void WaitLlmTool_ContractSaysOverMaxValuesAreClamped()
         {
-            WaitLlmTool tool = new(2d);
+            WaitLlmTool tool = new(maxSeconds: 2d);
 
-            StringAssert.Contains("clamped", tool.ParametersSchema);
+            StringAssert.Contains(expected: "clamped", actual: tool.ParametersSchema);
 
             AIFunction function = tool.CreateAIFunction();
-            StringAssert.Contains("clamped", function.JsonSchema.ToString());
+            StringAssert.Contains(expected: "clamped", actual: function.JsonSchema.ToString());
         }
 
         [Test]
         public async Task SceneLlmTool_FindObjects_BlankTermListsAllAndNullMethodDefaultsToName()
         {
-            GameObject go = new("PerToolCorrectness_FindObjects");
+            GameObject go = new(name: "PerToolCorrectness_FindObjects");
             try
             {
                 AIFunction function = new SceneLlmTool().CreateAIFunctions()
                     .Single(f => f.Name == "find_objects");
 
                 object result = await function.InvokeAsync(
-                    new AIFunctionArguments(new Dictionary<string, object>
+                    arguments: new AIFunctionArguments(arguments: new Dictionary<string, object>
                     {
-                        ["searchTerm"] = "",
-                        ["searchMethod"] = null,
-                        ["includeInactive"] = true
+                        [key: "searchTerm"] = "",
+                        [key: "searchMethod"] = null,
+                        [key: "includeInactive"] = true
                     }),
-                    CancellationToken.None);
+                    cancellationToken: CancellationToken.None);
 
-                JObject payload = JObject.Parse(result.ToString());
-                Assert.IsTrue((bool)payload["success"]);
-                Assert.IsTrue(payload["data"].Any(item => (string)item["name"] == go.name));
+                JObject payload = JObject.Parse(json: result.ToString());
+                Assert.IsTrue(condition: (bool)payload[propertyName: "success"]);
+                Assert.IsTrue(
+                    condition: payload[propertyName: "data"].Any(item => (string)item[key: "name"] == go.name));
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(obj: go);
             }
         }
 
         [Test]
         public async Task SceneLlmTool_SetTransformWithoutFields_ReturnsValidationError()
         {
-            GameObject go = new("PerToolCorrectness_SetTransform");
+            GameObject go = new(name: "PerToolCorrectness_SetTransform");
             try
             {
                 AIFunction function = new SceneLlmTool().CreateAIFunctions()
                     .Single(f => f.Name == "set_transform");
 
                 object result = await function.InvokeAsync(
-                    new AIFunctionArguments(new Dictionary<string, object>
+                    arguments: new AIFunctionArguments(arguments: new Dictionary<string, object>
                     {
-                        ["instanceId"] = go.GetEntityId().GetHashCode()
+                        [key: "instanceId"] = go.GetEntityId().GetHashCode()
                     }),
-                    CancellationToken.None);
+                    cancellationToken: CancellationToken.None);
 
-                JObject payload = JObject.Parse(result.ToString());
-                Assert.IsFalse((bool)payload["success"]);
-                StringAssert.Contains("At least one transform field", (string)payload["error"]);
+                JObject payload = JObject.Parse(json: result.ToString());
+                Assert.IsFalse(condition: (bool)payload[propertyName: "success"]);
+                StringAssert.Contains(expected: "At least one transform field",
+                    actual: (string)payload[propertyName: "error"]);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(go);
+                UnityEngine.Object.DestroyImmediate(obj: go);
             }
         }
 
-        private static string EchoValue([System.ComponentModel.Description("Value to echo.")] string value)
+        private static string EchoValue([System.ComponentModel.Description(description: "Value to echo.")] string value)
         {
             return value;
         }

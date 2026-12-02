@@ -32,7 +32,7 @@ namespace CoreAI.Ai
             ParametersSchema = parametersSchema;
             JsonTool = jsonTool;
             Function = function;
-            Schema = SkillToolSchema.Parse(parametersSchema);
+            Schema = SkillToolSchema.Parse(parametersSchema: parametersSchema);
             PreflightFunction = jsonTool == null || jsonTool is DelegateLlmTool ? function : null;
         }
 
@@ -73,7 +73,7 @@ namespace CoreAI.Ai
             DeclaresProperties = declaresProperties;
             PropertyNames = propertyNames;
             ExpectedParameters = expected;
-            _propertyNames = new HashSet<string>(propertyNames, StringComparer.Ordinal);
+            _propertyNames = new HashSet<string>(collection: propertyNames, comparer: StringComparer.Ordinal);
         }
 
         public IReadOnlyList<string> Required { get; }
@@ -89,49 +89,45 @@ namespace CoreAI.Ai
 
         public bool DeclaresProperty(string name)
         {
-            return name != null && _propertyNames.Contains(name);
+            return name != null && _propertyNames.Contains(item: name);
         }
 
         /// <summary>Returns <c>null</c> for a blank or unreadable schema, so a check can stand down instead of blocking.</summary>
         public static SkillToolSchema Parse(string parametersSchema)
         {
-            if (string.IsNullOrWhiteSpace(parametersSchema))
-            {
-                return null;
-            }
+            if (string.IsNullOrWhiteSpace(value: parametersSchema)) return null;
 
             JObject schema;
             try
             {
-                schema = JObject.Parse(parametersSchema);
+                schema = JObject.Parse(json: parametersSchema);
             }
             catch (Newtonsoft.Json.JsonException)
             {
                 return null;
             }
 
-            List<string> required = LlmToolRequiredArguments.Read(schema);
+            List<string> required = LlmToolRequiredArguments.Read(schema: schema);
             List<string> names = new();
             List<string> expected = new();
-            JObject properties = schema["properties"] as JObject;
+            JObject properties = schema[propertyName: "properties"] as JObject;
             if (properties != null)
-            {
                 foreach (JProperty property in properties.Properties())
                 {
                     JToken typeToken = (property.Value as JObject)?["type"];
                     string type = typeToken switch
                     {
                         JValue value => value.ToString(),
-                        JArray union => string.Join("|", union),
+                        JArray union => string.Join(separator: "|", values: union),
                         _ => "any"
                     };
-                    string requirement = required.Contains(property.Name) ? "required" : "optional";
-                    names.Add(property.Name);
-                    expected.Add($"{property.Name} ({type}, {requirement})");
+                    string requirement = required.Contains(item: property.Name) ? "required" : "optional";
+                    names.Add(item: property.Name);
+                    expected.Add(item: $"{property.Name} ({type}, {requirement})");
                 }
-            }
 
-            return new SkillToolSchema(required, properties != null, names, expected);
+            return new SkillToolSchema(required: required, declaresProperties: properties != null, propertyNames: names,
+                expected: expected);
         }
     }
 
@@ -146,14 +142,16 @@ namespace CoreAI.Ai
 
         public AllowlistedFunctionsLlmTool(IAIFunctionsLlmTool inner, IReadOnlyList<string> callableNames)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
             CallableNames = callableNames ?? Array.Empty<string>();
-            _allowed = new HashSet<string>(CallableNames, StringComparer.Ordinal);
+            _allowed = new HashSet<string>(collection: CallableNames, comparer: StringComparer.Ordinal);
         }
 
         /// <summary>The allowed function names, in the wrapped tool's order.</summary>
         public IReadOnlyList<string> CallableNames { get; }
-        internal ILlmTool BindingIdentity => _inner is AllowlistedFunctionsLlmTool narrowed ? narrowed.BindingIdentity : _inner;
+
+        internal ILlmTool BindingIdentity =>
+            _inner is AllowlistedFunctionsLlmTool narrowed ? narrowed.BindingIdentity : _inner;
 
         public string Name => _inner.Name;
         public string Description => _inner.Description;
@@ -166,18 +164,11 @@ namespace CoreAI.Ai
         public IEnumerable<AIFunction> CreateAIFunctions()
         {
             IEnumerable<AIFunction> functions = _inner.CreateAIFunctions();
-            if (functions == null)
-            {
-                yield break;
-            }
+            if (functions == null) yield break;
 
             foreach (AIFunction function in functions)
-            {
-                if (function != null && function.Name != null && _allowed.Contains(function.Name))
-                {
+                if (function != null && function.Name != null && _allowed.Contains(item: function.Name))
                     yield return function;
-                }
-            }
         }
     }
 
@@ -188,45 +179,35 @@ namespace CoreAI.Ai
         internal static IReadOnlyCollection<string> IntersectAllowlist(IReadOnlyCollection<string> current,
             IReadOnlyCollection<string> requested)
         {
-            if (current == null)
-            {
-                return requested == null ? null : new List<string>(requested).AsReadOnly();
-            }
-            if (requested == null)
-            {
-                return new List<string>(current).AsReadOnly();
-            }
-            HashSet<string> allowed = new(current, StringComparer.OrdinalIgnoreCase);
+            if (current == null) return requested == null ? null : new List<string>(collection: requested).AsReadOnly();
+            if (requested == null) return new List<string>(collection: current).AsReadOnly();
+            HashSet<string> allowed = new(collection: current, comparer: StringComparer.OrdinalIgnoreCase);
             List<string> result = new();
             foreach (string name in requested)
-            {
-                if (name != null && allowed.Contains(name.Trim()))
-                {
-                    result.Add(name.Trim());
-                }
-            }
+                if (name != null && allowed.Contains(item: name.Trim()))
+                    result.Add(item: name.Trim());
+
             return result.AsReadOnly();
         }
 
         internal static void ValidateCatalog(IReadOnlyList<SkillSet> skills)
         {
-            HashSet<string> skillNames = new(StringComparer.OrdinalIgnoreCase);
+            HashSet<string> skillNames = new(comparer: StringComparer.OrdinalIgnoreCase);
             foreach (SkillSet skill in skills)
+                if (skill != null && !skillNames.Add(item: skill.Name))
+                    throw new ArgumentException(message: $"Duplicate skill name '{skill.Name}'.",
+                        paramName: nameof(skills));
+
+            Dictionary<string, ILlmTool> bindings = new(comparer: StringComparer.OrdinalIgnoreCase);
+            foreach (SkillToolDescriptor descriptor in BuildDescriptors(skills: skills))
             {
-                if (skill != null && !skillNames.Add(skill.Name))
-                {
-                    throw new ArgumentException($"Duplicate skill name '{skill.Name}'.", nameof(skills));
-                }
-            }
-            Dictionary<string, ILlmTool> bindings = new(StringComparer.OrdinalIgnoreCase);
-            foreach (SkillToolDescriptor descriptor in BuildDescriptors(skills))
-            {
-                if (bindings.TryGetValue(descriptor.Name, out ILlmTool existing) &&
-                    !ReferenceEquals(BindingIdentity(existing), BindingIdentity(descriptor.SourceTool)))
-                {
-                    throw new ArgumentException($"Skill tool name '{descriptor.Name}' has conflicting bindings.", nameof(skills));
-                }
-                bindings[descriptor.Name] = descriptor.SourceTool;
+                if (bindings.TryGetValue(key: descriptor.Name, value: out ILlmTool existing) &&
+                    !ReferenceEquals(objA: BindingIdentity(tool: existing),
+                        objB: BindingIdentity(tool: descriptor.SourceTool)))
+                    throw new ArgumentException(
+                        message: $"Skill tool name '{descriptor.Name}' has conflicting bindings.",
+                        paramName: nameof(skills));
+                bindings[key: descriptor.Name] = descriptor.SourceTool;
             }
         }
 
@@ -238,22 +219,14 @@ namespace CoreAI.Ai
         public static IReadOnlyList<SkillToolDescriptor> BuildDescriptors(IReadOnlyList<SkillSet> skills)
         {
             List<SkillToolDescriptor> descriptors = new();
-            if (skills == null)
-            {
-                return descriptors;
-            }
+            if (skills == null) return descriptors;
 
             foreach (SkillSet skill in skills)
             {
-                if (skill?.Tools == null)
-                {
-                    continue;
-                }
+                if (skill?.Tools == null) continue;
 
                 foreach (ILlmTool tool in skill.Tools)
-                {
-                    AddDescriptors(skill, tool, descriptors);
-                }
+                    AddDescriptors(skill: skill, tool: tool, descriptors: descriptors);
             }
 
             return descriptors;
@@ -261,7 +234,7 @@ namespace CoreAI.Ai
 
         public static IReadOnlyList<SkillToolDescriptor> BuildDescriptors(SkillSet skill)
         {
-            return BuildDescriptors(skill == null ? null : new[] { skill });
+            return BuildDescriptors(skills: skill == null ? null : new[] { skill });
         }
 
         /// <summary>
@@ -272,45 +245,30 @@ namespace CoreAI.Ai
         public static IReadOnlyList<SkillToolDescriptor> BuildToolDescriptors(IEnumerable<ILlmTool> tools)
         {
             List<SkillToolDescriptor> descriptors = new();
-            if (tools == null)
-            {
-                return descriptors;
-            }
+            if (tools == null) return descriptors;
 
-            foreach (ILlmTool tool in tools)
-            {
-                AddDescriptors(null, tool, descriptors);
-            }
+            foreach (ILlmTool tool in tools) AddDescriptors(skill: null, tool: tool, descriptors: descriptors);
 
             return descriptors;
         }
 
         public static string[] BuildToolNames(IEnumerable<ILlmTool> tools)
         {
-            if (tools == null)
-            {
-                return Array.Empty<string>();
-            }
+            if (tools == null) return Array.Empty<string>();
 
             List<string> names = new();
-            HashSet<string> seen = new(StringComparer.Ordinal);
+            HashSet<string> seen = new(comparer: StringComparer.Ordinal);
             foreach (ILlmTool tool in tools)
-            {
-                foreach (string name in GetCallableToolNames(tool))
-                {
-                    if (!string.IsNullOrWhiteSpace(name) && seen.Add(name))
-                    {
-                        names.Add(name);
-                    }
-                }
-            }
+            foreach (string name in GetCallableToolNames(tool: tool))
+                if (!string.IsNullOrWhiteSpace(value: name) && seen.Add(item: name))
+                    names.Add(item: name);
 
             return names.ToArray();
         }
 
         public static AIFunctionArguments CreateArguments(string json)
         {
-            return CreateArguments(string.IsNullOrWhiteSpace(json) ? null : JObject.Parse(json));
+            return CreateArguments(args: string.IsNullOrWhiteSpace(value: json) ? null : JObject.Parse(json: json));
         }
 
         /// <summary>
@@ -320,56 +278,40 @@ namespace CoreAI.Ai
         /// </summary>
         public static AIFunctionArguments CreateArguments(JObject args)
         {
-            Dictionary<string, object> normalized = new(StringComparer.Ordinal);
-            if (args == null)
-            {
-                return new AIFunctionArguments(normalized);
-            }
+            Dictionary<string, object> normalized = new(comparer: StringComparer.Ordinal);
+            if (args == null) return new AIFunctionArguments(arguments: normalized);
 
             foreach (KeyValuePair<string, JToken> prop in args)
-            {
                 // WHY: shared chokepoint (LlmToolArgumentNormalizer) — same rule as the
                 // native policy and the text-extracted path.
-                normalized[prop.Key] = LlmToolArgumentNormalizer.NormalizeValue(prop.Value);
-            }
+                normalized[key: prop.Key] = LlmToolArgumentNormalizer.NormalizeValue(token: prop.Value);
 
-            return new AIFunctionArguments(normalized);
+            return new AIFunctionArguments(arguments: normalized);
         }
 
         public static string SerializeResult(object result)
         {
-            if (result == null)
-            {
-                return JsonConvert.SerializeObject(new { success = true });
-            }
+            if (result == null) return JsonConvert.SerializeObject(value: new { success = true });
 
             if (result is string text)
-            {
-                return string.IsNullOrWhiteSpace(text)
-                    ? JsonConvert.SerializeObject(new { success = true })
+                return string.IsNullOrWhiteSpace(value: text)
+                    ? JsonConvert.SerializeObject(value: new { success = true })
                     : text;
-            }
 
-            if (result is JsonDocument document)
-            {
-                return SerializeJsonElement(document.RootElement);
-            }
+            if (result is JsonDocument document) return SerializeJsonElement(element: document.RootElement);
 
-            if (result is JsonElement element)
-            {
-                return SerializeJsonElement(element);
-            }
+            if (result is JsonElement element) return SerializeJsonElement(element: element);
 
-            return JsonConvert.SerializeObject(result);
+            return JsonConvert.SerializeObject(value: result);
         }
 
         public static string SerializeFailure(string message, IEnumerable<string> available = null)
         {
-            return JsonConvert.SerializeObject(new
+            return JsonConvert.SerializeObject(value: new
             {
                 success = false,
                 error = message,
-                available = available == null ? null : new List<string>(available)
+                available = available == null ? null : new List<string>(collection: available)
             });
         }
 
@@ -387,48 +329,40 @@ namespace CoreAI.Ai
         /// </remarks>
         public static string DescribeMissingRequiredArguments(SkillToolDescriptor descriptor, JObject arguments)
         {
-            return DescribeMissingRequiredArguments(descriptor.Name, descriptor.Schema, arguments);
+            return DescribeMissingRequiredArguments(toolName: descriptor.Name, schema: descriptor.Schema,
+                arguments: arguments);
         }
 
         /// <summary>Same check from a raw schema string, parsed on the spot (tests and one-off callers).</summary>
-        public static string DescribeMissingRequiredArguments(string toolName, string parametersSchema, JObject arguments)
+        public static string DescribeMissingRequiredArguments(string toolName, string parametersSchema,
+            JObject arguments)
         {
-            return DescribeMissingRequiredArguments(toolName, SkillToolSchema.Parse(parametersSchema), arguments);
+            return DescribeMissingRequiredArguments(toolName: toolName,
+                schema: SkillToolSchema.Parse(parametersSchema: parametersSchema), arguments: arguments);
         }
 
-        private static string DescribeMissingRequiredArguments(string toolName, SkillToolSchema schema, JObject arguments)
+        private static string DescribeMissingRequiredArguments(string toolName, SkillToolSchema schema,
+            JObject arguments)
         {
-            if (schema == null)
-            {
-                return null;
-            }
+            if (schema == null) return null;
 
-            List<string> missing = LlmToolRequiredArguments.FindMissing(schema.Required, arguments);
-            if (missing.Count == 0)
-            {
-                return null;
-            }
+            List<string> missing =
+                LlmToolRequiredArguments.FindMissing(required: schema.Required, arguments: arguments);
+            if (missing.Count == 0) return null;
 
             List<string> unknown = new();
             if (arguments != null && schema.DeclaresProperties)
-            {
                 foreach (JProperty property in arguments.Properties())
-                {
-                    if (!schema.DeclaresProperty(property.Name))
-                    {
-                        unknown.Add(property.Name);
-                    }
-                }
-            }
+                    if (!schema.DeclaresProperty(name: property.Name))
+                        unknown.Add(item: property.Name);
 
-            string message = $"Tool '{toolName}' is missing required argument(s): {string.Join(", ", missing)}.";
+            string message =
+                $"Tool '{toolName}' is missing required argument(s): {string.Join(separator: ", ", values: missing)}.";
             if (unknown.Count > 0)
-            {
-                message += $" Unknown argument(s) ignored: {string.Join(", ", unknown)}.";
-            }
+                message += $" Unknown argument(s) ignored: {string.Join(separator: ", ", values: unknown)}.";
 
-            return message + ExpectedParametersSuffix(schema) + NotExecutedSuffix(toolName,
-                "an arguments_json object that uses exactly these parameter names");
+            return message + ExpectedParametersSuffix(schema: schema) + NotExecutedSuffix(toolName: toolName,
+                retryShape: "an arguments_json object that uses exactly these parameter names");
         }
 
         /// <summary>
@@ -439,15 +373,16 @@ namespace CoreAI.Ai
         /// </summary>
         public static string DescribeArgumentTypeMismatch(SkillToolDescriptor descriptor, string bindingError)
         {
-            return bindingError + ExpectedParametersSuffix(descriptor.Schema) + NotExecutedSuffix(descriptor.Name,
-                "an arguments_json object whose values have exactly these types");
+            return bindingError + ExpectedParametersSuffix(schema: descriptor.Schema) + NotExecutedSuffix(
+                toolName: descriptor.Name,
+                retryShape: "an arguments_json object whose values have exactly these types");
         }
 
         private static string ExpectedParametersSuffix(SkillToolSchema schema)
         {
             return schema == null || schema.ExpectedParameters.Count == 0
                 ? ""
-                : $" Expected parameters: {string.Join(", ", schema.ExpectedParameters)}.";
+                : $" Expected parameters: {string.Join(separator: ", ", values: schema.ExpectedParameters)}.";
         }
 
         private static string NotExecutedSuffix(string toolName, string retryShape)
@@ -480,10 +415,10 @@ namespace CoreAI.Ai
                 case AllowlistedFunctionsLlmTool narrowed:
                     return narrowed.CallableNames;
                 case IAIFunctionsLlmTool functionTools:
-                    return GetWrapperFunctionNames(tool, functionTools);
+                    return GetWrapperFunctionNames(tool: tool, functionTools: functionTools);
                 case IAIFunctionLlmTool functionTool:
-                    AIFunction function = SafeCreateFunction(tool, functionTool);
-                    return new[] { !string.IsNullOrWhiteSpace(function?.Name) ? function.Name : tool.Name };
+                    AIFunction function = SafeCreateFunction(tool: tool, functionTool: functionTool);
+                    return new[] { !string.IsNullOrWhiteSpace(value: function?.Name) ? function.Name : tool.Name };
                 default:
                     return new[] { tool.Name };
             }
@@ -497,145 +432,116 @@ namespace CoreAI.Ai
         /// </summary>
         internal static ILlmTool RestrictToAllowedFunctions(IAIFunctionsLlmTool tool, ICollection<string> allowed)
         {
-            if (tool == null || allowed == null || allowed.Count == 0)
-            {
-                return null;
-            }
+            if (tool == null || allowed == null || allowed.Count == 0) return null;
 
-            IReadOnlyList<string> callable = GetCallableToolNames(tool);
+            IReadOnlyList<string> callable = GetCallableToolNames(tool: tool);
             List<string> kept = new();
             foreach (string name in callable)
-            {
-                if (allowed.Contains(name))
-                {
-                    kept.Add(name);
-                }
-            }
+                if (allowed.Contains(item: name))
+                    kept.Add(item: name);
 
-            if (kept.Count == 0)
-            {
-                return null;
-            }
+            if (kept.Count == 0) return null;
 
-            return kept.Count == callable.Count ? tool : new AllowlistedFunctionsLlmTool(tool, kept);
+            return kept.Count == callable.Count
+                ? tool
+                : new AllowlistedFunctionsLlmTool(inner: tool, callableNames: kept);
         }
 
         private static IReadOnlyList<string> GetWrapperFunctionNames(ILlmTool tool, IAIFunctionsLlmTool functionTools)
         {
-            if (CallableNameCache.TryGetValue(tool, out string[] cached))
-            {
-                return cached;
-            }
+            if (CallableNameCache.TryGetValue(key: tool, value: out string[] cached)) return cached;
 
             List<string> names = new();
-            List<AIFunction> functions = SafeCreateFunctions(functionTools, out bool complete);
+            List<AIFunction> functions = SafeCreateFunctions(functionTools: functionTools, complete: out bool complete);
             foreach (AIFunction function in functions)
-            {
-                if (function != null && !string.IsNullOrWhiteSpace(function.Name))
-                {
-                    names.Add(function.Name);
-                }
-            }
+                if (function != null && !string.IsNullOrWhiteSpace(value: function.Name))
+                    names.Add(item: function.Name);
 
-            if (names.Count == 0)
-            {
-                names.Add(tool.Name);
-            }
+            if (names.Count == 0) names.Add(item: tool.Name);
 
             string[] built = names.ToArray();
             if (complete)
-            {
                 // WHY AddOrUpdate: two requests may build the same wrapper's names at once; both lists are equal.
-                CallableNameCache.AddOrUpdate(tool, built);
-            }
+                CallableNameCache.AddOrUpdate(key: tool, value: built);
 
             return built;
         }
 
         private static void AddDescriptors(SkillSet skill, ILlmTool tool, List<SkillToolDescriptor> descriptors)
         {
-            if (tool == null || string.IsNullOrWhiteSpace(tool.Name))
-            {
-                return;
-            }
+            if (tool == null || string.IsNullOrWhiteSpace(value: tool.Name)) return;
 
             if (tool is IAIFunctionsLlmTool functionTools)
             {
                 bool added = false;
-                foreach (AIFunction function in SafeCreateFunctions(functionTools, out _))
+                foreach (AIFunction function in SafeCreateFunctions(functionTools: functionTools, complete: out _))
                 {
-                    if (function == null || string.IsNullOrWhiteSpace(function.Name))
-                    {
-                        continue;
-                    }
+                    if (function == null || string.IsNullOrWhiteSpace(value: function.Name)) continue;
 
-                    descriptors.Add(new SkillToolDescriptor(
-                        skill,
-                        tool,
-                        function.Name,
-                        string.IsNullOrWhiteSpace(function.Description) ? tool.Description : function.Description,
-                        SafeSchema(function, tool.ParametersSchema),
-                        null,
-                        function));
+                    descriptors.Add(item: new SkillToolDescriptor(
+                        skill: skill,
+                        sourceTool: tool,
+                        name: function.Name,
+                        description: string.IsNullOrWhiteSpace(value: function.Description)
+                            ? tool.Description
+                            : function.Description,
+                        parametersSchema: SafeSchema(function: function, fallback: tool.ParametersSchema),
+                        jsonTool: null,
+                        function: function));
                     added = true;
                 }
 
-                if (!added)
-                {
-                    descriptors.Add(UninvocableDescriptor(skill, tool));
-                }
+                if (!added) descriptors.Add(item: UninvocableDescriptor(skill: skill, tool: tool));
 
                 return;
             }
 
             if (tool is IAIFunctionLlmTool functionTool)
             {
-                AIFunction function = SafeCreateFunction(tool, functionTool);
-                if (function != null && !string.IsNullOrWhiteSpace(function.Name))
-                {
-                    descriptors.Add(new SkillToolDescriptor(
-                        skill,
-                        tool,
-                        function.Name,
-                        string.IsNullOrWhiteSpace(function.Description) ? tool.Description : function.Description,
-                        SafeSchema(function, tool.ParametersSchema),
-                        tool as IJsonInvocableLlmTool,
-                        function));
-                }
+                AIFunction function = SafeCreateFunction(tool: tool, functionTool: functionTool);
+                if (function != null && !string.IsNullOrWhiteSpace(value: function.Name))
+                    descriptors.Add(item: new SkillToolDescriptor(
+                        skill: skill,
+                        sourceTool: tool,
+                        name: function.Name,
+                        description: string.IsNullOrWhiteSpace(value: function.Description)
+                            ? tool.Description
+                            : function.Description,
+                        parametersSchema: SafeSchema(function: function, fallback: tool.ParametersSchema),
+                        jsonTool: tool as IJsonInvocableLlmTool,
+                        function: function));
                 else
-                {
-                    descriptors.Add(UninvocableDescriptor(skill, tool));
-                }
+                    descriptors.Add(item: UninvocableDescriptor(skill: skill, tool: tool));
 
                 return;
             }
 
             if (tool is IJsonInvocableLlmTool jsonTool)
             {
-                descriptors.Add(new SkillToolDescriptor(
-                    skill,
-                    tool,
-                    tool.Name,
-                    tool.Description,
-                    tool.ParametersSchema,
-                    jsonTool,
-                    null));
+                descriptors.Add(item: new SkillToolDescriptor(
+                    skill: skill,
+                    sourceTool: tool,
+                    name: tool.Name,
+                    description: tool.Description,
+                    parametersSchema: tool.ParametersSchema,
+                    jsonTool: jsonTool,
+                    function: null));
                 return;
             }
 
-            descriptors.Add(UninvocableDescriptor(skill, tool));
+            descriptors.Add(item: UninvocableDescriptor(skill: skill, tool: tool));
         }
 
         private static SkillToolDescriptor UninvocableDescriptor(SkillSet skill, ILlmTool tool)
         {
             return new SkillToolDescriptor(
-                skill,
-                tool,
-                tool.Name,
-                tool.Description,
-                tool.ParametersSchema,
-                null,
-                null);
+                skill: skill,
+                sourceTool: tool,
+                name: tool.Name,
+                description: tool.Description,
+                parametersSchema: tool.ParametersSchema,
+                jsonTool: null,
+                function: null);
         }
 
         private static AIFunction SafeCreateFunction(ILlmTool tool, IAIFunctionLlmTool functionTool)
@@ -663,12 +569,8 @@ namespace CoreAI.Ai
                 // before the failure are still reported.
                 IEnumerable<AIFunction> functions = functionTools.CreateAIFunctions();
                 if (functions != null)
-                {
                     foreach (AIFunction function in functions)
-                    {
-                        created.Add(function);
-                    }
-                }
+                        created.Add(item: function);
 
                 complete = true;
             }
@@ -683,13 +585,10 @@ namespace CoreAI.Ai
         {
             try
             {
-                if (function == null)
-                {
-                    return fallback ?? "{}";
-                }
+                if (function == null) return fallback ?? "{}";
 
                 string schema = function.JsonSchema.ToString();
-                return string.IsNullOrWhiteSpace(schema) ? fallback ?? "{}" : schema;
+                return string.IsNullOrWhiteSpace(value: schema) ? fallback ?? "{}" : schema;
             }
             catch
             {

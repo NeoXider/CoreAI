@@ -10,65 +10,69 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void TwoActorsWithSameRole_HaveDistinctRows_AndAggregateIntoRole()
         {
-            InMemoryAiOrchestrationMetrics metrics = new(4, 4);
+            InMemoryAiOrchestrationMetrics metrics = new(maxActors: 4, maxDenialReasonsPerActor: 4);
 
-            metrics.RecordLlmCompletion("actor-a", "builder", "trace-a", true, 10d);
-            metrics.RecordLlmCompletion("actor-b", "builder", "trace-b", false, 30d);
+            metrics.RecordLlmCompletion(actorId: "actor-a", roleId: "builder", traceId: "trace-a", ok: true,
+                wallMs: 10d);
+            metrics.RecordLlmCompletion(actorId: "actor-b", roleId: "builder", traceId: "trace-b", ok: false,
+                wallMs: 30d);
 
             Dictionary<string, InMemoryAiOrchestrationMetrics.ActorMetrics> actors =
                 metrics.GetAllActorMetrics();
-            InMemoryAiOrchestrationMetrics.RoleMetrics role = metrics.GetRoleMetrics("builder");
+            InMemoryAiOrchestrationMetrics.RoleMetrics role = metrics.GetRoleMetrics(roleId: "builder");
 
-            Assert.AreEqual(2, actors.Count);
-            Assert.AreEqual(1, actors["actor-a"].Completions);
-            Assert.AreEqual(1, actors["actor-b"].Completions);
-            Assert.AreEqual("builder", actors["actor-a"].RoleId);
-            Assert.AreEqual(2, role.Completions);
-            Assert.AreEqual(1, role.Successes);
-            Assert.AreEqual(1, role.Failures);
-            Assert.AreEqual(20d, role.AverageLatencyMs);
+            Assert.AreEqual(expected: 2, actual: actors.Count);
+            Assert.AreEqual(expected: 1, actual: actors[key: "actor-a"].Completions);
+            Assert.AreEqual(expected: 1, actual: actors[key: "actor-b"].Completions);
+            Assert.AreEqual(expected: "builder", actual: actors[key: "actor-a"].RoleId);
+            Assert.AreEqual(expected: 2, actual: role.Completions);
+            Assert.AreEqual(expected: 1, actual: role.Successes);
+            Assert.AreEqual(expected: 1, actual: role.Failures);
+            Assert.AreEqual(expected: 20d, actual: role.AverageLatencyMs);
         }
 
         [Test]
         public void Denial_RetainsRecoverableReasonForActorAndRole()
         {
-            InMemoryAiOrchestrationMetrics metrics = new(4, 4);
+            InMemoryAiOrchestrationMetrics metrics = new(maxActors: 4, maxDenialReasonsPerActor: 4);
 
-            metrics.RecordDenial("actor-a", "builder", "trace-a", "quota exhausted");
+            metrics.RecordDenial(actorId: "actor-a", roleId: "builder", traceId: "trace-a", reason: "quota exhausted");
 
-            InMemoryAiOrchestrationMetrics.ActorMetrics actor = metrics.GetActorMetrics("actor-a");
-            InMemoryAiOrchestrationMetrics.RoleMetrics role = metrics.GetRoleMetrics("builder");
-            Assert.AreEqual(1, metrics.TotalDenials);
-            Assert.AreEqual(1, actor.Denials);
-            Assert.AreEqual("quota exhausted", actor.LastDenialReason);
-            Assert.AreEqual("trace-a", actor.RecentDenials[0].TraceId);
-            Assert.AreEqual("quota exhausted", actor.RecentDenials[0].Reason);
-            Assert.AreEqual(1, role.Denials);
-            Assert.AreEqual("quota exhausted", role.LastDenialReason);
+            InMemoryAiOrchestrationMetrics.ActorMetrics actor = metrics.GetActorMetrics(actorId: "actor-a");
+            InMemoryAiOrchestrationMetrics.RoleMetrics role = metrics.GetRoleMetrics(roleId: "builder");
+            Assert.AreEqual(expected: 1, actual: metrics.TotalDenials);
+            Assert.AreEqual(expected: 1, actual: actor.Denials);
+            Assert.AreEqual(expected: "quota exhausted", actual: actor.LastDenialReason);
+            Assert.AreEqual(expected: "trace-a", actual: actor.RecentDenials[index: 0].TraceId);
+            Assert.AreEqual(expected: "quota exhausted", actual: actor.RecentDenials[index: 0].Reason);
+            Assert.AreEqual(expected: 1, actual: role.Denials);
+            Assert.AreEqual(expected: "quota exhausted", actual: role.LastDenialReason);
         }
 
         [Test]
         public void Retention_DoesNotExceedConfiguredActorOrPerActorDenialLimits()
         {
-            InMemoryAiOrchestrationMetrics metrics = new(2, 2);
-            metrics.RecordDenial("actor-a", "builder", "trace-1", "reason-1");
-            metrics.RecordDenial("actor-a", "builder", "trace-2", "reason-2");
-            metrics.RecordDenial("actor-a", "builder", "trace-3", "reason-3");
+            InMemoryAiOrchestrationMetrics metrics = new(maxActors: 2, maxDenialReasonsPerActor: 2);
+            metrics.RecordDenial(actorId: "actor-a", roleId: "builder", traceId: "trace-1", reason: "reason-1");
+            metrics.RecordDenial(actorId: "actor-a", roleId: "builder", traceId: "trace-2", reason: "reason-2");
+            metrics.RecordDenial(actorId: "actor-a", roleId: "builder", traceId: "trace-3", reason: "reason-3");
 
-            InMemoryAiOrchestrationMetrics.ActorMetrics actor = metrics.GetActorMetrics("actor-a");
-            Assert.AreEqual(2, actor.RecentDenials.Count);
-            Assert.AreEqual("reason-2", actor.RecentDenials[0].Reason);
-            Assert.AreEqual("reason-3", actor.RecentDenials[1].Reason);
+            InMemoryAiOrchestrationMetrics.ActorMetrics actor = metrics.GetActorMetrics(actorId: "actor-a");
+            Assert.AreEqual(expected: 2, actual: actor.RecentDenials.Count);
+            Assert.AreEqual(expected: "reason-2", actual: actor.RecentDenials[index: 0].Reason);
+            Assert.AreEqual(expected: "reason-3", actual: actor.RecentDenials[index: 1].Reason);
 
-            metrics.RecordLlmCompletion("actor-b", "builder", "trace-b", true, 1d);
-            metrics.RecordLlmCompletion("actor-c", "builder", "trace-c", true, 1d);
+            metrics.RecordLlmCompletion(actorId: "actor-b", roleId: "builder", traceId: "trace-b", ok: true,
+                wallMs: 1d);
+            metrics.RecordLlmCompletion(actorId: "actor-c", roleId: "builder", traceId: "trace-c", ok: true,
+                wallMs: 1d);
 
             Dictionary<string, InMemoryAiOrchestrationMetrics.ActorMetrics> actors =
                 metrics.GetAllActorMetrics();
-            Assert.AreEqual(2, actors.Count);
-            Assert.IsFalse(actors.ContainsKey("actor-a"));
-            Assert.IsTrue(actors.ContainsKey("actor-b"));
-            Assert.IsTrue(actors.ContainsKey("actor-c"));
+            Assert.AreEqual(expected: 2, actual: actors.Count);
+            Assert.IsFalse(condition: actors.ContainsKey(key: "actor-a"));
+            Assert.IsTrue(condition: actors.ContainsKey(key: "actor-b"));
+            Assert.IsTrue(condition: actors.ContainsKey(key: "actor-c"));
         }
     }
 }

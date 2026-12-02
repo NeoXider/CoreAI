@@ -19,8 +19,8 @@ namespace CoreAI.Ai
 
         public MemoryTool(IAgentMemoryStore store, string roleId, ICoreAISettings settings = null)
         {
-            _store = store ?? throw new ArgumentNullException(nameof(store));
-            _roleId = roleId ?? throw new ArgumentNullException(nameof(roleId));
+            _store = store ?? throw new ArgumentNullException(paramName: nameof(store));
+            _roleId = roleId ?? throw new ArgumentNullException(paramName: nameof(roleId));
             _settings = settings;
         }
 
@@ -35,46 +35,46 @@ namespace CoreAI.Ai
                 Description =
                     "Read, write, append, clear, str_replace, insert, delete, or rename persistent memory for agent recall across sessions."
             };
-            return AIFunctionFactory.Create(func, options);
+            return AIFunctionFactory.Create(method: func, options: options);
         }
 
 
         public async Task<string> ExecuteAsync(
-            [Description("Action: read, write, append, clear, str_replace, insert, delete, or rename")]
+            [Description(description: "Action: read, write, append, clear, str_replace, insert, delete, or rename")]
             string action,
             [Description(
+                description:
                 "Memory content for write/append/insert, replacement fallback for str_replace/rename, or delete target fallback")]
             string? content = null,
-            [Description("Exact text to replace/delete, or section/key label to rename")]
+            [Description(description: "Exact text to replace/delete, or section/key label to rename")]
             string? old_text = null,
-            [Description("Replacement text for str_replace, or new section/key label for rename")]
+            [Description(description: "Replacement text for str_replace, or new section/key label for rename")]
             string? new_text = null,
-            [Description("For insert: exact anchor text; content is inserted after the anchor's line")]
+            [Description(description: "For insert: exact anchor text; content is inserted after the anchor's line")]
             string? anchor = null,
-            [Description("For insert: 1-based line number to insert before; beyond end appends")]
+            [Description(description: "For insert: 1-based line number to insert before; beyond end appends")]
             int? line = null,
-            [Description("For str_replace/delete: true edits all exact matches; false edits the first match")]
+            [Description(
+                description: "For str_replace/delete: true edits all exact matches; false edits the first match")]
             bool replace_all = false,
             CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (_settings?.LogToolCalls ?? CoreAISettings.LogToolCalls)
-            {
-                Log.Instance.Info($"[Tool Call] memory: action={action}", LogTag.Memory);
-            }
+                Log.Instance.Info(message: $"[Tool Call] memory: action={action}", tag: LogTag.Memory);
 
-            string mutationContent = string.IsNullOrEmpty(content) ? new_text : content;
+            string mutationContent = string.IsNullOrEmpty(value: content) ? new_text : content;
 
             if ((_settings?.LogToolCallArguments ?? CoreAISettings.LogToolCallArguments) && mutationContent != null)
             {
-                string preview = mutationContent.Length > 200 ? mutationContent.Substring(0, 200) : mutationContent;
-                Log.Instance.Info($"  content: {preview}", LogTag.Memory);
+                string preview = mutationContent.Length > 200
+                    ? mutationContent.Substring(startIndex: 0, length: 200)
+                    : mutationContent;
+                Log.Instance.Info(message: $"  content: {preview}", tag: LogTag.Memory);
             }
 
-            if (string.IsNullOrEmpty(action))
-            {
-                return SerializeResult(new MemoryResult { Success = false, Error = "Action is required" });
-            }
+            if (string.IsNullOrEmpty(value: action))
+                return SerializeResult(result: new MemoryResult { Success = false, Error = "Action is required" });
 
             action = action.Trim().ToLowerInvariant();
 
@@ -86,61 +86,63 @@ namespace CoreAI.Ai
                         return ReadMemory();
 
                     case "write":
-                        if (string.IsNullOrEmpty(mutationContent))
-                        {
-                            return SerializeResult(new MemoryResult
+                        if (string.IsNullOrEmpty(value: mutationContent))
+                            return SerializeResult(result: new MemoryResult
                                 { Success = false, Error = "content or new_text is required for write action" });
-                        }
 
-                        return await SaveMutationAsync(action, mutationContent, "Memory saved", cancellationToken)
-                            .ConfigureAwait(false);
+                        return await SaveMutationAsync(action: action, nextMemory: mutationContent,
+                                messagePrefix: "Memory saved", cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
 
                     case "append":
-                        if (string.IsNullOrEmpty(mutationContent))
-                        {
-                            return SerializeResult(new MemoryResult
+                        if (string.IsNullOrEmpty(value: mutationContent))
+                            return SerializeResult(result: new MemoryResult
                                 { Success = false, Error = "content or new_text is required for append action" });
-                        }
 
                         return await MutateMemoryAsync(
-                                action,
+                                action: action,
                                 current =>
                                 {
-                                    if (MemoryContainsLine(current, mutationContent))
-                                    {
+                                    if (MemoryContainsLine(memory: current, content: mutationContent))
                                         return MemoryMutationPlan.NoChange(
+                                            message:
                                             $"Content already exists in memory for role: {_roleId}. Continue with your task.");
-                                    }
 
-                                    string next = string.IsNullOrEmpty(current)
+                                    string next = string.IsNullOrEmpty(value: current)
                                         ? mutationContent
                                         : current + "\n" + mutationContent;
-                                    return MemoryMutationPlan.Change(next, "Content appended");
+                                    return MemoryMutationPlan.Change(nextMemory: next,
+                                        messagePrefix: "Content appended");
                                 },
-                                cancellationToken)
-                            .ConfigureAwait(false);
+                                cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
 
                     case "clear":
-                        return await ClearMemoryAsync(cancellationToken).ConfigureAwait(false);
+                        return await ClearMemoryAsync(cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
 
                     case "str_replace":
-                        return await ExecuteStrReplaceAsync(old_text, mutationContent, replace_all, cancellationToken)
-                            .ConfigureAwait(false);
+                        return await ExecuteStrReplaceAsync(oldText: old_text, newText: mutationContent,
+                                replaceAll: replace_all, cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
 
                     case "insert":
-                        return await ExecuteInsertAsync(mutationContent, anchor, line, cancellationToken)
-                            .ConfigureAwait(false);
+                        return await ExecuteInsertAsync(content: mutationContent, anchor: anchor, line: line,
+                                cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
 
                     case "delete":
-                        return await ExecuteDeleteAsync(old_text ?? mutationContent, replace_all, cancellationToken)
-                            .ConfigureAwait(false);
+                        return await ExecuteDeleteAsync(target: old_text ?? mutationContent, deleteAll: replace_all,
+                                cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
 
                     case "rename":
-                        return await ExecuteRenameAsync(old_text, mutationContent, cancellationToken)
-                            .ConfigureAwait(false);
+                        return await ExecuteRenameAsync(oldLabel: old_text, newLabel: mutationContent,
+                                cancellationToken: cancellationToken)
+                            .ConfigureAwait(continueOnCapturedContext: false);
 
                     default:
-                        return SerializeResult(new MemoryResult
+                        return SerializeResult(result: new MemoryResult
                         {
                             Success = false,
                             Error =
@@ -155,11 +157,9 @@ namespace CoreAI.Ai
             catch (Exception ex)
             {
                 if (_settings?.LogToolCallResults ?? CoreAISettings.LogToolCallResults)
-                {
-                    Log.Instance.Error($"[Tool Call] memory: FAILED - {ex.Message}", LogTag.Memory);
-                }
+                    Log.Instance.Error(message: $"[Tool Call] memory: FAILED - {ex.Message}", tag: LogTag.Memory);
 
-                return SerializeResult(new MemoryResult
+                return SerializeResult(result: new MemoryResult
                 {
                     Success = false,
                     Error = $"Memory operation failed: {ex.Message}"
@@ -169,40 +169,30 @@ namespace CoreAI.Ai
 
         private string ReadMemory()
         {
-            if (!TryLoadMemory(out string current, out AgentMemoryState state))
-            {
+            if (!TryLoadMemory(memory: out string current, state: out AgentMemoryState state))
                 // WHY: the document exists but cannot be read. Answering "memory is empty" would hand the
                 // model emptiness as a fact, and it would overwrite what it never saw.
-                return SerializeResult(new MemoryResult
+                return SerializeResult(result: new MemoryResult
                 {
                     Success = false,
-                    Error = new AgentMemoryLoadException(_roleId).Message
+                    Error = new AgentMemoryLoadException(roleId: _roleId).Message
                 });
-            }
 
             int latestVersion = 0;
             AgentMemoryVersionSnapshot[] versions = state?.Versions;
             if (versions != null)
-            {
                 for (int i = 0; i < versions.Length; i++)
-                {
                     if (versions[i] != null && versions[i].Version > latestVersion)
-                    {
                         latestVersion = versions[i].Version;
-                    }
-                }
-            }
 
             if (_settings?.LogToolCallResults ?? CoreAISettings.LogToolCallResults)
-            {
-                Log.Instance.Info($"[Tool Call] memory: SUCCESS - Memory read for {_roleId}",
-                    LogTag.Memory);
-            }
+                Log.Instance.Info(message: $"[Tool Call] memory: SUCCESS - Memory read for {_roleId}",
+                    tag: LogTag.Memory);
 
-            return SerializeResult(new MemoryResult
+            return SerializeResult(result: new MemoryResult
             {
                 Success = true,
-                Message = string.IsNullOrEmpty(current)
+                Message = string.IsNullOrEmpty(value: current)
                     ? $"DONE: Memory is empty for {_roleId}."
                     : $"DONE: Memory read for {_roleId}.",
                 Version = latestVersion,
@@ -214,114 +204,96 @@ namespace CoreAI.Ai
         private Task<string> ExecuteStrReplaceAsync(string oldText, string newText, bool replaceAll,
             CancellationToken cancellationToken)
         {
-            if (string.IsNullOrEmpty(oldText))
-            {
-                return Task.FromResult(SerializeResult(new MemoryResult
+            if (string.IsNullOrEmpty(value: oldText))
+                return Task.FromResult(result: SerializeResult(result: new MemoryResult
                     { Success = false, Error = "old_text is required for str_replace action" }));
-            }
 
             if (newText == null)
-            {
-                return Task.FromResult(SerializeResult(new MemoryResult
+                return Task.FromResult(result: SerializeResult(result: new MemoryResult
                     { Success = false, Error = "new_text or content is required for str_replace action" }));
-            }
 
             return MutateMemoryAsync(
-                "str_replace",
+                action: "str_replace",
                 current =>
                 {
-                    if (!current.Contains(oldText, StringComparison.Ordinal))
-                    {
-                        return MemoryMutationPlan.Fail("old_text was not found in memory");
-                    }
+                    if (!current.Contains(value: oldText, comparisonType: StringComparison.Ordinal))
+                        return MemoryMutationPlan.Fail(error: "old_text was not found in memory");
 
                     string next = replaceAll
-                        ? current.Replace(oldText, newText)
-                        : ReplaceFirst(current, oldText, newText);
-                    return MemoryMutationPlan.Change(next,
-                        replaceAll ? "Replaced all exact matches" : "Replaced first exact match");
+                        ? current.Replace(oldValue: oldText, newValue: newText)
+                        : ReplaceFirst(value: current, oldText: oldText, newText: newText);
+                    return MemoryMutationPlan.Change(nextMemory: next,
+                        messagePrefix: replaceAll ? "Replaced all exact matches" : "Replaced first exact match");
                 },
-                cancellationToken);
+                cancellationToken: cancellationToken);
         }
 
         private Task<string> ExecuteInsertAsync(string content, string anchor, int? line,
             CancellationToken cancellationToken)
         {
-            if (string.IsNullOrEmpty(content))
-            {
-                return Task.FromResult(SerializeResult(new MemoryResult
+            if (string.IsNullOrEmpty(value: content))
+                return Task.FromResult(result: SerializeResult(result: new MemoryResult
                     { Success = false, Error = "Content is required for insert action" }));
-            }
 
             return MutateMemoryAsync(
-                "insert",
+                action: "insert",
                 current =>
                 {
-                    if (!TryInsert(current, content, anchor, line, out string next, out string error))
-                    {
-                        return MemoryMutationPlan.Fail(error);
-                    }
+                    if (!TryInsert(current: current, content: content, anchor: anchor, line: line,
+                            next: out string next, error: out string error))
+                        return MemoryMutationPlan.Fail(error: error);
 
-                    return MemoryMutationPlan.Change(next,
-                        line.HasValue ? $"Inserted before line {line.Value}" : "Inserted content");
+                    return MemoryMutationPlan.Change(nextMemory: next,
+                        messagePrefix: line.HasValue ? $"Inserted before line {line.Value}" : "Inserted content");
                 },
-                cancellationToken);
+                cancellationToken: cancellationToken);
         }
 
         private Task<string> ExecuteDeleteAsync(string target, bool deleteAll, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrEmpty(target))
-            {
-                return Task.FromResult(SerializeResult(new MemoryResult
+            if (string.IsNullOrEmpty(value: target))
+                return Task.FromResult(result: SerializeResult(result: new MemoryResult
                     { Success = false, Error = "old_text or content is required for delete action" }));
-            }
 
             return MutateMemoryAsync(
-                "delete",
+                action: "delete",
                 current =>
                 {
-                    if (!current.Contains(target, StringComparison.Ordinal))
-                    {
-                        return MemoryMutationPlan.Fail("Delete target was not found in memory");
-                    }
+                    if (!current.Contains(value: target, comparisonType: StringComparison.Ordinal))
+                        return MemoryMutationPlan.Fail(error: "Delete target was not found in memory");
 
                     string next = deleteAll
-                        ? current.Replace(target, "")
-                        : ReplaceFirst(current, target, "");
-                    return MemoryMutationPlan.Change(next,
-                        deleteAll ? "Deleted all exact matches" : "Deleted first exact match");
+                        ? current.Replace(oldValue: target, newValue: "")
+                        : ReplaceFirst(value: current, oldText: target, newText: "");
+                    return MemoryMutationPlan.Change(nextMemory: next,
+                        messagePrefix: deleteAll ? "Deleted all exact matches" : "Deleted first exact match");
                 },
-                cancellationToken);
+                cancellationToken: cancellationToken);
         }
 
         private Task<string> ExecuteRenameAsync(string oldLabel, string newLabel,
             CancellationToken cancellationToken)
         {
-            if (string.IsNullOrEmpty(oldLabel))
-            {
-                return Task.FromResult(SerializeResult(new MemoryResult
+            if (string.IsNullOrEmpty(value: oldLabel))
+                return Task.FromResult(result: SerializeResult(result: new MemoryResult
                     { Success = false, Error = "old_text is required for rename action" }));
-            }
 
-            if (string.IsNullOrEmpty(newLabel))
-            {
-                return Task.FromResult(SerializeResult(new MemoryResult
+            if (string.IsNullOrEmpty(value: newLabel))
+                return Task.FromResult(result: SerializeResult(result: new MemoryResult
                     { Success = false, Error = "new_text or content is required for rename action" }));
-            }
 
             return MutateMemoryAsync(
-                "rename",
+                action: "rename",
                 current =>
                 {
-                    if (!TryRenameLabel(current, oldLabel.Trim(), newLabel.Trim(), out string next))
-                    {
-                        return MemoryMutationPlan.Fail("Rename label was not found in memory");
-                    }
+                    if (!TryRenameLabel(current: current, oldLabel: oldLabel.Trim(), newLabel: newLabel.Trim(),
+                            next: out string next))
+                        return MemoryMutationPlan.Fail(error: "Rename label was not found in memory");
 
-                    return MemoryMutationPlan.Change(next,
-                        $"Renamed label '{oldLabel.Trim()}' to '{newLabel.Trim()}'");
+                    return MemoryMutationPlan.Change(nextMemory: next,
+                        messagePrefix: $"Renamed label '{oldLabel.Trim()}' to '{newLabel.Trim()}'");
                 },
-                cancellationToken);
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -331,19 +303,12 @@ namespace CoreAI.Ai
         /// </summary>
         private static bool MemoryContainsLine(string memory, string content)
         {
-            if (string.IsNullOrEmpty(memory) || string.IsNullOrEmpty(content))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: memory) || string.IsNullOrEmpty(value: content)) return false;
 
             string target = content.Trim();
-            foreach (string line in memory.Split('\n'))
-            {
-                if (string.Equals(line.Trim(), target, StringComparison.Ordinal))
-                {
+            foreach (string line in memory.Split(separator: '\n'))
+                if (string.Equals(a: line.Trim(), b: target, comparisonType: StringComparison.Ordinal))
                     return true;
-                }
-            }
 
             return false;
         }
@@ -351,8 +316,9 @@ namespace CoreAI.Ai
         private Task<string> SaveMutationAsync(string action, string nextMemory, string messagePrefix,
             CancellationToken cancellationToken)
         {
-            return MutateMemoryAsync(action, _ => MemoryMutationPlan.Change(nextMemory, messagePrefix),
-                cancellationToken);
+            return MutateMemoryAsync(action: action,
+                _ => MemoryMutationPlan.Change(nextMemory: nextMemory, messagePrefix: messagePrefix),
+                cancellationToken: cancellationToken);
         }
 
         private async Task<string> MutateMemoryAsync(string action, Func<string, MemoryMutationPlan> planner,
@@ -365,51 +331,42 @@ namespace CoreAI.Ai
             // BEFORE the write - so a disk failure swallowed by the store changed nothing: the model and
             // the learner saw that the teacher had remembered, while the disk held nothing.
             MutationOutcome outcome = await _store.MutateAsync(
-                    _roleId,
+                    roleId: _roleId,
                     state =>
                     {
                         string previous = state.Memory ?? "";
-                        MemoryMutationPlan plan = planner(previous);
-                        if (!plan.Success)
-                        {
-                            return MutationOutcome.Failed(plan.Error);
-                        }
+                        MemoryMutationPlan plan = planner(arg: previous);
+                        if (!plan.Success) return MutationOutcome.Failed(error: plan.Error);
 
                         if (!plan.Changed)
-                        {
-                            return MutationOutcome.Unchanged(plan.Message, previous.Length);
-                        }
+                            return MutationOutcome.Unchanged(message: plan.Message, memoryLength: previous.Length);
 
                         state.Memory = plan.NextMemory ?? "";
-                        AgentMemoryVersionSnapshot snapshot = state.RecordVersion(action, state.Memory,
-                            CreateMutationNote(previous, state.Memory));
-                        return MutationOutcome.Saved(plan.MessagePrefix, snapshot.Version, state.Memory.Length);
+                        AgentMemoryVersionSnapshot snapshot = state.RecordVersion(action: action,
+                            contentAfter: state.Memory,
+                            note: CreateMutationNote(previous: previous, next: state.Memory));
+                        return MutationOutcome.Saved(messagePrefix: plan.MessagePrefix, version: snapshot.Version,
+                            memoryLength: state.Memory.Length);
                     },
-                    cancellationToken)
-                .ConfigureAwait(false);
+                    cancellationToken: cancellationToken)
+                .ConfigureAwait(continueOnCapturedContext: false);
 
             if (!outcome.Success)
-            {
-                return SerializeResult(new MemoryResult { Success = false, Error = outcome.Error });
-            }
+                return SerializeResult(result: new MemoryResult { Success = false, Error = outcome.Error });
 
             if (!outcome.Changed)
-            {
-                return SerializeResult(new MemoryResult
+                return SerializeResult(result: new MemoryResult
                 {
                     Success = true,
                     Message = outcome.Message,
                     MemoryLength = outcome.MemoryLength
                 });
-            }
 
             if (_settings?.LogToolCallResults ?? CoreAISettings.LogToolCallResults)
-            {
-                Log.Instance.Info($"[Tool Call] memory: SUCCESS - {outcome.Message} for {_roleId}",
-                    LogTag.Memory);
-            }
+                Log.Instance.Info(message: $"[Tool Call] memory: SUCCESS - {outcome.Message} for {_roleId}",
+                    tag: LogTag.Memory);
 
-            return SerializeResult(new MemoryResult
+            return SerializeResult(result: new MemoryResult
             {
                 Success = true,
                 Message = $"DONE: {outcome.Message} for {_roleId}.",
@@ -441,17 +398,20 @@ namespace CoreAI.Ai
 
             public static MutationOutcome Failed(string error)
             {
-                return new MutationOutcome(false, false, null, error, 0, 0);
+                return new MutationOutcome(success: false, changed: false, message: null, error: error, version: 0,
+                    memoryLength: 0);
             }
 
             public static MutationOutcome Unchanged(string message, int memoryLength)
             {
-                return new MutationOutcome(true, false, message, null, 0, memoryLength);
+                return new MutationOutcome(success: true, changed: false, message: message, error: null, version: 0,
+                    memoryLength: memoryLength);
             }
 
             public static MutationOutcome Saved(string messagePrefix, int version, int memoryLength)
             {
-                return new MutationOutcome(true, true, messagePrefix, null, version, memoryLength);
+                return new MutationOutcome(success: true, changed: true, message: messagePrefix, error: null,
+                    version: version, memoryLength: memoryLength);
             }
         }
 
@@ -477,28 +437,31 @@ namespace CoreAI.Ai
 
             public static MemoryMutationPlan Change(string nextMemory, string messagePrefix)
             {
-                return new MemoryMutationPlan(true, true, nextMemory, messagePrefix, null, null);
+                return new MemoryMutationPlan(success: true, changed: true, nextMemory: nextMemory,
+                    messagePrefix: messagePrefix, message: null, error: null);
             }
 
             public static MemoryMutationPlan NoChange(string message)
             {
-                return new MemoryMutationPlan(true, false, null, null, message, null);
+                return new MemoryMutationPlan(success: true, changed: false, nextMemory: null, messagePrefix: null,
+                    message: message, error: null);
             }
 
             public static MemoryMutationPlan Fail(string error)
             {
-                return new MemoryMutationPlan(false, false, null, null, null, error);
+                return new MemoryMutationPlan(success: false, changed: false, nextMemory: null, messagePrefix: null,
+                    message: null, error: error);
             }
         }
 
         private Task<string> ClearMemoryAsync(CancellationToken cancellationToken)
         {
             return MutateMemoryAsync(
-                "clear",
-                current => string.IsNullOrEmpty(current)
-                    ? MemoryMutationPlan.NoChange($"Memory is already empty for role: {_roleId}.")
-                    : MemoryMutationPlan.Change("", "Memory cleared"),
-                cancellationToken);
+                action: "clear",
+                current => string.IsNullOrEmpty(value: current)
+                    ? MemoryMutationPlan.NoChange(message: $"Memory is already empty for role: {_roleId}.")
+                    : MemoryMutationPlan.Change(nextMemory: "", messagePrefix: "Memory cleared"),
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -510,13 +473,13 @@ namespace CoreAI.Ai
         {
             if (_store is IAgentMemoryLoadDiagnostics diagnostics)
             {
-                if (diagnostics.TryLoadDetailed(_roleId, out state) == AgentMemoryLoadStatus.Failed)
+                if (diagnostics.TryLoadDetailed(roleId: _roleId, state: out state) == AgentMemoryLoadStatus.Failed)
                 {
                     memory = "";
                     return false;
                 }
             }
-            else if (!_store.TryLoad(_roleId, out state))
+            else if (!_store.TryLoad(roleId: _roleId, state: out state))
             {
                 state = null;
             }
@@ -528,10 +491,11 @@ namespace CoreAI.Ai
 
         private static string ReplaceFirst(string value, string oldText, string newText)
         {
-            int index = value.IndexOf(oldText, StringComparison.Ordinal);
+            int index = value.IndexOf(value: oldText, comparisonType: StringComparison.Ordinal);
             return index < 0
                 ? value
-                : value.Substring(0, index) + newText + value.Substring(index + oldText.Length);
+                : value.Substring(startIndex: 0, length: index) + newText +
+                  value.Substring(startIndex: index + oldText.Length);
         }
 
         private static bool TryInsert(string current, string content, string anchor, int? line, out string next,
@@ -548,69 +512,64 @@ namespace CoreAI.Ai
                     return false;
                 }
 
-                next = InsertBeforeLine(next, content, line.Value);
+                next = InsertBeforeLine(current: next, content: content, oneBasedLine: line.Value);
                 return true;
             }
 
-            if (!string.IsNullOrEmpty(anchor))
+            if (!string.IsNullOrEmpty(value: anchor))
             {
-                int anchorIndex = next.IndexOf(anchor, StringComparison.Ordinal);
+                int anchorIndex = next.IndexOf(value: anchor, comparisonType: StringComparison.Ordinal);
                 if (anchorIndex < 0)
                 {
                     error = "anchor was not found in memory";
                     return false;
                 }
 
-                int lineEnd = next.IndexOf('\n', anchorIndex);
+                int lineEnd = next.IndexOf(value: '\n', startIndex: anchorIndex);
                 if (lineEnd < 0)
                 {
-                    next = AppendWithNewLine(next, content);
+                    next = AppendWithNewLine(current: next, content: content);
                     return true;
                 }
 
-                string block = content.EndsWith("\n", StringComparison.Ordinal) ? content : content + "\n";
-                next = next.Insert(lineEnd + 1, block);
+                string block = content.EndsWith(value: "\n", comparisonType: StringComparison.Ordinal)
+                    ? content
+                    : content + "\n";
+                next = next.Insert(startIndex: lineEnd + 1, value: block);
                 return true;
             }
 
-            next = AppendWithNewLine(next, content);
+            next = AppendWithNewLine(current: next, content: content);
             return true;
         }
 
         private static string InsertBeforeLine(string current, string content, int oneBasedLine)
         {
-            if (string.IsNullOrEmpty(current))
-            {
-                return content;
-            }
+            if (string.IsNullOrEmpty(value: current)) return content;
 
             int targetIndex = oneBasedLine - 1;
             int currentLine = 0;
             int position = 0;
             while (currentLine < targetIndex && position < current.Length)
             {
-                int nextBreak = current.IndexOf('\n', position);
-                if (nextBreak < 0)
-                {
-                    return AppendWithNewLine(current, content);
-                }
+                int nextBreak = current.IndexOf(value: '\n', startIndex: position);
+                if (nextBreak < 0) return AppendWithNewLine(current: current, content: content);
 
                 position = nextBreak + 1;
                 currentLine++;
             }
 
-            string block = content.EndsWith("\n", StringComparison.Ordinal) ? content : content + "\n";
-            return current.Insert(position, block);
+            string block = content.EndsWith(value: "\n", comparisonType: StringComparison.Ordinal)
+                ? content
+                : content + "\n";
+            return current.Insert(startIndex: position, value: block);
         }
 
         private static string AppendWithNewLine(string current, string content)
         {
-            if (string.IsNullOrEmpty(current))
-            {
-                return content;
-            }
+            if (string.IsNullOrEmpty(value: current)) return content;
 
-            return current.EndsWith("\n", StringComparison.Ordinal)
+            return current.EndsWith(value: "\n", comparisonType: StringComparison.Ordinal)
                 ? current + content
                 : current + "\n" + content;
         }
@@ -618,30 +577,28 @@ namespace CoreAI.Ai
         private static bool TryRenameLabel(string current, string oldLabel, string newLabel, out string next)
         {
             next = current ?? "";
-            string[] lines = next.Split('\n');
+            string[] lines = next.Split(separator: '\n');
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = lines[i];
                 string suffix = "";
-                if (line.EndsWith("\r", StringComparison.Ordinal))
+                if (line.EndsWith(value: "\r", comparisonType: StringComparison.Ordinal))
                 {
-                    line = line.Substring(0, line.Length - 1);
+                    line = line.Substring(startIndex: 0, length: line.Length - 1);
                     suffix = "\r";
                 }
 
-                int labelStart = FindLabelStart(line);
+                int labelStart = FindLabelStart(line: line);
                 if (labelStart < 0 ||
                     line.Length < labelStart + oldLabel.Length + 1 ||
-                    !string.Equals(line.Substring(labelStart, oldLabel.Length), oldLabel,
-                        StringComparison.Ordinal) ||
-                    line[labelStart + oldLabel.Length] != ':')
-                {
+                    !string.Equals(a: line.Substring(startIndex: labelStart, length: oldLabel.Length), b: oldLabel,
+                        comparisonType: StringComparison.Ordinal) ||
+                    line[index: labelStart + oldLabel.Length] != ':')
                     continue;
-                }
 
-                lines[i] = line.Substring(0, labelStart) + newLabel +
-                           line.Substring(labelStart + oldLabel.Length) + suffix;
-                next = string.Join("\n", lines);
+                lines[i] = line.Substring(startIndex: 0, length: labelStart) + newLabel +
+                           line.Substring(startIndex: labelStart + oldLabel.Length) + suffix;
+                next = string.Join(separator: "\n", value: lines);
                 return true;
             }
 
@@ -651,24 +608,14 @@ namespace CoreAI.Ai
         private static int FindLabelStart(string line)
         {
             int index = 0;
-            while (index < line.Length && char.IsWhiteSpace(line[index]))
-            {
-                index++;
-            }
+            while (index < line.Length && char.IsWhiteSpace(c: line[index: index])) index++;
 
             int hashStart = index;
-            while (index < line.Length && line[index] == '#')
-            {
-                index++;
-            }
+            while (index < line.Length && line[index: index] == '#') index++;
 
             if (index > hashStart)
-            {
-                while (index < line.Length && line[index] == ' ')
-                {
+                while (index < line.Length && line[index: index] == ' ')
                     index++;
-                }
-            }
 
             return index < line.Length ? index : -1;
         }
@@ -681,9 +628,15 @@ namespace CoreAI.Ai
             return $"chars {before}->{after} ({(delta >= 0 ? "+" : "")}{delta})";
         }
 
+        private static readonly JsonSerializerSettings WithoutNulls = new()
+        {
+            NullValueHandling = NullValueHandling.Ignore
+        };
+
+        // WHY without nulls: "Error":null and "Memory":null on every call were noise a small model reasoned over.
         private static string SerializeResult(MemoryResult result)
         {
-            return JsonConvert.SerializeObject(result);
+            return JsonConvert.SerializeObject(value: result, settings: WithoutNulls);
         }
 
 

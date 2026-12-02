@@ -47,7 +47,7 @@ namespace CoreAI.Benchmarking
         public bool StopRequested { get; }
 
         /// <summary>Fraction 0..1 of this run's planned scenario executions that finished.</summary>
-        public float Fraction => Total <= 0 ? 0f : Math.Min(1f, (float)Completed / Total);
+        public float Fraction => Total <= 0 ? 0f : Math.Min(val1: 1f, val2: (float)Completed / Total);
     }
 
     /// <summary>
@@ -137,14 +137,11 @@ namespace CoreAI.Benchmarking
             lock (_gate)
             {
                 _completed++;
-                if (string.IsNullOrEmpty(left))
-                {
-                    return;
-                }
+                if (string.IsNullOrEmpty(value: left)) return;
 
-                ProgressLine line = new(left, right);
-                _lines.Add(line);
-                BenchmarkProgress.AppendLineLocked(new ProgressLine(_linePrefix + left, right));
+                ProgressLine line = new(left: left, right: right);
+                _lines.Add(item: line);
+                BenchmarkProgress.AppendLineLocked(line: new ProgressLine(left: _linePrefix + left, right: right));
             }
         }
 
@@ -179,9 +176,11 @@ namespace CoreAI.Benchmarking
         internal BenchmarkRunSnapshot SnapshotLocked()
         {
             float elapsed = ScenarioElapsedSecondsLocked;
-            return new BenchmarkRunSnapshot(DisplayName, !_ended, Total, _completed, _currentLabel,
-                HasScenarioClockLocked, elapsed, Math.Max(0f, _scenarioTimeoutSeconds - elapsed),
-                _lines.Count > 0 ? _lines[_lines.Count - 1].Left : "", _stopRequested);
+            return new BenchmarkRunSnapshot(displayName: DisplayName, isActive: !_ended, total: Total,
+                completed: _completed, currentLabel: _currentLabel,
+                hasScenarioClock: HasScenarioClockLocked, scenarioElapsedSeconds: elapsed,
+                scenarioRemainingSeconds: Math.Max(val1: 0f, val2: _scenarioTimeoutSeconds - elapsed),
+                lastLine: _lines.Count > 0 ? _lines[index: _lines.Count - 1].Left : "", stopRequested: _stopRequested);
         }
     }
 
@@ -226,10 +225,7 @@ namespace CoreAI.Benchmarking
                 lock (Gate)
                 {
                     int total = 0;
-                    foreach (BenchmarkRunProgress run in ActiveRuns)
-                    {
-                        total += run.Total;
-                    }
+                    foreach (BenchmarkRunProgress run in ActiveRuns) total += run.Total;
 
                     return total;
                 }
@@ -244,10 +240,7 @@ namespace CoreAI.Benchmarking
                 lock (Gate)
                 {
                     int completed = 0;
-                    foreach (BenchmarkRunProgress run in ActiveRuns)
-                    {
-                        completed += run.CompletedLocked;
-                    }
+                    foreach (BenchmarkRunProgress run in ActiveRuns) completed += run.CompletedLocked;
 
                     return completed;
                 }
@@ -264,7 +257,7 @@ namespace CoreAI.Benchmarking
                     return ActiveRuns.Count switch
                     {
                         0 => "",
-                        1 => ActiveRuns[0].DisplayName,
+                        1 => ActiveRuns[index: 0].DisplayName,
                         _ => $"{ActiveRuns.Count} targets"
                     };
                 }
@@ -278,16 +271,10 @@ namespace CoreAI.Benchmarking
             {
                 lock (Gate)
                 {
-                    if (ActiveRuns.Count == 1)
-                    {
-                        return ActiveRuns[0].CurrentLabelLocked;
-                    }
+                    if (ActiveRuns.Count == 1) return ActiveRuns[index: 0].CurrentLabelLocked;
 
                     int active = 0;
-                    foreach (BenchmarkRunProgress run in ActiveRuns)
-                    {
-                        active += run.IsActiveLocked ? 1 : 0;
-                    }
+                    foreach (BenchmarkRunProgress run in ActiveRuns) active += run.IsActiveLocked ? 1 : 0;
 
                     return ActiveRuns.Count == 0 ? "" : $"{active} of {ActiveRuns.Count} targets running";
                 }
@@ -300,7 +287,7 @@ namespace CoreAI.Benchmarking
             get
             {
                 int total = Total;
-                return total <= 0 ? 0f : Math.Min(1f, (float)Completed / total);
+                return total <= 0 ? 0f : Math.Min(val1: 1f, val2: (float)Completed / total);
             }
         }
 
@@ -337,13 +324,12 @@ namespace CoreAI.Benchmarking
             lock (Gate)
             {
                 foreach (BenchmarkRunProgress run in ActiveRuns)
-                {
-                    if (run.IsActiveLocked && string.Equals(run.DisplayName, displayName, StringComparison.Ordinal))
+                    if (run.IsActiveLocked && string.Equals(a: run.DisplayName, b: displayName,
+                            comparisonType: StringComparison.Ordinal))
                     {
                         run.RequestStopLocked();
                         return true;
                     }
-                }
 
                 return false;
             }
@@ -359,7 +345,7 @@ namespace CoreAI.Benchmarking
             {
                 lock (Gate)
                 {
-                    return ActiveRuns.Count == 1 && ActiveRuns[0].HasScenarioClockLocked;
+                    return ActiveRuns.Count == 1 && ActiveRuns[index: 0].HasScenarioClockLocked;
                 }
             }
         }
@@ -371,7 +357,7 @@ namespace CoreAI.Benchmarking
             {
                 lock (Gate)
                 {
-                    return ActiveRuns.Count == 1 ? ActiveRuns[0].ScenarioElapsedSecondsLocked : 0f;
+                    return ActiveRuns.Count == 1 ? ActiveRuns[index: 0].ScenarioElapsedSecondsLocked : 0f;
                 }
             }
         }
@@ -384,8 +370,8 @@ namespace CoreAI.Benchmarking
                 lock (Gate)
                 {
                     return ActiveRuns.Count == 1
-                        ? Math.Max(0f, ActiveRuns[0].ScenarioTimeoutSecondsLocked -
-                                       ActiveRuns[0].ScenarioElapsedSecondsLocked)
+                        ? Math.Max(val1: 0f, val2: ActiveRuns[index: 0].ScenarioTimeoutSecondsLocked -
+                                                   ActiveRuns[index: 0].ScenarioElapsedSecondsLocked)
                         : 0f;
                 }
             }
@@ -398,13 +384,11 @@ namespace CoreAI.Benchmarking
             {
                 lock (Gate)
                 {
-                    if (ActiveRuns.Count != 1 || ActiveRuns[0].ScenarioTimeoutSecondsLocked <= 0f)
-                    {
-                        return 0f;
-                    }
+                    if (ActiveRuns.Count != 1 || ActiveRuns[index: 0].ScenarioTimeoutSecondsLocked <= 0f) return 0f;
 
-                    return Math.Min(1f, Math.Max(0f,
-                        ActiveRuns[0].ScenarioElapsedSecondsLocked / ActiveRuns[0].ScenarioTimeoutSecondsLocked));
+                    return Math.Min(val1: 1f, val2: Math.Max(val1: 0f,
+                        val2: ActiveRuns[index: 0].ScenarioElapsedSecondsLocked /
+                              ActiveRuns[index: 0].ScenarioTimeoutSecondsLocked));
                 }
             }
         }
@@ -414,11 +398,8 @@ namespace CoreAI.Benchmarking
         {
             lock (Gate)
             {
-                List<BenchmarkRunSnapshot> list = new(ActiveRuns.Count);
-                foreach (BenchmarkRunProgress run in ActiveRuns)
-                {
-                    list.Add(run.SnapshotLocked());
-                }
+                List<BenchmarkRunSnapshot> list = new(capacity: ActiveRuns.Count);
+                foreach (BenchmarkRunProgress run in ActiveRuns) list.Add(item: run.SnapshotLocked());
 
                 return list;
             }
@@ -453,9 +434,9 @@ namespace CoreAI.Benchmarking
                     CompletedLines.Clear();
                 }
 
-                BenchmarkRunProgress run = new(Gate, displayName, total,
-                    prefixLines && !string.IsNullOrEmpty(displayName) ? displayName + " · " : "");
-                ActiveRuns.Add(run);
+                BenchmarkRunProgress run = new(gate: Gate, displayName: displayName, total: total,
+                    linePrefix: prefixLines && !string.IsNullOrEmpty(value: displayName) ? displayName + " · " : "");
+                ActiveRuns.Add(item: run);
                 return run;
             }
         }
@@ -465,10 +446,7 @@ namespace CoreAI.Benchmarking
         {
             lock (Gate)
             {
-                foreach (BenchmarkRunProgress run in ActiveRuns)
-                {
-                    run.EndLocked();
-                }
+                foreach (BenchmarkRunProgress run in ActiveRuns) run.EndLocked();
 
                 _sessionActive = false;
             }
@@ -478,7 +456,7 @@ namespace CoreAI.Benchmarking
         public static void Begin(int total, string modelId)
         {
             BeginSession();
-            BenchmarkRunProgress run = BeginRun(modelId, total, false);
+            BenchmarkRunProgress run = BeginRun(displayName: modelId, total: total, prefixLines: false);
             lock (Gate)
             {
                 _legacyRun = run;
@@ -488,13 +466,13 @@ namespace CoreAI.Benchmarking
         /// <summary>Single-run shortcut for <see cref="BenchmarkRunProgress.StartScenario"/>.</summary>
         public static void StartScenario(string label, float timeoutSeconds = 0f)
         {
-            LegacyRun()?.StartScenario(label, timeoutSeconds);
+            LegacyRun()?.StartScenario(label: label, timeoutSeconds: timeoutSeconds);
         }
 
         /// <summary>Single-run shortcut for <see cref="BenchmarkRunProgress.CompleteScenario"/>.</summary>
         public static void CompleteScenario(string left, string right = "")
         {
-            LegacyRun()?.CompleteScenario(left, right);
+            LegacyRun()?.CompleteScenario(left: left, right: right);
         }
 
         /// <summary>Single-run shortcut that ends the session.</summary>
@@ -509,17 +487,15 @@ namespace CoreAI.Benchmarking
             lock (Gate)
             {
                 int start = CompletedLines.Count > max ? CompletedLines.Count - max : 0;
-                return CompletedLines.GetRange(start, CompletedLines.Count - start);
+                return CompletedLines.GetRange(index: start, count: CompletedLines.Count - start);
             }
         }
 
         internal static void AppendLineLocked(ProgressLine line)
         {
-            CompletedLines.Add(line);
+            CompletedLines.Add(item: line);
             if (CompletedLines.Count > MaxAggregateLines)
-            {
-                CompletedLines.RemoveRange(0, CompletedLines.Count - MaxAggregateLines);
-            }
+                CompletedLines.RemoveRange(index: 0, count: CompletedLines.Count - MaxAggregateLines);
         }
 
         private static BenchmarkRunProgress LegacyRun()

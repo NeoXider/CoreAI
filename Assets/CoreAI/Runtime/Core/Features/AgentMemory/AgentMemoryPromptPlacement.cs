@@ -15,7 +15,7 @@ namespace CoreAI.Ai
 
         public string TailBlock { get; }
 
-        public bool HasTailUpdates => !string.IsNullOrWhiteSpace(TailBlock);
+        public bool HasTailUpdates => !string.IsNullOrWhiteSpace(value: TailBlock);
     }
 
     internal static class AgentMemoryPromptPlacement
@@ -25,57 +25,45 @@ namespace CoreAI.Ai
 
         public static AgentMemoryPromptParts Build(AgentMemoryState state)
         {
-            string current = Normalize(state?.Memory);
-            if (string.IsNullOrEmpty(current))
-            {
-                return default;
-            }
+            string current = Normalize(value: state?.Memory);
+            if (string.IsNullOrEmpty(value: current)) return default;
 
-            string snapshot = Normalize(state?.SystemPromptMemorySnapshot);
-            if (string.IsNullOrEmpty(snapshot))
-            {
-                return new AgentMemoryPromptParts(FormatMemoryBlock(current), "");
-            }
+            string snapshot = Normalize(value: state?.SystemPromptMemorySnapshot);
+            if (string.IsNullOrEmpty(value: snapshot))
+                return new AgentMemoryPromptParts(prefixBlock: FormatMemoryBlock(memory: current), tailBlock: "");
 
-            string tail = string.Equals(snapshot, current, StringComparison.Ordinal)
+            string tail = string.Equals(a: snapshot, b: current, comparisonType: StringComparison.Ordinal)
                 ? ""
-                : FormatMemoryUpdatesBlock(snapshot, current);
-            return new AgentMemoryPromptParts(FormatMemoryBlock(snapshot), tail);
+                : FormatMemoryUpdatesBlock(snapshot: snapshot, current: current);
+            return new AgentMemoryPromptParts(prefixBlock: FormatMemoryBlock(memory: snapshot), tailBlock: tail);
         }
 
         public static bool NeedsInitialSnapshot(AgentMemoryState state)
         {
-            return !string.IsNullOrWhiteSpace(state?.Memory) &&
-                   string.IsNullOrWhiteSpace(state.SystemPromptMemorySnapshot);
+            return !string.IsNullOrWhiteSpace(value: state?.Memory) &&
+                   string.IsNullOrWhiteSpace(value: state.SystemPromptMemorySnapshot);
         }
 
         public static bool HasPendingUpdates(AgentMemoryState state)
         {
-            string current = Normalize(state?.Memory);
-            if (string.IsNullOrEmpty(current))
-            {
-                return false;
-            }
+            string current = Normalize(value: state?.Memory);
+            if (string.IsNullOrEmpty(value: current)) return false;
 
-            string snapshot = Normalize(state?.SystemPromptMemorySnapshot);
-            return !string.IsNullOrEmpty(snapshot) &&
-                   !string.Equals(snapshot, current, StringComparison.Ordinal);
+            string snapshot = Normalize(value: state?.SystemPromptMemorySnapshot);
+            return !string.IsNullOrEmpty(value: snapshot) &&
+                   !string.Equals(a: snapshot, b: current, comparisonType: StringComparison.Ordinal);
         }
 
         public static bool ConsolidateSnapshot(AgentMemoryState state)
         {
-            string current = Normalize(state?.Memory);
-            if (state == null || string.IsNullOrEmpty(current))
-            {
-                return false;
-            }
+            string current = Normalize(value: state?.Memory);
+            if (state == null || string.IsNullOrEmpty(value: current)) return false;
 
-            int latestVersion = GetLatestVersion(state);
-            if (string.Equals(state.SystemPromptMemorySnapshot ?? "", current, StringComparison.Ordinal) &&
+            int latestVersion = GetLatestVersion(state: state);
+            if (string.Equals(a: state.SystemPromptMemorySnapshot ?? "", b: current,
+                    comparisonType: StringComparison.Ordinal) &&
                 state.SystemPromptMemoryVersion == latestVersion)
-            {
                 return false;
-            }
 
             state.SystemPromptMemorySnapshot = current;
             state.SystemPromptMemoryVersion = latestVersion;
@@ -89,11 +77,9 @@ namespace CoreAI.Ai
 
         private static string FormatMemoryUpdatesBlock(string snapshot, string current)
         {
-            string update = TryBuildAppendDelta(snapshot, current);
-            if (!string.IsNullOrWhiteSpace(update))
-            {
+            string update = TryBuildAppendDelta(snapshot: snapshot, current: current);
+            if (!string.IsNullOrWhiteSpace(value: update))
                 return MemoryUpdatesHeading + "\nNew memory since the ## Memory block above:\n" + update.Trim();
-            }
 
             return MemoryUpdatesHeading +
                    "\nCurrent canonical memory. It replaces the ## Memory block above where they conflict:\n" +
@@ -102,14 +88,12 @@ namespace CoreAI.Ai
 
         private static string TryBuildAppendDelta(string snapshot, string current)
         {
-            if (string.IsNullOrEmpty(snapshot) ||
-                string.IsNullOrEmpty(current) ||
-                !current.StartsWith(snapshot, StringComparison.Ordinal))
-            {
+            if (string.IsNullOrEmpty(value: snapshot) ||
+                string.IsNullOrEmpty(value: current) ||
+                !current.StartsWith(value: snapshot, comparisonType: StringComparison.Ordinal))
                 return "";
-            }
 
-            string delta = current.Substring(snapshot.Length).Trim();
+            string delta = current.Substring(startIndex: snapshot.Length).Trim();
             return delta;
         }
 
@@ -117,25 +101,18 @@ namespace CoreAI.Ai
         {
             int latest = 0;
             AgentMemoryVersionSnapshot[] versions = state?.Versions;
-            if (versions == null)
-            {
-                return latest;
-            }
+            if (versions == null) return latest;
 
             for (int i = 0; i < versions.Length; i++)
-            {
                 if (versions[i] != null && versions[i].Version > latest)
-                {
                     latest = versions[i].Version;
-                }
-            }
 
             return latest;
         }
 
         private static string Normalize(string value)
         {
-            return string.IsNullOrWhiteSpace(value) ? "" : value.Trim();
+            return string.IsNullOrWhiteSpace(value: value) ? "" : value.Trim();
         }
     }
 }

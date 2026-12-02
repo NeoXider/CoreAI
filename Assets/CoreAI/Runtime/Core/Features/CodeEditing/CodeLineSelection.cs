@@ -6,10 +6,8 @@ using System.Text;
 
 namespace CoreAI.CodeEditing
 {
-
     public static class CodeLineSelection
     {
-
         public const int MaxLines = 30;
 
         private static readonly char[] TokenSeparator = { ' ' };
@@ -18,42 +16,43 @@ namespace CoreAI.CodeEditing
         {
             lines = Array.Empty<int>();
             error = null;
-            if (string.IsNullOrWhiteSpace(spec))
+            if (string.IsNullOrWhiteSpace(value: spec))
             {
                 error = Invalid();
                 return false;
             }
 
-            string[] tokens = Normalize(spec).Split(TokenSeparator, StringSplitOptions.RemoveEmptyEntries);
+            string[] tokens = Normalize(spec: spec)
+                .Split(separator: TokenSeparator, options: StringSplitOptions.RemoveEmptyEntries);
             if (tokens.Length == 0)
             {
                 error = Invalid();
                 return false;
             }
 
-            List<(int Start, int End)> ranges = new(tokens.Length);
+            List<(int Start, int End)> ranges = new(capacity: tokens.Length);
             foreach (string token in tokens)
             {
-                if (!TryParseRange(token, out int start, out int end))
+                if (!TryParseRange(token: token, start: out int start, end: out int end))
                 {
                     error = Invalid();
                     return false;
                 }
 
-                ranges.Add((start, end));
+                ranges.Add(item: (start, end));
             }
 
             foreach ((int start, int end) in ranges)
             {
                 if (start < 1 || start > lineCount)
                 {
-                    error = OutOfRange(start, lineCount);
+                    error = OutOfRange(line: start, lineCount: lineCount);
                     return false;
                 }
 
                 if (end > lineCount)
                 {
-                    error = OutOfRange(end, lineCount);
+                    error = OutOfRange(line: end, lineCount: lineCount);
                     return false;
                 }
             }
@@ -67,10 +66,7 @@ namespace CoreAI.CodeEditing
                     return false;
                 }
 
-                for (int line = start; line <= end; line++)
-                {
-                    unique.Add(line);
-                }
+                for (int line = start; line <= end; line++) unique.Add(item: line);
 
                 if (unique.Count > MaxLines)
                 {
@@ -79,7 +75,7 @@ namespace CoreAI.CodeEditing
                 }
             }
 
-            List<int> sorted = new(unique);
+            List<int> sorted = new(collection: unique);
             sorted.Sort();
             lines = sorted;
             return true;
@@ -88,46 +84,36 @@ namespace CoreAI.CodeEditing
         public static List<(int Start, int End)> ToRanges(IReadOnlyList<int> lines)
         {
             List<(int Start, int End)> ranges = new();
-            if (lines == null || lines.Count == 0)
-            {
-                return ranges;
-            }
+            if (lines == null || lines.Count == 0) return ranges;
 
-            List<int> sorted = new(lines);
+            List<int> sorted = new(collection: lines);
             sorted.Sort();
-            int start = sorted[0];
+            int start = sorted[index: 0];
             int previous = start;
             for (int i = 1; i < sorted.Count; i++)
             {
-                int line = sorted[i];
-                if (line == previous)
-                {
-                    continue;
-                }
+                int line = sorted[index: i];
+                if (line == previous) continue;
 
                 if (line != previous + 1)
                 {
-                    ranges.Add((start, previous));
+                    ranges.Add(item: (start, previous));
                     start = line;
                 }
 
                 previous = line;
             }
 
-            ranges.Add((start, previous));
+            ranges.Add(item: (start, previous));
             return ranges;
         }
 
         public static List<int> ShiftFrom(IReadOnlyList<int> lines, int fromLine, int delta)
         {
-            List<int> shifted = new(lines?.Count ?? 0);
+            List<int> shifted = new(capacity: lines?.Count ?? 0);
             if (lines != null)
-            {
                 foreach (int line in lines)
-                {
-                    shifted.Add(line >= fromLine ? line + delta : line);
-                }
-            }
+                    shifted.Add(item: line >= fromLine ? line + delta : line);
 
             return shifted;
         }
@@ -135,18 +121,12 @@ namespace CoreAI.CodeEditing
         public static string Describe(IReadOnlyList<int> lines)
         {
             StringBuilder text = new();
-            foreach ((int start, int end) in ToRanges(lines))
+            foreach ((int start, int end) in ToRanges(lines: lines))
             {
-                if (text.Length > 0)
-                {
-                    text.Append(", ");
-                }
+                if (text.Length > 0) text.Append(value: ", ");
 
-                text.Append(start);
-                if (end != start)
-                {
-                    text.Append('-').Append(end);
-                }
+                text.Append(value: start);
+                if (end != start) text.Append(value: '-').Append(value: end);
             }
 
             return text.ToString();
@@ -154,37 +134,34 @@ namespace CoreAI.CodeEditing
 
         private static string Normalize(string spec)
         {
-            StringBuilder text = new(spec.Length);
+            StringBuilder text = new(capacity: spec.Length);
             bool pendingSpace = false;
             foreach (char c in spec)
             {
-                if (char.IsWhiteSpace(c))
+                if (char.IsWhiteSpace(c: c))
                 {
                     pendingSpace = text.Length > 0;
                     continue;
                 }
 
-                if (IsHardSeparator(c))
+                if (IsHardSeparator(c: c))
                 {
-                    AppendBreak(text);
+                    AppendBreak(text: text);
                     pendingSpace = false;
                     continue;
                 }
 
-                if (IsDash(c))
+                if (IsDash(c: c))
                 {
-                    text.Append('-');
+                    text.Append(value: '-');
                     pendingSpace = false;
                     continue;
                 }
 
-                if (pendingSpace && text[text.Length - 1] != '-')
-                {
-                    AppendBreak(text);
-                }
+                if (pendingSpace && text[index: text.Length - 1] != '-') AppendBreak(text: text);
 
                 pendingSpace = false;
-                text.Append(c);
+                text.Append(value: c);
             }
 
             return text.ToString();
@@ -192,44 +169,51 @@ namespace CoreAI.CodeEditing
 
         private static void AppendBreak(StringBuilder text)
         {
-            if (text.Length > 0 && text[text.Length - 1] != ' ')
-            {
-                text.Append(' ');
-            }
+            if (text.Length > 0 && text[index: text.Length - 1] != ' ') text.Append(value: ' ');
         }
 
-        private static bool IsHardSeparator(char c) => c is ',' or ';' or '[' or ']' or '"';
+        private static bool IsHardSeparator(char c)
+        {
+            return c is ',' or ';' or '[' or ']' or '"';
+        }
 
-        private static bool IsDash(char c) => c == '-' || (c >= '‐' && c <= '―') || c == '−';
+        private static bool IsDash(char c)
+        {
+            return c == '-' || (c >= '‐' && c <= '―') || c == '−';
+        }
 
         private static bool TryParseRange(string token, out int start, out int end)
         {
             start = 0;
             end = 0;
-            string[] parts = token.Split('-');
-            if (parts.Length > 2 || !TryParseLine(parts[0], out start))
-            {
-                return false;
-            }
+            string[] parts = token.Split(separator: '-');
+            if (parts.Length > 2 || !TryParseLine(text: parts[0], value: out start)) return false;
 
             end = start;
-            if (parts.Length == 2 && (!TryParseLine(parts[1], out end) || end < start))
-            {
-                return false;
-            }
+            if (parts.Length == 2 && (!TryParseLine(text: parts[1], value: out end) || end < start)) return false;
 
             return true;
         }
 
-        private static bool TryParseLine(string text, out int value) =>
-            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value);
+        private static bool TryParseLine(string text, out int value)
+        {
+            return int.TryParse(s: text, style: NumberStyles.None, provider: CultureInfo.InvariantCulture,
+                result: out value);
+        }
 
-        private static string Invalid() =>
-            "invalid_lines: expected a line number, a range like 10-15, or a list like 1,2,7-9";
+        private static string Invalid()
+        {
+            return "invalid_lines: expected a line number, a range like 10-15, or a list like 1,2,7-9";
+        }
 
-        private static string OutOfRange(int line, int lineCount) =>
-            $"line_out_of_range: line={line} line_count={lineCount}";
+        private static string OutOfRange(int line, int lineCount)
+        {
+            return $"line_out_of_range: line={line} line_count={lineCount}";
+        }
 
-        private static string TooMany() => $"too_many_lines: max={MaxLines}";
+        private static string TooMany()
+        {
+            return $"too_many_lines: max={MaxLines}";
+        }
     }
 }

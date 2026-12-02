@@ -13,33 +13,33 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void Grants_CannotBeWidenedAfterNarrowing()
         {
-            ActorGrantSet original = ActorGrantSet.Create(new[] { "read" });
+            ActorGrantSet original = ActorGrantSet.Create(grants: new[] { "read" });
             LocalActorIdentityProvider provider = new(
-                "actor-a",
-                "session-a",
-                "world-a",
-                original,
-                AgentMemoryScope.Empty);
-            ActorContext context = provider.GetActorContext("shared-role");
+                actorId: "actor-a",
+                sessionId: "session-a",
+                worldId: "world-a",
+                grants: original,
+                memoryScope: AgentMemoryScope.Empty);
+            ActorContext context = provider.GetActorContext(roleId: "shared-role");
 
             ActorContext attemptedWidening = context.NarrowGrants(
-                ActorGrantSet.Create(new[] { "read", "write" }));
+                restriction: ActorGrantSet.Create(grants: new[] { "read", "write" }));
 
-            Assert.IsTrue(attemptedWidening.Grants.Contains("read"));
-            Assert.IsFalse(attemptedWidening.Grants.Contains("write"));
+            Assert.IsTrue(condition: attemptedWidening.Grants.Contains(grant: "read"));
+            Assert.IsFalse(condition: attemptedWidening.Grants.Contains(grant: "write"));
         }
 
         [Test]
         public void Grants_NarrowByIntersectionWithoutMutatingSource()
         {
-            ActorGrantSet source = ActorGrantSet.Create(new[] { "read", "write" });
+            ActorGrantSet source = ActorGrantSet.Create(grants: new[] { "read", "write" });
 
-            ActorGrantSet narrowed = source.NarrowTo(ActorGrantSet.Create(new[] { "read" }));
+            ActorGrantSet narrowed = source.NarrowTo(restriction: ActorGrantSet.Create(grants: new[] { "read" }));
 
-            Assert.IsTrue(source.Contains("read"));
-            Assert.IsTrue(source.Contains("write"));
-            Assert.IsTrue(narrowed.Contains("read"));
-            Assert.IsFalse(narrowed.Contains("write"));
+            Assert.IsTrue(condition: source.Contains(grant: "read"));
+            Assert.IsTrue(condition: source.Contains(grant: "write"));
+            Assert.IsTrue(condition: narrowed.Contains(grant: "read"));
+            Assert.IsFalse(condition: narrowed.Contains(grant: "write"));
         }
 
         [Test]
@@ -47,95 +47,98 @@ namespace CoreAI.Core.Tests.EditMode
         {
             ActorContext forged = new();
 
-            Assert.IsFalse(forged.IsTrusted);
-            Assert.AreEqual(0, typeof(ActorContext).GetConstructors(
-                BindingFlags.Instance | BindingFlags.Public).Length);
-            Assert.Throws<InvalidOperationException>(() => forged.NarrowGrants(ActorGrantSet.Unrestricted));
+            Assert.IsFalse(condition: forged.IsTrusted);
+            Assert.AreEqual(expected: 0, actual: typeof(ActorContext).GetConstructors(
+                bindingAttr: BindingFlags.Instance | BindingFlags.Public).Length);
+            Assert.Throws<InvalidOperationException>(() =>
+                forged.NarrowGrants(restriction: ActorGrantSet.Unrestricted));
         }
 
         [Test]
         public void RuntimeLocalProvider_CannotIssueUnrestrictedContext()
         {
-            ActorContext context = new LocalActorIdentityProvider("runtime-actor")
-                .GetActorContext("runtime-role");
+            ActorContext context = new LocalActorIdentityProvider(actorId: "runtime-actor")
+                .GetActorContext(roleId: "runtime-role");
 
-            Assert.IsTrue(context.IsTrusted);
-            Assert.IsFalse(context.Grants.IsUnrestricted);
-            Assert.IsNull(typeof(LocalActorIdentityProvider).GetProperty(
-                "Default",
-                BindingFlags.Public | BindingFlags.Static));
+            Assert.IsTrue(condition: context.IsTrusted);
+            Assert.IsFalse(condition: context.Grants.IsUnrestricted);
+            Assert.IsNull(anObject: typeof(LocalActorIdentityProvider).GetProperty(
+                name: "Default",
+                bindingAttr: BindingFlags.Public | BindingFlags.Static));
             Assert.Throws<InvalidOperationException>(() => new LocalActorIdentityProvider(
-                "runtime-actor",
-                "runtime-session",
-                "",
-                ActorGrantSet.Unrestricted,
-                AgentMemoryScope.Empty));
+                actorId: "runtime-actor",
+                sessionId: "runtime-session",
+                worldId: "",
+                grants: ActorGrantSet.Unrestricted,
+                memoryScope: AgentMemoryScope.Empty));
         }
 
         [Test]
         public void PublicProviderSubclass_CannotEscalate()
         {
-            ActorContext context = new PublicProviderSubclass().GetActorContext("runtime-role");
+            ActorContext context = new PublicProviderSubclass().GetActorContext(roleId: "runtime-role");
             MethodInfo[] subclassIssuers = typeof(ActorIdentityProviderBase)
-                .GetMethods(BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic)
+                .GetMethods(bindingAttr: BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic)
                 .Where(method =>
                     (method.IsFamily || method.IsFamilyOrAssembly) &&
                     !method.IsAbstract &&
-                    typeof(ActorContext).IsAssignableFrom(method.ReturnType))
+                    typeof(ActorContext).IsAssignableFrom(c: method.ReturnType))
                 .ToArray();
 
-            Assert.IsTrue(context.IsTrusted);
-            Assert.IsFalse(context.Grants.IsUnrestricted);
-            Assert.IsEmpty(subclassIssuers);
+            Assert.IsTrue(condition: context.IsTrusted);
+            Assert.IsFalse(condition: context.Grants.IsUnrestricted);
+            Assert.IsEmpty(collection: subclassIssuers);
         }
 
         [Test]
         public void FriendAssemblyCallers_CannotForgeCompositionOrIssuanceCapabilities()
         {
             Assert.Throws<InvalidOperationException>(() => ActorIdentityComposition.CreateLocalHost(
-                new ForgedCompositionEntryPoint()));
+                compositionEntryPoint: new ForgedCompositionEntryPoint()));
             Assert.Throws<InvalidOperationException>(() => ActorContext.IssueForComposition(
-                new object(),
-                "forged-actor",
-                "forged-session",
-                "runtime-role",
-                "",
-                AgentMemoryScope.Empty));
+                issuanceCapability: new object(),
+                actorId: "forged-actor",
+                sessionId: "forged-session",
+                roleId: "runtime-role",
+                worldId: "",
+                memoryScope: AgentMemoryScope.Empty));
             Assert.Throws<InvalidOperationException>(() => LocalActorIdentityProvider.CreateForComposition(
-                new object(),
-                "forged-actor",
-                "forged-session",
-                "",
-                AgentMemoryScope.Empty));
+                issuanceCapability: new object(),
+                actorId: "forged-actor",
+                sessionId: "forged-session",
+                worldId: "",
+                memoryScope: AgentMemoryScope.Empty));
         }
 
         [Test]
         public void SameRoleActors_RemainDistinctIdentities()
         {
-            ActorContext first = new LocalActorIdentityProvider("actor-a").GetActorContext("shared-role");
-            ActorContext second = new LocalActorIdentityProvider("actor-b").GetActorContext("shared-role");
+            ActorContext first =
+                new LocalActorIdentityProvider(actorId: "actor-a").GetActorContext(roleId: "shared-role");
+            ActorContext second =
+                new LocalActorIdentityProvider(actorId: "actor-b").GetActorContext(roleId: "shared-role");
 
-            Assert.AreEqual(first.RoleId, second.RoleId);
-            Assert.AreNotEqual(first.ActorId, second.ActorId);
+            Assert.AreEqual(expected: first.RoleId, actual: second.RoleId);
+            Assert.AreNotEqual(expected: first.ActorId, actual: second.ActorId);
         }
 
         [Test]
         public void Reconnect_RotatesSessionWithoutChangingActorId()
         {
-            ActorContext firstConnection = new LocalActorIdentityProvider("durable-actor")
-                .GetActorContext("shared-role");
-            ActorContext secondConnection = new LocalActorIdentityProvider("durable-actor")
-                .GetActorContext("shared-role");
+            ActorContext firstConnection = new LocalActorIdentityProvider(actorId: "durable-actor")
+                .GetActorContext(roleId: "shared-role");
+            ActorContext secondConnection = new LocalActorIdentityProvider(actorId: "durable-actor")
+                .GetActorContext(roleId: "shared-role");
 
-            Assert.AreEqual(firstConnection.ActorId, secondConnection.ActorId);
-            Assert.AreNotEqual(firstConnection.SessionId, secondConnection.SessionId);
+            Assert.AreEqual(expected: firstConnection.ActorId, actual: secondConnection.ActorId);
+            Assert.AreNotEqual(expected: firstConnection.SessionId, actual: secondConnection.SessionId);
         }
 
         private sealed class PublicProviderSubclass : ActorIdentityProviderBase
         {
             public override ActorContext GetActorContext(string roleId)
             {
-                return new LocalActorIdentityProvider("subclass-actor").GetActorContext(roleId);
+                return new LocalActorIdentityProvider(actorId: "subclass-actor").GetActorContext(roleId: roleId);
             }
         }
 

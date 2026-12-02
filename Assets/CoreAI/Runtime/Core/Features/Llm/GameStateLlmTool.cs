@@ -21,7 +21,7 @@ namespace CoreAI.Ai
 
         public GameStateLlmTool(ISessionTelemetryProvider telemetry)
         {
-            _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
+            _telemetry = telemetry ?? throw new ArgumentNullException(paramName: nameof(telemetry));
         }
 
         public override string Name => "game_state";
@@ -37,7 +37,7 @@ namespace CoreAI.Ai
         public AIFunction CreateAIFunction()
         {
             Func<CancellationToken, Task<string>> func = GetStateAsync;
-            return AIFunctionFactory.Create(func, new AIFunctionFactoryOptions
+            return AIFunctionFactory.Create(method: func, options: new AIFunctionFactoryOptions
             {
                 Name = Name,
                 Description = Description
@@ -46,41 +46,36 @@ namespace CoreAI.Ai
 
         private Task<string> GetStateAsync(CancellationToken cancellationToken)
         {
-            return Task.FromResult(BuildStateJson(_telemetry.BuildSnapshot()));
+            return Task.FromResult(result: BuildStateJson(snap: _telemetry.BuildSnapshot()));
         }
 
         /// <summary>Serializes the snapshot's telemetry into a compact JSON object for the model.</summary>
         internal static string BuildStateJson(GameSessionSnapshot snap)
         {
-            StringBuilder sb = new(128);
-            sb.Append("{\"telemetry\":{");
+            StringBuilder sb = new(capacity: 128);
+            sb.Append(value: "{\"telemetry\":{");
             bool first = true;
             if (snap?.Telemetry != null)
-            {
                 foreach (KeyValuePair<string, string> kv in snap.Telemetry)
                 {
-                    if (string.IsNullOrEmpty(kv.Key))
-                    {
-                        continue;
-                    }
+                    if (string.IsNullOrEmpty(value: kv.Key)) continue;
 
-                    if (!first)
-                    {
-                        sb.Append(',');
-                    }
+                    if (!first) sb.Append(value: ',');
 
                     first = false;
-                    sb.Append('"').Append(Escape(kv.Key)).Append("\":\"").Append(Escape(kv.Value)).Append('"');
+                    sb.Append(value: '"').Append(value: Escape(s: kv.Key)).Append(value: "\":\"")
+                        .Append(value: Escape(s: kv.Value)).Append(value: '"');
                 }
-            }
 
-            sb.Append("}}");
+            sb.Append(value: "}}");
             return sb.ToString();
         }
 
         private static string Escape(string s)
         {
-            return string.IsNullOrEmpty(s) ? "" : s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+            return string.IsNullOrEmpty(value: s)
+                ? ""
+                : s.Replace(oldValue: "\\", newValue: "\\\\").Replace(oldValue: "\"", newValue: "\\\"");
         }
     }
 }

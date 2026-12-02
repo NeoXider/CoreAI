@@ -142,10 +142,10 @@ namespace CoreAI.Tests.PlayMode
             InMemoryStore store = new();
 
             AgentMemoryPolicy policy = new();
-            TestAgentPolicyDefaults.ApplyToolsAndChatWithMemory(policy, BuiltInAgentRoleIds.CoreMechanic);
+            TestAgentPolicyDefaults.ApplyCraftingRole(policy);
             // Small models often repeat identical tool payloads; allow duplicates so tool loop is not
             // aborted before assertions (same rationale as CraftingMemoryViaOpenAiPlayModeTests).
-            policy.ConfigureRole(BuiltInAgentRoleIds.CoreMechanic, allowDuplicateToolCalls: true);
+            policy.ConfigureRole(TestAgentPolicyDefaults.CraftingRole, allowDuplicateToolCalls: true);
             // The crafting tool (execute_lua) is registered per turn inside CreateOrchestrator so it
             // publishes the raw Lua code to the per-turn sink, exactly like CraftingMemoryViaOpenAi.
 
@@ -182,7 +182,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     MaxOutputTokens = CraftTurnMaxOutputTokens
                 }, cts.Token));
@@ -193,7 +193,7 @@ namespace CoreAI.Tests.PlayMode
                 LogAfterModelCall("craft 1", sink, store);
 
                 LlmToolCallRecord executeLua = toolCalls.RequireCompletedToolSince(
-                    toolMark, BuiltInAgentRoleIds.CoreMechanic, "execute_lua", "craft 1");
+                    toolMark, TestAgentPolicyDefaults.CraftingRole, "execute_lua", "craft 1");
                 string executedLua = ToolCallCapture.BuildExtractionPayload(executeLua);
                 if (!ExtractCraftInfo(executedLua, store, craftedNames, ref memoryAccum, "craft 1", 1, "Iron",
                         "Oak Wood"))
@@ -219,7 +219,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     MaxOutputTokens = CraftTurnMaxOutputTokens
                 }, cts.Token));
@@ -230,7 +230,7 @@ namespace CoreAI.Tests.PlayMode
                 LogAfterModelCall("craft 2", sink, store);
 
                 LlmToolCallRecord executeLua = toolCalls.RequireCompletedToolSince(
-                    toolMark, BuiltInAgentRoleIds.CoreMechanic, "execute_lua", "craft 2");
+                    toolMark, TestAgentPolicyDefaults.CraftingRole, "execute_lua", "craft 2");
                 string executedLua = ToolCallCapture.BuildExtractionPayload(executeLua);
                 if (!ExtractCraftInfo(executedLua, store, craftedNames, ref memoryAccum, "craft 2", 2, "Steel",
                         "Hardwood"))
@@ -256,7 +256,7 @@ namespace CoreAI.Tests.PlayMode
                 CancellationTokenSource cts = _requests.CreateCancellation();
                 Task t = _requests.Track(orch.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.CoreMechanic,
+                    RoleId = TestAgentPolicyDefaults.CraftingRole,
                     Hint = prompt,
                     MaxOutputTokens = CraftTurnMaxOutputTokens
                 }, cts.Token));
@@ -267,7 +267,7 @@ namespace CoreAI.Tests.PlayMode
                 LogAfterModelCall("craft 3", sink, store);
 
                 LlmToolCallRecord executeLua = toolCalls.RequireCompletedToolSince(
-                    toolMark, BuiltInAgentRoleIds.CoreMechanic, "execute_lua", "craft 3");
+                    toolMark, TestAgentPolicyDefaults.CraftingRole, "execute_lua", "craft 3");
                 string executedLua = ToolCallCapture.BuildExtractionPayload(executeLua);
                 if (!ExtractCraftInfo(executedLua, store, craftedNames, ref memoryAccum, "craft 3", 3, "Mithril",
                         "Enchanted Wood"))
@@ -289,7 +289,7 @@ namespace CoreAI.Tests.PlayMode
 
             Debug.Log($"[CraftingMemory.LLMUnity] Crafted items: {string.Join(" | ", craftedNames)}");
 
-            if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState finalMem))
+            if (store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState finalMem))
             {
                 Debug.Log($"[CraftingMemory.LLMUnity] Final memory state:\n{finalMem.Memory}");
             }
@@ -308,7 +308,7 @@ namespace CoreAI.Tests.PlayMode
             // The legacy real-Lua executor was removed with the old Lua runtime. Mirroring
             // CraftingMemoryViaOpenAi, the crafting tool is a delegate execute_lua that publishes the raw
             // Lua code to the sink; the test extracts the crafted item name from the tool-call arguments.
-            policy.SetToolsForRole(BuiltInAgentRoleIds.CoreMechanic, new ILlmTool[]
+            policy.SetToolsForRole(TestAgentPolicyDefaults.CraftingRole, new ILlmTool[]
             {
                 new DelegateLlmTool("execute_lua", "Execute lua code to create item",
                     new Action<string>(code =>
@@ -338,7 +338,7 @@ namespace CoreAI.Tests.PlayMode
             string ingredients = $"Ingredients:\n- {ingredient1}\n- {ingredient2}\n\n";
 
             string memoryFromStore = "";
-            if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem) &&
+            if (store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mem) &&
                 !string.IsNullOrWhiteSpace(mem.Memory))
             {
                 memoryFromStore = mem.Memory;
@@ -365,7 +365,7 @@ namespace CoreAI.Tests.PlayMode
             string ingredients = $"Ingredients:\n- {ingredient1}\n- {ingredient2}\n\n";
 
             string memoryFromStore = "";
-            if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem) &&
+            if (store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mem) &&
                 !string.IsNullOrWhiteSpace(mem.Memory))
             {
                 memoryFromStore = mem.Memory;
@@ -401,7 +401,7 @@ namespace CoreAI.Tests.PlayMode
         {
             Debug.Log($"[CraftingMemory.LLMUnity] SENDING TO MODEL: {label}");
 
-            if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem) &&
+            if (store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mem) &&
                 !string.IsNullOrWhiteSpace(mem.Memory))
             {
                 Debug.Log($"[CraftingMemory.LLMUnity] MEMORY VISIBLE TO MODEL:\n{mem.Memory}");
@@ -429,7 +429,7 @@ namespace CoreAI.Tests.PlayMode
                 Debug.Log("[CraftingMemory.LLMUnity] NO COMMAND produced");
             }
 
-            if (store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem) &&
+            if (store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mem) &&
                 !string.IsNullOrWhiteSpace(mem.Memory))
             {
                 Debug.Log($"[CraftingMemory.LLMUnity] MEMORY AFTER:\n{mem.Memory}");
@@ -472,7 +472,7 @@ namespace CoreAI.Tests.PlayMode
             craftedNames.Add(itemName);
 
             memoryAccum = BuildCanonicalMemory(memoryAccum, craftNumber, itemName, ingredient1Short, ingredient2Short);
-            store.Save(BuiltInAgentRoleIds.CoreMechanic, new AgentMemoryState { Memory = memoryAccum });
+            store.Save(TestAgentPolicyDefaults.CraftingRole, new AgentMemoryState { Memory = memoryAccum });
             Debug.Log($"[{label}] Canonical memory updated:\n{memoryAccum}");
 
             Debug.Log($"[{label}] Crafted: '{itemName}'");
@@ -511,7 +511,7 @@ namespace CoreAI.Tests.PlayMode
         {
             itemName = null;
 
-            if (!store.TryLoad(BuiltInAgentRoleIds.CoreMechanic, out AgentMemoryState mem) ||
+            if (!store.TryLoad(TestAgentPolicyDefaults.CraftingRole, out AgentMemoryState mem) ||
                 string.IsNullOrWhiteSpace(mem.Memory))
             {
                 return false;

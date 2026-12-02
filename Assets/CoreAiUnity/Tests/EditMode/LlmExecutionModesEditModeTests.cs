@@ -26,34 +26,37 @@ namespace CoreAI.Tests.EditMode
         public async Task ClientLimitedDecorator_RejectsAfterRequestLimit()
         {
             CountingClient inner = new();
-            ClientLimitedLlmClientDecorator limited = new(inner, 1, 0);
+            ClientLimitedLlmClientDecorator limited = new(inner: inner, maxRequestsPerSession: 1, maxPromptChars: 0);
 
-            LlmCompletionResult first = await limited.CompleteAsync(new LlmCompletionRequest { UserPayload = "one" });
-            LlmCompletionResult second = await limited.CompleteAsync(new LlmCompletionRequest { UserPayload = "two" });
+            LlmCompletionResult first =
+                await limited.CompleteAsync(request: new LlmCompletionRequest { UserPayload = "one" });
+            LlmCompletionResult second =
+                await limited.CompleteAsync(request: new LlmCompletionRequest { UserPayload = "two" });
 
-            Assert.IsTrue(first.Ok);
-            Assert.IsFalse(second.Ok);
-            StringAssert.Contains("request limit", second.Error);
+            Assert.IsTrue(condition: first.Ok);
+            Assert.IsFalse(condition: second.Ok);
+            StringAssert.Contains(expected: "request limit", actual: second.Error);
             // ClientLimitExceeded, not QuotaExceeded: this is a LOCAL client-side cap, the backend was
             // never asked, so it must not be presented to the player as an exhausted account quota. See
             // ClientLimitedLlmClientDecorator's class doc and ClientLimitedLlmClientDecoratorEditModeTests.
-            Assert.AreEqual(LlmErrorCode.ClientLimitExceeded, second.ErrorCode);
-            Assert.AreEqual(1, inner.Calls);
+            Assert.AreEqual(expected: LlmErrorCode.ClientLimitExceeded, actual: second.ErrorCode);
+            Assert.AreEqual(expected: 1, actual: inner.Calls);
         }
 
         [Test]
         public async Task ClientLimitedDecorator_RejectsPromptOverCharacterLimit()
         {
             CountingClient inner = new();
-            ClientLimitedLlmClientDecorator limited = new(inner, 0, 3);
+            ClientLimitedLlmClientDecorator limited = new(inner: inner, maxRequestsPerSession: 0, maxPromptChars: 3);
 
-            LlmCompletionResult result = await limited.CompleteAsync(new LlmCompletionRequest { UserPayload = "abcd" });
+            LlmCompletionResult result =
+                await limited.CompleteAsync(request: new LlmCompletionRequest { UserPayload = "abcd" });
 
-            Assert.IsFalse(result.Ok);
-            StringAssert.Contains("prompt character limit", result.Error);
+            Assert.IsFalse(condition: result.Ok);
+            StringAssert.Contains(expected: "prompt character limit", actual: result.Error);
             // ClientLimitExceeded, not QuotaExceeded: same local-cap distinction as the request-limit case.
-            Assert.AreEqual(LlmErrorCode.ClientLimitExceeded, result.ErrorCode);
-            Assert.AreEqual(0, inner.Calls);
+            Assert.AreEqual(expected: LlmErrorCode.ClientLimitExceeded, actual: result.ErrorCode);
+            Assert.AreEqual(expected: 0, actual: inner.Calls);
         }
 
         [Test]
@@ -64,13 +67,13 @@ namespace CoreAI.Tests.EditMode
             LlmRoutingManifest manifest = ScriptableObject.CreateInstance<LlmRoutingManifest>();
             OpenAiHttpLlmSettings http = ScriptableObject.CreateInstance<OpenAiHttpLlmSettings>();
             http.SetRuntimeConfiguration(
-                true,
-                "https://game.example.com/v1",
-                "",
-                "proxy-model",
+                useOpenAiCompatibleHttp: true,
+                apiBaseUrl: "https://game.example.com/v1",
+                apiKey: "",
+                model: "proxy-model",
                 executionMode: LlmExecutionMode.ServerManagedApi);
 
-            SetList(manifest, "profiles", new List<LlmBackendProfileEntry>
+            SetList(manifest: manifest, fieldName: "profiles", value: new List<LlmBackendProfileEntry>
             {
                 new()
                 {
@@ -86,24 +89,26 @@ namespace CoreAI.Tests.EditMode
                     httpSettings = http
                 }
             });
-            SetList(manifest, "routes", new List<LlmRoleRouteEntry>
+            SetList(manifest: manifest, fieldName: "routes", value: new List<LlmRoleRouteEntry>
             {
                 new() { rolePattern = "Analyzer", profileId = "offline" },
                 new() { rolePattern = "SmartChat", profileId = "server" }
             });
 
-            LlmClientRegistry registry = new(GameLoggerUnscopedFallback.Instance, settings);
-            registry.SetLegacyFallback(new StubLlmClient());
-            registry.ApplyManifest(manifest);
+            LlmClientRegistry registry = new(logger: GameLoggerUnscopedFallback.Instance, settings: settings);
+            registry.SetLegacyFallback(legacy: new StubLlmClient());
+            registry.ApplyManifest(manifest: manifest);
 
-            Assert.AreEqual("offline", registry.ResolveProfileIdForRole("Analyzer"));
-            Assert.AreEqual(LlmExecutionMode.Offline, registry.ResolveExecutionModeForRole("Analyzer"));
-            Assert.AreEqual("server", registry.ResolveProfileIdForRole("SmartChat"));
-            Assert.AreEqual(LlmExecutionMode.ServerManagedApi, registry.ResolveExecutionModeForRole("SmartChat"));
+            Assert.AreEqual(expected: "offline", actual: registry.ResolveProfileIdForRole(roleId: "Analyzer"));
+            Assert.AreEqual(expected: LlmExecutionMode.Offline,
+                actual: registry.ResolveExecutionModeForRole(roleId: "Analyzer"));
+            Assert.AreEqual(expected: "server", actual: registry.ResolveProfileIdForRole(roleId: "SmartChat"));
+            Assert.AreEqual(expected: LlmExecutionMode.ServerManagedApi,
+                actual: registry.ResolveExecutionModeForRole(roleId: "SmartChat"));
 
-            Object.DestroyImmediate(http);
-            Object.DestroyImmediate(manifest);
-            Object.DestroyImmediate(settings);
+            Object.DestroyImmediate(obj: http);
+            Object.DestroyImmediate(obj: manifest);
+            Object.DestroyImmediate(obj: settings);
         }
 
         [Test]
@@ -123,11 +128,11 @@ namespace CoreAI.Tests.EditMode
                 }
             };
 
-            LlmRouteResolution teacher = new LlmRouteResolver(table).Resolve("Teacher");
-            LlmRouteResolution other = new LlmRouteResolver(table).Resolve("Other");
+            LlmRouteResolution teacher = new LlmRouteResolver(table: table).Resolve(roleId: "Teacher");
+            LlmRouteResolution other = new LlmRouteResolver(table: table).Resolve(roleId: "Other");
 
-            Assert.AreEqual("teacher", teacher.Profile.ProfileId);
-            Assert.AreEqual("fallback", other.Profile.ProfileId);
+            Assert.AreEqual(expected: "teacher", actual: teacher.Profile.ProfileId);
+            Assert.AreEqual(expected: "fallback", actual: other.Profile.ProfileId);
         }
 
         [Test]
@@ -148,16 +153,16 @@ namespace CoreAI.Tests.EditMode
 
             IReadOnlyList<string> errors = table.Validate();
 
-            Assert.AreEqual(2, errors.Count);
-            StringAssert.Contains("Duplicate", errors[0]);
-            StringAssert.Contains("missing", errors[1]);
+            Assert.AreEqual(expected: 2, actual: errors.Count);
+            StringAssert.Contains(expected: "Duplicate", actual: errors[index: 0]);
+            StringAssert.Contains(expected: "missing", actual: errors[index: 1]);
         }
 
         [Test]
         public void RoutingManifest_ConvertsToPortableRouteTable()
         {
             LlmRoutingManifest manifest = ScriptableObject.CreateInstance<LlmRoutingManifest>();
-            SetList(manifest, "profiles", new List<LlmBackendProfileEntry>
+            SetList(manifest: manifest, fieldName: "profiles", value: new List<LlmBackendProfileEntry>
             {
                 new()
                 {
@@ -167,29 +172,33 @@ namespace CoreAI.Tests.EditMode
                     contextWindowTokens = 12000
                 }
             });
-            SetList(manifest, "routes", new List<LlmRoleRouteEntry>
+            SetList(manifest: manifest, fieldName: "routes", value: new List<LlmRoleRouteEntry>
             {
                 new() { rolePattern = "Teacher", profileId = "server", sortOrder = 5 }
             });
 
             LlmRouteTable table = manifest.ToRouteTable();
 
-            Assert.AreEqual(1, table.Profiles.Count);
-            Assert.AreEqual("server", table.Profiles[0].ProfileId);
-            Assert.AreEqual(LlmExecutionMode.ServerManagedApi, table.Profiles[0].Mode);
-            Assert.AreEqual(12000, table.Profiles[0].ContextWindowTokens);
-            Assert.AreEqual("Teacher", table.Rules[0].RolePattern);
-            Object.DestroyImmediate(manifest);
+            Assert.AreEqual(expected: 1, actual: table.Profiles.Count);
+            Assert.AreEqual(expected: "server", actual: table.Profiles[index: 0].ProfileId);
+            Assert.AreEqual(expected: LlmExecutionMode.ServerManagedApi, actual: table.Profiles[index: 0].Mode);
+            Assert.AreEqual(expected: 12000, actual: table.Profiles[index: 0].ContextWindowTokens);
+            Assert.AreEqual(expected: "Teacher", actual: table.Rules[index: 0].RolePattern);
+            Object.DestroyImmediate(obj: manifest);
         }
 
         [Test]
         public void LlmProviderError_MapsStableCodes()
         {
-            Assert.AreEqual(LlmErrorCode.QuotaExceeded, LlmProviderError.MapCode("quota_exceeded"));
-            Assert.AreEqual(LlmErrorCode.AuthExpired, LlmProviderError.MapCode("subscription_required"));
-            Assert.AreEqual(LlmErrorCode.InvalidRequest, LlmProviderError.MapCode("model_not_allowed"));
-            Assert.AreEqual(LlmErrorCode.RateLimited, LlmProviderError.MapCode("rate_limited"));
-            Assert.AreEqual(LlmErrorCode.ContextLengthExceeded, LlmProviderError.MapCode("context_length_exceeded"));
+            Assert.AreEqual(expected: LlmErrorCode.QuotaExceeded,
+                actual: LlmProviderError.MapCode(code: "quota_exceeded"));
+            Assert.AreEqual(expected: LlmErrorCode.AuthExpired,
+                actual: LlmProviderError.MapCode(code: "subscription_required"));
+            Assert.AreEqual(expected: LlmErrorCode.InvalidRequest,
+                actual: LlmProviderError.MapCode(code: "model_not_allowed"));
+            Assert.AreEqual(expected: LlmErrorCode.RateLimited, actual: LlmProviderError.MapCode(code: "rate_limited"));
+            Assert.AreEqual(expected: LlmErrorCode.ContextLengthExceeded,
+                actual: LlmProviderError.MapCode(code: "context_length_exceeded"));
         }
 
         [Test]
@@ -203,7 +212,7 @@ namespace CoreAI.Tests.EditMode
                 CacheReadTokens = 8,
                 CacheWriteTokens = 4
             };
-            total.Add(new LlmUsageRecord
+            total.Add(other: new LlmUsageRecord
             {
                 PromptTokens = 3,
                 CompletionTokens = 2,
@@ -212,45 +221,47 @@ namespace CoreAI.Tests.EditMode
                 CacheWriteTokens = 6
             });
 
-            Assert.AreEqual(13, total.PromptTokens);
-            Assert.AreEqual(7, total.CompletionTokens);
-            Assert.AreEqual(20, total.TotalTokens);
-            Assert.AreEqual(15, total.CacheReadTokens);
-            Assert.AreEqual(10, total.CacheWriteTokens);
+            Assert.AreEqual(expected: 13, actual: total.PromptTokens);
+            Assert.AreEqual(expected: 7, actual: total.CompletionTokens);
+            Assert.AreEqual(expected: 20, actual: total.TotalTokens);
+            Assert.AreEqual(expected: 15, actual: total.CacheReadTokens);
+            Assert.AreEqual(expected: 10, actual: total.CacheWriteTokens);
         }
 
         [Test]
         public void ToolCallHistory_RecordsLifecycleWithCallId()
         {
             InMemoryLlmToolCallHistory history = new();
-            LlmToolCallInfo info = new("trace", "Teacher", "call-1", "spawn_quiz", "{}");
+            LlmToolCallInfo info = new(traceId: "trace", roleId: "Teacher", callId: "call-1", toolName: "spawn_quiz",
+                argumentsJson: "{}");
 
-            history.RecordStarted(new LlmToolCallStarted(info));
-            history.RecordCompleted(new LlmToolCallCompleted(info, "{\"ok\":true}", 12d));
+            history.RecordStarted(evt: new LlmToolCallStarted(info: info));
+            history.RecordCompleted(evt: new LlmToolCallCompleted(info: info, resultJson: "{\"ok\":true}",
+                durationMs: 12d));
 
             IReadOnlyList<LlmToolCallRecord> records = history.Snapshot();
-            Assert.AreEqual(2, records.Count);
-            Assert.AreEqual("call-1", records[0].Info.CallId);
-            Assert.AreEqual("completed", records[1].Status);
-            Assert.AreEqual(12d, records[1].DurationMs);
+            Assert.AreEqual(expected: 2, actual: records.Count);
+            Assert.AreEqual(expected: "call-1", actual: records[index: 0].Info.CallId);
+            Assert.AreEqual(expected: "completed", actual: records[index: 1].Status);
+            Assert.AreEqual(expected: 12d, actual: records[index: 1].DurationMs);
         }
 
         [Test]
         public async Task ScriptedLlmClient_ReturnsRuleByContextMarker()
         {
             ScriptedLlmClient client = new ScriptedLlmClient()
-                .WhenContextContains("slot=practice", "practice-response")
-                .OtherwiseReply("fallback");
+                .WhenContextContains(marker: "slot=practice", reply: "practice-response")
+                .OtherwiseReply(reply: "fallback");
 
-            LlmCompletionResult result = await client.CompleteAsync(new LlmCompletionRequest
+            LlmCompletionResult result = await client.CompleteAsync(request: new LlmCompletionRequest
             {
                 SystemPrompt = "## Runtime Context\nslot=practice",
                 UserPayload = "hello"
             });
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("practice-response", result.Content);
-            Assert.AreEqual("scripted", result.Model);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "practice-response", actual: result.Content);
+            Assert.AreEqual(expected: "scripted", actual: result.Model);
         }
 
         [Test]
@@ -266,10 +277,11 @@ namespace CoreAI.Tests.EditMode
                 PayloadJson = "{\"mistakes\":1}"
             };
 
-            Assert.IsTrue(LlmToolResultEnvelope.TryParse(envelope.ToJson(), out LlmToolResultEnvelope parsed));
-            Assert.AreEqual("spawn_quiz", parsed.ToolName);
-            Assert.AreEqual("feedback_only", parsed.Action);
-            Assert.AreEqual(0.5f, parsed.Score);
+            Assert.IsTrue(condition: LlmToolResultEnvelope.TryParse(json: envelope.ToJson(),
+                envelope: out LlmToolResultEnvelope parsed));
+            Assert.AreEqual(expected: "spawn_quiz", actual: parsed.ToolName);
+            Assert.AreEqual(expected: "feedback_only", actual: parsed.Action);
+            Assert.AreEqual(expected: 0.5f, actual: parsed.Score);
         }
 
         [Test]
@@ -277,10 +289,11 @@ namespace CoreAI.Tests.EditMode
         {
             ServerManagedAuthorization.SetProvider(() => "Bearer runtime-token");
 
-            Assert.AreEqual("Bearer runtime-token", ServerManagedAuthorization.GetAuthorizationHeader());
+            Assert.AreEqual(expected: "Bearer runtime-token",
+                actual: ServerManagedAuthorization.GetAuthorizationHeader());
 
             ServerManagedAuthorization.ClearProvider();
-            Assert.AreEqual("", ServerManagedAuthorization.GetAuthorizationHeader());
+            Assert.AreEqual(expected: "", actual: ServerManagedAuthorization.GetAuthorizationHeader());
         }
 
 #if COREAI_LLM
@@ -292,39 +305,39 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 ServerManagedLlmClient client = new(
-                    new TestOpenAiHttpSettings(),
-                    settings,
-                    GameLoggerUnscopedFallback.Instance);
+                    settings: new TestOpenAiHttpSettings(),
+                    coreSettings: settings,
+                    logger: GameLoggerUnscopedFallback.Instance);
 
                 FieldInfo clientField = typeof(ServerManagedLlmClient).GetField(
-                    "_client",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.IsNotNull(clientField);
-                object meaiClient = clientField.GetValue(client);
-                Assert.IsNotNull(meaiClient);
+                    name: "_client",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.IsNotNull(anObject: clientField);
+                object meaiClient = clientField.GetValue(obj: client);
+                Assert.IsNotNull(anObject: meaiClient);
 
                 FieldInfo innerClientField = typeof(MeaiLlmClient).GetField(
-                    "_innerClient",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.IsNotNull(innerClientField);
-                object innerClient = innerClientField.GetValue(meaiClient);
-                Assert.IsInstanceOf<MeaiOpenAiChatClient>(innerClient);
+                    name: "_innerClient",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.IsNotNull(anObject: innerClientField);
+                object innerClient = innerClientField.GetValue(obj: meaiClient);
+                Assert.IsInstanceOf<MeaiOpenAiChatClient>(actual: innerClient);
 
                 FieldInfo settingsField = typeof(MeaiOpenAiChatClient).GetField(
-                    "_settings",
-                    BindingFlags.Instance | BindingFlags.NonPublic);
-                Assert.IsNotNull(settingsField);
+                    name: "_settings",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+                Assert.IsNotNull(anObject: settingsField);
                 IOpenAiHttpSettings effectiveSettings =
-                    (IOpenAiHttpSettings)settingsField.GetValue(innerClient);
+                    (IOpenAiHttpSettings)settingsField.GetValue(obj: innerClient);
 
-                Assert.AreEqual("Bearer runtime-token", effectiveSettings.AuthorizationHeader);
+                Assert.AreEqual(expected: "Bearer runtime-token", actual: effectiveSettings.AuthorizationHeader);
                 ServerManagedAuthorization.SetProvider(() => "Bearer rotated-token");
-                Assert.AreEqual("Bearer rotated-token", effectiveSettings.AuthorizationHeader);
+                Assert.AreEqual(expected: "Bearer rotated-token", actual: effectiveSettings.AuthorizationHeader);
             }
             finally
             {
                 ServerManagedAuthorization.ClearProvider();
-                Object.DestroyImmediate(settings);
+                Object.DestroyImmediate(obj: settings);
             }
         }
 
@@ -334,85 +347,93 @@ namespace CoreAI.Tests.EditMode
             TestOpenAiHttpSettings sourceSettings = new()
             {
                 HeaderProviderImpl = new FixedRequestHeaderProvider(
-                    new[]
+                    headers: new[]
                     {
-                        new KeyValuePair<string, string>("X-Client-Version", "7.0.0"),
-                        new KeyValuePair<string, string>("X-Shared", "settings")
+                        new KeyValuePair<string, string>(key: "X-Client-Version", value: "7.0.0"),
+                        new KeyValuePair<string, string>(key: "X-Shared", value: "settings")
                     },
-                    "inner-idempotency",
-                    "inner-request")
+                    idempotencyKey: "inner-idempotency",
+                    requestId: "inner-request")
             };
             CoreAISettingsAsset coreSettings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
             try
             {
                 ServerManagedLlmClient client = new(
-                    sourceSettings,
-                    coreSettings,
-                    GameLoggerUnscopedFallback.Instance);
-                IOpenAiHttpSettings effectiveSettings = GetEffectiveHttpSettings(client);
+                    settings: sourceSettings,
+                    coreSettings: coreSettings,
+                    logger: GameLoggerUnscopedFallback.Instance);
+                IOpenAiHttpSettings effectiveSettings = GetEffectiveHttpSettings(client: client);
 
-                MutableLessonHeaderProvider dynamicHeaders = new("lesson-a");
+                MutableLessonHeaderProvider dynamicHeaders = new(lessonId: "lesson-a");
                 ServerManagedAuthorization.SetProvider(() => "Bearer current-session");
-                ServerManagedAuthorization.SetRequestHeaderProvider(dynamicHeaders);
+                ServerManagedAuthorization.SetRequestHeaderProvider(provider: dynamicHeaders);
 
                 LlmCompletionRequest logicalRequest = new();
                 IReadOnlyList<KeyValuePair<string, string>> first;
                 IReadOnlyList<KeyValuePair<string, string>> retry;
-                using (BeginHeaderSnapshot(effectiveSettings, logicalRequest))
+                using (BeginHeaderSnapshot(effectiveSettings: effectiveSettings, request: logicalRequest))
                 {
-                    using (BeginHeaderSnapshot(effectiveSettings, logicalRequest))
-                    using (LlmRequestContext.Begin("Teacher", "trace-a", "idem-a"))
+                    using (BeginHeaderSnapshot(effectiveSettings: effectiveSettings, request: logicalRequest))
+                    using (LlmRequestContext.Begin(agentRoleId: "Teacher", traceId: "trace-a",
+                               idempotencyKey: "idem-a"))
                     {
-                        first = BuildHeaders(effectiveSettings);
+                        first = BuildHeaders(settings: effectiveSettings);
                     }
 
                     dynamicHeaders.LessonId = "lesson-b";
-                    using (BeginHeaderSnapshot(effectiveSettings, logicalRequest))
-                    using (LlmRequestContext.Begin("Teacher", "trace-a", "idem-a"))
+                    using (BeginHeaderSnapshot(effectiveSettings: effectiveSettings, request: logicalRequest))
+                    using (LlmRequestContext.Begin(agentRoleId: "Teacher", traceId: "trace-a",
+                               idempotencyKey: "idem-a"))
                     {
-                        retry = BuildHeaders(effectiveSettings);
+                        retry = BuildHeaders(settings: effectiveSettings);
                     }
                 }
 
-                Assert.AreEqual("lesson-a", HeaderValue(first, "X-RedoSchool-Lesson-Id"));
-                Assert.AreEqual("lesson-a", HeaderValue(retry, "X-RedoSchool-Lesson-Id"));
-                Assert.AreEqual(1, dynamicHeaders.CallCount,
-                    "Decorator and transport retries must reuse the first logical-request header snapshot.");
-                Assert.AreEqual("7.0.0", HeaderValue(first, "X-Client-Version"));
-                Assert.AreEqual("settings", HeaderValue(first, "X-Shared"));
-                Assert.AreEqual("Bearer current-session", HeaderValue(first, "Authorization"));
-                Assert.IsNull(HeaderValue(first, "Content-Type"));
-                Assert.AreEqual("idem-a", HeaderValue(first, "Idempotency-Key"));
-                Assert.AreEqual("trace-a", HeaderValue(first, "X-Request-Id"));
-                Assert.AreEqual(1, HeaderCount(first, "Authorization"));
-                Assert.AreEqual(1, HeaderCount(first, "Idempotency-Key"));
-                Assert.AreEqual(1, HeaderCount(first, "X-Request-Id"));
+                Assert.AreEqual(expected: "lesson-a",
+                    actual: HeaderValue(headers: first, name: "X-Host-Lesson-Id"));
+                Assert.AreEqual(expected: "lesson-a",
+                    actual: HeaderValue(headers: retry, name: "X-Host-Lesson-Id"));
+                Assert.AreEqual(expected: 1, actual: dynamicHeaders.CallCount,
+                    message: "Decorator and transport retries must reuse the first logical-request header snapshot.");
+                Assert.AreEqual(expected: "7.0.0", actual: HeaderValue(headers: first, name: "X-Client-Version"));
+                Assert.AreEqual(expected: "settings", actual: HeaderValue(headers: first, name: "X-Shared"));
+                Assert.AreEqual(expected: "Bearer current-session",
+                    actual: HeaderValue(headers: first, name: "Authorization"));
+                Assert.IsNull(anObject: HeaderValue(headers: first, name: "Content-Type"));
+                Assert.AreEqual(expected: "idem-a", actual: HeaderValue(headers: first, name: "Idempotency-Key"));
+                Assert.AreEqual(expected: "trace-a", actual: HeaderValue(headers: first, name: "X-Request-Id"));
+                Assert.AreEqual(expected: 1, actual: HeaderCount(headers: first, name: "Authorization"));
+                Assert.AreEqual(expected: 1, actual: HeaderCount(headers: first, name: "Idempotency-Key"));
+                Assert.AreEqual(expected: 1, actual: HeaderCount(headers: first, name: "X-Request-Id"));
 
-                using (BeginHeaderSnapshot(effectiveSettings, logicalRequest))
-                using (LlmRequestContext.Begin("Teacher", "trace-b", "idem-b"))
+                using (BeginHeaderSnapshot(effectiveSettings: effectiveSettings, request: logicalRequest))
+                using (LlmRequestContext.Begin(agentRoleId: "Teacher", traceId: "trace-b", idempotencyKey: "idem-b"))
                 {
-                    IReadOnlyList<KeyValuePair<string, string>> next = BuildHeaders(effectiveSettings);
-                    Assert.AreEqual("lesson-b", HeaderValue(next, "X-RedoSchool-Lesson-Id"));
-                    Assert.AreEqual("idem-b", HeaderValue(next, "Idempotency-Key"));
-                    Assert.AreEqual("trace-b", HeaderValue(next, "X-Request-Id"));
-                    Assert.AreEqual(2, dynamicHeaders.CallCount,
+                    IReadOnlyList<KeyValuePair<string, string>> next = BuildHeaders(settings: effectiveSettings);
+                    Assert.AreEqual(expected: "lesson-b",
+                        actual: HeaderValue(headers: next, name: "X-Host-Lesson-Id"));
+                    Assert.AreEqual(expected: "idem-b", actual: HeaderValue(headers: next, name: "Idempotency-Key"));
+                    Assert.AreEqual(expected: "trace-b", actual: HeaderValue(headers: next, name: "X-Request-Id"));
+                    Assert.AreEqual(expected: 2, actual: dynamicHeaders.CallCount,
+                        message:
                         "A later invocation must sample the current lesson even when the request object is reused.");
                 }
 
                 ServerManagedAuthorization.ClearRequestHeaderProvider();
-                using (BeginHeaderSnapshot(effectiveSettings, new LlmCompletionRequest()))
-                using (LlmRequestContext.Begin("Teacher", "trace-c", "idem-c"))
+                using (BeginHeaderSnapshot(effectiveSettings: effectiveSettings, request: new LlmCompletionRequest()))
+                using (LlmRequestContext.Begin(agentRoleId: "Teacher", traceId: "trace-c", idempotencyKey: "idem-c"))
                 {
-                    IReadOnlyList<KeyValuePair<string, string>> afterClear = BuildHeaders(effectiveSettings);
+                    IReadOnlyList<KeyValuePair<string, string>> afterClear = BuildHeaders(settings: effectiveSettings);
 
-                    Assert.IsNull(HeaderValue(afterClear, "X-RedoSchool-Lesson-Id"));
-                    Assert.AreEqual("7.0.0", HeaderValue(afterClear, "X-Client-Version"));
-                    Assert.AreEqual(2, dynamicHeaders.CallCount);
+                    Assert.IsNull(anObject: HeaderValue(headers: afterClear, name: "X-Host-Lesson-Id"));
+                    Assert.AreEqual(expected: "7.0.0",
+                        actual: HeaderValue(headers: afterClear, name: "X-Client-Version"));
+                    Assert.AreEqual(expected: 2, actual: dynamicHeaders.CallCount);
                 }
             }
             finally
             {
-                Object.DestroyImmediate(coreSettings);
+                Object.DestroyImmediate(obj: coreSettings);
             }
         }
 
@@ -421,55 +442,51 @@ namespace CoreAI.Tests.EditMode
             LlmCompletionRequest request)
         {
             MethodInfo method = effectiveSettings.GetType().GetMethod(
-                "BeginRequestHeaders",
-                BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            Assert.IsNotNull(method);
-            return (IDisposable)method.Invoke(effectiveSettings, new object[] { request });
+                name: "BeginRequestHeaders",
+                bindingAttr: BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: method);
+            return (IDisposable)method.Invoke(obj: effectiveSettings, parameters: new object[] { request });
         }
 
         private static IOpenAiHttpSettings GetEffectiveHttpSettings(ServerManagedLlmClient client)
         {
             FieldInfo clientField = typeof(ServerManagedLlmClient).GetField(
-                "_client",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(clientField);
-            object meaiClient = clientField.GetValue(client);
-            Assert.IsNotNull(meaiClient);
+                name: "_client",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: clientField);
+            object meaiClient = clientField.GetValue(obj: client);
+            Assert.IsNotNull(anObject: meaiClient);
 
             FieldInfo innerClientField = typeof(MeaiLlmClient).GetField(
-                "_innerClient",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(innerClientField);
-            object innerClient = innerClientField.GetValue(meaiClient);
-            Assert.IsInstanceOf<MeaiOpenAiChatClient>(innerClient);
+                name: "_innerClient",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: innerClientField);
+            object innerClient = innerClientField.GetValue(obj: meaiClient);
+            Assert.IsInstanceOf<MeaiOpenAiChatClient>(actual: innerClient);
 
             FieldInfo settingsField = typeof(MeaiOpenAiChatClient).GetField(
-                "_settings",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(settingsField);
-            return (IOpenAiHttpSettings)settingsField.GetValue(innerClient);
+                name: "_settings",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic);
+            Assert.IsNotNull(anObject: settingsField);
+            return (IOpenAiHttpSettings)settingsField.GetValue(obj: innerClient);
         }
 
         private static IReadOnlyList<KeyValuePair<string, string>> BuildHeaders(IOpenAiHttpSettings settings)
         {
             return MeaiOpenAiChatClient.BuildTransportHeadersForTests(
-                "https://backend.example.test/v1/chat/completions",
-                false,
-                false,
-                settings.AuthorizationHeader,
-                settings,
-                NullLog.Instance);
+                url: "https://backend.example.test/v1/chat/completions",
+                acceptEventStream: false,
+                omitCorsSensitiveCorrelationHeaders: false,
+                authorizationHeader: settings.AuthorizationHeader,
+                settings: settings,
+                log: NullLog.Instance);
         }
 
         private static string HeaderValue(IReadOnlyList<KeyValuePair<string, string>> headers, string name)
         {
             foreach (KeyValuePair<string, string> header in headers)
-            {
-                if (string.Equals(header.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
+                if (string.Equals(a: header.Key, b: name, comparisonType: StringComparison.OrdinalIgnoreCase))
                     return header.Value;
-                }
-            }
 
             return null;
         }
@@ -478,12 +495,8 @@ namespace CoreAI.Tests.EditMode
         {
             int count = 0;
             foreach (KeyValuePair<string, string> header in headers)
-            {
-                if (string.Equals(header.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
+                if (string.Equals(a: header.Key, b: name, comparisonType: StringComparison.OrdinalIgnoreCase))
                     count++;
-                }
-            }
 
             return count;
         }
@@ -493,24 +506,26 @@ namespace CoreAI.Tests.EditMode
         public void ScopedMemoryStore_IsolatesByScope()
         {
             InMemoryAgentMemoryStore inner = new();
-            ScopedAgentMemoryStoreDecorator scopedA = new(inner, new FixedScopeProvider("user-a"));
-            ScopedAgentMemoryStoreDecorator scopedB = new(inner, new FixedScopeProvider("user-b"));
+            ScopedAgentMemoryStoreDecorator scopedA = new(inner: inner,
+                scopeProvider: new FixedScopeProvider(userId: "user-a"));
+            ScopedAgentMemoryStoreDecorator scopedB = new(inner: inner,
+                scopeProvider: new FixedScopeProvider(userId: "user-b"));
 
-            scopedA.AppendChatMessage("Teacher", "user", "hello-a");
-            scopedB.AppendChatMessage("Teacher", "user", "hello-b");
+            scopedA.AppendChatMessage(roleId: "Teacher", role: "user", content: "hello-a");
+            scopedB.AppendChatMessage(roleId: "Teacher", role: "user", content: "hello-b");
 
-            ChatMessage[] aHistory = scopedA.GetChatHistory("Teacher");
-            ChatMessage[] bHistory = scopedB.GetChatHistory("Teacher");
+            ChatMessage[] aHistory = scopedA.GetChatHistory(roleId: "Teacher");
+            ChatMessage[] bHistory = scopedB.GetChatHistory(roleId: "Teacher");
 
-            Assert.AreEqual("hello-a", aHistory[0].Content);
-            Assert.AreEqual("hello-b", bHistory[0].Content);
+            Assert.AreEqual(expected: "hello-a", actual: aHistory[0].Content);
+            Assert.AreEqual(expected: "hello-b", actual: bHistory[0].Content);
         }
 
         private static void SetList<T>(LlmRoutingManifest manifest, string fieldName, List<T> value)
         {
             typeof(LlmRoutingManifest)
-                .GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Instance)
-                .SetValue(manifest, value);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.NonPublic | BindingFlags.Instance)
+                .SetValue(obj: manifest, value: value);
         }
 
         private sealed class CountingClient : ILlmClient
@@ -522,7 +537,7 @@ namespace CoreAI.Tests.EditMode
                 System.Threading.CancellationToken cancellationToken = default)
             {
                 Calls++;
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
         }
 
@@ -584,12 +599,12 @@ namespace CoreAI.Tests.EditMode
                 CallCount++;
                 return new[]
                 {
-                    new KeyValuePair<string, string>("X-RedoSchool-Lesson-Id", LessonId),
-                    new KeyValuePair<string, string>("X-Shared", "dynamic-must-not-override-settings"),
-                    new KeyValuePair<string, string>("Authorization", "Bearer forbidden"),
-                    new KeyValuePair<string, string>("content-type", "text/plain"),
-                    new KeyValuePair<string, string>("Idempotency-Key", "forbidden-idempotency"),
-                    new KeyValuePair<string, string>("X-Request-Id", "forbidden-request")
+                    new KeyValuePair<string, string>(key: "X-Host-Lesson-Id", value: LessonId),
+                    new KeyValuePair<string, string>(key: "X-Shared", value: "dynamic-must-not-override-settings"),
+                    new KeyValuePair<string, string>(key: "Authorization", value: "Bearer forbidden"),
+                    new KeyValuePair<string, string>(key: "content-type", value: "text/plain"),
+                    new KeyValuePair<string, string>(key: "Idempotency-Key", value: "forbidden-idempotency"),
+                    new KeyValuePair<string, string>(key: "X-Request-Id", value: "forbidden-request")
                 };
             }
 
@@ -610,7 +625,7 @@ namespace CoreAI.Tests.EditMode
 
             public AgentMemoryScope GetScope(string roleId)
             {
-                return new AgentMemoryScope("", _userId, "session-1", "topic-1");
+                return new AgentMemoryScope(tenantId: "", userId: _userId, sessionId: "session-1", topicId: "topic-1");
             }
         }
 
@@ -621,42 +636,39 @@ namespace CoreAI.Tests.EditMode
 
             public bool TryLoad(string roleId, out AgentMemoryState state)
             {
-                return _memory.TryGetValue(roleId, out state);
+                return _memory.TryGetValue(key: roleId, value: out state);
             }
 
             public void Save(string roleId, AgentMemoryState state)
             {
-                _memory[roleId] = state;
+                _memory[key: roleId] = state;
             }
 
             public void Clear(string roleId)
             {
-                _memory.Remove(roleId);
-                _history.Remove(roleId);
+                _memory.Remove(key: roleId);
+                _history.Remove(key: roleId);
             }
 
             public void ClearChatHistory(string roleId)
             {
-                _history.Remove(roleId);
+                _history.Remove(key: roleId);
             }
 
             public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
             {
-                if (!_history.TryGetValue(roleId, out List<ChatMessage> list))
+                if (!_history.TryGetValue(key: roleId, value: out List<ChatMessage> list))
                 {
                     list = new List<ChatMessage>();
-                    _history[roleId] = list;
+                    _history[key: roleId] = list;
                 }
 
-                list.Add(new ChatMessage(role, content));
+                list.Add(item: new ChatMessage(role: role, content: content));
             }
 
             public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
             {
-                if (!_history.TryGetValue(roleId, out List<ChatMessage> list))
-                {
-                    return null;
-                }
+                if (!_history.TryGetValue(key: roleId, value: out List<ChatMessage> list)) return null;
 
                 return list.ToArray();
             }

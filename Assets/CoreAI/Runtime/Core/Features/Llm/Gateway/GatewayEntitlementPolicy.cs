@@ -15,7 +15,7 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         public GatewayEntitlementPolicy(IGatewayServiceClient service,
             GatewayPreflightUnavailablePolicy unavailable = GatewayPreflightUnavailablePolicy.Allow)
         {
-            _service = service ?? throw new ArgumentNullException(nameof(service));
+            _service = service ?? throw new ArgumentNullException(paramName: nameof(service));
             _unavailable = unavailable;
         }
 
@@ -24,22 +24,28 @@ namespace CoreAI.Infrastructure.Llm.Gateway
         {
             cancellationToken.ThrowIfCancellationRequested();
             GatewayEntitlementSnapshot snapshot = await _service.CheckEntitlementAsync(
-                request?.AgentRoleId ?? "", cancellationToken);
+                roleId: request?.AgentRoleId ?? "", cancellationToken: cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             if (snapshot == null || !snapshot.IsAvailable)
             {
                 if (_unavailable == GatewayPreflightUnavailablePolicy.Allow)
                     return LlmEntitlementDecision.Allowed;
-                throw new LlmClientException("Gateway preflight is unavailable.",
-                    LlmErrorCode.BackendUnavailable, snapshot?.HttpStatus, snapshot?.RetryAfterSeconds);
+                throw new LlmClientException(message: "Gateway preflight is unavailable.",
+                    errorCode: LlmErrorCode.BackendUnavailable, httpStatus: snapshot?.HttpStatus,
+                    retryAfterSeconds: snapshot?.RetryAfterSeconds);
             }
-            return snapshot.Allowed ? LlmEntitlementDecision.Allowed : new LlmEntitlementDecision
-            {
-                IsAllowed = false,
-                ReasonCode = snapshot.ReasonCode ?? "",
-                Message = string.IsNullOrWhiteSpace(snapshot.Message) ? "Gateway access was denied." : snapshot.Message,
-                RetryAfterSeconds = snapshot.RetryAfterSeconds
-            };
+
+            return snapshot.Allowed
+                ? LlmEntitlementDecision.Allowed
+                : new LlmEntitlementDecision
+                {
+                    IsAllowed = false,
+                    ReasonCode = snapshot.ReasonCode ?? "",
+                    Message = string.IsNullOrWhiteSpace(value: snapshot.Message)
+                        ? "Gateway access was denied."
+                        : snapshot.Message,
+                    RetryAfterSeconds = snapshot.RetryAfterSeconds
+                };
         }
     }
 }

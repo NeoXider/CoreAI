@@ -13,7 +13,7 @@ namespace CoreAI.Tests.PlayMode
     /// </summary>
     public sealed class AiOrchestratorBuiltInRolesProductionLlmPlayModeTests
     {
-        // WHY: 120 s optional GGUF load + nine sequential role waits (Programmer 300 s, eight others 180 s each
+        // WHY: 120 s optional GGUF load + nine sequential role waits (Agent 300 s, eight others 180 s each
         // = 1740 s) = 1860 s; 1920 s leaves the 20 s LiveTestRequestScope reserve plus margin. The former 600 s
         // aborted a slow sweep mid-role and left that role's request running.
         private const int TestTimeoutMs = 1_920_000;
@@ -24,7 +24,7 @@ namespace CoreAI.Tests.PlayMode
         [UnitySetUp]
         public IEnumerator SetUp()
         {
-            _requests = new LiveTestRequestScope(TestTimeoutMs);
+            _requests = new LiveTestRequestScope(frameworkTimeoutMilliseconds: TestTimeoutMs);
             yield break;
         }
 
@@ -45,27 +45,28 @@ namespace CoreAI.Tests.PlayMode
         }
 
         [UnityTest]
-        [Timeout(TestTimeoutMs)]
+        [Timeout(timeout: TestTimeoutMs)]
         public IEnumerator Orchestrator_EachBuiltInRole_PublishesEnvelope_WithProductionLikeLlm_Auto()
         {
-            Debug.Log("[Test] Starting Orchestrator_EachBuiltInRole_PublishesEnvelope_WithProductionLikeLlm_Auto");
-            if (!PlayModeProductionLikeLlmFactory.TryCreate(null, 0.15f, 240,
-                    out PlayModeProductionLikeLlmHandle handle, out string ignore))
-            {
-                Assert.Ignore(ignore);
-            }
+            Debug.Log(
+                message: "[Test] Starting Orchestrator_EachBuiltInRole_PublishesEnvelope_WithProductionLikeLlm_Auto");
+            if (!PlayModeProductionLikeLlmFactory.TryCreate(explicitPreference: null, openAiTemperature: 0.15f,
+                    openAiTimeoutSeconds: 240,
+                    handle: out PlayModeProductionLikeLlmHandle handle, ignoreReason: out string ignore))
+                Assert.Ignore(message: ignore);
 
             // WHY: disposed in [UnityTearDown] after the request drain, never under a still-running role turn.
             _handle = handle;
             LogAssert.ignoreFailingMessages = true;
 
-            Debug.Log("[Test] LLM handle created, waiting for model...");
-            yield return PlayModeProductionLikeLlmFactory.EnsureLlmUnityModelReady(handle);
-            Debug.Log("[Test] Model ready, running orchestrator...");
+            Debug.Log(message: "[Test] LLM handle created, waiting for model...");
+            yield return PlayModeProductionLikeLlmFactory.EnsureLlmUnityModelReady(handle: handle);
+            Debug.Log(message: "[Test] Model ready, running orchestrator...");
 
-            ILlmClient clientWithStore = handle.WrapWithMemoryStore(new NullAgentMemoryStore());
-            yield return AiOrchestratorBuiltInRolesPlayModeHarness.RunEachBuiltInRoleScenario(clientWithStore, _requests);
-            Debug.Log("[Test] Orchestrator completed successfully");
+            ILlmClient clientWithStore = handle.WrapWithMemoryStore(memoryStore: new NullAgentMemoryStore());
+            yield return AiOrchestratorBuiltInRolesPlayModeHarness.RunEachBuiltInRoleScenario(llm: clientWithStore,
+                requests: _requests);
+            Debug.Log(message: "[Test] Orchestrator completed successfully");
         }
     }
 }

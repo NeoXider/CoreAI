@@ -25,11 +25,9 @@ namespace CoreAI.Ai
         {
             _settings = settings;
             _store = store ?? NullTokenCalibrationStore.Instance;
-            _modelKey = NormalizeModelKey(settings?.TokenCalibrationModelKey);
-            if (_store.TryLoadScale(_modelKey, out double persisted))
-            {
-                _scale = Clamp(persisted, MinScale, MaxScale);
-            }
+            _modelKey = NormalizeModelKey(modelKey: settings?.TokenCalibrationModelKey);
+            if (_store.TryLoadScale(modelKey: _modelKey, scale: out double persisted))
+                _scale = Clamp(value: persisted, min: MinScale, max: MaxScale);
         }
 
         /// <inheritdoc />
@@ -37,10 +35,7 @@ namespace CoreAI.Ai
         {
             get
             {
-                if (!IsCalibrationEnabled)
-                {
-                    return 1.0d;
-                }
+                if (!IsCalibrationEnabled) return 1.0d;
 
                 lock (_lock)
                 {
@@ -52,27 +47,18 @@ namespace CoreAI.Ai
         /// <inheritdoc />
         public int EstimateText(string text)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return 0;
-            }
+            if (string.IsNullOrEmpty(value: text)) return 0;
 
             double weightedChars = 0d;
-            for (int i = 0; i < text.Length; i++)
-            {
-                weightedChars += GetCharacterWeight(text[i]);
-            }
+            for (int i = 0; i < text.Length; i++) weightedChars += GetCharacterWeight(c: text[index: i]);
 
-            return Math.Max(1, (int)Math.Ceiling(weightedChars * CurrentScale));
+            return Math.Max(val1: 1, val2: (int)Math.Ceiling(a: weightedChars * CurrentScale));
         }
 
         /// <inheritdoc />
         public void RecordObservation(int estimatedPromptTokens, int realPromptTokens)
         {
-            if (!IsCalibrationEnabled || estimatedPromptTokens <= 0 || realPromptTokens <= 0)
-            {
-                return;
-            }
+            if (!IsCalibrationEnabled || estimatedPromptTokens <= 0 || realPromptTokens <= 0) return;
 
             double updatedScale;
             lock (_lock)
@@ -81,21 +67,21 @@ namespace CoreAI.Ai
                 // real/estimated ratio back into scale units so repeated observations converge
                 // toward real/baseEstimate, not sqrt(real/baseEstimate).
                 double targetScale = _scale * realPromptTokens / estimatedPromptTokens;
-                _scale = Clamp(_scale * (1d - Alpha) + targetScale * Alpha, MinScale, MaxScale);
+                _scale = Clamp(value: _scale * (1d - Alpha) + targetScale * Alpha, min: MinScale, max: MaxScale);
                 updatedScale = _scale;
             }
 
             // WHY: Persist outside the lock so a blocking disk write in the store does not stall concurrent
             // EstimateText/CurrentScale calls (which also take _lock). The in-memory scale is already
             // updated; the store write does not need the estimator lock.
-            _store.SaveScale(_modelKey, updatedScale);
+            _store.SaveScale(modelKey: _modelKey, scale: updatedScale);
         }
 
         private bool IsCalibrationEnabled => _settings?.EnableTokenCalibration ?? true;
 
         private static double GetCharacterWeight(char c)
         {
-            return IsCyrillic(c) || IsCjk(c) ? DenseScriptWeight : LatinWeight;
+            return IsCyrillic(c: c) || IsCjk(c: c) ? DenseScriptWeight : LatinWeight;
         }
 
         private static bool IsCyrillic(char c)
@@ -120,17 +106,14 @@ namespace CoreAI.Ai
 
         private static double Clamp(double value, double min, double max)
         {
-            if (value < min)
-            {
-                return min;
-            }
+            if (value < min) return min;
 
             return value > max ? max : value;
         }
 
         private static string NormalizeModelKey(string modelKey)
         {
-            return string.IsNullOrWhiteSpace(modelKey) ? "default" : modelKey.Trim();
+            return string.IsNullOrWhiteSpace(value: modelKey) ? "default" : modelKey.Trim();
         }
     }
 }

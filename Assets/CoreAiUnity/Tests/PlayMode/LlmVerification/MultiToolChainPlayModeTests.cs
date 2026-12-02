@@ -74,21 +74,21 @@ namespace CoreAI.Tests.PlayMode
 
             WorldLlmTool worldTool = new(setup.WorldExecutor, settings, GameLoggerUnscopedFallback.Instance);
 
-            new AgentBuilder(BuiltInAgentRoleIds.Creator)
+            new AgentBuilder(ExampleAgentRoleIds.Creator)
                 .WithMode(AgentMode.ToolsAndChat)
                 .WithMemory(MemoryToolAction.Append)
                 .WithTool(worldTool)
                 .Build()
                 .ApplyToPolicy(setup.Policy);
 
-            setup.MemoryStore.Clear(BuiltInAgentRoleIds.Creator);
+            setup.MemoryStore.Clear(ExampleAgentRoleIds.Creator);
 
             const string marker = "MultiToolChainTest";
 
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(setup.Orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint =
                     "Spawn TestPrefab as chain_obj at position (1,2,3), remember the note '" + marker +
                     ": spawned chain_obj at (1,2,3)', then answer with one short confirmation."
@@ -105,7 +105,7 @@ namespace CoreAI.Tests.PlayMode
                 "Expected at least one world_command spawn for chain_obj. Got: " +
                 string.Join(" | ", setup.WorldExecutor.AllCommandsJson));
 
-            bool loaded = setup.MemoryStore.TryLoad(BuiltInAgentRoleIds.Creator, out AgentMemoryState mem);
+            bool loaded = setup.MemoryStore.TryLoad(ExampleAgentRoleIds.Creator, out AgentMemoryState mem);
             bool memOk = loaded && mem != null && !string.IsNullOrWhiteSpace(mem.Memory) &&
                          mem.Memory.IndexOf(marker, StringComparison.OrdinalIgnoreCase) >= 0;
 

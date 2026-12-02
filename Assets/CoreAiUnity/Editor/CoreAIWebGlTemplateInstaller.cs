@@ -50,37 +50,35 @@ namespace CoreAI.Editor
         /// Copies the packaged template into <see cref="InstalledTemplateFolder"/> and selects it in
         /// player settings, asking before replacing an existing folder of the same name.
         /// </summary>
-        [MenuItem(MenuPath, priority = 12)]
+        [MenuItem(itemName: MenuPath, priority = 12)]
         public static void InstallAndSelect()
         {
-            if (!TryResolvePackagedTemplateFolder(out string source, out string failure))
+            if (!TryResolvePackagedTemplateFolder(absoluteFolder: out string source, failure: out string failure))
             {
-                EditorUtility.DisplayDialog("CoreAI web template", failure, "OK");
-                CoreAIEditorLog.LogError(failure);
+                EditorUtility.DisplayDialog(title: "CoreAI web template", message: failure, ok: "OK");
+                CoreAIEditorLog.LogError(message: failure);
                 return;
             }
 
             string destination = GetInstalledTemplateAbsolutePath();
-            if (Directory.Exists(destination) && !EditorUtility.DisplayDialog(
-                    "CoreAI web template",
-                    $"'{InstalledTemplateFolder}' already exists. Replace it with the template shipped " +
-                    "in the CoreAI package? Any local edits in that folder are lost.",
-                    "Replace",
-                    "Cancel"))
-            {
+            if (Directory.Exists(path: destination) && !EditorUtility.DisplayDialog(
+                    title: "CoreAI web template",
+                    message: $"'{InstalledTemplateFolder}' already exists. Replace it with the template shipped " +
+                             "in the CoreAI package? Any local edits in that folder are lost.",
+                    ok: "Replace",
+                    cancel: "Cancel"))
                 return;
-            }
 
-            CopyTemplateFolder(source, destination);
+            CopyTemplateFolder(sourceFolder: source, destinationFolder: destination);
             AssetDatabase.Refresh();
             PlayerSettings.WebGL.template = SelectedTemplateValue;
             AssetDatabase.SaveAssets();
             CoreAIEditorLog.Log(
-                $"Installed the web template into '{InstalledTemplateFolder}' and selected it " +
-                $"(PlayerSettings.WebGL.template = '{SelectedTemplateValue}'). It sets " +
-                $"'{CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine}', which is what keeps " +
-                "agent memory, skills, Lua mods, Lua version history and world packages alive across a " +
-                "page reload.");
+                message: $"Installed the web template into '{InstalledTemplateFolder}' and selected it " +
+                         $"(PlayerSettings.WebGL.template = '{SelectedTemplateValue}'). It sets " +
+                         $"'{CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine}', which is what keeps " +
+                         "agent memory, skills, Lua mods, Lua version history and world packages alive across a " +
+                         "page reload.");
         }
 
         /// <summary>
@@ -94,9 +92,9 @@ namespace CoreAI.Editor
             List<string> searched = new();
             foreach (string root in EnumeratePackageRoots())
             {
-                string candidate = Path.Combine(root, PackagedTemplatesFolderName, TemplateName);
-                searched.Add(candidate);
-                if (File.Exists(Path.Combine(candidate, IndexFileName)))
+                string candidate = Path.Combine(path1: root, path2: PackagedTemplatesFolderName, path3: TemplateName);
+                searched.Add(item: candidate);
+                if (File.Exists(path: Path.Combine(path1: candidate, path2: IndexFileName)))
                 {
                     absoluteFolder = candidate;
                     failure = "";
@@ -107,7 +105,7 @@ namespace CoreAI.Editor
             absoluteFolder = "";
             failure =
                 "CoreAI cannot find the web template shipped with the package. Looked in: " +
-                (searched.Count == 0 ? "<no package root resolved>" : string.Join(", ", searched)) +
+                (searched.Count == 0 ? "<no package root resolved>" : string.Join(separator: ", ", values: searched)) +
                 $". Add '{CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine}' to your own " +
                 "web template instead, or reinstall com.neoxider.coreaiunity.";
             return false;
@@ -116,7 +114,7 @@ namespace CoreAI.Editor
         /// <summary>Absolute path of <see cref="InstalledTemplateFolder"/> in the current project.</summary>
         public static string GetInstalledTemplateAbsolutePath()
         {
-            return Path.Combine(Application.dataPath, "WebGLTemplates", TemplateName);
+            return Path.Combine(path1: Application.dataPath, path2: "WebGLTemplates", path3: TemplateName);
         }
 
         /// <summary>
@@ -130,21 +128,19 @@ namespace CoreAI.Editor
         /// <param name="destinationFolder">Absolute path of the installed template.</param>
         internal static void CopyTemplateFolder(string sourceFolder, string destinationFolder)
         {
-            if (!Directory.Exists(sourceFolder))
-            {
-                throw new DirectoryNotFoundException(sourceFolder);
-            }
+            if (!Directory.Exists(path: sourceFolder)) throw new DirectoryNotFoundException(message: sourceFolder);
 
-            if (Directory.Exists(destinationFolder))
-            {
-                Directory.Delete(destinationFolder, true);
-            }
+            if (Directory.Exists(path: destinationFolder)) Directory.Delete(path: destinationFolder, recursive: true);
 
-            foreach (string relative in EnumerateTemplateFiles(sourceFolder))
+            foreach (string relative in EnumerateTemplateFiles(folder: sourceFolder))
             {
-                string target = Path.Combine(destinationFolder, relative.Replace('/', Path.DirectorySeparatorChar));
-                Directory.CreateDirectory(Path.GetDirectoryName(target) ?? destinationFolder);
-                File.Copy(Path.Combine(sourceFolder, relative.Replace('/', Path.DirectorySeparatorChar)), target, true);
+                string target = Path.Combine(path1: destinationFolder,
+                    path2: relative.Replace(oldChar: '/', newChar: Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(path: Path.GetDirectoryName(path: target) ?? destinationFolder);
+                File.Copy(
+                    sourceFileName: Path.Combine(path1: sourceFolder,
+                        path2: relative.Replace(oldChar: '/', newChar: Path.DirectorySeparatorChar)),
+                    destFileName: target, overwrite: true);
             }
         }
 
@@ -156,62 +152,50 @@ namespace CoreAI.Editor
         internal static IReadOnlyList<string> EnumerateTemplateFiles(string folder)
         {
             List<string> relative = new();
-            if (!Directory.Exists(folder))
-            {
-                return relative;
-            }
+            if (!Directory.Exists(path: folder)) return relative;
 
-            string root = Path.GetFullPath(folder);
-            foreach (string file in Directory.GetFiles(root, "*", SearchOption.AllDirectories))
+            string root = Path.GetFullPath(path: folder);
+            foreach (string file in Directory.GetFiles(path: root, searchPattern: "*",
+                         searchOption: SearchOption.AllDirectories))
             {
-                if (file.EndsWith(".meta", StringComparison.OrdinalIgnoreCase))
-                {
-                    continue;
-                }
+                if (file.EndsWith(value: ".meta", comparisonType: StringComparison.OrdinalIgnoreCase)) continue;
 
-                relative.Add(Path.GetFullPath(file)
-                    .Substring(root.Length)
+                relative.Add(item: Path.GetFullPath(path: file)
+                    .Substring(startIndex: root.Length)
                     .TrimStart(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-                    .Replace('\\', '/'));
+                    .Replace(oldChar: '\\', newChar: '/'));
             }
 
-            relative.Sort(StringComparer.Ordinal);
+            relative.Sort(comparer: StringComparer.Ordinal);
             return relative;
         }
 
         private static IEnumerable<string> EnumeratePackageRoots()
         {
-            PackageInfo package = PackageInfo.FindForAssembly(typeof(CoreAIWebGlTemplateInstaller).Assembly);
-            if (package != null && !string.IsNullOrEmpty(package.resolvedPath))
-            {
+            PackageInfo package = PackageInfo.FindForAssembly(assembly: typeof(CoreAIWebGlTemplateInstaller).Assembly);
+            if (package != null && !string.IsNullOrEmpty(value: package.resolvedPath))
                 yield return package.resolvedPath;
-            }
 
             // WHY: FindForAssembly returns null while the package is developed inside Assets (this
             // repository) - the asmdef is then the only reliable anchor for the package root.
             string assemblyDefinition = FindAssemblyDefinitionPath();
-            if (string.IsNullOrEmpty(assemblyDefinition))
-            {
-                yield break;
-            }
+            if (string.IsNullOrEmpty(value: assemblyDefinition)) yield break;
 
-            string editorFolder = Path.GetDirectoryName(Path.GetFullPath(assemblyDefinition));
-            string packageRoot = string.IsNullOrEmpty(editorFolder) ? "" : Path.GetDirectoryName(editorFolder);
-            if (!string.IsNullOrEmpty(packageRoot))
-            {
-                yield return packageRoot;
-            }
+            string editorFolder = Path.GetDirectoryName(path: Path.GetFullPath(path: assemblyDefinition));
+            string packageRoot = string.IsNullOrEmpty(value: editorFolder)
+                ? ""
+                : Path.GetDirectoryName(path: editorFolder);
+            if (!string.IsNullOrEmpty(value: packageRoot)) yield return packageRoot;
         }
 
         private static string FindAssemblyDefinitionPath()
         {
-            foreach (string guid in AssetDatabase.FindAssets("CoreAI.Editor t:AssemblyDefinitionAsset"))
+            foreach (string guid in AssetDatabase.FindAssets(filter: "CoreAI.Editor t:AssemblyDefinitionAsset"))
             {
-                string path = AssetDatabase.GUIDToAssetPath(guid);
-                if (string.Equals(Path.GetFileName(path), "CoreAI.Editor.asmdef", StringComparison.Ordinal))
-                {
+                string path = AssetDatabase.GUIDToAssetPath(guid: guid);
+                if (string.Equals(a: Path.GetFileName(path: path), b: "CoreAI.Editor.asmdef",
+                        comparisonType: StringComparison.Ordinal))
                     return path;
-                }
             }
 
             return "";

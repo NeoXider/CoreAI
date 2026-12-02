@@ -15,15 +15,11 @@ namespace CoreAI.Tests.EditMode
     {
         private static bool RoleHasCameraTool(AgentMemoryPolicy policy, string roleId)
         {
-            foreach (ILlmTool tool in policy.GetToolsForRole(roleId))
-            {
+            foreach (ILlmTool tool in policy.GetToolsForRole(roleId: roleId))
                 if (tool != null &&
-                    string.Equals(tool.Name, CoreAiChatCameraTools.CameraToolName,
-                        System.StringComparison.OrdinalIgnoreCase))
-                {
+                    string.Equals(a: tool.Name, b: CoreAiChatCameraTools.CameraToolName,
+                        comparisonType: System.StringComparison.OrdinalIgnoreCase))
                     return true;
-                }
-            }
 
             return false;
         }
@@ -35,10 +31,11 @@ namespace CoreAI.Tests.EditMode
             AgentCameraService camera = new();
 
             bool attached =
-                CoreAiChatCameraTools.TryAttachCameraTool(policy, camera, BuiltInAgentRoleIds.SmartChat, true);
+                CoreAiChatCameraTools.TryAttachCameraTool(policy: policy, cameraService: camera,
+                    roleId: BuiltInAgentRoleIds.SmartChat, enabled: true);
 
-            Assert.IsTrue(attached, "the camera must be attached when the toggle is on");
-            Assert.IsTrue(RoleHasCameraTool(policy, BuiltInAgentRoleIds.SmartChat));
+            Assert.IsTrue(condition: attached, message: "the camera must be attached when the toggle is on");
+            Assert.IsTrue(condition: RoleHasCameraTool(policy: policy, roleId: BuiltInAgentRoleIds.SmartChat));
         }
 
         [Test]
@@ -48,10 +45,11 @@ namespace CoreAI.Tests.EditMode
             AgentCameraService camera = new();
 
             bool attached =
-                CoreAiChatCameraTools.TryAttachCameraTool(policy, camera, BuiltInAgentRoleIds.SmartChat, false);
+                CoreAiChatCameraTools.TryAttachCameraTool(policy: policy, cameraService: camera,
+                    roleId: BuiltInAgentRoleIds.SmartChat, enabled: false);
 
-            Assert.IsFalse(attached, "the camera is not attached when the toggle is off");
-            Assert.IsFalse(RoleHasCameraTool(policy, BuiltInAgentRoleIds.SmartChat));
+            Assert.IsFalse(condition: attached, message: "the camera is not attached when the toggle is off");
+            Assert.IsFalse(condition: RoleHasCameraTool(policy: policy, roleId: BuiltInAgentRoleIds.SmartChat));
         }
 
         [Test]
@@ -60,10 +58,11 @@ namespace CoreAI.Tests.EditMode
             AgentMemoryPolicy policy = new();
 
             bool attached =
-                CoreAiChatCameraTools.TryAttachCameraTool(policy, null, BuiltInAgentRoleIds.SmartChat, true);
+                CoreAiChatCameraTools.TryAttachCameraTool(policy: policy, cameraService: null,
+                    roleId: BuiltInAgentRoleIds.SmartChat, enabled: true);
 
-            Assert.IsFalse(attached, "without a vision service the tool is skipped silently");
-            Assert.IsFalse(RoleHasCameraTool(policy, BuiltInAgentRoleIds.SmartChat));
+            Assert.IsFalse(condition: attached, message: "without a vision service the tool is skipped silently");
+            Assert.IsFalse(condition: RoleHasCameraTool(policy: policy, roleId: BuiltInAgentRoleIds.SmartChat));
         }
 
         [Test]
@@ -73,23 +72,21 @@ namespace CoreAI.Tests.EditMode
             AgentCameraService camera = new();
 
             Assert.IsTrue(
-                CoreAiChatCameraTools.TryAttachCameraTool(policy, camera, BuiltInAgentRoleIds.SmartChat, true));
+                condition: CoreAiChatCameraTools.TryAttachCameraTool(policy: policy, cameraService: camera,
+                    roleId: BuiltInAgentRoleIds.SmartChat, enabled: true));
             Assert.IsFalse(
-                CoreAiChatCameraTools.TryAttachCameraTool(policy, camera, BuiltInAgentRoleIds.SmartChat, true),
-                "a repeated call must not duplicate the tool");
+                condition: CoreAiChatCameraTools.TryAttachCameraTool(policy: policy, cameraService: camera,
+                    roleId: BuiltInAgentRoleIds.SmartChat, enabled: true),
+                message: "a repeated call must not duplicate the tool");
 
             int cameraCount = 0;
-            foreach (ILlmTool tool in policy.GetToolsForRole(BuiltInAgentRoleIds.SmartChat))
-            {
+            foreach (ILlmTool tool in policy.GetToolsForRole(roleId: BuiltInAgentRoleIds.SmartChat))
                 if (tool != null &&
-                    string.Equals(tool.Name, CoreAiChatCameraTools.CameraToolName,
-                        System.StringComparison.OrdinalIgnoreCase))
-                {
+                    string.Equals(a: tool.Name, b: CoreAiChatCameraTools.CameraToolName,
+                        comparisonType: System.StringComparison.OrdinalIgnoreCase))
                     cameraCount++;
-                }
-            }
 
-            Assert.AreEqual(1, cameraCount);
+            Assert.AreEqual(expected: 1, actual: cameraCount);
         }
     }
 }

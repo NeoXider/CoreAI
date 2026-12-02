@@ -23,37 +23,38 @@ namespace CoreAI.Tests.PlayMode
         private static void IgnoreWithoutAGraphicsDevice()
         {
             if (SystemInfo.graphicsDeviceType == UnityEngine.Rendering.GraphicsDeviceType.Null)
-            {
-                Assert.Ignore("No graphics device (batchmode -nographics): a RenderTexture cannot be created.");
-            }
+                Assert.Ignore(
+                    message: "No graphics device (batchmode -nographics): a RenderTexture cannot be created.");
         }
 
         [Test]
         public void CaptureToBytes_Jpeg_ProducesValidFrame()
         {
             IgnoreWithoutAGraphicsDevice();
-            GameObject camObj = new("AgentVisionTestCam");
+            GameObject camObj = new(name: "AgentVisionTestCam");
             Camera cam = camObj.AddComponent<Camera>();
             cam.clearFlags = CameraClearFlags.SolidColor;
             cam.backgroundColor = Color.magenta;
 
             try
             {
-                byte[] jpg = AgentCameraService.CaptureToBytes(cam, 256, CaptureImageFormat.Jpeg,
-                    out int width, out int height);
+                byte[] jpg = AgentCameraService.CaptureToBytes(camera: cam, maxSize: 256,
+                    format: CaptureImageFormat.Jpeg,
+                    width: out int width, height: out int height);
 
-                Assert.IsNotNull(jpg);
-                Assert.Greater(jpg.Length, 0, "Capture must produce JPEG bytes.");
-                Assert.Greater(width, 0);
-                Assert.Greater(height, 0);
-                Assert.LessOrEqual(Mathf.Max(width, height), 1024, "Long edge must respect the size cap.");
+                Assert.IsNotNull(anObject: jpg);
+                Assert.Greater(arg1: jpg.Length, arg2: 0, message: "Capture must produce JPEG bytes.");
+                Assert.Greater(arg1: width, arg2: 0);
+                Assert.Greater(arg1: height, arg2: 0);
+                Assert.LessOrEqual(arg1: Mathf.Max(a: width, b: height), arg2: 1024,
+                    message: "Long edge must respect the size cap.");
                 // JPEG SOI marker.
-                Assert.AreEqual(0xFF, jpg[0]);
-                Assert.AreEqual(0xD8, jpg[1]);
+                Assert.AreEqual(expected: 0xFF, actual: jpg[0]);
+                Assert.AreEqual(expected: 0xD8, actual: jpg[1]);
             }
             finally
             {
-                UnityEngine.Object.Destroy(camObj);
+                UnityEngine.Object.Destroy(obj: camObj);
             }
         }
 
@@ -61,25 +62,26 @@ namespace CoreAI.Tests.PlayMode
         public void CaptureToBytes_Png_ProducesValidFrame()
         {
             IgnoreWithoutAGraphicsDevice();
-            GameObject camObj = new("AgentVisionTestCamPng");
+            GameObject camObj = new(name: "AgentVisionTestCamPng");
             Camera cam = camObj.AddComponent<Camera>();
 
             try
             {
-                byte[] png = AgentCameraService.CaptureToBytes(cam, 128, CaptureImageFormat.Png,
-                    out int _, out int _);
+                byte[] png = AgentCameraService.CaptureToBytes(camera: cam, maxSize: 128,
+                    format: CaptureImageFormat.Png,
+                    width: out _, height: out _);
 
-                Assert.IsNotNull(png);
-                Assert.Greater(png.Length, 0, "Capture must produce PNG bytes.");
+                Assert.IsNotNull(anObject: png);
+                Assert.Greater(arg1: png.Length, arg2: 0, message: "Capture must produce PNG bytes.");
                 // PNG 8-byte signature.
-                Assert.AreEqual(0x89, png[0]);
-                Assert.AreEqual(0x50, png[1]); // 'P'
-                Assert.AreEqual(0x4E, png[2]); // 'N'
-                Assert.AreEqual(0x47, png[3]); // 'G'
+                Assert.AreEqual(expected: 0x89, actual: png[0]);
+                Assert.AreEqual(expected: 0x50, actual: png[1]); // 'P'
+                Assert.AreEqual(expected: 0x4E, actual: png[2]); // 'N'
+                Assert.AreEqual(expected: 0x47, actual: png[3]); // 'G'
             }
             finally
             {
-                UnityEngine.Object.Destroy(camObj);
+                UnityEngine.Object.Destroy(obj: camObj);
             }
         }
 
@@ -87,24 +89,26 @@ namespace CoreAI.Tests.PlayMode
         public void CaptureToBytes_ClampsResolution_AndDoesNotThrow()
         {
             IgnoreWithoutAGraphicsDevice();
-            GameObject camObj = new("AgentVisionTestCamClamp");
+            GameObject camObj = new(name: "AgentVisionTestCamClamp");
             Camera cam = camObj.AddComponent<Camera>();
 
             try
             {
                 byte[] tiny =
-                    AgentCameraService.CaptureToBytes(cam, 1, CaptureImageFormat.Jpeg, out int tw, out int th);
+                    AgentCameraService.CaptureToBytes(camera: cam, maxSize: 1, format: CaptureImageFormat.Jpeg,
+                        width: out int tw, height: out int th);
                 byte[] huge =
-                    AgentCameraService.CaptureToBytes(cam, 8000, CaptureImageFormat.Jpeg, out int hw, out int hh);
+                    AgentCameraService.CaptureToBytes(camera: cam, maxSize: 8000, format: CaptureImageFormat.Jpeg,
+                        width: out int hw, height: out int hh);
 
-                Assert.Greater(tiny.Length, 0);
-                Assert.Greater(huge.Length, 0);
-                Assert.GreaterOrEqual(Mathf.Max(tw, th), AgentCameraService.MinSize);
-                Assert.LessOrEqual(Mathf.Max(hw, hh), AgentCameraService.MaxSize);
+                Assert.Greater(arg1: tiny.Length, arg2: 0);
+                Assert.Greater(arg1: huge.Length, arg2: 0);
+                Assert.GreaterOrEqual(arg1: Mathf.Max(a: tw, b: th), arg2: AgentCameraService.MinSize);
+                Assert.LessOrEqual(arg1: Mathf.Max(a: hw, b: hh), arg2: AgentCameraService.MaxSize);
             }
             finally
             {
-                UnityEngine.Object.Destroy(camObj);
+                UnityEngine.Object.Destroy(obj: camObj);
             }
         }
 
@@ -112,7 +116,8 @@ namespace CoreAI.Tests.PlayMode
         public void CaptureToBytes_NullCamera_Throws()
         {
             Assert.Throws<ArgumentNullException>(() =>
-                AgentCameraService.CaptureToBytes(null, 64, CaptureImageFormat.Jpeg, out int _, out int _));
+                AgentCameraService.CaptureToBytes(camera: null, maxSize: 64, format: CaptureImageFormat.Jpeg,
+                    width: out _, height: out _));
         }
     }
 }

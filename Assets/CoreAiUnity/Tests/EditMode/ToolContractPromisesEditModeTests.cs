@@ -77,22 +77,24 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void StableRoleContract_NativeChannel_CarriesNoTextualDefinitions()
         {
-            ILlmTool[] tools = { new StubTool("buy_item", CountSchema) };
+            ILlmTool[] tools = { new StubTool(name: "buy_item", schema: CountSchema) };
 
             string native = AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                "sys", tools, new StubSettings(), supportsNativeToolCalling: true);
+                system: "sys", roleTools: tools, settings: new StubSettings(), supportsNativeToolCalling: true);
             string textShaped = AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                "sys", tools, new StubSettings(), supportsNativeToolCalling: false);
+                system: "sys", roleTools: tools, settings: new StubSettings(), supportsNativeToolCalling: false);
 
-            StringAssert.Contains("## Tool Contract", native, "The calling rules stay in the prefix");
-            StringAssert.DoesNotContain("Role tool definitions:", native);
-            StringAssert.DoesNotContain("schema:", native);
-            StringAssert.DoesNotContain("How many", native,
-                "A hand-written schema must not reach a native endpoint: the delegate-generated one does");
+            StringAssert.Contains(expected: "## Tool Contract", actual: native,
+                message: "The calling rules stay in the prefix");
+            StringAssert.DoesNotContain(expected: "Role tool definitions:", actual: native);
+            StringAssert.DoesNotContain(expected: "schema:", actual: native);
+            StringAssert.DoesNotContain(expected: "How many", actual: native,
+                message: "A hand-written schema must not reach a native endpoint: the delegate-generated one does");
 
-            StringAssert.Contains("Role tool definitions:", textShaped);
-            StringAssert.Contains("schema:", textShaped);
-            StringAssert.Contains("How many", textShaped, "Text-shaped endpoints have no other channel for it");
+            StringAssert.Contains(expected: "Role tool definitions:", actual: textShaped);
+            StringAssert.Contains(expected: "schema:", actual: textShaped);
+            StringAssert.Contains(expected: "How many", actual: textShaped,
+                message: "Text-shaped endpoints have no other channel for it");
         }
 
         /// <summary>
@@ -102,16 +104,17 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void StableRoleContract_NativeChannel_IsByteStable()
         {
-            ILlmTool[] tools = { new StubTool("z_tool", CountSchema), new StubTool("a_tool") };
+            ILlmTool[] tools = { new StubTool(name: "z_tool", schema: CountSchema), new StubTool(name: "a_tool") };
 
             string first = AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                "sys", tools, new StubSettings(), supportsNativeToolCalling: true);
+                system: "sys", roleTools: tools, settings: new StubSettings(), supportsNativeToolCalling: true);
             // WHY Enumerable.Reverse and not tools.Reverse(): under C# 14 an array binds to the void
             // MemoryExtensions.Reverse(Span<T>), and the portable .NET build stops compiling.
             string second = AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                "sys", Enumerable.Reverse(tools).ToArray(), new StubSettings(), supportsNativeToolCalling: true);
+                system: "sys", roleTools: Enumerable.Reverse(source: tools).ToArray(), settings: new StubSettings(),
+                supportsNativeToolCalling: true);
 
-            Assert.AreEqual(first, second);
+            Assert.AreEqual(expected: first, actual: second);
         }
 
         // ==================== The prompt names only memory actions that exist ====================
@@ -122,38 +125,45 @@ namespace CoreAI.Tests.EditMode
         /// "Unknown action" back, and the real <c>write</c> was never named. Every action word the hint and the two
         /// descriptions offer must be one <see cref="MemoryTool"/> accepts, and each description must name all of them.
         /// </summary>
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public async Task MemoryHintAndDescriptions_NameOnlyActionsTheMemoryToolAccepts(bool nativeChannel)
         {
             MemoryLlmTool memoryLlmTool = new();
-            MemoryTool memoryTool = new(new InMemoryAgentMemoryStore(), "memory_contract_role", new StubSettings());
+            MemoryTool memoryTool = new(store: new InMemoryAgentMemoryStore(), roleId: "memory_contract_role",
+                settings: new StubSettings());
             string contract = AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                "sys", new ILlmTool[] { memoryLlmTool }, new StubSettings(), nativeChannel);
+                system: "sys", roleTools: new ILlmTool[] { memoryLlmTool }, settings: new StubSettings(),
+                supportsNativeToolCalling: nativeChannel);
 
             string memoryToolDescription = memoryTool.CreateAIFunction().Description;
-            string[] validActions = await AcceptedMemoryActionsAsync(memoryTool);
-            string[] hintActions = MemoryHintActions(contract);
-            string[] memoryToolActions = DescriptionActions(memoryToolDescription);
-            string[] memoryLlmToolActions = DescriptionActions(memoryLlmTool.Description);
+            string[] validActions = await AcceptedMemoryActionsAsync(memoryTool: memoryTool);
+            string[] hintActions = MemoryHintActions(contract: contract);
+            string[] memoryToolActions = DescriptionActions(description: memoryToolDescription);
+            string[] memoryLlmToolActions = DescriptionActions(description: memoryLlmTool.Description);
 
-            Assert.LessOrEqual(memoryToolDescription.Length, AiToolContractPromptFormatter.ToolDescriptionMaxChars,
-                "The MemoryTool description must fit the tool contract unclipped");
-            Assert.LessOrEqual(memoryLlmTool.Description.Length, AiToolContractPromptFormatter.ToolDescriptionMaxChars,
+            Assert.LessOrEqual(arg1: memoryToolDescription.Length,
+                arg2: AiToolContractPromptFormatter.ToolDescriptionMaxChars,
+                message: "The MemoryTool description must fit the tool contract unclipped");
+            Assert.LessOrEqual(arg1: memoryLlmTool.Description.Length,
+                arg2: AiToolContractPromptFormatter.ToolDescriptionMaxChars,
+                message:
                 "The MemoryLlmTool description must fit the tool contract unclipped, or the text channel loses its tail");
-            CollectionAssert.IsNotEmpty(hintActions, "The memory hint must name the action it asks the model to call");
-            CollectionAssert.IsSubsetOf(validActions, memoryToolActions,
-                "The MemoryTool description must name every action the tool accepts");
-            CollectionAssert.IsSubsetOf(validActions, memoryLlmToolActions,
-                "The MemoryLlmTool description must name every action the tool accepts");
+            CollectionAssert.IsNotEmpty(collection: hintActions,
+                message: "The memory hint must name the action it asks the model to call");
+            CollectionAssert.IsSubsetOf(subset: validActions, superset: memoryToolActions,
+                message: "The MemoryTool description must name every action the tool accepts");
+            CollectionAssert.IsSubsetOf(subset: validActions, superset: memoryLlmToolActions,
+                message: "The MemoryLlmTool description must name every action the tool accepts");
 
-            foreach (string action in hintActions.Concat(memoryToolActions).Concat(memoryLlmToolActions).Distinct())
+            foreach (string action in hintActions.Concat(second: memoryToolActions).Concat(second: memoryLlmToolActions)
+                         .Distinct())
             {
                 string result = await memoryTool.ExecuteAsync(
-                    action, content: "fact to remember", old_text: "fact to remember", new_text: "fact kept");
+                    action: action, content: "fact to remember", old_text: "fact to remember", new_text: "fact kept");
 
-                StringAssert.DoesNotContain("Unknown action", result,
-                    $"The prompt offers memory action '{action}', which the memory tool rejects");
+                StringAssert.DoesNotContain(expected: "Unknown action", actual: result,
+                    message: $"The prompt offers memory action '{action}', which the memory tool rejects");
             }
         }
 
@@ -161,29 +171,33 @@ namespace CoreAI.Tests.EditMode
         /// "Summarize the real tool result briefly for the user" made a host whose tool results are engine-only argue
         /// with its own role prompt. The contract tells the model to continue from the real result, on both channels.
         /// </summary>
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public void StableRoleContract_AfterToolSuccess_ContinuesFromTheRealResult(bool nativeChannel)
         {
             string contract = AiToolContractPromptFormatter.AppendStableRoleToolContract(
-                "sys", new ILlmTool[] { new StubTool("buy_item", CountSchema) }, new StubSettings(), nativeChannel);
+                system: "sys", roleTools: new ILlmTool[] { new StubTool(name: "buy_item", schema: CountSchema) },
+                settings: new StubSettings(), supportsNativeToolCalling: nativeChannel);
 
             StringAssert.Contains(
+                expected:
                 "After a tool succeeds, continue from its real result; do not claim results the tool did not return.",
-                contract);
-            StringAssert.DoesNotContain("summarize the real tool result", contract);
+                actual: contract);
+            StringAssert.DoesNotContain(expected: "summarize the real tool result", actual: contract);
         }
 
         private static async Task<string[]> AcceptedMemoryActionsAsync(MemoryTool memoryTool)
         {
-            string result = await memoryTool.ExecuteAsync("no_such_memory_action");
-            string error = Newtonsoft.Json.Linq.JObject.Parse(result).Value<string>("Error") ?? "";
-            StringAssert.Contains("Unknown action", error,
+            string result = await memoryTool.ExecuteAsync(action: "no_such_memory_action");
+            string error = Newtonsoft.Json.Linq.JObject.Parse(json: result).Value<string>(key: "Error") ?? "";
+            StringAssert.Contains(expected: "Unknown action", actual: error,
+                message:
                 "Sanity: an action the tool does not know must answer \"Unknown action\", or this guard proves nothing");
-            Match valid = Regex.Match(error, @"Valid actions:\s*(?<list>[a-z_, ]+)");
-            Assert.IsTrue(valid.Success, $"The unknown-action error must list the valid actions: {error}");
-            return valid.Groups["list"].Value
-                .Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)
+            Match valid = Regex.Match(input: error, pattern: @"Valid actions:\s*(?<list>[a-z_, ]+)");
+            Assert.IsTrue(condition: valid.Success,
+                message: $"The unknown-action error must list the valid actions: {error}");
+            return valid.Groups[groupname: "list"].Value
+                .Split(separator: new[] { ',' }, options: StringSplitOptions.RemoveEmptyEntries)
                 .Select(a => a.Trim())
                 .Where(a => a.Length > 0)
                 .ToArray();
@@ -191,20 +205,20 @@ namespace CoreAI.Tests.EditMode
 
         private static string[] MemoryHintActions(string contract)
         {
-            string[] lines = contract.Split('\n').Select(l => l.Trim()).ToArray();
-            string hint = lines.FirstOrDefault(l => l.StartsWith("Memory:", StringComparison.Ordinal));
-            Assert.IsNotNull(hint, "The memory hint is added whenever the memory tool is registered");
+            string[] lines = contract.Split(separator: '\n').Select(l => l.Trim()).ToArray();
+            string hint = lines.FirstOrDefault(l =>
+                l.StartsWith(value: "Memory:", comparisonType: StringComparison.Ordinal));
+            Assert.IsNotNull(anObject: hint,
+                message: "The memory hint is added whenever the memory tool is registered");
 
-            List<string> actions = Regex.Matches(hint, "\"(?<word>[^\"]+)\"")
+            List<string> actions = Regex.Matches(input: hint, pattern: "\"(?<word>[^\"]+)\"")
                 .Cast<Match>()
-                .Select(m => m.Groups["word"].Value)
+                .Select(m => m.Groups[groupname: "word"].Value)
                 .ToList();
-            foreach (string example in lines.Where(l => l.Contains("\"name\":\"memory\"")))
-            {
-                actions.AddRange(Regex.Matches(example, "\"action\":\"(?<word>[^\"]+)\"")
+            foreach (string example in lines.Where(l => l.Contains(value: "\"name\":\"memory\"")))
+                actions.AddRange(collection: Regex.Matches(input: example, pattern: "\"action\":\"(?<word>[^\"]+)\"")
                     .Cast<Match>()
-                    .Select(m => m.Groups["word"].Value));
-            }
+                    .Select(m => m.Groups[groupname: "word"].Value));
 
             return actions.Distinct().ToArray();
         }
@@ -216,37 +230,34 @@ namespace CoreAI.Tests.EditMode
         private static string[] DescriptionActions(string description)
         {
             description ??= "";
-            Match lead = Regex.Match(description, @"^(?<list>[^.]*?)\s+(?:the\s+)?persistent memory\b");
-            Match sentence = Regex.Match(description, @"Actions:\s*(?<clauses>.*)$", RegexOptions.Singleline);
-            Assert.IsTrue(lead.Success || sentence.Success,
+            Match lead = Regex.Match(input: description, pattern: @"^(?<list>[^.]*?)\s+(?:the\s+)?persistent memory\b");
+            Match sentence = Regex.Match(input: description, pattern: @"Actions:\s*(?<clauses>.*)$",
+                options: RegexOptions.Singleline);
+            Assert.IsTrue(condition: lead.Success || sentence.Success,
+                message:
                 $"The description must name its actions, as an opening list or an 'Actions:' sentence: {description}");
 
             List<string> actions = new();
             if (lead.Success)
-            {
-                foreach (string item in Regex.Split(lead.Groups["list"].Value, @",\s*(?:or\s+)?|\s+or\s+"))
+                foreach (string item in Regex.Split(input: lead.Groups[groupname: "list"].Value,
+                             pattern: @",\s*(?:or\s+)?|\s+or\s+"))
                 {
                     string word = item.Trim().ToLowerInvariant();
-                    if (word.Length == 0)
-                    {
-                        continue;
-                    }
+                    if (word.Length == 0) continue;
 
-                    Assert.That(word, Does.Match("^[a-z_]+$"),
-                        $"Every item of the description's action list must be one action word, got '{item}'");
-                    actions.Add(word);
+                    Assert.That(actual: word, expression: Does.Match(pattern: "^[a-z_]+$"),
+                        message: $"Every item of the description's action list must be one action word, got '{item}'");
+                    actions.Add(item: word);
                 }
-            }
 
             if (sentence.Success)
-            {
-                foreach (string clause in sentence.Groups["clauses"].Value.Split(';'))
+                foreach (string clause in sentence.Groups[groupname: "clauses"].Value.Split(separator: ';'))
                 {
-                    Match first = Regex.Match(clause, @"^\s*(?<word>[a-z_]+)\b");
-                    Assert.IsTrue(first.Success, $"Each 'Actions:' clause must start with its action: '{clause}'");
-                    actions.Add(first.Groups["word"].Value);
+                    Match first = Regex.Match(input: clause, pattern: @"^\s*(?<word>[a-z_]+)\b");
+                    Assert.IsTrue(condition: first.Success,
+                        message: $"Each 'Actions:' clause must start with its action: '{clause}'");
+                    actions.Add(item: first.Groups[groupname: "word"].Value);
                 }
-            }
 
             return actions.Distinct().ToArray();
         }
@@ -254,7 +265,8 @@ namespace CoreAI.Tests.EditMode
 #if COREAI_LLM
         private static ToolExecutionPolicy MakePolicy(StubSettings settings, params ILlmTool[] tools)
         {
-            return new ToolExecutionPolicy(NullLog.Instance, settings, tools, false, "Tester");
+            return new ToolExecutionPolicy(logger: NullLog.Instance, settings: settings, originalTools: tools,
+                allowDuplicateToolCalls: false, roleId: "Tester");
         }
 
         private static MEAI.ChatOptions OptionsFor(params MEAI.AIFunction[] functions)
@@ -264,8 +276,8 @@ namespace CoreAI.Tests.EditMode
 
         private static MEAI.AIFunction Function(string name, Delegate body)
         {
-            return MEAI.AIFunctionFactory.Create(body,
-                new MEAI.AIFunctionFactoryOptions { Name = name, Description = name });
+            return MEAI.AIFunctionFactory.Create(method: body,
+                options: new MEAI.AIFunctionFactoryOptions { Name = name, Description = name });
         }
 
         // ==================== Defect 8: classification without stack frames ====================
@@ -280,26 +292,32 @@ namespace CoreAI.Tests.EditMode
         public async Task ExecuteSingle_BodyThrowsConversionShapedException_IsRecordedAsInvoked()
         {
             int sideEffects = 0;
-            MEAI.AIFunction grant = Function("grant_item", (Func<int, string>)(count =>
+            MEAI.AIFunction grant = Function(name: "grant_item", body: (Func<int, string>)(count =>
             {
                 sideEffects += count;
-                throw new FormatException("Input string was not in a correct format.");
+                throw new FormatException(message: "Input string was not in a correct format.");
             }));
-            ToolExecutionPolicy policy = MakePolicy(new StubSettings(), new StubTool("grant_item", CountSchema));
+            ToolExecutionPolicy policy = MakePolicy(settings: new StubSettings(),
+                new StubTool(name: "grant_item", schema: CountSchema));
 
             ToolExecutionPolicy.ToolCallResult result = await policy.ExecuteSingleAsync(
-                new MEAI.FunctionCallContent("c1", "grant_item", new Dictionary<string, object> { ["count"] = 2 }),
-                OptionsFor(grant), CancellationToken.None);
+                fc: new MEAI.FunctionCallContent(callId: "c1", name: "grant_item",
+                    arguments: new Dictionary<string, object> { [key: "count"] = 2 }),
+                chatOptions: OptionsFor(grant), cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(2, sideEffects, "Sanity: the body ran and mutated state");
-            Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual(1, policy.ExecutedTraces.Count);
-            Assert.AreEqual("native", policy.ExecutedTraces[0].Source,
+            Assert.AreEqual(expected: 2, actual: sideEffects, message: "Sanity: the body ran and mutated state");
+            Assert.IsFalse(condition: result.Succeeded);
+            Assert.AreEqual(expected: 1, actual: policy.ExecutedTraces.Count);
+            Assert.AreEqual(expected: "native", actual: policy.ExecutedTraces[index: 0].Source,
+                message:
                 "An exception escaping the invocation is an INVOKED call; a never-invoked verdict here would " +
                 "let the retry/fallback decorators execute the mutation a second time");
-            Assert.IsTrue(LoggingLlmClientDecorator.TraceIndicatesInvocation(policy.ExecutedTraces[0]));
-            StringAssert.Contains("matching this schema", result.Result.Result.ToString(),
-                "The schema hint is still appended by exception shape — it is text for the model, not a verdict");
+            Assert.IsTrue(
+                condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(trace: policy.ExecutedTraces[index: 0]));
+            StringAssert.Contains(expected: "Expected parameters: count (integer, required)",
+                actual: result.Result.Result.ToString(),
+                message:
+                "The parameter hint is still appended by exception shape — it is text for the model, not a verdict");
         }
 
         /// <summary>
@@ -310,31 +328,34 @@ namespace CoreAI.Tests.EditMode
         public async Task ExecuteSingle_UnconvertibleArgument_IsRejectedBeforeInvocation()
         {
             int sideEffects = 0;
-            MEAI.AIFunction grant = Function("grant_item", (Func<int, string>)(count =>
+            MEAI.AIFunction grant = Function(name: "grant_item", body: (Func<int, string>)(count =>
             {
                 sideEffects += count;
                 return "ok";
             }));
-            ToolExecutionPolicy policy = MakePolicy(new StubSettings(), new StubTool("grant_item", CountSchema));
+            ToolExecutionPolicy policy = MakePolicy(settings: new StubSettings(),
+                new StubTool(name: "grant_item", schema: CountSchema));
 
             ToolExecutionPolicy.ToolCallResult result = await policy.ExecuteSingleAsync(
-                new MEAI.FunctionCallContent("c1", "grant_item",
-                    new Dictionary<string, object> { ["count"] = "many" }),
-                OptionsFor(grant), CancellationToken.None);
+                fc: new MEAI.FunctionCallContent(callId: "c1", name: "grant_item",
+                    arguments: new Dictionary<string, object> { [key: "count"] = "many" }),
+                chatOptions: OptionsFor(grant), cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(0, sideEffects, "The body must not run when the arguments cannot bind");
-            Assert.IsFalse(result.Succeeded);
+            Assert.AreEqual(expected: 0, actual: sideEffects,
+                message: "The body must not run when the arguments cannot bind");
+            Assert.IsFalse(condition: result.Succeeded);
             // WHY this now expects the structural preflight and not MEAI's own rejection: the arguments
             // are checked against the method's parameter types BEFORE the invocation boundary, so this
             // failure genuinely proves the body was never entered — which a failure thrown across MEAI's
             // boundary never could. The weaker "native"/possibly-invoked shape is still what a failure
             // INSIDE MEAI produces; it is pinned by the tests around this one.
-            Assert.AreEqual("arg-conversion", policy.ExecutedTraces[0].Source);
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(policy.ExecutedTraces[0]),
-                "A structural rejection happens before invocation, so a retry cannot repeat a mutation.");
+            Assert.AreEqual(expected: "arg-conversion", actual: policy.ExecutedTraces[index: 0].Source);
+            Assert.IsFalse(
+                condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(trace: policy.ExecutedTraces[index: 0]),
+                message: "A structural rejection happens before invocation, so a retry cannot repeat a mutation.");
             string text = result.Result.Result.ToString();
-            StringAssert.Contains("count", text);
-            StringAssert.Contains("matching this schema", text);
+            StringAssert.Contains(expected: "count", actual: text);
+            StringAssert.Contains(expected: "must be a whole number, not \"many\"", actual: text);
         }
 
         /// <summary>
@@ -344,22 +365,22 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task DelegateLlmTool_BodyExceptions_BecomeErrorResults_WithoutStackInspection()
         {
-            DelegateLlmTool syncTool = new("sync_tool", "throws synchronously",
-                (Func<string>)(() => throw new InvalidCastException("sync boom")));
-            DelegateLlmTool asyncTool = new("async_tool", "throws after an await",
-                (Func<Task<string>>)(async () =>
+            DelegateLlmTool syncTool = new(name: "sync_tool", description: "throws synchronously",
+                action: (Func<string>)(() => throw new InvalidCastException(message: "sync boom")));
+            DelegateLlmTool asyncTool = new(name: "async_tool", description: "throws after an await",
+                action: (Func<Task<string>>)(async () =>
                 {
                     await Task.Yield();
-                    throw new FormatException("async boom");
+                    throw new FormatException(message: "async boom");
                 }));
 
             object syncResult = await syncTool.CreateAIFunction()
-                .InvokeAsync(new MEAI.AIFunctionArguments(), CancellationToken.None);
+                .InvokeAsync(arguments: new MEAI.AIFunctionArguments(), cancellationToken: CancellationToken.None);
             object asyncResult = await asyncTool.CreateAIFunction()
-                .InvokeAsync(new MEAI.AIFunctionArguments(), CancellationToken.None);
+                .InvokeAsync(arguments: new MEAI.AIFunctionArguments(), cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual("Error: sync boom", syncResult?.ToString());
-            Assert.AreEqual("Error: async boom", asyncResult?.ToString());
+            Assert.AreEqual(expected: "Error: sync boom", actual: syncResult?.ToString());
+            Assert.AreEqual(expected: "Error: async boom", actual: asyncResult?.ToString());
         }
 
         /// <summary>
@@ -388,29 +409,33 @@ namespace CoreAI.Tests.EditMode
         public async Task DelegateLlmTool_ArgumentCoercionFailure_IsRejectedBeforeInvocation()
         {
             int sideEffects = 0;
-            DelegateLlmTool tool = new("grant_items", "Grant items.", (Func<int, string>)(count =>
-            {
-                sideEffects += count;
-                return "ok";
-            }));
-            ToolExecutionPolicy policy = MakePolicy(new StubSettings(), tool);
+            DelegateLlmTool tool = new(name: "grant_items", description: "Grant items.",
+                action: (Func<int, string>)(count =>
+                {
+                    sideEffects += count;
+                    return "ok";
+                }));
+            ToolExecutionPolicy policy = MakePolicy(settings: new StubSettings(), tool);
             MEAI.ChatOptions options = new()
             {
                 Tools = new List<MEAI.AITool> { tool.CreateAIFunction() }
             };
 
             ToolExecutionPolicy.ToolCallResult result = await policy.ExecuteSingleAsync(
-                new MEAI.FunctionCallContent("c1", "grant_items",
-                    new Dictionary<string, object> { ["count"] = "not-an-integer" }),
-                options, CancellationToken.None);
+                fc: new MEAI.FunctionCallContent(callId: "c1", name: "grant_items",
+                    arguments: new Dictionary<string, object> { [key: "count"] = "not-an-integer" }),
+                chatOptions: options, cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(0, sideEffects, "Sanity: the argument really is rejected before the body");
-            Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual(1, policy.ExecutedTraces.Count);
-            Assert.AreEqual("arg-conversion", policy.ExecutedTraces[0].Source,
+            Assert.AreEqual(expected: 0, actual: sideEffects,
+                message: "Sanity: the argument really is rejected before the body");
+            Assert.IsFalse(condition: result.Succeeded);
+            Assert.AreEqual(expected: 1, actual: policy.ExecutedTraces.Count);
+            Assert.AreEqual(expected: "arg-conversion", actual: policy.ExecutedTraces[index: 0].Source,
+                message:
                 "The preflight must see through the delegate's exception-boundary wrapper to UnderlyingMethod");
-            Assert.IsFalse(LoggingLlmClientDecorator.TraceIndicatesInvocation(policy.ExecutedTraces[0]),
-                "Nothing ran, so a later 429 must stay retryable and failover-eligible");
+            Assert.IsFalse(
+                condition: LoggingLlmClientDecorator.TraceIndicatesInvocation(trace: policy.ExecutedTraces[index: 0]),
+                message: "Nothing ran, so a later 429 must stay retryable and failover-eligible");
         }
 
         // ==================== Defect 6: the result "verbatim" ====================
@@ -421,39 +446,44 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task ExecuteSingle_OversizedResult_IsTruncatedWithVisibleMarker()
         {
-            string payload = new string('x', 500);
-            MEAI.AIFunction big = Function("big", (Func<string>)(() => payload));
-            ToolExecutionPolicy policy = MakePolicy(new StubSettings { MaxToolResultChars = 100 });
+            string payload = new(c: 'x', count: 500);
+            MEAI.AIFunction big = Function(name: "big", body: (Func<string>)(() => payload));
+            ToolExecutionPolicy policy = MakePolicy(settings: new StubSettings { MaxToolResultChars = 100 });
 
             ToolExecutionPolicy.ToolCallResult result = await policy.ExecuteSingleAsync(
-                new MEAI.FunctionCallContent("c1", "big", new Dictionary<string, object>()),
-                OptionsFor(big), CancellationToken.None);
+                fc: new MEAI.FunctionCallContent(callId: "c1", name: "big",
+                    arguments: new Dictionary<string, object>()),
+                chatOptions: OptionsFor(big), cancellationToken: CancellationToken.None);
 
             string text = result.Result.Result.ToString();
-            Assert.IsTrue(result.Succeeded);
-            StringAssert.StartsWith(new string('x', 100), text);
-            StringAssert.Contains(ToolExecutionPolicy.TruncatedResultMarker, text);
-            StringAssert.Contains("500 chars total -> 100 shown", text,
-                "The model must be told how much it is NOT seeing");
+            Assert.IsTrue(condition: result.Succeeded);
+            StringAssert.StartsWith(expected: "[Result cut: only the first 100 of 500 characters are below",
+                actual: text,
+                message: "The model reads the note before the cut text, not after it");
+            StringAssert.Contains(expected: "\n" + new string(c: 'x', count: 100) + "\n", actual: text);
+            StringAssert.Contains(expected: ToolExecutionPolicy.TruncatedResultMarker, actual: text);
+            StringAssert.Contains(expected: "500 chars total -> 100 shown", actual: text,
+                message: "The model must be told how much it is NOT seeing");
         }
 
         [Test]
         public async Task ExecuteSingle_CameraImage_SurvivesTextLimitForImageLifting()
         {
             string payload = "{\"ok\":true,\"dataUrl\":\"data:image/jpeg;base64," +
-                             new string('A', 500) + "\"}";
-            MEAI.AIFunction camera = Function("camera_capture", (Func<string>)(() => payload));
-            ToolExecutionPolicy policy = MakePolicy(new StubSettings { MaxToolResultChars = 100 });
+                             new string(c: 'A', count: 500) + "\"}";
+            MEAI.AIFunction camera = Function(name: "camera_capture", body: (Func<string>)(() => payload));
+            ToolExecutionPolicy policy = MakePolicy(settings: new StubSettings { MaxToolResultChars = 100 });
 
             ToolExecutionPolicy.ToolCallResult result = await policy.ExecuteSingleAsync(
-                new MEAI.FunctionCallContent("camera-call", "camera_capture", new Dictionary<string, object>()),
-                OptionsFor(camera), CancellationToken.None);
+                fc: new MEAI.FunctionCallContent(callId: "camera-call", name: "camera_capture",
+                    arguments: new Dictionary<string, object>()),
+                chatOptions: OptionsFor(camera), cancellationToken: CancellationToken.None);
 
-            Assert.IsTrue(result.Succeeded);
-            Assert.AreEqual(payload, result.Result.Result.ToString(),
-                "The policy must leave the data URL intact for the next provider image message");
-            StringAssert.DoesNotContain("dataUrl", policy.ExecutedTraces[0].Detail,
-                "Image bytes should stay out of the text trace");
+            Assert.IsTrue(condition: result.Succeeded);
+            Assert.AreEqual(expected: payload, actual: result.Result.Result.ToString(),
+                message: "The policy must leave the data URL intact for the next provider image message");
+            StringAssert.DoesNotContain(expected: "dataUrl", actual: policy.ExecutedTraces[index: 0].Detail,
+                message: "Image bytes should stay out of the text trace");
         }
 
         /// <summary>
@@ -463,19 +493,21 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task ExecuteSingle_EmptyResult_IsAnHonestEmptyEnvelope()
         {
-            MEAI.AIFunction silent = Function("silent", (Func<string>)(() => "   "));
-            ToolExecutionPolicy policy = MakePolicy(new StubSettings());
+            MEAI.AIFunction silent = Function(name: "silent", body: (Func<string>)(() => "   "));
+            ToolExecutionPolicy policy = MakePolicy(settings: new StubSettings());
 
             ToolExecutionPolicy.ToolCallResult result = await policy.ExecuteSingleAsync(
-                new MEAI.FunctionCallContent("c1", "silent", new Dictionary<string, object>()),
-                OptionsFor(silent), CancellationToken.None);
+                fc: new MEAI.FunctionCallContent(callId: "c1", name: "silent",
+                    arguments: new Dictionary<string, object>()),
+                chatOptions: OptionsFor(silent), cancellationToken: CancellationToken.None);
 
             Newtonsoft.Json.Linq.JObject json =
-                Newtonsoft.Json.Linq.JObject.Parse(result.Result.Result.ToString());
-            Assert.IsTrue(result.Succeeded, "An empty result is not a failure signal");
-            Assert.IsTrue(json.Value<bool>("empty"));
-            Assert.IsTrue(json.Value<bool>("ok"));
-            Assert.IsNull(json["Success"], "No invented payload key that a tool never returned");
+                Newtonsoft.Json.Linq.JObject.Parse(json: result.Result.Result.ToString());
+            Assert.IsTrue(condition: result.Succeeded, message: "An empty result is not a failure signal");
+            Assert.IsTrue(condition: json.Value<bool>(key: "empty"));
+            Assert.IsTrue(condition: json.Value<bool>(key: "ok"));
+            Assert.IsNull(anObject: json[propertyName: "Success"],
+                message: "No invented payload key that a tool never returned");
         }
 
         /// <summary>
@@ -484,16 +516,18 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task ExecuteSingle_NormalResult_ReachesTheModelVerbatim()
         {
-            const string refusal = "{\"ok\":false,\"error\":\"not_enough_materials\",\"missing\":[{\"item_id\":\"iron\"}]}";
-            MEAI.AIFunction craft = Function("craft", (Func<string>)(() => refusal));
-            ToolExecutionPolicy policy = MakePolicy(new StubSettings());
+            const string refusal =
+                "{\"ok\":false,\"error\":\"not_enough_materials\",\"missing\":[{\"item_id\":\"iron\"}]}";
+            MEAI.AIFunction craft = Function(name: "craft", body: (Func<string>)(() => refusal));
+            ToolExecutionPolicy policy = MakePolicy(settings: new StubSettings());
 
             ToolExecutionPolicy.ToolCallResult result = await policy.ExecuteSingleAsync(
-                new MEAI.FunctionCallContent("c1", "craft", new Dictionary<string, object>()),
-                OptionsFor(craft), CancellationToken.None);
+                fc: new MEAI.FunctionCallContent(callId: "c1", name: "craft",
+                    arguments: new Dictionary<string, object>()),
+                chatOptions: OptionsFor(craft), cancellationToken: CancellationToken.None);
 
-            Assert.IsFalse(result.Succeeded);
-            Assert.AreEqual(refusal, result.Result.Result.ToString());
+            Assert.IsFalse(condition: result.Succeeded);
+            Assert.AreEqual(expected: refusal, actual: result.Result.Result.ToString());
         }
 #endif
     }

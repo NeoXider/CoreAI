@@ -86,53 +86,52 @@ namespace CoreAI.Tests.EditMode
         private static string? FirstHeaderValue(IReadOnlyList<KeyValuePair<string, string>> list, string name)
         {
             foreach (KeyValuePair<string, string> kv in list)
-            {
-                if (string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase))
-                {
+                if (string.Equals(a: kv.Key, b: name, comparisonType: StringComparison.OrdinalIgnoreCase))
                     return kv.Value;
-                }
-            }
 
             return null;
         }
 
         private static bool HasHeader(IReadOnlyList<KeyValuePair<string, string>> list, string name)
         {
-            return FirstHeaderValue(list, name) != null;
+            return FirstHeaderValue(list: list, name: name) != null;
         }
 
         [Test]
         public void BuildTransportHeaders_OmitCorrelationFalse_IncludesContextAuthAndCorrelationHeaders()
         {
-            LlmAuthContextRegistry.SetProvider(new StubAuth());
+            LlmAuthContextRegistry.SetProvider(provider: new StubAuth());
             StubHttpSettings settings = new()
             {
                 HeaderProviderImpl = new StubHeaderProvider(
-                    new List<KeyValuePair<string, string>> { new("X-Custom-Ok", "1") })
+                    extra: new List<KeyValuePair<string, string>> { new(key: "X-Custom-Ok", value: "1") })
             };
 
-            using (LlmRequestContext.Begin("Teacher", "trace-xyz", "idem-abc"))
+            using (LlmRequestContext.Begin(agentRoleId: "Teacher", traceId: "trace-xyz", idempotencyKey: "idem-abc"))
             {
                 List<KeyValuePair<string, string>> list = MeaiOpenAiChatClient.BuildTransportHeadersForTests(
-                    OpenRouterChatUrl,
-                    false,
-                    false,
-                    "Bearer sk-test",
-                    settings,
-                    NullLog.Instance);
+                    url: OpenRouterChatUrl,
+                    acceptEventStream: false,
+                    omitCorsSensitiveCorrelationHeaders: false,
+                    authorizationHeader: "Bearer sk-test",
+                    settings: settings,
+                    log: NullLog.Instance);
 
-                Assert.IsTrue(HasHeader(list, OpenAiHttpConstants.HttpRefererHeaderName));
-                Assert.AreEqual("Bearer sk-test", FirstHeaderValue(list, "Authorization"));
-                Assert.AreEqual("idem-abc", FirstHeaderValue(list, "Idempotency-Key"));
-                Assert.AreEqual("trace-xyz", FirstHeaderValue(list, "X-Request-Id"));
-                Assert.AreEqual("Teacher", FirstHeaderValue(list, "X-Coreai-Role"));
-                Assert.AreEqual("tenant-a", FirstHeaderValue(list, "X-Tenant-Id"));
-                Assert.AreEqual("user-b", FirstHeaderValue(list, "X-User-Id"));
-                Assert.AreEqual("sess-c", FirstHeaderValue(list, "X-Session-Id"));
-                Assert.AreEqual("1", FirstHeaderValue(list, "X-Custom-Ok"));
+                Assert.IsTrue(condition: HasHeader(list: list, name: OpenAiHttpConstants.HttpRefererHeaderName));
+                Assert.AreEqual(expected: "Bearer sk-test",
+                    actual: FirstHeaderValue(list: list, name: "Authorization"));
+                Assert.AreEqual(expected: "idem-abc", actual: FirstHeaderValue(list: list, name: "Idempotency-Key"));
+                Assert.AreEqual(expected: "trace-xyz", actual: FirstHeaderValue(list: list, name: "X-Request-Id"));
+                Assert.AreEqual(expected: "Teacher", actual: FirstHeaderValue(list: list, name: "X-Coreai-Role"));
+                Assert.AreEqual(expected: "tenant-a", actual: FirstHeaderValue(list: list, name: "X-Tenant-Id"));
+                Assert.AreEqual(expected: "user-b", actual: FirstHeaderValue(list: list, name: "X-User-Id"));
+                Assert.AreEqual(expected: "sess-c", actual: FirstHeaderValue(list: list, name: "X-Session-Id"));
+                Assert.AreEqual(expected: "1", actual: FirstHeaderValue(list: list, name: "X-Custom-Ok"));
                 Assert.That(
-                    list.Count(kv => string.Equals(kv.Key, "Idempotency-Key", StringComparison.OrdinalIgnoreCase)),
-                    Is.EqualTo(1),
+                    actual: list.Count(kv => string.Equals(a: kv.Key, b: "Idempotency-Key",
+                        comparisonType: StringComparison.OrdinalIgnoreCase)),
+                    expression: Is.EqualTo(expected: 1),
+                    message:
                     "Only LlmRequestContext supplies Idempotency-Key; HeaderProvider must not duplicate when already present.");
             }
         }
@@ -140,28 +139,29 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void BuildTransportHeaders_OmitCorrelationTrue_StripsCorrelation_KeepsAuthAndOpenRouterHeaders()
         {
-            LlmAuthContextRegistry.SetProvider(new StubAuth());
+            LlmAuthContextRegistry.SetProvider(provider: new StubAuth());
             StubHttpSettings settings = new() { HeaderProviderImpl = null };
 
-            using (LlmRequestContext.Begin("Teacher", "trace-xyz", "idem-abc"))
+            using (LlmRequestContext.Begin(agentRoleId: "Teacher", traceId: "trace-xyz", idempotencyKey: "idem-abc"))
             {
                 List<KeyValuePair<string, string>> list = MeaiOpenAiChatClient.BuildTransportHeadersForTests(
-                    OpenRouterChatUrl,
-                    false,
-                    true,
-                    "Bearer sk-test",
-                    settings,
-                    NullLog.Instance);
+                    url: OpenRouterChatUrl,
+                    acceptEventStream: false,
+                    omitCorsSensitiveCorrelationHeaders: true,
+                    authorizationHeader: "Bearer sk-test",
+                    settings: settings,
+                    log: NullLog.Instance);
 
-                Assert.IsTrue(HasHeader(list, OpenAiHttpConstants.HttpRefererHeaderName));
-                Assert.IsTrue(HasHeader(list, "X-Title"));
-                Assert.AreEqual("Bearer sk-test", FirstHeaderValue(list, "Authorization"));
-                Assert.IsFalse(HasHeader(list, "Idempotency-Key"));
-                Assert.IsFalse(HasHeader(list, "X-Request-Id"));
-                Assert.IsFalse(HasHeader(list, "X-Coreai-Role"));
-                Assert.IsFalse(HasHeader(list, "X-Tenant-Id"));
-                Assert.IsFalse(HasHeader(list, "X-User-Id"));
-                Assert.IsFalse(HasHeader(list, "X-Session-Id"));
+                Assert.IsTrue(condition: HasHeader(list: list, name: OpenAiHttpConstants.HttpRefererHeaderName));
+                Assert.IsTrue(condition: HasHeader(list: list, name: "X-Title"));
+                Assert.AreEqual(expected: "Bearer sk-test",
+                    actual: FirstHeaderValue(list: list, name: "Authorization"));
+                Assert.IsFalse(condition: HasHeader(list: list, name: "Idempotency-Key"));
+                Assert.IsFalse(condition: HasHeader(list: list, name: "X-Request-Id"));
+                Assert.IsFalse(condition: HasHeader(list: list, name: "X-Coreai-Role"));
+                Assert.IsFalse(condition: HasHeader(list: list, name: "X-Tenant-Id"));
+                Assert.IsFalse(condition: HasHeader(list: list, name: "X-User-Id"));
+                Assert.IsFalse(condition: HasHeader(list: list, name: "X-Session-Id"));
             }
         }
 
@@ -171,30 +171,30 @@ namespace CoreAI.Tests.EditMode
             StubHttpSettings settings = new()
             {
                 HeaderProviderImpl = new StubHeaderProvider(
-                    new List<KeyValuePair<string, string>>
+                    extra: new List<KeyValuePair<string, string>>
                     {
-                        new("X-Request-Id", "should-drop"),
-                        new("Idempotency-Key", "should-drop-2"),
-                        new("X-Tenant-Id", "should-drop-3"),
-                        new("X-Client-Keep", "ok-value")
+                        new(key: "X-Request-Id", value: "should-drop"),
+                        new(key: "Idempotency-Key", value: "should-drop-2"),
+                        new(key: "X-Tenant-Id", value: "should-drop-3"),
+                        new(key: "X-Client-Keep", value: "ok-value")
                     },
-                    "hp-idem",
-                    "hp-req")
+                    idempotencyKey: "hp-idem",
+                    requestId: "hp-req")
             };
 
             List<KeyValuePair<string, string>> list = MeaiOpenAiChatClient.BuildTransportHeadersForTests(
-                "https://api.openai.com/v1/chat/completions",
-                false,
-                true,
-                null,
-                settings,
-                NullLog.Instance);
+                url: "https://api.openai.com/v1/chat/completions",
+                acceptEventStream: false,
+                omitCorsSensitiveCorrelationHeaders: true,
+                authorizationHeader: null,
+                settings: settings,
+                log: NullLog.Instance);
 
-            Assert.IsFalse(HasHeader(list, "X-Request-Id"));
-            Assert.IsFalse(HasHeader(list, "Idempotency-Key"));
-            Assert.IsFalse(HasHeader(list, "X-Tenant-Id"));
-            Assert.AreEqual("ok-value", FirstHeaderValue(list, "X-Client-Keep"));
-            Assert.IsFalse(HasHeader(list, "HTTP-Referer"));
+            Assert.IsFalse(condition: HasHeader(list: list, name: "X-Request-Id"));
+            Assert.IsFalse(condition: HasHeader(list: list, name: "Idempotency-Key"));
+            Assert.IsFalse(condition: HasHeader(list: list, name: "X-Tenant-Id"));
+            Assert.AreEqual(expected: "ok-value", actual: FirstHeaderValue(list: list, name: "X-Client-Keep"));
+            Assert.IsFalse(condition: HasHeader(list: list, name: "HTTP-Referer"));
         }
 
         [Test]
@@ -203,21 +203,21 @@ namespace CoreAI.Tests.EditMode
             StubHttpSettings settings = new()
             {
                 HeaderProviderImpl = new StubHeaderProvider(
-                    new List<KeyValuePair<string, string>>(),
-                    "from-hp-only",
-                    "from-hp-req-only")
+                    extra: new List<KeyValuePair<string, string>>(),
+                    idempotencyKey: "from-hp-only",
+                    requestId: "from-hp-req-only")
             };
 
             List<KeyValuePair<string, string>> list = MeaiOpenAiChatClient.BuildTransportHeadersForTests(
-                "https://api.example/v1/chat/completions",
-                false,
-                true,
-                "",
-                settings,
-                NullLog.Instance);
+                url: "https://api.example/v1/chat/completions",
+                acceptEventStream: false,
+                omitCorsSensitiveCorrelationHeaders: true,
+                authorizationHeader: "",
+                settings: settings,
+                log: NullLog.Instance);
 
-            Assert.IsFalse(HasHeader(list, "Idempotency-Key"));
-            Assert.IsFalse(HasHeader(list, "X-Request-Id"));
+            Assert.IsFalse(condition: HasHeader(list: list, name: "Idempotency-Key"));
+            Assert.IsFalse(condition: HasHeader(list: list, name: "X-Request-Id"));
         }
 
         [Test]
@@ -226,25 +226,26 @@ namespace CoreAI.Tests.EditMode
             StubHttpSettings settings = new()
             {
                 HeaderProviderImpl = new StubHeaderProvider(
-                    new List<KeyValuePair<string, string>>(),
-                    "from-hp-only",
-                    "from-hp-req-only")
+                    extra: new List<KeyValuePair<string, string>>(),
+                    idempotencyKey: "from-hp-only",
+                    requestId: "from-hp-req-only")
             };
 
             List<KeyValuePair<string, string>> list = MeaiOpenAiChatClient.BuildTransportHeadersForTests(
-                "https://api.example/v1/chat/completions",
-                false,
-                false,
-                "",
-                settings,
-                NullLog.Instance);
+                url: "https://api.example/v1/chat/completions",
+                acceptEventStream: false,
+                omitCorsSensitiveCorrelationHeaders: false,
+                authorizationHeader: "",
+                settings: settings,
+                log: NullLog.Instance);
 
-            Assert.IsTrue(HasHeader(list, "Idempotency-Key"));
+            Assert.IsTrue(condition: HasHeader(list: list, name: "Idempotency-Key"));
             Assert.That(
-                list.Count(kv => string.Equals(kv.Key, "Idempotency-Key", StringComparison.OrdinalIgnoreCase)),
-                Is.EqualTo(1));
-            Assert.AreEqual("from-hp-only", FirstHeaderValue(list, "Idempotency-Key"));
-            Assert.AreEqual("from-hp-req-only", FirstHeaderValue(list, "X-Request-Id"));
+                actual: list.Count(kv => string.Equals(a: kv.Key, b: "Idempotency-Key",
+                    comparisonType: StringComparison.OrdinalIgnoreCase)),
+                expression: Is.EqualTo(expected: 1));
+            Assert.AreEqual(expected: "from-hp-only", actual: FirstHeaderValue(list: list, name: "Idempotency-Key"));
+            Assert.AreEqual(expected: "from-hp-req-only", actual: FirstHeaderValue(list: list, name: "X-Request-Id"));
         }
     }
 }

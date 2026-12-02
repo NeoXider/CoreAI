@@ -41,7 +41,7 @@ namespace CoreAI.Ai
             return System.Array.Empty<string>();
         }
 
-        public string BuildProgrammerPromptSection(string overlayKey)
+        public string BuildAgentPromptSection(string overlayKey)
         {
             return "";
         }

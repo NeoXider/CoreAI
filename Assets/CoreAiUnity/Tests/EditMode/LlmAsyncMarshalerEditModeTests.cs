@@ -13,10 +13,10 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task PassThrough_InvokeAsync_RunsSynchronouslyWithFactory()
         {
-            int result = await PassThroughLlmAsyncMarshaler.Instance.InvokeAsync(() => Task.FromResult(91),
-                CancellationToken.None);
+            int result = await PassThroughLlmAsyncMarshaler.Instance.InvokeAsync(() => Task.FromResult(result: 91),
+                cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(91, result);
+            Assert.AreEqual(expected: 91, actual: result);
         }
 
         [Test]
@@ -24,11 +24,11 @@ namespace CoreAI.Tests.EditMode
         {
             int result = await PassThroughLlmAsyncMarshaler.Instance.InvokeAsync(async () =>
             {
-                await Task.Delay(15, CancellationToken.None);
+                await Task.Delay(millisecondsDelay: 15, cancellationToken: CancellationToken.None);
                 return 3;
-            }, CancellationToken.None);
+            }, cancellationToken: CancellationToken.None);
 
-            Assert.AreEqual(3, result);
+            Assert.AreEqual(expected: 3, actual: result);
         }
     }
 }

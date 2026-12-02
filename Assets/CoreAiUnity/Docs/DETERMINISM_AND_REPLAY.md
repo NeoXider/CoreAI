@@ -15,16 +15,17 @@ nondeterministic, so determinism in CoreAI is **not** "the model will say the sa
 The immutable audit log (see [AUDIT_LOG.md](AUDIT_LOG.md); `AuditLogWriter`,
 `persistentDataPath/CoreAI/Audit/audit.jsonl`) records a SHA-256-chained, append-only stream of:
 
-| Entry kind | What it captures |
-|---|---|
-| `LlmRequest` / `LlmResponse` | Every model call and its outcome |
-| `ToolCall` | Every executed tool invocation (name, arguments JSON, result or error, duration) |
-| `WorldMutation` | Every command that went through `ICoreAiWorldCommandExecutor`: the `world_command` tool and every `ApplyAiGameCommand` routed by `AiGameCommandRouter` (for example the Lua `coreai_world_*` bindings) |
-| `PolicyDecision` | Reserved — the entry kind exists, but nothing writes it yet |
-| `ChainReset`, `RotationMarker`, `RotationAnchor`, `QueueDropped` | Chain integrity, log rotation and backpressure bookkeeping |
+| Entry kind                                                       | What it captures                                                                                                                                                                                       |
+|------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `LlmRequest` / `LlmResponse`                                     | Every model call and its outcome                                                                                                                                                                       |
+| `ToolCall`                                                       | Every executed tool invocation (name, arguments JSON, result or error, duration)                                                                                                                       |
+| `WorldMutation`                                                  | Every command that went through `ICoreAiWorldCommandExecutor`: the `world_command` tool and every `ApplyAiGameCommand` routed by `AiGameCommandRouter` (for example the Lua `coreai_world_*` bindings) |
+| `PolicyDecision`                                                 | Reserved — the entry kind exists, but nothing writes it yet                                                                                                                                            |
+| `ChainReset`, `RotationMarker`, `RotationAnchor`, `QueueDropped` | Chain integrity, log rotation and backpressure bookkeeping                                                                                                                                             |
 
 Combined with the serialized mutation chain (mutating tools of one turn execute strictly one at a time,
-in call order — see [TOOL_CALLING_BEST_PRACTICES.md](../../CoreAI/Docs/TOOL_CALLING_BEST_PRACTICES.md#policy-enforced-mutation-ordering)),
+in call order —
+see [TOOL_CALLING_BEST_PRACTICES.md](../../CoreAI/Docs/TOOL_CALLING_BEST_PRACTICES.md#policy-enforced-mutation-ordering)),
 this yields the property that matters for multiplayer:
 
 > **Effect ordering:** the recorded world mutations and tool calls are totally ordered in a
@@ -63,6 +64,7 @@ Tools for checking a log: `AuditLogVerifier.Verify` (one file), `AuditLogVerifie
 
 ## Related docs
 
-- [TOOL_CALLING_BEST_PRACTICES.md](../../CoreAI/Docs/TOOL_CALLING_BEST_PRACTICES.md) — mutation ordering and duplicate suppression.
+- [TOOL_CALLING_BEST_PRACTICES.md](../../CoreAI/Docs/TOOL_CALLING_BEST_PRACTICES.md) — mutation ordering and duplicate
+  suppression.
 - [AUDIT_LOG.md](AUDIT_LOG.md) — writer durability, rotation, verification.
 - [MULTIPLAYER_AI.md](MULTIPLAYER_AI.md) — where AI runs in a networked game.

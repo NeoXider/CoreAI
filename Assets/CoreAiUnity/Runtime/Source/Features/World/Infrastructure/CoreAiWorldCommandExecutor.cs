@@ -55,14 +55,10 @@ namespace CoreAI.Infrastructure.World
             _allowPrimitives = allowPrimitives;
             if (allowedScenes != null)
             {
-                HashSet<string> set = new(StringComparer.Ordinal);
+                HashSet<string> set = new(comparer: StringComparer.Ordinal);
                 foreach (string scene in allowedScenes)
-                {
-                    if (!string.IsNullOrWhiteSpace(scene))
-                    {
-                        set.Add(scene.Trim());
-                    }
-                }
+                    if (!string.IsNullOrWhiteSpace(value: scene))
+                        set.Add(item: scene.Trim());
 
                 _allowedScenes = set.Count > 0 ? set : null;
             }
@@ -71,43 +67,32 @@ namespace CoreAI.Infrastructure.World
         /// <summary>Registers a game-specific world-command handler (see <see cref="ICoreAiCustomWorldCommandHandler"/>).</summary>
         public void RegisterCustomHandler(ICoreAiCustomWorldCommandHandler handler)
         {
-            if (handler == null || _customHandlers.Contains(handler))
-            {
-                return;
-            }
+            if (handler == null || _customHandlers.Contains(item: handler)) return;
 
-            _customHandlers.Add(handler);
+            _customHandlers.Add(item: handler);
         }
 
         public bool TryExecute(ApplyAiGameCommand cmd)
         {
-            if (cmd == null || !string.Equals(cmd.CommandTypeId, AiGameCommandTypeIds.WorldCommand,
-                    StringComparison.Ordinal))
-            {
+            if (cmd == null || !string.Equals(a: cmd.CommandTypeId, b: AiGameCommandTypeIds.WorldCommand,
+                    comparisonType: StringComparison.Ordinal))
                 return false;
-            }
 
             string json = cmd.JsonPayload ?? "";
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: json)) return false;
 
             CoreAiWorldCommandEnvelope env;
             try
             {
-                env = JsonUtility.FromJson<CoreAiWorldCommandEnvelope>(json);
+                env = JsonUtility.FromJson<CoreAiWorldCommandEnvelope>(json: json);
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe, $"[World] bad json: {ex.Message}");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe, message: $"[World] bad json: {ex.Message}");
                 return false;
             }
 
-            if (env == null || string.IsNullOrWhiteSpace(env.action))
-            {
-                return false;
-            }
+            if (env == null || string.IsNullOrWhiteSpace(value: env.action)) return false;
 
             // WHY: Clear per-call diagnostics up front so a stale value from a previous command never leaks
             // into this command's result (LastErrorMessage/LastSpawnBatchResult are consumed immediately
@@ -117,79 +102,72 @@ namespace CoreAI.Infrastructure.World
             switch (env.action.Trim())
             {
                 case "spawn":
-                    return TrySpawn(env);
+                    return TrySpawn(env: env);
                 case "spawn_batch":
-                    return TrySpawnBatch(env);
+                    return TrySpawnBatch(env: env);
                 case "list_prefabs":
                     return TryListPrefabs();
                 case "move":
-                    return TryMove(env);
+                    return TryMove(env: env);
                 case "rotate":
-                    return TryRotate(env);
+                    return TryRotate(env: env);
                 case "change":
                 case "set_transform":
-                    return TryChange(env);
+                    return TryChange(env: env);
                 case "destroy":
-                    return TryDestroy(env);
+                    return TryDestroy(env: env);
                 case "set_active":
-                    return TrySetActive(env);
+                    return TrySetActive(env: env);
                 case "parent":
-                    return TryParent(env);
+                    return TryParent(env: env);
                 case "set_scale":
-                    return TrySetScale(env);
+                    return TrySetScale(env: env);
                 case "set_color":
-                    return TrySetColor(env);
+                    return TrySetColor(env: env);
                 case "load_scene":
-                    return TryLoadScene(env);
+                    return TryLoadScene(env: env);
                 case "reload_scene":
                     return TryReloadScene();
                 case "list_objects":
-                    return TryListObjects(env);
+                    return TryListObjects(env: env);
                 case "play_animation":
-                    return TryPlayAnimation(env);
+                    return TryPlayAnimation(env: env);
                 case "list_animations":
-                    return TryListAnimations(env);
+                    return TryListAnimations(env: env);
                 case "play_sound":
-                    return TryPlaySound(env);
+                    return TryPlaySound(env: env);
                 case "stop_animation":
-                    return TryStopAnimation(env);
+                    return TryStopAnimation(env: env);
                 case "set_volume":
-                    return TrySetVolume(env);
+                    return TrySetVolume(env: env);
                 case "show_text":
-                    return TryShowText(env);
+                    return TryShowText(env: env);
                 case "hide_panel":
-                    return TryHidePanel(env);
+                    return TryHidePanel(env: env);
                 case "apply_force":
-                    return TryApplyForce(env);
+                    return TryApplyForce(env: env);
                 case "set_velocity":
-                    return TrySetVelocity(env);
+                    return TrySetVelocity(env: env);
                 default:
                     for (int i = 0; i < _customHandlers.Count; i++)
                     {
-                        ICoreAiCustomWorldCommandHandler handler = _customHandlers[i];
-                        if (handler != null && handler.CanHandle(env.action) && handler.TryExecute(env))
-                        {
-                            return true;
-                        }
+                        ICoreAiCustomWorldCommandHandler handler = _customHandlers[index: i];
+                        if (handler != null && handler.CanHandle(action: env.action) &&
+                            handler.TryExecute(envelope: env)) return true;
                     }
 
-                    _logger.LogWarning(GameLogFeature.MessagePipe, $"[World] unknown action '{env.action}'");
+                    _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                        message: $"[World] unknown action '{env.action}'");
                     return false;
             }
         }
 
         private bool TrySpawn(CoreAiWorldCommandEnvelope env)
         {
-            GameObject spawned = TrySpawnCore(env, out string error);
-            if (spawned != null)
-            {
-                return true;
-            }
+            GameObject spawned = TrySpawnCore(env: env, error: out string error);
+            if (spawned != null) return true;
 
-            if (!string.IsNullOrEmpty(error))
-            {
-                LastErrorMessage = error;
-            }
+            if (!string.IsNullOrEmpty(value: error)) LastErrorMessage = error;
 
             return false;
         }
@@ -205,78 +183,70 @@ namespace CoreAI.Infrastructure.World
             string key = (env.prefabKeyOrName ?? "").Trim();
 
             string targetName = (env.targetName ?? "").Trim();
-            if (string.IsNullOrEmpty(targetName))
+            if (string.IsNullOrEmpty(value: targetName))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe, "[World] spawn missing targetName");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe, message: "[World] spawn missing targetName");
                 return null;
             }
 
-            bool hasParentCommand = !string.IsNullOrWhiteSpace(env.stringValue);
+            bool hasParentCommand = !string.IsNullOrWhiteSpace(value: env.stringValue);
             Transform resolvedParent = null;
-            if (hasParentCommand && !TryResolveParent(null, env.stringValue, out resolvedParent))
+            if (hasParentCommand && !TryResolveParent(child: null, parentName: env.stringValue,
+                    resolvedParent: out resolvedParent))
             {
                 error = LastErrorMessage;
                 return null;
             }
 
-            Vector3 pos = new(env.x, env.y, env.z);
+            Vector3 pos = new(x: env.x, y: env.y, z: env.z);
 
             // WHY: The model's explicit coordinates are authoritative by default: adjacent/stacked/on-the-ground
             // placements (castle blocks, coins on a floor) are legitimate, and the PhysX broadphase is stale in
             // edit-mode / mid-batch. So the overlap rejection is opt-in (off by default) — only honored when the
             // request explicitly asks to avoid collisions. The check remains available for callers that want it.
-            if (RejectOverlappingSpawns && !ValidateSpawnPosition(pos, 0.5f))
+            if (RejectOverlappingSpawns && !ValidateSpawnPosition(position: pos, checkRadius: 0.5f))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] spawn blocked: position ({pos.x},{pos.y},{pos.z}) overlaps existing colliders");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] spawn blocked: position ({pos.x},{pos.y},{pos.z}) overlaps existing colliders");
                 error = $"spawn blocked: position ({pos.x},{pos.y},{pos.z}) overlaps existing colliders.";
                 return null;
             }
 
             Quaternion rotation = Quaternion.identity;
             if (env.fx != 0f || env.fy != 0f || env.fz != 0f)
-            {
-                rotation = Quaternion.Euler(env.fx, env.fy, env.fz);
-            }
+                rotation = Quaternion.Euler(x: env.fx, y: env.fy, z: env.fz);
 
-            Vector3 scale = ResolveScale(env);
+            Vector3 scale = ResolveScale(env: env);
 
             // WHY: Registered prefab takes precedence; otherwise fall back to a built-in primitive so the world
             // tool is usable without any prefab registry assigned.
             GameObject spawned = null;
 
-            if (_prefabRegistry != null && _prefabRegistry.TryResolve(key, out GameObject prefab) && prefab != null)
+            if (_prefabRegistry != null && _prefabRegistry.TryResolve(keyOrName: key, prefab: out GameObject prefab) &&
+                prefab != null)
             {
-                spawned = UnityEngine.Object.Instantiate(prefab, pos, rotation);
+                spawned = UnityEngine.Object.Instantiate(original: prefab, position: pos, rotation: rotation);
                 spawned.name = targetName;
-                if (scale != Vector3.one)
-                {
-                    spawned.transform.localScale = scale;
-                }
+                if (scale != Vector3.one) spawned.transform.localScale = scale;
             }
-            else if (_allowPrimitives && CoreAiPrimitiveFactory.IsPrimitiveKey(key))
+            else if (_allowPrimitives && CoreAiPrimitiveFactory.IsPrimitiveKey(key: key))
             {
-                spawned = CoreAiPrimitiveFactory.Create(key);
+                spawned = CoreAiPrimitiveFactory.Create(key: key);
                 spawned.name = targetName;
                 spawned.transform.position = pos;
                 spawned.transform.rotation = rotation;
-                if (scale != Vector3.one)
-                {
-                    spawned.transform.localScale = scale;
-                }
+                if (scale != Vector3.one) spawned.transform.localScale = scale;
             }
 
             if (spawned != null)
             {
                 if (hasParentCommand)
-                {
-                    spawned.transform.SetParent(resolvedParent, env.worldPositionStays);
-                }
+                    spawned.transform.SetParent(parent: resolvedParent, worldPositionStays: env.worldPositionStays);
 
                 if (spawned.GetComponent<WorldObjectComponent>() == null)
                 {
                     WorldObjectComponent tag = spawned.AddComponent<WorldObjectComponent>();
-                    tag.persistentId = Guid.NewGuid().ToString("N");
+                    tag.persistentId = Guid.NewGuid().ToString(format: "N");
                     tag.prefabKey = key;
                 }
 
@@ -285,13 +255,14 @@ namespace CoreAI.Infrastructure.World
 
             if (_prefabRegistry == null && !_allowPrimitives)
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe, "[World] prefab registry not assigned");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: "[World] prefab registry not assigned");
                 error = "spawn failed: no prefab registry is assigned and primitives are disabled.";
                 return null;
             }
 
-            error = BuildUnknownPrefabKeyMessage(key);
-            _logger.LogWarning(GameLogFeature.MessagePipe, $"[World] {error}");
+            error = BuildUnknownPrefabKeyMessage(key: key);
+            _logger.LogWarning(feature: GameLogFeature.MessagePipe, message: $"[World] {error}");
             return null;
         }
 
@@ -301,10 +272,7 @@ namespace CoreAI.Infrastructure.World
         /// </summary>
         private string BuildUnknownPrefabKeyMessage(string key)
         {
-            if (!_allowPrimitives)
-            {
-                return $"prefab not found: '{key}'.";
-            }
+            if (!_allowPrimitives) return $"prefab not found: '{key}'.";
 
             string message =
                 $"Unknown prefabKey '{key}'. Available primitives: {CoreAiPrimitiveFactory.SupportedKeys}.";
@@ -314,8 +282,8 @@ namespace CoreAI.Infrastructure.World
                 IReadOnlyList<string> keys = catalog.ListPrefabKeys();
                 if (keys.Count > 0)
                 {
-                    int shown = Math.Min(keys.Count, MaxKeysInErrorMessage);
-                    string keyList = string.Join(", ", keys.Take(shown));
+                    int shown = Math.Min(val1: keys.Count, val2: MaxKeysInErrorMessage);
+                    string keyList = string.Join(separator: ", ", values: keys.Take(count: shown));
                     string more = keys.Count > shown ? $" (+{keys.Count - shown} more)" : "";
                     message += $" Registered prefabs: {keyList}{more}.";
                 }
@@ -333,11 +301,11 @@ namespace CoreAI.Infrastructure.World
         private bool TrySpawnBatch(CoreAiWorldCommandEnvelope env)
         {
             CoreAiSpawnBatchItem[] items = env.items ?? Array.Empty<CoreAiSpawnBatchItem>();
-            int count = Math.Min(items.Length, MaxSpawnBatchSize);
+            int count = Math.Min(val1: items.Length, val2: MaxSpawnBatchSize);
             string namePrefix = (env.targetName ?? "").Trim();
             string defaultPrefab = (env.prefabKeyOrName ?? "").Trim();
-            Vector3 defaultEuler = new(env.fx, env.fy, env.fz);
-            Vector3 defaultNonUniformScale = new(env.scaleX, env.scaleY, env.scaleZ);
+            Vector3 defaultEuler = new(x: env.fx, y: env.fy, z: env.fz);
+            Vector3 defaultNonUniformScale = new(x: env.scaleX, y: env.scaleY, z: env.scaleZ);
 
             CoreAiSpawnBatchResult result = new();
 
@@ -345,52 +313,51 @@ namespace CoreAI.Infrastructure.World
             {
                 CoreAiSpawnBatchItem item = items[i] ?? new CoreAiSpawnBatchItem();
 
-                string prefab = !string.IsNullOrWhiteSpace(item.prefabKey) ? item.prefabKey.Trim() : defaultPrefab;
-                string name = !string.IsNullOrWhiteSpace(item.name)
+                string prefab = !string.IsNullOrWhiteSpace(value: item.prefabKey)
+                    ? item.prefabKey.Trim()
+                    : defaultPrefab;
+                string name = !string.IsNullOrWhiteSpace(value: item.name)
                     ? item.name.Trim()
-                    : !string.IsNullOrEmpty(namePrefix)
+                    : !string.IsNullOrEmpty(value: namePrefix)
                         ? $"{namePrefix}_{i + 1}"
                         : $"{prefab}_{i + 1}";
-                string parent = !string.IsNullOrWhiteSpace(item.parent) ? item.parent : env.stringValue;
+                string parent = !string.IsNullOrWhiteSpace(value: item.parent) ? item.parent : env.stringValue;
                 bool worldPositionStays = item.hasWorldPositionStays
                     ? item.worldPositionStays
                     : env.worldPositionStays;
 
                 bool itemHasRotation = item.rx != 0f || item.ry != 0f || item.rz != 0f;
-                Vector3 euler = itemHasRotation ? new Vector3(item.rx, item.ry, item.rz) : defaultEuler;
+                Vector3 euler = itemHasRotation ? new Vector3(x: item.rx, y: item.ry, z: item.rz) : defaultEuler;
 
                 bool itemHasNonUniformScale = item.scaleX > 0f || item.scaleY > 0f || item.scaleZ > 0f;
                 Vector3 nonUniformScale = itemHasNonUniformScale
-                    ? new Vector3(item.scaleX, item.scaleY, item.scaleZ)
+                    ? new Vector3(x: item.scaleX, y: item.scaleY, z: item.scaleZ)
                     : defaultNonUniformScale;
                 float uniformScale = item.scale > 0f ? item.scale : env.floatValue;
 
                 CoreAiWorldCommandEnvelope itemEnv = CoreAiWorldCommandEnvelope.Spawn(
-                    prefab, name, new Vector3(item.x, item.y, item.z), euler, uniformScale, nonUniformScale);
+                    prefabKeyOrName: prefab, targetName: name, pos: new Vector3(x: item.x, y: item.y, z: item.z),
+                    eulerAngles: euler, uniformScale: uniformScale, nonUniformScale: nonUniformScale);
                 itemEnv.stringValue = parent ?? "";
                 itemEnv.worldPositionStays = worldPositionStays;
 
-                GameObject spawned = TrySpawnCore(itemEnv, out _);
+                GameObject spawned = TrySpawnCore(env: itemEnv, error: out _);
                 if (spawned == null)
                 {
                     result.Failed++;
                     continue;
                 }
 
-                if (!string.IsNullOrWhiteSpace(item.color))
-                {
-                    TrySetColorOnGameObject(spawned, item.color);
-                }
+                if (!string.IsNullOrWhiteSpace(value: item.color))
+                    TrySetColorOnGameObject(go: spawned, htmlColor: item.color);
 
                 result.Spawned++;
-                if (result.Names.Count < 10)
-                {
-                    result.Names.Add(spawned.name);
-                }
+                if (result.Names.Count < 10) result.Names.Add(item: spawned.name);
             }
 
             LastSpawnBatchResult = result;
-            _logger.LogInfo(GameLogFeature.MessagePipe,
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message:
                 $"[World] spawn_batch: {result.Spawned} spawned, {result.Failed} failed (of {count} requested)");
             return true;
         }
@@ -398,13 +365,11 @@ namespace CoreAI.Infrastructure.World
         private bool TryListPrefabs()
         {
             List<string> keys = new();
-            if (_prefabRegistry is ICoreAiPrefabCatalog catalog)
-            {
-                keys.AddRange(catalog.ListPrefabKeys());
-            }
+            if (_prefabRegistry is ICoreAiPrefabCatalog catalog) keys.AddRange(collection: catalog.ListPrefabKeys());
 
             LastListedPrefabKeys = keys;
-            _logger.LogInfo(GameLogFeature.MessagePipe, $"[World] list_prefabs: {keys.Count} registered prefab keys");
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message: $"[World] list_prefabs: {keys.Count} registered prefab keys");
             return true;
         }
 
@@ -413,72 +378,68 @@ namespace CoreAI.Infrastructure.World
         /// </summary>
         private bool ValidateSpawnPosition(Vector3 position, float checkRadius)
         {
-            Collider[] overlaps = Physics.OverlapSphere(position, checkRadius);
+            Collider[] overlaps = Physics.OverlapSphere(position: position, radius: checkRadius);
             foreach (Collider col in overlaps)
-            {
                 if (!col.isTrigger)
-                {
                     return false;
-                }
-            }
 
             return true;
         }
 
         private bool TryApplyForce(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] apply_force: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] apply_force: object not found (name='{env.targetName}')");
                 return false;
             }
 
             Rigidbody rb = go.GetComponent<Rigidbody>();
             if (rb == null)
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] apply_force: no Rigidbody on '{go.name}'");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] apply_force: no Rigidbody on '{go.name}'");
                 return false;
             }
 
-            Vector3 force = new(env.fx, env.fy, env.fz);
-            rb.AddForce(force, ForceMode.Impulse);
-            _logger.LogInfo(GameLogFeature.MessagePipe,
-                $"[World] apply_force: ({force.x},{force.y},{force.z}) on '{go.name}'");
+            Vector3 force = new(x: env.fx, y: env.fy, z: env.fz);
+            rb.AddForce(force: force, mode: ForceMode.Impulse);
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message: $"[World] apply_force: ({force.x},{force.y},{force.z}) on '{go.name}'");
             return true;
         }
 
         private bool TrySetVelocity(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_velocity: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_velocity: object not found (name='{env.targetName}')");
                 return false;
             }
 
             Rigidbody rb = go.GetComponent<Rigidbody>();
             if (rb == null)
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_velocity: no Rigidbody on '{go.name}'");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_velocity: no Rigidbody on '{go.name}'");
                 return false;
             }
 
-            Vector3 velocity = new(env.fx, env.fy, env.fz);
+            Vector3 velocity = new(x: env.fx, y: env.fy, z: env.fz);
             rb.linearVelocity = velocity;
-            _logger.LogInfo(GameLogFeature.MessagePipe,
-                $"[World] set_velocity: ({velocity.x},{velocity.y},{velocity.z}) on '{go.name}'");
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message: $"[World] set_velocity: ({velocity.x},{velocity.y},{velocity.z}) on '{go.name}'");
             return true;
         }
 
         private bool TryStopAnimation(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] stop_animation: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] stop_animation: object not found (name='{env.targetName}')");
                 return false;
             }
 
@@ -487,8 +448,8 @@ namespace CoreAI.Infrastructure.World
             {
                 animator.StopPlayback();
                 animator.speed = 0f;
-                _logger.LogInfo(GameLogFeature.MessagePipe,
-                    $"[World] stop_animation: stopped on '{go.name}' (Animator)");
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] stop_animation: stopped on '{go.name}' (Animator)");
                 return true;
             }
 
@@ -496,56 +457,53 @@ namespace CoreAI.Infrastructure.World
             if (animation != null && animation.enabled)
             {
                 animation.Stop();
-                _logger.LogInfo(GameLogFeature.MessagePipe,
-                    $"[World] stop_animation: stopped on '{go.name}' (Animation)");
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] stop_animation: stopped on '{go.name}' (Animation)");
                 return true;
             }
 
-            _logger.LogWarning(GameLogFeature.MessagePipe,
-                $"[World] stop_animation: no Animator/Animation on '{go.name}'");
+            _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                message: $"[World] stop_animation: no Animator/Animation on '{go.name}'");
             return false;
         }
 
         private bool TrySetVolume(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_volume: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_volume: object not found (name='{env.targetName}')");
                 return false;
             }
 
             AudioSource[] sources = go.GetComponents<AudioSource>();
             if (sources == null || sources.Length == 0)
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_volume: no AudioSource on '{go.name}'");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_volume: no AudioSource on '{go.name}'");
                 return false;
             }
 
-            float volume = Mathf.Clamp01(env.floatValue);
-            foreach (AudioSource src in sources)
-            {
-                src.volume = volume;
-            }
+            float volume = Mathf.Clamp01(value: env.floatValue);
+            foreach (AudioSource src in sources) src.volume = volume;
 
-            _logger.LogInfo(GameLogFeature.MessagePipe,
-                $"[World] set_volume: {volume} on '{go.name}' ({sources.Length} sources)");
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message: $"[World] set_volume: {volume} on '{go.name}' ({sources.Length} sources)");
             return true;
         }
 
         private bool TryShowText(CoreAiWorldCommandEnvelope env)
         {
-            if (string.IsNullOrEmpty(env.stringValue))
+            if (string.IsNullOrEmpty(value: env.stringValue))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe, "[World] show_text: text is empty");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe, message: "[World] show_text: text is empty");
                 return false;
             }
 
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] show_text: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] show_text: object not found (name='{env.targetName}')");
                 return false;
             }
 
@@ -553,9 +511,9 @@ namespace CoreAI.Infrastructure.World
             if (uiText != null)
             {
                 uiText.text = env.stringValue;
-                go.SetActive(true);
-                _logger.LogInfo(GameLogFeature.MessagePipe,
-                    $"[World] show_text: UI.Text set on '{go.name}'");
+                go.SetActive(value: true);
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] show_text: UI.Text set on '{go.name}'");
                 return true;
             }
 
@@ -563,9 +521,9 @@ namespace CoreAI.Infrastructure.World
             if (textMesh != null)
             {
                 textMesh.text = env.stringValue;
-                go.SetActive(true);
-                _logger.LogInfo(GameLogFeature.MessagePipe,
-                    $"[World] show_text: TextMesh set on '{go.name}'");
+                go.SetActive(value: true);
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] show_text: TextMesh set on '{go.name}'");
                 return true;
             }
 
@@ -573,164 +531,117 @@ namespace CoreAI.Infrastructure.World
             newMesh.text = env.stringValue;
             newMesh.fontSize = 24;
             newMesh.characterSize = 0.1f;
-            go.SetActive(true);
-            _logger.LogInfo(GameLogFeature.MessagePipe,
-                $"[World] show_text: TextMesh created on '{go.name}'");
+            go.SetActive(value: true);
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message: $"[World] show_text: TextMesh created on '{go.name}'");
             return true;
         }
 
         private bool TryHidePanel(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] hide_panel: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] hide_panel: object not found (name='{env.targetName}')");
                 return false;
             }
 
-            go.SetActive(false);
-            _logger.LogInfo(GameLogFeature.MessagePipe,
-                $"[World] hide_panel: '{go.name}' deactivated");
+            go.SetActive(value: false);
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message: $"[World] hide_panel: '{go.name}' deactivated");
             return true;
         }
 
         private bool TryMove(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
-            {
-                return false;
-            }
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go)) return false;
 
-            go.transform.position = new Vector3(env.x, env.y, env.z);
+            go.transform.position = new Vector3(x: env.x, y: env.y, z: env.z);
             return true;
         }
 
         private bool TryRotate(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
-            {
-                return false;
-            }
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go)) return false;
 
-            go.transform.rotation = Quaternion.Euler(env.fx, env.fy, env.fz);
+            go.transform.rotation = Quaternion.Euler(x: env.fx, y: env.fy, z: env.fz);
             return true;
         }
 
         private bool TryChange(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go)) return false;
+
+            if (!IsFiniteScale(env: env))
             {
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_transform: non-finite scale rejected (name='{env.targetName}')");
                 return false;
             }
 
-            if (!IsFiniteScale(env))
-            {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_transform: non-finite scale rejected (name='{env.targetName}')");
-                return false;
-            }
-
-            bool legacySetTransform = string.Equals(env.action, "set_transform", StringComparison.Ordinal);
-            bool hasParentCommand = !string.IsNullOrWhiteSpace(env.stringValue);
+            bool legacySetTransform =
+                string.Equals(a: env.action, b: "set_transform", comparisonType: StringComparison.Ordinal);
+            bool hasParentCommand = !string.IsNullOrWhiteSpace(value: env.stringValue);
             Transform resolvedParent = null;
-            if (hasParentCommand && !TryResolveParent(go, env.stringValue, out resolvedParent))
-            {
+            if (hasParentCommand &&
+                !TryResolveParent(child: go, parentName: env.stringValue, resolvedParent: out resolvedParent))
                 return false;
-            }
 
             if (hasParentCommand)
             {
-                go.transform.SetParent(resolvedParent, env.worldPositionStays);
-                WorldStateManager.ForgetPendingParent(go);
+                go.transform.SetParent(parent: resolvedParent, worldPositionStays: env.worldPositionStays);
+                WorldStateManager.ForgetPendingParent(child: go);
             }
 
             bool useLocalSpace = hasParentCommand && !env.worldPositionStays && resolvedParent != null;
-            if (legacySetTransform || (env.hasPosition && !HasAxisPositionFlags(env)))
+            if (legacySetTransform || (env.hasPosition && !HasAxisPositionFlags(env: env)))
             {
                 if (useLocalSpace)
-                {
-                    go.transform.localPosition = new Vector3(env.x, env.y, env.z);
-                }
+                    go.transform.localPosition = new Vector3(x: env.x, y: env.y, z: env.z);
                 else
-                {
-                    go.transform.position = new Vector3(env.x, env.y, env.z);
-                }
+                    go.transform.position = new Vector3(x: env.x, y: env.y, z: env.z);
             }
-            else if (env.hasPosition || HasAxisPositionFlags(env))
+            else if (env.hasPosition || HasAxisPositionFlags(env: env))
             {
                 Vector3 pos = useLocalSpace ? go.transform.localPosition : go.transform.position;
-                if (env.hasX)
-                {
-                    pos.x = env.x;
-                }
+                if (env.hasX) pos.x = env.x;
 
-                if (env.hasY)
-                {
-                    pos.y = env.y;
-                }
+                if (env.hasY) pos.y = env.y;
 
-                if (env.hasZ)
-                {
-                    pos.z = env.z;
-                }
+                if (env.hasZ) pos.z = env.z;
 
                 if (useLocalSpace)
-                {
                     go.transform.localPosition = pos;
-                }
                 else
-                {
                     go.transform.position = pos;
-                }
             }
 
-            if (legacySetTransform || (env.hasRotation && !HasAxisRotationFlags(env)))
+            if (legacySetTransform || (env.hasRotation && !HasAxisRotationFlags(env: env)))
             {
                 if (useLocalSpace)
-                {
-                    go.transform.localRotation = Quaternion.Euler(env.fx, env.fy, env.fz);
-                }
+                    go.transform.localRotation = Quaternion.Euler(x: env.fx, y: env.fy, z: env.fz);
                 else
-                {
-                    go.transform.rotation = Quaternion.Euler(env.fx, env.fy, env.fz);
-                }
+                    go.transform.rotation = Quaternion.Euler(x: env.fx, y: env.fy, z: env.fz);
             }
-            else if (env.hasRotation || HasAxisRotationFlags(env))
+            else if (env.hasRotation || HasAxisRotationFlags(env: env))
             {
                 Vector3 rot = useLocalSpace ? go.transform.localEulerAngles : go.transform.eulerAngles;
-                if (env.hasFx)
-                {
-                    rot.x = env.fx;
-                }
+                if (env.hasFx) rot.x = env.fx;
 
-                if (env.hasFy)
-                {
-                    rot.y = env.fy;
-                }
+                if (env.hasFy) rot.y = env.fy;
 
-                if (env.hasFz)
-                {
-                    rot.z = env.fz;
-                }
+                if (env.hasFz) rot.z = env.fz;
 
                 if (useLocalSpace)
-                {
-                    go.transform.localRotation = Quaternion.Euler(rot);
-                }
+                    go.transform.localRotation = Quaternion.Euler(euler: rot);
                 else
-                {
-                    go.transform.rotation = Quaternion.Euler(rot);
-                }
+                    go.transform.rotation = Quaternion.Euler(euler: rot);
             }
 
             if (legacySetTransform)
-            {
-                go.transform.localScale = ResolveScale(env);
-            }
+                go.transform.localScale = ResolveScale(env: env);
             else if (env.hasScale)
-            {
-                go.transform.localScale = ResolveChangeScale(go.transform.localScale, env);
-            }
+                go.transform.localScale = ResolveChangeScale(current: go.transform.localScale, env: env);
 
             return true;
         }
@@ -739,22 +650,19 @@ namespace CoreAI.Infrastructure.World
         {
             resolvedParent = null;
             string requestedName = (parentName ?? string.Empty).Trim();
-            if (requestedName.Equals("none", StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
+            if (requestedName.Equals(value: "none", comparisonType: StringComparison.OrdinalIgnoreCase)) return true;
 
-            if (!ResolveObject(requestedName, out GameObject parent))
+            if (!ResolveObject(targetName: requestedName, gameObject: out GameObject parent))
             {
                 LastErrorMessage = $"parent not found: '{requestedName}'.";
-                _logger.LogWarning(GameLogFeature.MessagePipe, $"[World] {LastErrorMessage}");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe, message: $"[World] {LastErrorMessage}");
                 return false;
             }
 
-            if (child != null && (parent == child || parent.transform.IsChildOf(child.transform)))
+            if (child != null && (parent == child || parent.transform.IsChildOf(parent: child.transform)))
             {
                 LastErrorMessage = "parent assignment would create a transform cycle.";
-                _logger.LogWarning(GameLogFeature.MessagePipe, $"[World] {LastErrorMessage}");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe, message: $"[World] {LastErrorMessage}");
                 return false;
             }
 
@@ -764,31 +672,33 @@ namespace CoreAI.Infrastructure.World
 
         private bool TryDestroy(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
                 // WHY: Returning true here reported "ok" for a typo'd/missing target, so the model
                 // could never self-correct — every other verb fails on an unresolved target.
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] destroy: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] destroy: object not found (name='{env.targetName}')");
                 return false;
             }
 
-            UnityEngine.Object.Destroy(go);
+            // WHY: Destroy logs an error outside Play Mode (an EditMode host or test); the object goes at once there.
+            if (Application.isPlaying)
+                UnityEngine.Object.Destroy(obj: go);
+            else
+                UnityEngine.Object.DestroyImmediate(obj: go);
+
             return true;
         }
 
         private bool TryLoadScene(CoreAiWorldCommandEnvelope env)
         {
             string name = (env.sceneName ?? "").Trim();
-            if (string.IsNullOrEmpty(name))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: name)) return false;
 
-            if (_allowedScenes != null && !_allowedScenes.Contains(name))
+            if (_allowedScenes != null && !_allowedScenes.Contains(item: name))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] load_scene '{name}' rejected: not in the configured scene whitelist.");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] load_scene '{name}' rejected: not in the configured scene whitelist.");
                 return false;
             }
 
@@ -796,14 +706,14 @@ namespace CoreAI.Infrastructure.World
             // missing from (or disabled in) Build Settings logs a Unity error and leaves the current
             // scene running, but SceneManager.LoadScene itself has no return value — so without this
             // check the command sink would still report success and the caller could never self-correct.
-            if (!IsSceneInBuildSettings(name))
+            if (!IsSceneInBuildSettings(sceneName: name))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] load_scene '{name}' rejected: scene is not present/enabled in Build Settings.");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] load_scene '{name}' rejected: scene is not present/enabled in Build Settings.");
                 return false;
             }
 
-            SceneManager.LoadScene(name);
+            SceneManager.LoadScene(sceneName: name);
             return true;
         }
 
@@ -813,12 +723,10 @@ namespace CoreAI.Infrastructure.World
             int count = SceneManager.sceneCountInBuildSettings;
             for (int i = 0; i < count; i++)
             {
-                string path = SceneUtility.GetScenePathByBuildIndex(i);
-                string fileName = Path.GetFileNameWithoutExtension(path);
-                if (string.Equals(fileName, sceneName, StringComparison.OrdinalIgnoreCase))
-                {
+                string path = SceneUtility.GetScenePathByBuildIndex(buildIndex: i);
+                string fileName = Path.GetFileNameWithoutExtension(path: path);
+                if (string.Equals(a: fileName, b: sceneName, comparisonType: StringComparison.OrdinalIgnoreCase))
                     return true;
-                }
             }
 
             return false;
@@ -827,99 +735,90 @@ namespace CoreAI.Infrastructure.World
         private bool TryReloadScene()
         {
             Scene scene = SceneManager.GetActiveScene();
-            if (!scene.IsValid())
-            {
-                return false;
-            }
+            if (!scene.IsValid()) return false;
 
-            SceneManager.LoadScene(scene.name);
+            SceneManager.LoadScene(sceneName: scene.name);
             return true;
         }
 
         private bool TrySetActive(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
-            {
-                return false;
-            }
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go)) return false;
 
-            go.SetActive(env.boolValue != 0);
+            go.SetActive(value: env.boolValue != 0);
             return true;
         }
 
         private bool TryParent(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject child))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject child))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] parent: child not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] parent: child not found (name='{env.targetName}')");
                 return false;
             }
 
             string parentName = (env.stringValue ?? "").Trim();
-            if (string.IsNullOrEmpty(parentName) ||
-                parentName.Equals("none", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrEmpty(value: parentName) ||
+                parentName.Equals(value: "none", comparisonType: StringComparison.OrdinalIgnoreCase))
             {
-                child.transform.SetParent(null, true);
-                WorldStateManager.ForgetPendingParent(child);
+                child.transform.SetParent(parent: null, worldPositionStays: true);
+                WorldStateManager.ForgetPendingParent(child: child);
                 return true;
             }
 
-            if (!ResolveObject(parentName, out GameObject parent))
+            if (!ResolveObject(targetName: parentName, gameObject: out GameObject parent))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] parent: parent not found (name='{env.stringValue}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] parent: parent not found (name='{env.stringValue}')");
                 return false;
             }
 
-            child.transform.SetParent(parent.transform, true);
-            WorldStateManager.ForgetPendingParent(child);
+            child.transform.SetParent(parent: parent.transform, worldPositionStays: true);
+            WorldStateManager.ForgetPendingParent(child: child);
             return true;
         }
 
         private bool TrySetScale(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_scale: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_scale: object not found (name='{env.targetName}')");
                 return false;
             }
 
-            if (!IsFiniteScale(env))
+            if (!IsFiniteScale(env: env))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_scale: non-finite scale rejected (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_scale: non-finite scale rejected (name='{env.targetName}')");
                 return false;
             }
 
-            go.transform.localScale = ResolveScale(env);
+            go.transform.localScale = ResolveScale(env: env);
             return true;
         }
 
         private static bool IsFiniteScale(CoreAiWorldCommandEnvelope env)
         {
-            return float.IsFinite(env.floatValue) && float.IsFinite(env.scaleX) &&
-                   float.IsFinite(env.scaleY) && float.IsFinite(env.scaleZ);
+            return float.IsFinite(f: env.floatValue) && float.IsFinite(f: env.scaleX) &&
+                   float.IsFinite(f: env.scaleY) && float.IsFinite(f: env.scaleZ);
         }
 
         private static Vector3 ResolveScale(CoreAiWorldCommandEnvelope env)
         {
-            float uniform = env.floatValue > 0f ? Mathf.Clamp(env.floatValue, 0.01f, 100f) : 1f;
-            if (env.scaleX <= 0f && env.scaleY <= 0f && env.scaleZ <= 0f)
-            {
-                return Vector3.one * uniform;
-            }
+            float uniform = env.floatValue > 0f ? Mathf.Clamp(value: env.floatValue, min: 0.01f, max: 100f) : 1f;
+            if (env.scaleX <= 0f && env.scaleY <= 0f && env.scaleZ <= 0f) return Vector3.one * uniform;
 
             return new Vector3(
-                AxisScale(env.scaleX, uniform),
-                AxisScale(env.scaleY, uniform),
-                AxisScale(env.scaleZ, uniform));
+                x: AxisScale(axisValue: env.scaleX, fallback: uniform),
+                y: AxisScale(axisValue: env.scaleY, fallback: uniform),
+                z: AxisScale(axisValue: env.scaleZ, fallback: uniform));
         }
 
         private static float AxisScale(float axisValue, float fallback)
         {
-            return axisValue > 0f ? Mathf.Clamp(axisValue, 0.01f, 100f) : fallback;
+            return axisValue > 0f ? Mathf.Clamp(value: axisValue, min: 0.01f, max: 100f) : fallback;
         }
 
         private static Vector3 ResolveChangeScale(Vector3 current, CoreAiWorldCommandEnvelope env)
@@ -927,24 +826,15 @@ namespace CoreAI.Infrastructure.World
             Vector3 result = current;
             if (env.floatValue > 0f)
             {
-                float uniform = Mathf.Clamp(env.floatValue, 0.01f, 100f);
+                float uniform = Mathf.Clamp(value: env.floatValue, min: 0.01f, max: 100f);
                 result = Vector3.one * uniform;
             }
 
-            if (env.scaleX > 0f)
-            {
-                result.x = Mathf.Clamp(env.scaleX, 0.01f, 100f);
-            }
+            if (env.scaleX > 0f) result.x = Mathf.Clamp(value: env.scaleX, min: 0.01f, max: 100f);
 
-            if (env.scaleY > 0f)
-            {
-                result.y = Mathf.Clamp(env.scaleY, 0.01f, 100f);
-            }
+            if (env.scaleY > 0f) result.y = Mathf.Clamp(value: env.scaleY, min: 0.01f, max: 100f);
 
-            if (env.scaleZ > 0f)
-            {
-                result.z = Mathf.Clamp(env.scaleZ, 0.01f, 100f);
-            }
+            if (env.scaleZ > 0f) result.z = Mathf.Clamp(value: env.scaleZ, min: 0.01f, max: 100f);
 
             return result;
         }
@@ -961,40 +851,37 @@ namespace CoreAI.Infrastructure.World
 
         private bool TrySetColor(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_color: object not found (name='{env.targetName}')");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_color: object not found (name='{env.targetName}')");
                 return false;
             }
 
-            return TrySetColorOnGameObject(go, env.stringValue);
+            return TrySetColorOnGameObject(go: go, htmlColor: env.stringValue);
         }
 
         /// <summary>Shared coloring logic used by <c>set_color</c> and per-item colors in <c>spawn_batch</c>.</summary>
         private bool TrySetColorOnGameObject(GameObject go, string htmlColor)
         {
-            string colorText = NormalizeHtmlColor(htmlColor);
-            if (!ColorUtility.TryParseHtmlString(colorText, out Color color))
+            string colorText = NormalizeHtmlColor(htmlColor: htmlColor);
+            if (!ColorUtility.TryParseHtmlString(htmlString: colorText, color: out Color color))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_color: invalid html color '{htmlColor}'");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_color: invalid html color '{htmlColor}'");
                 return false;
             }
 
             int changed = 0;
             Renderer[] renderers = go.GetComponents<Renderer>();
-            if (_sharedColorMpb == null)
-            {
-                _sharedColorMpb = new MaterialPropertyBlock();
-            }
+            if (_sharedColorMpb == null) _sharedColorMpb = new MaterialPropertyBlock();
 
             foreach (Renderer renderer in renderers)
             {
-                renderer.GetPropertyBlock(_sharedColorMpb);
-                _sharedColorMpb.SetColor("_Color", color);
-                _sharedColorMpb.SetColor("_BaseColor", color);
-                renderer.SetPropertyBlock(_sharedColorMpb);
+                renderer.GetPropertyBlock(properties: _sharedColorMpb);
+                _sharedColorMpb.SetColor(name: "_Color", value: color);
+                _sharedColorMpb.SetColor(name: "_BaseColor", value: color);
+                renderer.SetPropertyBlock(properties: _sharedColorMpb);
                 changed++;
             }
 
@@ -1007,8 +894,8 @@ namespace CoreAI.Infrastructure.World
 
             if (changed == 0)
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] set_color: no Renderer or Graphic on '{go.name}'");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] set_color: no Renderer or Graphic on '{go.name}'");
                 return false;
             }
 
@@ -1018,10 +905,9 @@ namespace CoreAI.Infrastructure.World
         private static string NormalizeHtmlColor(string htmlColor)
         {
             string value = (htmlColor ?? "").Trim();
-            if (value.Length > 0 && value[0] != '#' && IsHexColorLength(value.Length) && IsHexColor(value))
-            {
+            if (value.Length > 0 && value[index: 0] != '#' && IsHexColorLength(length: value.Length) &&
+                IsHexColor(value: value))
                 return "#" + value;
-            }
 
             return value;
         }
@@ -1035,14 +921,11 @@ namespace CoreAI.Infrastructure.World
         {
             for (int i = 0; i < value.Length; i++)
             {
-                char c = value[i];
+                char c = value[index: i];
                 bool hex = (c >= '0' && c <= '9') ||
                            (c >= 'a' && c <= 'f') ||
                            (c >= 'A' && c <= 'F');
-                if (!hex)
-                {
-                    return false;
-                }
+                if (!hex) return false;
             }
 
             return true;
@@ -1050,129 +933,121 @@ namespace CoreAI.Infrastructure.World
 
         private bool TryPlayAnimation(CoreAiWorldCommandEnvelope env)
         {
-            if (ResolveObject(env.targetName, out GameObject go))
-            {
-                return TryPlayAnimationOnGameObject(go, env.stringValue);
-            }
+            if (ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
+                return TryPlayAnimationOnGameObject(go: go, animationName: env.stringValue);
 
-            _logger.LogWarning(GameLogFeature.MessagePipe,
-                $"[World] play_animation: object not found (name='{env.targetName}')");
+            _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                message: $"[World] play_animation: object not found (name='{env.targetName}')");
             return false;
         }
 
         private bool TryPlayAnimationOnGameObject(GameObject go, string animationName)
         {
-            if (string.IsNullOrEmpty(animationName))
+            if (string.IsNullOrEmpty(value: animationName))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe, $"[World] play_animation: animation name is empty");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] play_animation: animation name is empty");
                 return false;
             }
 
             Animator animator = go.GetComponent<Animator>();
             if (animator != null && animator.enabled)
             {
-                if (TryGetAnimationState(animator, animationName, out string statePath))
+                if (TryGetAnimationState(animator: animator, animationName: animationName,
+                        statePath: out string statePath))
                 {
-                    animator.Play(statePath);
-                    _logger.LogInfo(GameLogFeature.MessagePipe,
-                        $"[World] play_animation: '{animationName}' on '{go.name}' (Animator)");
+                    animator.Play(stateName: statePath);
+                    _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                        message: $"[World] play_animation: '{animationName}' on '{go.name}' (Animator)");
                     return true;
                 }
 
-                animator.Play(animationName);
-                _logger.LogInfo(GameLogFeature.MessagePipe,
+                animator.Play(stateName: animationName);
+                _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                    message:
                     $"[World] play_animation: '{animationName}' on '{go.name}' (Animator, state not verified)");
                 return true;
             }
 
             Animation animation = go.GetComponent<Animation>();
             if (animation != null && animation.enabled)
-            {
-                if (animation.clip != null && animation.GetClip(animationName) != null)
+                if (animation.clip != null && animation.GetClip(name: animationName) != null)
                 {
-                    animation.Play(animationName);
-                    _logger.LogInfo(GameLogFeature.MessagePipe,
-                        $"[World] play_animation: '{animationName}' on '{go.name}' (Animation)");
+                    animation.Play(animation: animationName);
+                    _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                        message: $"[World] play_animation: '{animationName}' on '{go.name}' (Animation)");
                     return true;
                 }
-            }
 
-            _logger.LogWarning(GameLogFeature.MessagePipe,
-                $"[World] play_animation: no Animator/Animation on '{go.name}'");
+            _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                message: $"[World] play_animation: no Animator/Animation on '{go.name}'");
             return false;
         }
 
         private bool TryGetAnimationState(Animator animator, string animationName, out string statePath)
         {
             statePath = "";
-            if (animator.runtimeAnimatorController == null)
-            {
-                return false;
-            }
+            if (animator.runtimeAnimatorController == null) return false;
 
             AnimationClip[] clips = animator.runtimeAnimatorController.animationClips;
             foreach (AnimationClip clip in clips)
-            {
-                if (clip.name.Equals(animationName, StringComparison.OrdinalIgnoreCase))
+                if (clip.name.Equals(value: animationName, comparisonType: StringComparison.OrdinalIgnoreCase))
                 {
                     statePath = animationName;
                     return true;
                 }
-            }
 
             return false;
         }
 
         private bool TryPlaySound(CoreAiWorldCommandEnvelope env)
         {
-            if (ResolveObject(env.targetName, out GameObject go))
+            if (ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
                 AudioSource[] audioSources = go.GetComponents<AudioSource>();
                 if (audioSources == null || audioSources.Length == 0)
                 {
-                    _logger.LogWarning(GameLogFeature.MessagePipe,
-                        $"[World] play_sound: no AudioSource on '{go.name}'");
+                    _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                        message: $"[World] play_sound: no AudioSource on '{go.name}'");
                     return false;
                 }
 
                 string clipName = (env.stringValue ?? "").Trim();
 
-                if (string.IsNullOrEmpty(clipName))
+                if (string.IsNullOrEmpty(value: clipName))
                 {
                     foreach (AudioSource src in audioSources)
-                    {
                         if (src.clip != null)
                         {
                             src.Play();
-                            _logger.LogInfo(GameLogFeature.MessagePipe,
-                                $"[World] play_sound: playing existing clip '{src.clip.name}' on '{go.name}'");
+                            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                                message: $"[World] play_sound: playing existing clip '{src.clip.name}' on '{go.name}'");
                             return true;
                         }
-                    }
 
-                    _logger.LogWarning(GameLogFeature.MessagePipe,
+                    _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                        message:
                         $"[World] play_sound: no predefined AudioClip found in any AudioSource on '{go.name}'");
                     return false;
                 }
 
                 foreach (AudioSource src in audioSources)
-                {
-                    if (src.clip != null && src.clip.name.Equals(clipName, StringComparison.OrdinalIgnoreCase))
+                    if (src.clip != null && src.clip.name.Equals(value: clipName,
+                            comparisonType: StringComparison.OrdinalIgnoreCase))
                     {
                         src.Play();
-                        _logger.LogInfo(GameLogFeature.MessagePipe,
-                            $"[World] play_sound: playing '{clipName}' on '{go.name}'");
+                        _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                            message: $"[World] play_sound: playing '{clipName}' on '{go.name}'");
                         return true;
                     }
-                }
 
-                _logger.LogWarning(GameLogFeature.MessagePipe,
-                    $"[World] play_sound: AudioClip '{clipName}' not found on '{go.name}'");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] play_sound: AudioClip '{clipName}' not found on '{go.name}'");
                 return false;
             }
 
-            _logger.LogWarning(GameLogFeature.MessagePipe,
-                $"[World] play_sound: object not found (name='{env.targetName}')");
+            _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                message: $"[World] play_sound: object not found (name='{env.targetName}')");
             return false;
         }
 
@@ -1181,10 +1056,7 @@ namespace CoreAI.Infrastructure.World
         /// </summary>
         public string[] GetAvailableAnimations(GameObject go)
         {
-            if (go == null)
-            {
-                return Array.Empty<string>();
-            }
+            if (go == null) return Array.Empty<string>();
 
             List<string> animationsList = new();
 
@@ -1193,25 +1065,16 @@ namespace CoreAI.Infrastructure.World
             {
                 AnimationClip[] clips = animator.runtimeAnimatorController.animationClips;
                 foreach (AnimationClip clip in clips)
-                {
-                    if (!string.IsNullOrEmpty(clip.name))
-                    {
-                        animationsList.Add(clip.name);
-                    }
-                }
+                    if (!string.IsNullOrEmpty(value: clip.name))
+                        animationsList.Add(item: clip.name);
             }
 
             Animation anim = go.GetComponent<Animation>();
             if (anim != null)
-            {
                 foreach (AnimationState state in anim)
-                {
-                    if (!string.IsNullOrEmpty(state.clip.name) && !animationsList.Contains(state.clip.name))
-                    {
-                        animationsList.Add(state.clip.name);
-                    }
-                }
-            }
+                    if (!string.IsNullOrEmpty(value: state.clip.name) &&
+                        !animationsList.Contains(item: state.clip.name))
+                        animationsList.Add(item: state.clip.name);
 
             return animationsList.ToArray();
         }
@@ -1224,28 +1087,23 @@ namespace CoreAI.Infrastructure.World
             List<Dictionary<string, object>> results = new();
 
             foreach (GameObject root in rootObjects)
-            {
-                CollectObjectsRecursive(root, searchPattern, results);
-            }
+                CollectObjectsRecursive(parent: root, searchPattern: searchPattern, results: results);
 
             LastListedObjects = results;
 
-            _logger.LogInfo(GameLogFeature.MessagePipe, $"[World] list_objects: found {results.Count} objects");
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message: $"[World] list_objects: found {results.Count} objects");
             return true;
         }
 
         private void CollectObjectsRecursive(GameObject parent, string searchPattern,
             List<Dictionary<string, object>> results)
         {
-            if (parent == null)
-            {
-                return;
-            }
+            if (parent == null) return;
 
-            if (string.IsNullOrEmpty(searchPattern) ||
-                parent.name.ToLowerInvariant().Contains(searchPattern))
-            {
-                results.Add(new Dictionary<string, object>
+            if (string.IsNullOrEmpty(value: searchPattern) ||
+                parent.name.ToLowerInvariant().Contains(value: searchPattern))
+                results.Add(item: new Dictionary<string, object>
                 {
                     { "name", parent.name },
                     { "active", parent.activeSelf },
@@ -1260,27 +1118,26 @@ namespace CoreAI.Infrastructure.World
                     { "layer", parent.layer },
                     { "childCount", parent.transform.childCount }
                 });
-            }
 
             for (int i = 0; i < parent.transform.childCount; i++)
-            {
-                CollectObjectsRecursive(parent.transform.GetChild(i).gameObject, searchPattern, results);
-            }
+                CollectObjectsRecursive(parent: parent.transform.GetChild(index: i).gameObject,
+                    searchPattern: searchPattern, results: results);
         }
 
         private bool TryListAnimations(CoreAiWorldCommandEnvelope env)
         {
-            if (!ResolveObject(env.targetName, out GameObject go))
+            if (!ResolveObject(targetName: env.targetName, gameObject: out GameObject go))
             {
-                _logger.LogWarning(GameLogFeature.MessagePipe, $"[World] list_animations: object not found");
+                _logger.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[World] list_animations: object not found");
                 return false;
             }
 
-            string[] animations = GetAvailableAnimations(go);
+            string[] animations = GetAvailableAnimations(go: go);
             LastListedAnimations = animations;
 
-            _logger.LogInfo(GameLogFeature.MessagePipe,
-                $"[World] list_animations: found {animations.Length} animations on '{go.name}'");
+            _logger.LogInfo(feature: GameLogFeature.MessagePipe,
+                message: $"[World] list_animations: found {animations.Length} animations on '{go.name}'");
             return true;
         }
 
@@ -1291,25 +1148,19 @@ namespace CoreAI.Infrastructure.World
         {
             gameObject = null;
             string name = (targetName ?? "").Trim();
-            if (!string.IsNullOrEmpty(name))
+            if (!string.IsNullOrEmpty(value: name))
             {
-                gameObject = GameObject.Find(name);
-                if (gameObject != null)
-                {
-                    return true;
-                }
+                gameObject = GameObject.Find(name: name);
+                if (gameObject != null) return true;
 
                 Scene scene = SceneManager.GetActiveScene();
                 if (scene.IsValid())
                 {
                     GameObject[] rootObjects = scene.GetRootGameObjects();
                     for (int i = 0; i < rootObjects.Length; i++)
-                    {
-                        if (TryFindByNameIncludingInactive(rootObjects[i].transform, name, out gameObject))
-                        {
+                        if (TryFindByNameIncludingInactive(root: rootObjects[i].transform, name: name,
+                                gameObject: out gameObject))
                             return true;
-                        }
-                    }
                 }
             }
 
@@ -1319,24 +1170,18 @@ namespace CoreAI.Infrastructure.World
         private static bool TryFindByNameIncludingInactive(Transform root, string name, out GameObject gameObject)
         {
             gameObject = null;
-            if (root == null)
-            {
-                return false;
-            }
+            if (root == null) return false;
 
-            if (string.Equals(root.name, name, StringComparison.Ordinal))
+            if (string.Equals(a: root.name, b: name, comparisonType: StringComparison.Ordinal))
             {
                 gameObject = root.gameObject;
                 return true;
             }
 
             for (int i = 0; i < root.childCount; i++)
-            {
-                if (TryFindByNameIncludingInactive(root.GetChild(i), name, out gameObject))
-                {
+                if (TryFindByNameIncludingInactive(root: root.GetChild(index: i), name: name,
+                        gameObject: out gameObject))
                     return true;
-                }
-            }
 
             return false;
         }

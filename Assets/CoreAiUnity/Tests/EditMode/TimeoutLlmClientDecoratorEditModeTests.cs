@@ -30,13 +30,13 @@ namespace CoreAI.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         /// <summary>
@@ -54,8 +54,70 @@ namespace CoreAI.Tests.EditMode
         private static TException ObserveCompleted<TException>(Task task)
             where TException : Exception
         {
-            Assert.IsTrue(task.IsCompleted, "ObserveCompleted must only read a finished task.");
+            Assert.IsTrue(condition: task.IsCompleted, message: "ObserveCompleted must only read a finished task.");
             return Assert.Throws<TException>(() => task.GetAwaiter().GetResult());
+        }
+
+        [Test]
+        public async Task AskUserSuspensionInvalidatesADueIdleWindowAndRearmsAfterAnswer()
+        {
+            IgnoringCancellationClient inner = new();
+            PendingDelayMarshaler clock = new();
+            LlmRequestProgress progress = new();
+            LlmCompletionRequest request = Req();
+            request.Progress = progress;
+            TimeoutLlmClientDecorator client = new(inner: inner, () => 60f, asyncMarshaler: clock);
+            Task<List<LlmStreamChunk>> turn = Drain(stream: client.CompleteStreamingAsync(request: request));
+            AskUserSession session = new();
+            AskUserTool tool = new(session: session, progress: progress);
+            long armedRevision = progress.IdleRevision;
+            bool staleExpired = false;
+            using CancellationTokenSource questionCancellation = new();
+            Task<object> answer = tool.InvokeJsonAsync(argumentsJson:
+                "{\"questions\":[{\"header\":\"Mode\",\"question\":\"Which mode?\"," +
+                "\"options\":[{\"label\":\"Solo\"},{\"label\":\"Co-op\"}]}]}",
+                cancellationToken: questionCancellation.Token);
+            try
+            {
+                Assert.IsFalse(condition: progress.TryExpireIdleDeadline(revision: armedRevision, expire: MarkStaleExpired));
+                using CancellationTokenSource pauseGuard = new(millisecondsDelay: 3000);
+                while (Volatile.Read(location: ref clock.CancelledDelays) == 0 && !turn.IsCompleted)
+                    await Task.Delay(millisecondsDelay: 1, cancellationToken: pauseGuard.Token);
+                Assert.AreEqual(expected: 1, actual: clock.DelayCallCount,
+                    message: "There is no active idle window while the player reads the question.");
+                Assert.IsFalse(condition: turn.IsCompleted);
+
+                Assert.IsTrue(condition: session.TrySubmitText(batch: session.Current, text: "Solo"));
+                await answer;
+
+                Assert.IsFalse(condition: progress.TryExpireIdleDeadline(revision: armedRevision, expire: MarkStaleExpired));
+                Assert.IsFalse(condition: staleExpired);
+                await AwaitIdleArmAsync(count: 2);
+                Assert.GreaterOrEqual(arg1: clock.LastDelayMilliseconds, arg2: 59000,
+                    message: "A new window must arm from the late answer without waiting for the old delay.");
+                Assert.IsFalse(condition: turn.IsCompleted);
+                clock.ReleaseAll();
+                Assert.AreSame(expected: turn, actual: await Task.WhenAny(tasks: new Task[]
+                    { turn, Task.Delay(millisecondsDelay: 3000) }));
+                List<LlmStreamChunk> chunks = await turn;
+                Assert.AreEqual(expected: 1, actual: chunks.Count);
+                Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: chunks[0].ErrorCode);
+            }
+            finally
+            {
+                questionCancellation.Cancel();
+                inner.Move.TrySetResult(result: false);
+            }
+
+            bool MarkStaleExpired() => staleExpired = true;
+
+            async Task AwaitIdleArmAsync(int count)
+            {
+                using CancellationTokenSource guard = new(millisecondsDelay: 3000);
+                while (Volatile.Read(location: ref clock.DelayCallCount) < count && !turn.IsCompleted)
+                    await Task.Delay(millisecondsDelay: 1, cancellationToken: guard.Token);
+                Assert.GreaterOrEqual(arg1: clock.DelayCallCount, arg2: count);
+            }
         }
 
         [Test]
@@ -63,19 +125,20 @@ namespace CoreAI.Tests.EditMode
         {
             IgnoringCancellationClient inner = new();
             PendingDelayMarshaler clock = new();
-            TimeoutLlmClientDecorator client = new(inner, () => 60f, clock);
-            Task<LlmCompletionResult> call = client.CompleteAsync(Req());
+            TimeoutLlmClientDecorator client = new(inner: inner, () => 60f, asyncMarshaler: clock);
+            Task<LlmCompletionResult> call = client.CompleteAsync(request: Req());
             clock.ReleaseAll();
             try
             {
-                Assert.AreSame(call, await Task.WhenAny(call, Task.Delay(3000)),
-                    "Deadline completion must not depend on a backend observing its cancellation token.");
-                ObserveCompleted<LlmOperationTimeoutException>(call);
-                Assert.IsFalse(inner.Completion.Task.IsCompleted);
+                Assert.AreSame(expected: call, actual: await Task.WhenAny(call, Task.Delay(millisecondsDelay: 3000)),
+                    message: "Deadline completion must not depend on a backend observing its cancellation token.");
+                ObserveCompleted<LlmOperationTimeoutException>(task: call);
+                Assert.IsFalse(condition: inner.Completion.Task.IsCompleted);
             }
             finally
             {
-                inner.Completion.TrySetException(new InvalidOperationException("late backend failure"));
+                inner.Completion.TrySetException(
+                    exception: new InvalidOperationException(message: "late backend failure"));
             }
         }
 
@@ -84,107 +147,144 @@ namespace CoreAI.Tests.EditMode
         {
             IgnoringCancellationClient inner = new() { FailDisposal = true };
             PendingDelayMarshaler clock = new();
-            TimeoutLlmClientDecorator client = new(inner, () => 60f, clock);
-            Task<List<LlmStreamChunk>> call = Drain(client.CompleteStreamingAsync(Req()));
+            TimeoutLlmClientDecorator client = new(inner: inner, () => 60f, asyncMarshaler: clock);
+            Task<List<LlmStreamChunk>> call = Drain(stream: client.CompleteStreamingAsync(request: Req()));
             clock.ReleaseAll();
             try
             {
-                Assert.AreSame(call, await Task.WhenAny(call, Task.Delay(3000)));
+                Assert.AreSame(expected: call, actual: await Task.WhenAny(call, Task.Delay(millisecondsDelay: 3000)));
                 List<LlmStreamChunk> chunks = await call;
-                Assert.AreEqual(1, chunks.Count);
-                Assert.AreEqual(LlmErrorCode.Timeout, chunks[0].ErrorCode);
-                Assert.AreEqual(0, inner.DisposeCount, "An active MoveNext must not overlap DisposeAsync.");
+                Assert.AreEqual(expected: 1, actual: chunks.Count);
+                Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: chunks[index: 0].ErrorCode);
+                Assert.AreEqual(expected: 0, actual: inner.DisposeCount,
+                    message: "An active MoveNext must not overlap DisposeAsync.");
             }
             finally
             {
-                inner.Move.TrySetException(new InvalidOperationException("late stream failure"));
+                inner.Move.TrySetException(exception: new InvalidOperationException(message: "late stream failure"));
             }
-            Assert.AreSame(inner.Disposed.Task, await Task.WhenAny(inner.Disposed.Task, Task.Delay(3000)));
-            Assert.AreEqual(1, inner.DisposeCount);
-            Assert.AreEqual(0, inner.OverlappingDisposals);
+
+            Assert.AreSame(expected: inner.Disposed.Task,
+                actual: await Task.WhenAny(inner.Disposed.Task, Task.Delay(millisecondsDelay: 3000)));
+            Assert.AreEqual(expected: 1, actual: inner.DisposeCount);
+            Assert.AreEqual(expected: 0, actual: inner.OverlappingDisposals);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public async Task NonCooperativeInner_CallerCancellationReturnsWithoutBecomingTimeout(bool streaming)
         {
             IgnoringCancellationClient inner = new();
             PendingDelayMarshaler clock = new();
-            TimeoutLlmClientDecorator client = new(inner, () => 60f, clock);
+            TimeoutLlmClientDecorator client = new(inner: inner, () => 60f, asyncMarshaler: clock);
             using CancellationTokenSource caller = new();
-            Task call = streaming ? Drain(client.CompleteStreamingAsync(Req(), caller.Token))
-                : client.CompleteAsync(Req(), caller.Token);
+            Task call = streaming
+                ? Drain(stream: client.CompleteStreamingAsync(request: Req(), cancellationToken: caller.Token))
+                : client.CompleteAsync(request: Req(), cancellationToken: caller.Token);
             caller.Cancel();
             try
             {
-                Assert.AreSame(call, await Task.WhenAny(call, Task.Delay(3000)));
+                Assert.AreSame(expected: call, actual: await Task.WhenAny(call, Task.Delay(millisecondsDelay: 3000)));
                 try
                 {
                     await call;
-                    Assert.Fail("Caller cancellation must propagate.");
+                    Assert.Fail(message: "Caller cancellation must propagate.");
                 }
                 catch (OperationCanceledException error)
                 {
-                    Assert.IsNotInstanceOf<LlmOperationTimeoutException>(error);
+                    Assert.IsNotInstanceOf<LlmOperationTimeoutException>(actual: error);
                 }
             }
             finally
             {
-                inner.Completion.TrySetResult(new LlmCompletionResult { Ok = true });
-                inner.Move.TrySetResult(false);
+                inner.Completion.TrySetResult(result: new LlmCompletionResult { Ok = true });
+                inner.Move.TrySetResult(result: false);
             }
         }
 
-        private sealed class IgnoringCancellationClient : ILlmClient, IAsyncEnumerable<LlmStreamChunk>, IAsyncEnumerator<LlmStreamChunk>
+        private sealed class IgnoringCancellationClient : ILlmClient, IAsyncEnumerable<LlmStreamChunk>,
+            IAsyncEnumerator<LlmStreamChunk>
         {
-        private SynchronizationContext _previousSynchronizationContext;
+            private SynchronizationContext _previousSynchronizationContext;
 
-        /// <summary>
-        /// WHY: a test here waits on a Task from the calling thread (Assert.ThrowsAsync/CatchAsync, or
-        /// a blocking read of a Task local). Under Unity's SynchronizationContext the awaited
-        /// continuation is posted back to the very thread the wait is holding, and the EditMode batch
-        /// stops with no results file - silence, not a failure.
-        /// </summary>
-        [SetUp]
-        public void DetachSynchronizationContext()
-        {
-            _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
-        }
+            /// <summary>
+            /// WHY: a test here waits on a Task from the calling thread (Assert.ThrowsAsync/CatchAsync, or
+            /// a blocking read of a Task local). Under Unity's SynchronizationContext the awaited
+            /// continuation is posted back to the very thread the wait is holding, and the EditMode batch
+            /// stops with no results file - silence, not a failure.
+            /// </summary>
+            [SetUp]
+            public void DetachSynchronizationContext()
+            {
+                _previousSynchronizationContext = SynchronizationContext.Current;
+                SynchronizationContext.SetSynchronizationContext(syncContext: null);
+            }
 
-        [TearDown]
-        public void RestoreSynchronizationContext()
-        {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
-        }
+            [TearDown]
+            public void RestoreSynchronizationContext()
+            {
+                SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
+            }
 
-            public readonly TaskCompletionSource<LlmCompletionResult> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            public readonly TaskCompletionSource<bool> Move = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            public readonly TaskCompletionSource<bool> Disposed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            public readonly TaskCompletionSource<LlmCompletionResult> Completion =
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public readonly TaskCompletionSource<bool> Move =
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
+            public readonly TaskCompletionSource<bool> Disposed =
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+
             private bool _moving;
             public int DisposeCount;
             public int OverlappingDisposals;
             public bool FailDisposal;
             public LlmStreamChunk Current => new() { Text = "late" };
+
             public Task<LlmCompletionResult> CompleteAsync(LlmCompletionRequest request,
-                CancellationToken cancellationToken = default) => Completion.Task;
+                CancellationToken cancellationToken = default)
+            {
+                return Completion.Task;
+            }
+
             public IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(LlmCompletionRequest request,
-                CancellationToken cancellationToken = default) => this;
-            public IAsyncEnumerator<LlmStreamChunk> GetAsyncEnumerator(CancellationToken cancellationToken = default) => this;
-            public ValueTask<bool> MoveNextAsync() => new(MoveAsync());
+                CancellationToken cancellationToken = default)
+            {
+                return this;
+            }
+
+            public IAsyncEnumerator<LlmStreamChunk> GetAsyncEnumerator(CancellationToken cancellationToken = default)
+            {
+                return this;
+            }
+
+            public ValueTask<bool> MoveNextAsync()
+            {
+                return new ValueTask<bool>(task: MoveAsync());
+            }
+
             private async Task<bool> MoveAsync()
             {
                 _moving = true;
-                try { return await Move.Task; }
-                finally { _moving = false; }
+                try
+                {
+                    return await Move.Task;
+                }
+                finally
+                {
+                    _moving = false;
+                }
             }
+
             public ValueTask DisposeAsync()
             {
                 DisposeCount++;
-                if (_moving) { OverlappingDisposals++; }
-                Disposed.TrySetResult(true);
+                if (_moving) OverlappingDisposals++;
+                Disposed.TrySetResult(result: true);
                 return FailDisposal
-                    ? new ValueTask(Task.FromException(new InvalidOperationException("late cleanup failure")))
+                    ? new ValueTask(
+                        task: Task.FromException(
+                            exception: new InvalidOperationException(message: "late cleanup failure")))
                     : default;
             }
         }
@@ -193,19 +293,20 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteAsync_LibraryTimeout_ThrowsLlmOperationTimeoutException()
         {
             SlowClient inner = new() { DelayMs = 2000 };
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.05f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.05f);
 
             bool timedOut = false;
             try
             {
-                await sut.CompleteAsync(Req());
+                await sut.CompleteAsync(request: Req());
             }
             catch (LlmOperationTimeoutException)
             {
                 timedOut = true;
             }
 
-            Assert.IsTrue(timedOut, "A slow inner call must time out as LlmOperationTimeoutException.");
+            Assert.IsTrue(condition: timedOut,
+                message: "A slow inner call must time out as LlmOperationTimeoutException.");
         }
 
         /// <summary>
@@ -219,17 +320,17 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteAsync_LibraryTimeout_SurvivesSecondObservation_AsFaultedException()
         {
             SlowClient inner = new() { DelayMs = 2000 };
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.05f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.05f);
 
-            Task<LlmCompletionResult> call = sut.CompleteAsync(Req());
-            Assert.AreSame(call, await Task.WhenAny(call, Task.Delay(3000)));
-            Assert.AreEqual(TaskStatus.Faulted, call.Status,
-                "A library timeout must fault the task, not cancel it, so the exact exception replays.");
+            Task<LlmCompletionResult> call = sut.CompleteAsync(request: Req());
+            Assert.AreSame(expected: call, actual: await Task.WhenAny(call, Task.Delay(millisecondsDelay: 3000)));
+            Assert.AreEqual(expected: TaskStatus.Faulted, actual: call.Status,
+                message: "A library timeout must fault the task, not cancel it, so the exact exception replays.");
 
-            LlmOperationTimeoutException first = ObserveCompleted<LlmOperationTimeoutException>(call);
-            LlmOperationTimeoutException second = ObserveCompleted<LlmOperationTimeoutException>(call);
-            Assert.IsNotNull(first);
-            Assert.IsNotNull(second);
+            LlmOperationTimeoutException first = ObserveCompleted<LlmOperationTimeoutException>(task: call);
+            LlmOperationTimeoutException second = ObserveCompleted<LlmOperationTimeoutException>(task: call);
+            Assert.IsNotNull(anObject: first);
+            Assert.IsNotNull(anObject: second);
         }
 
         /// <summary>
@@ -243,14 +344,14 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteAsync_NestedTimeouts_InnerDeadlineFires_OuterSurfacesLlmOperationTimeoutException()
         {
             SlowClient innermost = new() { DelayMs = 2000 };
-            TimeoutLlmClientDecorator innerDecorator = new(innermost, () => 0.05f);
-            TimeoutLlmClientDecorator outerDecorator = new(innerDecorator, () => 60f);
+            TimeoutLlmClientDecorator innerDecorator = new(inner: innermost, () => 0.05f);
+            TimeoutLlmClientDecorator outerDecorator = new(inner: innerDecorator, () => 60f);
 
-            Task<LlmCompletionResult> call = outerDecorator.CompleteAsync(Req());
-            Assert.AreSame(call, await Task.WhenAny(call, Task.Delay(3000)),
-                "The outer decorator must complete once the inner deadline fires.");
-            LlmOperationTimeoutException error = ObserveCompleted<LlmOperationTimeoutException>(call);
-            Assert.IsNotNull(error);
+            Task<LlmCompletionResult> call = outerDecorator.CompleteAsync(request: Req());
+            Assert.AreSame(expected: call, actual: await Task.WhenAny(call, Task.Delay(millisecondsDelay: 3000)),
+                message: "The outer decorator must complete once the inner deadline fires.");
+            LlmOperationTimeoutException error = ObserveCompleted<LlmOperationTimeoutException>(task: call);
+            Assert.IsNotNull(anObject: error);
         }
 
         /// <summary>
@@ -263,28 +364,28 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteAsync_NestedTimeouts_CallerCancelsOuter_StaysPlainCancellation_NotTimeout()
         {
             SlowClient innermost = new() { DelayMs = 5000 };
-            TimeoutLlmClientDecorator innerDecorator = new(innermost, () => 60f);
-            TimeoutLlmClientDecorator outerDecorator = new(innerDecorator, () => 60f);
+            TimeoutLlmClientDecorator innerDecorator = new(inner: innermost, () => 60f);
+            TimeoutLlmClientDecorator outerDecorator = new(inner: innerDecorator, () => 60f);
             using CancellationTokenSource caller = new();
-            caller.CancelAfter(30);
+            caller.CancelAfter(millisecondsDelay: 30);
 
             bool caughtPlainCancel = false;
             try
             {
-                await outerDecorator.CompleteAsync(Req(), caller.Token);
-                Assert.Fail("The caller's own cancellation must propagate.");
+                await outerDecorator.CompleteAsync(request: Req(), cancellationToken: caller.Token);
+                Assert.Fail(message: "The caller's own cancellation must propagate.");
             }
             catch (LlmOperationTimeoutException)
             {
-                Assert.Fail("A genuine caller cancellation must never be reported as a library timeout, "
-                    + "nested decorators included.");
+                Assert.Fail(message: "A genuine caller cancellation must never be reported as a library timeout, "
+                                     + "nested decorators included.");
             }
             catch (OperationCanceledException)
             {
                 caughtPlainCancel = true;
             }
 
-            Assert.IsTrue(caughtPlainCancel);
+            Assert.IsTrue(condition: caughtPlainCancel);
         }
 
         [Test]
@@ -292,46 +393,46 @@ namespace CoreAI.Tests.EditMode
         {
             SlowClient inner = new() { DelayMs = 2000 };
             RecordingDelayMarshaler marshaler = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 60f, marshaler);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 60f, asyncMarshaler: marshaler);
 
             bool timedOut = false;
             try
             {
-                await sut.CompleteAsync(Req());
+                await sut.CompleteAsync(request: Req());
             }
             catch (LlmOperationTimeoutException)
             {
                 timedOut = true;
             }
 
-            Assert.IsTrue(timedOut);
-            Assert.AreEqual(1, marshaler.DelayCallCount);
-            Assert.AreEqual(60000, marshaler.LastDelayMilliseconds);
+            Assert.IsTrue(condition: timedOut);
+            Assert.AreEqual(expected: 1, actual: marshaler.DelayCallCount);
+            Assert.AreEqual(expected: 60000, actual: marshaler.LastDelayMilliseconds);
         }
 
         [Test]
         public async Task CompleteAsync_CallerCancellation_PropagatesAsOperationCanceled_NotTimeout()
         {
             SlowClient inner = new() { DelayMs = 2000 };
-            TimeoutLlmClientDecorator sut = new(inner, () => 60f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 60f);
             using CancellationTokenSource cts = new();
-            cts.CancelAfter(30);
+            cts.CancelAfter(millisecondsDelay: 30);
 
             bool caughtPlainCancel = false;
             try
             {
-                await sut.CompleteAsync(Req(), cts.Token);
+                await sut.CompleteAsync(request: Req(), cancellationToken: cts.Token);
             }
             catch (LlmOperationTimeoutException)
             {
-                Assert.Fail("A caller cancellation must not be reported as a library timeout.");
+                Assert.Fail(message: "A caller cancellation must not be reported as a library timeout.");
             }
             catch (OperationCanceledException)
             {
                 caughtPlainCancel = true;
             }
 
-            Assert.IsTrue(caughtPlainCancel);
+            Assert.IsTrue(condition: caughtPlainCancel);
         }
 
         /// <summary>
@@ -343,36 +444,36 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteAsync_InnerCancelsForOwnReasons_SurfacesAsCancellation_NotFault()
         {
             SelfCancellingClient inner = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 60f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 60f);
 
             bool caughtPlainCancel = false;
             try
             {
-                await sut.CompleteAsync(Req());
-                Assert.Fail("The inner client's own cancellation must propagate.");
+                await sut.CompleteAsync(request: Req());
+                Assert.Fail(message: "The inner client's own cancellation must propagate.");
             }
             catch (LlmOperationTimeoutException)
             {
-                Assert.Fail("An inner-originated cancellation must not be reported as a library timeout.");
+                Assert.Fail(message: "An inner-originated cancellation must not be reported as a library timeout.");
             }
             catch (OperationCanceledException)
             {
                 caughtPlainCancel = true;
             }
 
-            Assert.IsTrue(caughtPlainCancel);
+            Assert.IsTrue(condition: caughtPlainCancel);
         }
 
         [Test]
         public async Task CompleteAsync_TimeoutDisabled_DelegatesDirectly()
         {
             SlowClient inner = new() { DelayMs = 0, Result = new LlmCompletionResult { Ok = true, Content = "fast" } };
-            TimeoutLlmClientDecorator sut = new(inner, () => 0f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0f);
 
-            LlmCompletionResult result = await sut.CompleteAsync(Req());
+            LlmCompletionResult result = await sut.CompleteAsync(request: Req());
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("fast", result.Content);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "fast", actual: result.Content);
         }
 
         /// <summary>
@@ -382,16 +483,16 @@ namespace CoreAI.Tests.EditMode
         public async Task CompleteAsync_InnerCancelledResultFromDecoratorToken_RewritesCodeAndMessage()
         {
             CancelledResultClient inner = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.03f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.03f);
 
-            LlmCompletionResult result = await sut.CompleteAsync(Req());
+            LlmCompletionResult result = await sut.CompleteAsync(request: Req());
 
-            Assert.AreEqual(LlmErrorCode.Timeout, result.ErrorCode);
-            Assert.AreEqual("LLM request timed out.", result.Error);
-            Assert.IsFalse(result.Ok);
-            Assert.AreEqual("partial", result.Content);
-            Assert.AreEqual("test-model", result.Model);
-            Assert.AreEqual(1, result.ExecutedToolCalls.Count);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: result.ErrorCode);
+            Assert.AreEqual(expected: "LLM request timed out.", actual: result.Error);
+            Assert.IsFalse(condition: result.Ok);
+            Assert.AreEqual(expected: "partial", actual: result.Content);
+            Assert.AreEqual(expected: "test-model", actual: result.Model);
+            Assert.AreEqual(expected: 1, actual: result.ExecutedToolCalls.Count);
         }
 
         /// <summary>
@@ -408,43 +509,41 @@ namespace CoreAI.Tests.EditMode
             // won the race in 3 of 15 runs. The unwind still completes on a later thread-pool hop, after the
             // deadline fired, so a decorator without the grace window still fails this test.
             CooperativeRecoveryClient inner = new() { DelayAfterCancelMs = 0 };
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.03f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.03f);
 
-            LlmCompletionResult result = await sut.CompleteAsync(Req());
+            LlmCompletionResult result = await sut.CompleteAsync(request: Req());
 
-            Assert.IsTrue(result.Ok, "A cooperative result produced within the grace window must survive.");
-            Assert.AreEqual("recovered-after-deadline", result.Content);
+            Assert.IsTrue(condition: result.Ok,
+                message: "A cooperative result produced within the grace window must survive.");
+            Assert.AreEqual(expected: "recovered-after-deadline", actual: result.Content);
         }
 
         [Test]
         public async Task Streaming_LibraryTimeout_YieldsTerminalTimeoutChunk()
         {
             SlowClient inner = new() { DelayMs = 2000 };
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.05f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.05f);
 
-            List<LlmStreamChunk> chunks = await Drain(sut.CompleteStreamingAsync(Req()));
+            List<LlmStreamChunk> chunks = await Drain(stream: sut.CompleteStreamingAsync(request: Req()));
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.IsTrue(chunks[0].IsDone);
-            Assert.AreEqual(LlmErrorCode.Timeout, chunks[0].ErrorCode);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.IsTrue(condition: chunks[index: 0].IsDone);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: chunks[index: 0].ErrorCode);
         }
 
         [Test]
         public async Task Streaming_FastInner_PassesThrough()
         {
             SlowClient inner = new() { DelayMs = 0, StreamText = "streamed" };
-            TimeoutLlmClientDecorator sut = new(inner, () => 5f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 5f);
 
-            List<LlmStreamChunk> chunks = await Drain(sut.CompleteStreamingAsync(Req()));
+            List<LlmStreamChunk> chunks = await Drain(stream: sut.CompleteStreamingAsync(request: Req()));
 
             System.Text.StringBuilder sb = new();
-            foreach (LlmStreamChunk c in chunks)
-            {
-                sb.Append(c.Text);
-            }
+            foreach (LlmStreamChunk c in chunks) sb.Append(value: c.Text);
 
-            Assert.AreEqual("streamed", sb.ToString());
-            Assert.IsFalse(chunks.Exists(c => c.ErrorCode == LlmErrorCode.Timeout));
+            Assert.AreEqual(expected: "streamed", actual: sb.ToString());
+            Assert.IsFalse(condition: chunks.Exists(c => c.ErrorCode == LlmErrorCode.Timeout));
         }
 
         /// <summary>
@@ -456,16 +555,16 @@ namespace CoreAI.Tests.EditMode
         public async Task Streaming_InnerCancelledTerminalFromDecoratorToken_RewritesCodeAndMessage()
         {
             CancelledResultClient inner = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.03f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.03f);
 
-            List<LlmStreamChunk> chunks = await Drain(sut.CompleteStreamingAsync(Req()));
+            List<LlmStreamChunk> chunks = await Drain(stream: sut.CompleteStreamingAsync(request: Req()));
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreEqual(LlmErrorCode.Timeout, chunks[0].ErrorCode);
-            Assert.AreEqual("LLM request timed out.", chunks[0].Error);
-            Assert.AreEqual("partial", chunks[0].Text);
-            Assert.AreEqual("test-model", chunks[0].Model);
-            Assert.AreEqual(1, chunks[0].ExecutedToolCalls.Count);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: chunks[index: 0].ErrorCode);
+            Assert.AreEqual(expected: "LLM request timed out.", actual: chunks[index: 0].Error);
+            Assert.AreEqual(expected: "partial", actual: chunks[index: 0].Text);
+            Assert.AreEqual(expected: "test-model", actual: chunks[index: 0].Model);
+            Assert.AreEqual(expected: 1, actual: chunks[index: 0].ExecutedToolCalls.Count);
         }
 
         /// <summary>
@@ -480,14 +579,15 @@ namespace CoreAI.Tests.EditMode
             const int chunkCount = 500;
             ChattyClient inner = new() { ChunkCount = chunkCount };
             PendingDelayMarshaler marshaler = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 30f, marshaler);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 30f, asyncMarshaler: marshaler);
 
-            List<LlmStreamChunk> chunks = await Drain(sut.CompleteStreamingAsync(Req()));
+            List<LlmStreamChunk> chunks = await Drain(stream: sut.CompleteStreamingAsync(request: Req()));
 
-            Assert.AreEqual(chunkCount + 1, chunks.Count);
-            Assert.AreEqual(1, marshaler.DelayCallCount,
-                "Every chunk is a progress mark, not a new timer: the host is asked to wait once per window.");
-            Assert.LessOrEqual(marshaler.CancelledDelays, 1,
+            Assert.AreEqual(expected: chunkCount + 1, actual: chunks.Count);
+            Assert.AreEqual(expected: 1, actual: marshaler.DelayCallCount,
+                message: "Every chunk is a progress mark, not a new timer: the host is asked to wait once per window.");
+            Assert.LessOrEqual(arg1: marshaler.CancelledDelays, arg2: 1,
+                message:
                 "One timer cancellation when the request completes is allowed; there must be no separate cancellation per chunk.");
             marshaler.ReleaseAll();
         }
@@ -502,27 +602,31 @@ namespace CoreAI.Tests.EditMode
             SlowClient inner = new() { DelayMs = 100, StreamText = "answer" };
             FaultingDelayMarshaler marshaler = new();
             Exception reported = null;
-            TimeoutLlmClientDecorator sut = new(inner, () => 30f, marshaler, ex => reported = ex);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 30f, asyncMarshaler: marshaler,
+                ex => reported = ex);
 
-            List<LlmStreamChunk> chunks = await Drain(sut.CompleteStreamingAsync(Req()));
+            List<LlmStreamChunk> chunks = await Drain(stream: sut.CompleteStreamingAsync(request: Req()));
 
-            Assert.IsFalse(chunks.Exists(c => c.ErrorCode == LlmErrorCode.Timeout),
+            Assert.IsFalse(condition: chunks.Exists(c => c.ErrorCode == LlmErrorCode.Timeout),
+                message:
                 "A faulted timer used to be read as an expired one, and a healthy request was cancelled with code Timeout.");
-            Assert.IsTrue(chunks.Exists(c => c.Text == "answer"));
-            Assert.IsInstanceOf<InvalidOperationException>(reported, "A timer failure must be visible to the host.");
+            Assert.IsTrue(condition: chunks.Exists(c => c.Text == "answer"));
+            Assert.IsInstanceOf<InvalidOperationException>(actual: reported,
+                message: "A timer failure must be visible to the host.");
         }
 
         [Test]
         public async Task CompleteAsync_HostDelayFaults_ResultIsDelivered_NotTimeout()
         {
-            SlowClient inner = new() { DelayMs = 100, Result = new LlmCompletionResult { Ok = true, Content = "late" } };
+            SlowClient inner = new()
+                { DelayMs = 100, Result = new LlmCompletionResult { Ok = true, Content = "late" } };
             FaultingDelayMarshaler marshaler = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 30f, marshaler);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 30f, asyncMarshaler: marshaler);
 
-            LlmCompletionResult result = await sut.CompleteAsync(Req());
+            LlmCompletionResult result = await sut.CompleteAsync(request: Req());
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("late", result.Content);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "late", actual: result.Content);
         }
 
         /// <summary>
@@ -538,15 +642,15 @@ namespace CoreAI.Tests.EditMode
         {
             SlowClient inner = new() { DelayMs = 0, Result = new LlmCompletionResult { Ok = true, Content = "fast" } };
             SynchronouslyThrowingDelayMarshaler marshaler = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 60f, marshaler);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 60f, asyncMarshaler: marshaler);
 
-            Task<LlmCompletionResult> call = sut.CompleteAsync(Req());
-            Assert.AreSame(call, await Task.WhenAny(call, Task.Delay(3000)),
-                "A marshaler that throws synchronously while registering its delay must not hang the caller.");
+            Task<LlmCompletionResult> call = sut.CompleteAsync(request: Req());
+            Assert.AreSame(expected: call, actual: await Task.WhenAny(call, Task.Delay(millisecondsDelay: 3000)),
+                message: "A marshaler that throws synchronously while registering its delay must not hang the caller.");
             LlmCompletionResult result = await call;
 
-            Assert.IsTrue(result.Ok);
-            Assert.AreEqual("fast", result.Content);
+            Assert.IsTrue(condition: result.Ok);
+            Assert.AreEqual(expected: "fast", actual: result.Content);
         }
 
         /// <summary>
@@ -561,13 +665,14 @@ namespace CoreAI.Tests.EditMode
         {
             SlowClient inner = new() { DelayMs = 0, Result = new LlmCompletionResult { Ok = true, Content = "fast" } };
             ThrowingDisposalDelayMarshaler marshaler = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 60f, marshaler);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 60f, asyncMarshaler: marshaler);
 
-            Task<LlmCompletionResult> call = sut.CompleteAsync(Req());
-            Assert.AreSame(call, await Task.WhenAny(call, Task.Delay(3000)),
+            Task<LlmCompletionResult> call = sut.CompleteAsync(request: Req());
+            Assert.AreSame(expected: call, actual: await Task.WhenAny(call, Task.Delay(millisecondsDelay: 3000)),
+                message:
                 "A throw while disposing deadline/signal/timeoutCts must not leave the returned task incomplete.");
             Assert.CatchAsync<Exception>(async () => await call,
-                "Disposal failure must surface to the caller, not be silently swallowed.");
+                message: "Disposal failure must surface to the caller, not be silently swallowed.");
         }
 
         [Test]
@@ -576,12 +681,14 @@ namespace CoreAI.Tests.EditMode
             // Three chunks 60 ms apart with a 150 ms window: no single gap exceeds the window, so the stream stays alive;
             // then a 400 ms stall - timeout.
             StallingAfterChunksClient inner = new() { ChunkGapMs = 60, StallMs = 400 };
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.15f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.15f);
 
-            List<LlmStreamChunk> chunks = await Drain(sut.CompleteStreamingAsync(Req()));
+            List<LlmStreamChunk> chunks = await Drain(stream: sut.CompleteStreamingAsync(request: Req()));
 
-            Assert.AreEqual(3, chunks.FindAll(c => c.Text == "t").Count, "All three chunks before the stall must arrive.");
-            Assert.AreEqual(LlmErrorCode.Timeout, chunks[chunks.Count - 1].ErrorCode, "A stall longer than the window is a timeout.");
+            Assert.AreEqual(expected: 3, actual: chunks.FindAll(c => c.Text == "t").Count,
+                message: "All three chunks before the stall must arrive.");
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: chunks[index: chunks.Count - 1].ErrorCode,
+                message: "A stall longer than the window is a timeout.");
         }
 
         // ---- helpers ----
@@ -590,32 +697,32 @@ namespace CoreAI.Tests.EditMode
         public async Task Streaming_Rewrite_DoesNotMutateInnerChunk()
         {
             CachingCancelledClient inner = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.03f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.03f);
 
-            List<LlmStreamChunk> chunks = await Drain(sut.CompleteStreamingAsync(Req()));
+            List<LlmStreamChunk> chunks = await Drain(stream: sut.CompleteStreamingAsync(request: Req()));
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreNotSame(inner.CachedChunk, chunks[0]);
-            Assert.AreEqual(LlmErrorCode.Timeout, chunks[0].ErrorCode);
-            Assert.AreEqual("LLM request timed out.", chunks[0].Error);
-            Assert.AreEqual(LlmErrorCode.Cancelled, inner.CachedChunk.ErrorCode);
-            Assert.AreEqual("inner cancelled", inner.CachedChunk.Error);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreNotSame(expected: inner.CachedChunk, actual: chunks[index: 0]);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: chunks[index: 0].ErrorCode);
+            Assert.AreEqual(expected: "LLM request timed out.", actual: chunks[index: 0].Error);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: inner.CachedChunk.ErrorCode);
+            Assert.AreEqual(expected: "inner cancelled", actual: inner.CachedChunk.Error);
         }
 
         [Test]
         public async Task CompleteAsync_Rewrite_DoesNotMutateInnerResult()
         {
             CachingCancelledClient inner = new();
-            TimeoutLlmClientDecorator sut = new(inner, () => 0.03f);
+            TimeoutLlmClientDecorator sut = new(inner: inner, () => 0.03f);
 
-            LlmCompletionResult result = await sut.CompleteAsync(Req());
+            LlmCompletionResult result = await sut.CompleteAsync(request: Req());
 
-            Assert.AreNotSame(inner.CachedResult, result);
-            Assert.AreEqual(LlmErrorCode.Timeout, result.ErrorCode);
-            Assert.AreEqual("LLM request timed out.", result.Error);
-            Assert.AreEqual("partial", result.Content);
-            Assert.AreEqual(LlmErrorCode.Cancelled, inner.CachedResult.ErrorCode);
-            Assert.AreEqual("inner cancelled", inner.CachedResult.Error);
+            Assert.AreNotSame(expected: inner.CachedResult, actual: result);
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: result.ErrorCode);
+            Assert.AreEqual(expected: "LLM request timed out.", actual: result.Error);
+            Assert.AreEqual(expected: "partial", actual: result.Content);
+            Assert.AreEqual(expected: LlmErrorCode.Cancelled, actual: inner.CachedResult.ErrorCode);
+            Assert.AreEqual(expected: "inner cancelled", actual: inner.CachedResult.Error);
         }
 
         private static LlmCompletionRequest Req()
@@ -628,17 +735,15 @@ namespace CoreAI.Tests.EditMode
             // Model a response produced synchronously by cancellation. This checks metadata that is
             // available at the deadline; a later response cannot hold a hard deadline open indefinitely.
             TaskCompletionSource<bool> stopped = new();
-            using CancellationTokenRegistration registration = token.Register(() => stopped.TrySetCanceled(token));
-            await stopped.Task.ConfigureAwait(false);
+            using CancellationTokenRegistration registration =
+                token.Register(() => stopped.TrySetCanceled(cancellationToken: token));
+            await stopped.Task.ConfigureAwait(continueOnCapturedContext: false);
         }
 
         private static async Task<List<LlmStreamChunk>> Drain(IAsyncEnumerable<LlmStreamChunk> stream)
         {
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk c in stream)
-            {
-                chunks.Add(c);
-            }
+            await foreach (LlmStreamChunk c in stream) chunks.Add(item: c);
 
             return chunks;
         }
@@ -668,6 +773,7 @@ namespace CoreAI.Tests.EditMode
             private readonly List<TaskCompletionSource<bool>> _pending = new();
             public int DelayCallCount;
             public int CancelledDelays;
+            public int LastDelayMilliseconds;
 
             public Task<T> InvokeAsync<T>(Func<Task<T>> factory, CancellationToken cancellationToken)
             {
@@ -676,8 +782,6 @@ namespace CoreAI.Tests.EditMode
 
             public Task DelayAsync(int milliseconds, CancellationToken cancellationToken)
             {
-                DelayCallCount++;
-
                 // WHY CancellationToken.None short-circuits: TimeoutLlmClientDecorator.AwaitOperationAsync
                 // requests the GRACE-window delay on CancellationToken.None (see its own comment — a
                 // delay on None is the grace window, not the deadline). That call happens only AFTER the
@@ -688,18 +792,22 @@ namespace CoreAI.Tests.EditMode
                 // deadline wait a test still means to hold open.
                 if (cancellationToken == CancellationToken.None)
                 {
+                    Interlocked.Increment(location: ref DelayCallCount);
                     return Task.CompletedTask;
                 }
 
-                TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource<bool> tcs =
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
                 cancellationToken.Register(() =>
                 {
-                    CancelledDelays++;
-                    tcs.TrySetCanceled(cancellationToken);
+                    Interlocked.Increment(location: ref CancelledDelays);
+                    tcs.TrySetCanceled(cancellationToken: cancellationToken);
                 });
                 lock (_pending)
                 {
-                    _pending.Add(tcs);
+                    _pending.Add(item: tcs);
+                    LastDelayMilliseconds = milliseconds;
+                    Interlocked.Increment(location: ref DelayCallCount);
                 }
 
                 return tcs.Task;
@@ -709,10 +817,7 @@ namespace CoreAI.Tests.EditMode
             {
                 lock (_pending)
                 {
-                    foreach (TaskCompletionSource<bool> tcs in _pending)
-                    {
-                        tcs.TrySetResult(true);
-                    }
+                    foreach (TaskCompletionSource<bool> tcs in _pending) tcs.TrySetResult(result: true);
                 }
             }
         }
@@ -726,7 +831,8 @@ namespace CoreAI.Tests.EditMode
 
             public Task DelayAsync(int milliseconds, CancellationToken cancellationToken)
             {
-                return Task.FromException(new InvalidOperationException("player loop is not running"));
+                return Task.FromException(
+                    exception: new InvalidOperationException(message: "player loop is not running"));
             }
         }
 
@@ -741,7 +847,7 @@ namespace CoreAI.Tests.EditMode
 
             public Task DelayAsync(int milliseconds, CancellationToken cancellationToken)
             {
-                throw new InvalidOperationException("delay registration failed");
+                throw new InvalidOperationException(message: "delay registration failed");
             }
         }
 
@@ -759,8 +865,9 @@ namespace CoreAI.Tests.EditMode
 
             public Task DelayAsync(int milliseconds, CancellationToken cancellationToken)
             {
-                TaskCompletionSource<bool> tcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
-                cancellationToken.Register(() => throw new InvalidOperationException("callback boom"));
+                TaskCompletionSource<bool> tcs =
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+                cancellationToken.Register(() => throw new InvalidOperationException(message: "callback boom"));
                 return tcs.Task;
             }
         }
@@ -772,7 +879,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -798,7 +905,7 @@ namespace CoreAI.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -808,11 +915,13 @@ namespace CoreAI.Tests.EditMode
             {
                 for (int i = 0; i < 3; i++)
                 {
-                    await Task.Delay(ChunkGapMs, cancellationToken).ConfigureAwait(false);
+                    await Task.Delay(millisecondsDelay: ChunkGapMs, cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                     yield return new LlmStreamChunk { Text = "t" };
                 }
 
-                await Task.Delay(StallMs, cancellationToken).ConfigureAwait(false);
+                await Task.Delay(millisecondsDelay: StallMs, cancellationToken: cancellationToken)
+                    .ConfigureAwait(continueOnCapturedContext: false);
                 yield return new LlmStreamChunk { IsDone = true, Text = "never" };
             }
         }
@@ -829,11 +938,13 @@ namespace CoreAI.Tests.EditMode
             public async Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                TaskCompletionSource<bool> cancelledSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource<bool> cancelledSignal =
+                    new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
                 using CancellationTokenRegistration registration =
-                    cancellationToken.Register(() => cancelledSignal.TrySetResult(true));
-                await cancelledSignal.Task.ConfigureAwait(false);
-                await Task.Delay(DelayAfterCancelMs).ConfigureAwait(false);
+                    cancellationToken.Register(() => cancelledSignal.TrySetResult(result: true));
+                await cancelledSignal.Task.ConfigureAwait(continueOnCapturedContext: false);
+                await Task.Delay(millisecondsDelay: DelayAfterCancelMs)
+                    .ConfigureAwait(continueOnCapturedContext: false);
                 return new LlmCompletionResult { Ok = true, Content = "recovered-after-deadline" };
             }
         }
@@ -848,8 +959,9 @@ namespace CoreAI.Tests.EditMode
             {
                 CancellationTokenSource ownReasons = new();
                 ownReasons.Cancel();
-                throw new OperationCanceledException("inner client cancelled for its own reasons", null,
-                    ownReasons.Token);
+                throw new OperationCanceledException(message: "inner client cancelled for its own reasons",
+                    innerException: null,
+                    token: ownReasons.Token);
             }
         }
 
@@ -863,9 +975,8 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
                 if (DelayMs > 0)
-                {
-                    await Task.Delay(DelayMs, cancellationToken).ConfigureAwait(false);
-                }
+                    await Task.Delay(millisecondsDelay: DelayMs, cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
 
                 return Result;
             }
@@ -876,9 +987,8 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 if (DelayMs > 0)
-                {
-                    await Task.Delay(DelayMs, cancellationToken).ConfigureAwait(false);
-                }
+                    await Task.Delay(millisecondsDelay: DelayMs, cancellationToken: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
 
                 yield return new LlmStreamChunk { Text = StreamText };
                 yield return new LlmStreamChunk { IsDone = true };
@@ -889,7 +999,7 @@ namespace CoreAI.Tests.EditMode
         {
             private static readonly LlmToolCallTrace[] Traces =
             {
-                new("mutator", true, 1d, "native", "done")
+                new(name: "mutator", success: true, durationMs: 1d, source: "native", detail: "done")
             };
 
             public async Task<LlmCompletionResult> CompleteAsync(
@@ -898,7 +1008,8 @@ namespace CoreAI.Tests.EditMode
             {
                 try
                 {
-                    await InlineCancellationAsync(cancellationToken).ConfigureAwait(false);
+                    await InlineCancellationAsync(token: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -922,7 +1033,8 @@ namespace CoreAI.Tests.EditMode
             {
                 try
                 {
-                    await InlineCancellationAsync(cancellationToken).ConfigureAwait(false);
+                    await InlineCancellationAsync(token: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -966,7 +1078,8 @@ namespace CoreAI.Tests.EditMode
             {
                 try
                 {
-                    await InlineCancellationAsync(cancellationToken).ConfigureAwait(false);
+                    await InlineCancellationAsync(token: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -982,7 +1095,8 @@ namespace CoreAI.Tests.EditMode
             {
                 try
                 {
-                    await InlineCancellationAsync(cancellationToken).ConfigureAwait(false);
+                    await InlineCancellationAsync(token: cancellationToken)
+                        .ConfigureAwait(continueOnCapturedContext: false);
                 }
                 catch (OperationCanceledException)
                 {

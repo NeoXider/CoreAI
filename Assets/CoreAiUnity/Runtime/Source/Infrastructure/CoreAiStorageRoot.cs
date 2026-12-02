@@ -43,7 +43,7 @@ namespace CoreAI.Infrastructure
 
         /// <summary>The <c>CoreAI</c> data folder under <see cref="PersistentDataRoot"/>.</summary>
         public static string CoreAiDirectory =>
-            Path.Combine(PersistentDataRoot, CoreAiPersistentPaths.RootFolderName);
+            Path.Combine(path1: PersistentDataRoot, path2: CoreAiPersistentPaths.RootFolderName);
 
         /// <summary>True while at least one <see cref="Override"/> scope is active.</summary>
         public static bool IsOverridden => _overrideRoot != null;
@@ -63,36 +63,27 @@ namespace CoreAI.Infrastructure
         /// </exception>
         public static string Combine(params string[] segments)
         {
-            if (segments == null)
-            {
-                throw new ArgumentNullException(nameof(segments));
-            }
+            if (segments == null) throw new ArgumentNullException(paramName: nameof(segments));
 
             string path = CoreAiDirectory;
             foreach (string segment in segments)
             {
-                if (string.IsNullOrWhiteSpace(segment))
-                {
-                    throw new ArgumentException("A storage path segment must not be empty.", nameof(segments));
-                }
+                if (string.IsNullOrWhiteSpace(value: segment))
+                    throw new ArgumentException(message: "A storage path segment must not be empty.",
+                        paramName: nameof(segments));
 
-                if (Path.IsPathRooted(segment))
-                {
+                if (Path.IsPathRooted(path: segment))
                     throw new ArgumentException(
-                        $"A storage path segment must be relative, but '{segment}' is rooted.", nameof(segments));
-                }
+                        message: $"A storage path segment must be relative, but '{segment}' is rooted.",
+                        paramName: nameof(segments));
 
                 foreach (string part in segment.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-                {
                     if (part == "." || part == "..")
-                    {
                         throw new ArgumentException(
-                            $"A storage path segment must not contain traversal parts: '{segment}'.",
-                            nameof(segments));
-                    }
-                }
+                            message: $"A storage path segment must not contain traversal parts: '{segment}'.",
+                            paramName: nameof(segments));
 
-                path = Path.Combine(path, segment);
+                path = Path.Combine(path1: path, path2: segment);
             }
 
             return path;
@@ -108,11 +99,11 @@ namespace CoreAI.Infrastructure
         /// <exception cref="ArgumentException">The path is empty, relative or contains traversal parts.</exception>
         public static IDisposable Override(string rootDirectory)
         {
-            string normalized = NormalizeRoot(rootDirectory);
-            OverrideScope scope = new(normalized);
+            string normalized = NormalizeRoot(rootDirectory: rootDirectory);
+            OverrideScope scope = new(root: normalized);
             lock (Gate)
             {
-                Scopes.Add(scope);
+                Scopes.Add(item: scope);
                 _overrideRoot = normalized;
             }
 
@@ -121,30 +112,23 @@ namespace CoreAI.Infrastructure
 
         private static string NormalizeRoot(string rootDirectory)
         {
-            if (string.IsNullOrWhiteSpace(rootDirectory))
-            {
-                throw new ArgumentException("The storage root must be a non-empty absolute directory.",
-                    nameof(rootDirectory));
-            }
+            if (string.IsNullOrWhiteSpace(value: rootDirectory))
+                throw new ArgumentException(message: "The storage root must be a non-empty absolute directory.",
+                    paramName: nameof(rootDirectory));
 
             string trimmed = rootDirectory.Trim();
-            if (!Path.IsPathFullyQualified(trimmed))
-            {
-                throw new ArgumentException($"The storage root must be an absolute directory: '{trimmed}'.",
-                    nameof(rootDirectory));
-            }
+            if (!Path.IsPathFullyQualified(path: trimmed))
+                throw new ArgumentException(message: $"The storage root must be an absolute directory: '{trimmed}'.",
+                    paramName: nameof(rootDirectory));
 
             foreach (string part in trimmed.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
-            {
                 if (part == "." || part == "..")
-                {
                     throw new ArgumentException(
-                        $"The storage root must not contain traversal parts: '{trimmed}'.", nameof(rootDirectory));
-                }
-            }
+                        message: $"The storage root must not contain traversal parts: '{trimmed}'.",
+                        paramName: nameof(rootDirectory));
 
-            string full = Path.GetFullPath(trimmed);
-            string pathRoot = Path.GetPathRoot(full) ?? string.Empty;
+            string full = Path.GetFullPath(path: trimmed);
+            string pathRoot = Path.GetPathRoot(path: full) ?? string.Empty;
             return full.Length > pathRoot.Length
                 ? full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                 : full;
@@ -154,12 +138,9 @@ namespace CoreAI.Infrastructure
         {
             lock (Gate)
             {
-                if (!Scopes.Remove(scope))
-                {
-                    return;
-                }
+                if (!Scopes.Remove(item: scope)) return;
 
-                _overrideRoot = Scopes.Count > 0 ? Scopes[Scopes.Count - 1].Root : null;
+                _overrideRoot = Scopes.Count > 0 ? Scopes[index: Scopes.Count - 1].Root : null;
             }
         }
 
@@ -176,13 +157,10 @@ namespace CoreAI.Infrastructure
 
             public void Dispose()
             {
-                if (_disposed)
-                {
-                    return;
-                }
+                if (_disposed) return;
 
                 _disposed = true;
-                Release(this);
+                Release(scope: this);
             }
         }
     }

@@ -11,7 +11,7 @@ namespace CoreAI.Infrastructure.Llm
     /// <summary>
     /// Disables LLMUnity components when no local model is configured.
     /// </summary>
-    [DefaultExecutionOrder(-1000)]
+    [DefaultExecutionOrder(order: -1000)]
     [DisallowMultipleComponent]
     public sealed class LlmUnityAutoDisableIfNoModel : MonoBehaviour
     {
@@ -60,10 +60,8 @@ namespace CoreAI.Infrastructure.Llm
         {
             CoreAILifetimeScope scope = FindAnyObjectByType<CoreAILifetimeScope>();
             if (scope != null && scope.Container != null &&
-                scope.Container.TryResolve<IGameLogger>(out IGameLogger log))
-            {
+                scope.Container.TryResolve<IGameLogger>(resolved: out IGameLogger log))
                 return log;
-            }
 
             return GameLoggerUnscopedFallback.Instance;
         }

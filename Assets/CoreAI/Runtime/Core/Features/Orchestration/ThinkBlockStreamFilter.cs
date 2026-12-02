@@ -3,252 +3,125 @@ using System.Text;
 
 namespace CoreAI.Ai
 {
-    /// <summary>
-    /// Stateful stream filter that removes hidden <think> blocks from model output.
-    /// </summary>
+    /// <summary>Separates inline reasoning from visible text while preserving Markdown code.</summary>
     public sealed class ThinkBlockStreamFilter
     {
         private const string OpenTag = "<think>";
         private const string CloseTag = "</think>";
 
-        private readonly StringBuilder _buffer = new();
+        private readonly bool _allowOrphanClose;
+        private readonly StringBuilder _prefix = new();
+        private string _tag = "";
         private bool _insideThink;
+        private bool _prefixResolved;
+        private int _codeTicks;
+        private int _tickRun;
 
         /// <summary>
-        /// Whether at least one visible character of this stream has already been shown.
-        /// <para>
-        /// A lone <c>&lt;/think&gt;</c> with no opening tag hides the text in front of it only BEFORE the
-        /// first visible output: models that stream their reasoning without a <c>&lt;think&gt;</c> do so at
-        /// the start of the answer. Once text is already on screen there is nothing to hide - and the held
-        /// remainder of a chunk must not be hidden either, otherwise the result depends on where the
-        /// provider cut the stream: "Answer: yes." + " More &lt;" + "/think&gt;" lost the " More ", while
-        /// the very same string delivered as one chunk did not.
-        /// </para>
+        /// Creates a filter. For dialects with an implicit opening tag, the initial text stays pending until
+        /// an opening tag, a closing tag or the end of the response determines its channel.
         /// </summary>
-        private bool _visibleShown;
+        public ThinkBlockStreamFilter(bool allowOrphanClose = true)
+        {
+            _allowOrphanClose = allowOrphanClose;
+            Reset();
+        }
 
-        /// <summary>
-        /// Optional sink receiving the hidden reasoning text the moment it is suppressed from the
-        /// visible stream, so hosts can show a live "thinking" section instead of losing the span.
-        /// Null (the default) preserves the original suppress-only behavior.
-        /// </summary>
+        /// <summary>Receives the spans that belong to hidden reasoning.</summary>
         public Action<string> ReasoningSink { get; set; }
 
-        /// <summary>Clears buffered partial tags and exits any active hidden-thought block.</summary>
+        /// <summary>Clears the current message and restores the configured dialect.</summary>
         public void Reset()
         {
-            _buffer.Clear();
+            _prefix.Clear();
+            _tag = "";
             _insideThink = false;
-            _visibleShown = false;
+            _prefixResolved = !_allowOrphanClose;
+            _codeTicks = 0;
+            _tickRun = 0;
         }
 
-        /// <summary>Forwards one suppressed reasoning span to <see cref="ReasoningSink"/>, if set.</summary>
-        private void EmitReasoning(string hidden)
-        {
-            if (!string.IsNullOrEmpty(hidden))
-            {
-                ReasoningSink?.Invoke(hidden);
-            }
-        }
-
-        /// <summary>
-        /// Processes one streaming text chunk and returns only text that is safe to display.
-        /// </summary>
-        /// <remarks>
-        /// The filter preserves partial <c>&lt;think&gt;</c> and <c>&lt;/think&gt;</c> tags across
-        /// chunk boundaries so hidden reasoning is not leaked when providers split tokens mid-tag.
-        /// A held tail that never turned into a tag is released by <see cref="Flush"/> - calling it at the
-        /// end of the stream is mandatory, otherwise the answer "the comparison operator: &lt;" loses its
-        /// last character.
-        /// </remarks>
+        /// <summary>Returns the visible text whose channel has been determined.</summary>
         public string ProcessChunk(string chunk)
         {
-            if (string.IsNullOrEmpty(chunk))
-            {
-                return string.Empty;
-            }
+            if (string.IsNullOrEmpty(value: chunk)) return "";
+            if (_prefixResolved && !_insideThink && _tag.Length == 0 && _tickRun == 0 &&
+                chunk.IndexOf(value: '<') < 0 && chunk.IndexOf(value: '`') < 0)
+                return chunk;
 
-            _buffer.Append(chunk);
-            string buf = _buffer.ToString();
             StringBuilder visible = new();
-
-            while (buf.Length > 0)
+            StringBuilder hidden = new();
+            for (int i = 0; i < chunk.Length; i++)
             {
-                if (_insideThink)
+                char ch = chunk[index: i];
+                if (_tag.Length > 0)
                 {
-                    int closeIdx = buf.IndexOf(CloseTag, StringComparison.OrdinalIgnoreCase);
-                    if (closeIdx >= 0)
+                    string candidate = _tag + ch;
+                    bool opens = !_insideThink && OpenTag.StartsWith(value: candidate,
+                        comparisonType: StringComparison.OrdinalIgnoreCase);
+                    bool closes = CloseTag.StartsWith(value: candidate, comparisonType: StringComparison.OrdinalIgnoreCase);
+                    if (opens || closes)
                     {
-                        EmitReasoning(buf.Substring(0, closeIdx));
-                        _insideThink = false;
-                        buf = buf.Substring(closeIdx + CloseTag.Length);
-                    }
-                    else
-                    {
-                        // WHY: Keep only a possible closing-tag prefix; all other hidden text stays suppressed.
-                        string keptTail = KeepTailForPossibleTag(buf, CloseTag);
-                        EmitReasoning(buf.Substring(0, buf.Length - keptTail.Length));
-                        _buffer.Clear();
-                        _buffer.Append(keptTail);
-                        return Publish(visible);
-                    }
-                }
-                else
-                {
-                    int openIdx = buf.IndexOf(OpenTag, StringComparison.OrdinalIgnoreCase);
-                    int closeIdx = buf.IndexOf(CloseTag, StringComparison.OrdinalIgnoreCase);
-                    if (closeIdx >= 0 && (openIdx < 0 || closeIdx < openIdx))
-                    {
-                        string beforeClose = buf.Substring(0, closeIdx);
-                        if (_visibleShown || visible.Length > 0)
+                        _tag = candidate;
+                        if ((opens && candidate.Length == OpenTag.Length) ||
+                            (closes && candidate.Length == CloseTag.Length))
                         {
-                            // WHY: visible text has already gone to the learner, so this is not reasoning
-                            // but a stray tag: drop the tag itself, the text around it is a normal answer.
-                            visible.Append(beforeClose);
-                        }
-                        else
-                        {
-                            // WHY: Some OpenAI-compatible reasoning models stream hidden thought text without
-                            // the opening tag but still include </think> before the visible answer.
-                            // Treat the buffered prefix as hidden and resume after the orphan close tag.
-                            EmitReasoning(beforeClose);
-                        }
+                            if (!_prefixResolved)
+                            {
+                                if (opens) visible.Append(value: _prefix);
+                                else hidden.Append(value: _prefix);
+                                _prefix.Clear();
+                                _prefixResolved = true;
+                            }
 
-                        buf = buf.Substring(closeIdx + CloseTag.Length);
+                            _insideThink = opens;
+                            _tag = "";
+                        }
                         continue;
                     }
 
-                    if (openIdx >= 0)
-                    {
-                        if (openIdx > 0)
-                        {
-                            visible.Append(buf, 0, openIdx);
-                        }
-
-                        _insideThink = true;
-                        buf = buf.Substring(openIdx + OpenTag.Length);
-                    }
-                    else
-                    {
-                        // WHY: Hold a possible tag until the next chunk proves whether it is real.
-                        int lastLt = buf.LastIndexOf('<');
-                        if (lastLt >= 0)
-                        {
-                            string possibleTag = buf.Substring(lastLt);
-                            bool mayBecomeClose = IsPrefixOf(possibleTag, CloseTag);
-                            bool mayBecomeOpen = IsPrefixOf(possibleTag, OpenTag);
-                            if (mayBecomeClose && !_visibleShown && visible.Length == 0)
-                            {
-                                // WHY: nothing has been shown yet, and all the accumulated text may turn
-                                // out to be reasoning in front of a lone </think> - hold all of it.
-                                _buffer.Clear();
-                                _buffer.Append(buf);
-                                return string.Empty;
-                            }
-
-                            if (mayBecomeClose || mayBecomeOpen)
-                            {
-                                if (lastLt > 0)
-                                {
-                                    visible.Append(buf, 0, lastLt);
-                                }
-
-                                _buffer.Clear();
-                                _buffer.Append(possibleTag);
-                                return Publish(visible);
-                            }
-                        }
-
-                        visible.Append(buf);
-                        buf = string.Empty;
-                    }
+                    Destination(visible: visible, hidden: hidden).Append(value: _tag);
+                    _tag = "";
                 }
+
+                if (!_insideThink && ch == '`')
+                {
+                    _tickRun++;
+                    Destination(visible: visible, hidden: hidden).Append(value: ch);
+                    continue;
+                }
+
+                if (_tickRun > 0)
+                {
+                    if (_codeTicks == 0) _codeTicks = _tickRun;
+                    else if (_tickRun == _codeTicks || (_codeTicks >= 3 && _tickRun >= _codeTicks))
+                        _codeTicks = 0;
+                    _tickRun = 0;
+                }
+
+                if (ch == '<' && _codeTicks == 0) _tag = "<";
+                else Destination(visible: visible, hidden: hidden).Append(value: ch);
             }
 
-            _buffer.Clear();
-            return Publish(visible);
-        }
-
-        /// <summary>
-        /// Returns any buffered visible tail at the end of a stream.
-        /// </summary>
-        /// <remarks>
-        /// The tail was held only because it COULD have become a tag. The stream ended and it did not, so
-        /// it is ordinary answer text: a "2 &lt;" at the end of a Python teacher's reply is no worse than
-        /// "2 &lt; 3". Hiding it as an "unfinished tag" means losing a legitimate character for the sake of
-        /// a case that never happened.
-        /// </remarks>
-        public string Flush()
-        {
-            if (_insideThink)
-            {
-                // WHY: End-of-stream inside an unclosed think block: the buffered tail is still
-                // hidden reasoning (never visible), so surface it to the sink before dropping it.
-                EmitReasoning(_buffer.ToString());
-                _buffer.Clear();
-                return string.Empty;
-            }
-
-            string tail = _buffer.ToString();
-            _buffer.Clear();
-            if (tail.Length > 0)
-            {
-                _visibleShown = true;
-            }
-
-            return tail;
-        }
-
-        /// <summary>Releases the accumulated visible text and records that the learner has now seen it.</summary>
-        private string Publish(StringBuilder visible)
-        {
-            if (visible.Length > 0)
-            {
-                _visibleShown = true;
-            }
-
+            if (hidden.Length > 0) ReasoningSink?.Invoke(obj: hidden.ToString());
             return visible.ToString();
         }
 
-        /// <summary>
-        /// Keeps the longest suffix that may become the requested tag when the next chunk arrives.
-        /// </summary>
-        private static string KeepTailForPossibleTag(string buf, string tag)
+        /// <summary>Returns undecided text as visible at EOF, or sends it to the reasoning channel inside a block.</summary>
+        public string Flush()
         {
-            int maxKeep = Math.Min(tag.Length - 1, buf.Length);
-            for (int keep = maxKeep; keep > 0; keep--)
-            {
-                string tail = buf.Substring(buf.Length - keep);
-                if (IsPrefixOf(tail, tag))
-                {
-                    return tail;
-                }
-            }
-
-            return string.Empty;
+            string tail = _prefix.ToString() + _tag;
+            bool hidden = _insideThink;
+            Reset();
+            if (!hidden) return tail;
+            if (tail.Length > 0) ReasoningSink?.Invoke(obj: tail);
+            return "";
         }
 
-        /// <summary>
-        /// Case-insensitive ordinal prefix check for small protocol tags.
-        /// </summary>
-        private static bool IsPrefixOf(string candidate, string full)
+        private StringBuilder Destination(StringBuilder visible, StringBuilder hidden)
         {
-            if (string.IsNullOrEmpty(candidate) || candidate.Length > full.Length)
-            {
-                return false;
-            }
-
-            for (int i = 0; i < candidate.Length; i++)
-            {
-                char a = char.ToLowerInvariant(candidate[i]);
-                char b = char.ToLowerInvariant(full[i]);
-                if (a != b)
-                {
-                    return false;
-                }
-            }
-
-            return true;
+            if (_insideThink) return hidden;
+            return _prefixResolved ? visible : _prefix;
         }
     }
 }

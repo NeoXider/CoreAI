@@ -33,7 +33,7 @@ namespace CoreAI.Infrastructure.Llm
                     "runs here because CoreAI builds the whole prompt and calls Chat(addToHistory: false).");
             }
 
-            // WHY: CoreAI owns conversation-context management (LlmAssistedConversationContextManager builds
+            // WHY: CoreAI owns conversation-context management (CheckpointConversationContextManager builds
             // the whole prompt and calls Chat(addToHistory: false)), so LLMUnity's own overflow handling
             // has no history to act on. Force it to None so it can never silently truncate/summarize
             // behind CoreAI's back and so the Inspector no longer implies LLMUnity manages the context -

@@ -15,19 +15,19 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void AllPeers_HostPeer_CanRunAiTasks()
         {
-            TestPeer peer = new(true, false);
-            NetworkedAuthorityHost host = new(peer, AiNetworkExecutionPolicy.AllPeers);
+            TestPeer peer = new(isHost: true, isPureClient: false);
+            NetworkedAuthorityHost host = new(peer: peer, policy: AiNetworkExecutionPolicy.AllPeers);
 
-            Assert.IsTrue(host.CanRunAiTasks);
+            Assert.IsTrue(condition: host.CanRunAiTasks);
         }
 
         [Test]
         public void AllPeers_ClientPeer_CanRunAiTasks()
         {
-            TestPeer peer = new(false, true);
-            NetworkedAuthorityHost host = new(peer, AiNetworkExecutionPolicy.AllPeers);
+            TestPeer peer = new(isHost: false, isPureClient: true);
+            NetworkedAuthorityHost host = new(peer: peer, policy: AiNetworkExecutionPolicy.AllPeers);
 
-            Assert.IsTrue(host.CanRunAiTasks);
+            Assert.IsTrue(condition: host.CanRunAiTasks);
         }
 
         #endregion
@@ -37,19 +37,19 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void HostOnly_HostPeer_CanRunAiTasks()
         {
-            TestPeer peer = new(true, false);
-            NetworkedAuthorityHost host = new(peer, AiNetworkExecutionPolicy.HostOnly);
+            TestPeer peer = new(isHost: true, isPureClient: false);
+            NetworkedAuthorityHost host = new(peer: peer, policy: AiNetworkExecutionPolicy.HostOnly);
 
-            Assert.IsTrue(host.CanRunAiTasks);
+            Assert.IsTrue(condition: host.CanRunAiTasks);
         }
 
         [Test]
         public void HostOnly_ClientPeer_CannotRunAiTasks()
         {
-            TestPeer peer = new(false, true);
-            NetworkedAuthorityHost host = new(peer, AiNetworkExecutionPolicy.HostOnly);
+            TestPeer peer = new(isHost: false, isPureClient: true);
+            NetworkedAuthorityHost host = new(peer: peer, policy: AiNetworkExecutionPolicy.HostOnly);
 
-            Assert.IsFalse(host.CanRunAiTasks);
+            Assert.IsFalse(condition: host.CanRunAiTasks);
         }
 
         #endregion
@@ -59,19 +59,19 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void ClientPeersOnly_ClientPeer_CanRunAiTasks()
         {
-            TestPeer peer = new(false, true);
-            NetworkedAuthorityHost host = new(peer, AiNetworkExecutionPolicy.ClientPeersOnly);
+            TestPeer peer = new(isHost: false, isPureClient: true);
+            NetworkedAuthorityHost host = new(peer: peer, policy: AiNetworkExecutionPolicy.ClientPeersOnly);
 
-            Assert.IsTrue(host.CanRunAiTasks);
+            Assert.IsTrue(condition: host.CanRunAiTasks);
         }
 
         [Test]
         public void ClientPeersOnly_HostPeer_CannotRunAiTasks()
         {
-            TestPeer peer = new(true, false);
-            NetworkedAuthorityHost host = new(peer, AiNetworkExecutionPolicy.ClientPeersOnly);
+            TestPeer peer = new(isHost: true, isPureClient: false);
+            NetworkedAuthorityHost host = new(peer: peer, policy: AiNetworkExecutionPolicy.ClientPeersOnly);
 
-            Assert.IsFalse(host.CanRunAiTasks);
+            Assert.IsFalse(condition: host.CanRunAiTasks);
         }
 
         #endregion
@@ -82,7 +82,7 @@ namespace CoreAI.Tests.EditMode
         public void Constructor_NullPeer_ThrowsArgumentNullException()
         {
             Assert.Throws<ArgumentNullException>(() =>
-                new NetworkedAuthorityHost(null, AiNetworkExecutionPolicy.AllPeers));
+                new NetworkedAuthorityHost(peer: null, policy: AiNetworkExecutionPolicy.AllPeers));
         }
 
         #endregion

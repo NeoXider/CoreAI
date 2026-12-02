@@ -28,7 +28,7 @@ namespace CoreAI.Chat
         private Sprite _avatarSprite;
         private string _messageText = "Message text";
 
-        [UxmlAttribute("is-user")]
+        [UxmlAttribute(name: "is-user")]
         public bool IsUser
         {
             get => _isUser;
@@ -39,18 +39,18 @@ namespace CoreAI.Chat
             }
         }
 
-        [UxmlAttribute("avatar-sprite")]
+        [UxmlAttribute(name: "avatar-sprite")]
         public Sprite AvatarSprite
         {
             get => _avatarSprite;
             set
             {
                 _avatarSprite = value;
-                _avatar.style.backgroundImage = value != null ? Background.FromSprite(value) : default;
+                _avatar.style.backgroundImage = value != null ? Background.FromSprite(s: value) : default;
             }
         }
 
-        [UxmlAttribute("message-text")]
+        [UxmlAttribute(name: "message-text")]
         public string MessageText
         {
             get => _messageText;
@@ -66,37 +66,37 @@ namespace CoreAI.Chat
         public CoreAiChatMessageBubbleElement()
         {
             name = "coreai-message-row";
-            AddToClassList("coreai-message-row");
-            AddToClassList("coreai-ai-row");
+            AddToClassList(className: "coreai-message-row");
+            AddToClassList(className: "coreai-ai-row");
 
             _avatar = new VisualElement { name = "coreai-message-avatar" };
-            _avatar.AddToClassList("coreai-avatar");
-            _avatar.AddToClassList("coreai-ai-avatar");
+            _avatar.AddToClassList(className: "coreai-avatar");
+            _avatar.AddToClassList(className: "coreai-ai-avatar");
 
             _contentSlot = new VisualElement { name = "coreai-message-content-slot" };
-            _contentSlot.AddToClassList("coreai-message-content-slot");
+            _contentSlot.AddToClassList(className: "coreai-message-content-slot");
 
-            _messageLabel = new Label(_messageText)
+            _messageLabel = new Label(text: _messageText)
             {
                 name = "coreai-message-text"
             };
-            _messageLabel.AddToClassList("coreai-chat-message");
-            _messageLabel.AddToClassList("coreai-ai-message");
-            _contentSlot.Add(_messageLabel);
+            _messageLabel.AddToClassList(className: "coreai-chat-message");
+            _messageLabel.AddToClassList(className: "coreai-ai-message");
+            _contentSlot.Add(child: _messageLabel);
 
-            Add(_avatar);
-            Add(_contentSlot);
+            Add(child: _avatar);
+            Add(child: _contentSlot);
         }
 
         private void ApplySide()
         {
-            RemoveFromClassList("coreai-user-row");
-            RemoveFromClassList("coreai-ai-row");
-            AddToClassList(_isUser ? "coreai-user-row" : "coreai-ai-row");
+            RemoveFromClassList(className: "coreai-user-row");
+            RemoveFromClassList(className: "coreai-ai-row");
+            AddToClassList(className: _isUser ? "coreai-user-row" : "coreai-ai-row");
 
-            _messageLabel.RemoveFromClassList("coreai-user-message");
-            _messageLabel.RemoveFromClassList("coreai-ai-message");
-            _messageLabel.AddToClassList(_isUser ? "coreai-user-message" : "coreai-ai-message");
+            _messageLabel.RemoveFromClassList(className: "coreai-user-message");
+            _messageLabel.RemoveFromClassList(className: "coreai-ai-message");
+            _messageLabel.AddToClassList(className: _isUser ? "coreai-user-message" : "coreai-ai-message");
 
             _avatar.style.display = _isUser ? DisplayStyle.None : DisplayStyle.Flex;
         }

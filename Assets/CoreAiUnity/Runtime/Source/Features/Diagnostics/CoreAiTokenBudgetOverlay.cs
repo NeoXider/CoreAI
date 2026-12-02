@@ -17,23 +17,23 @@ namespace CoreAI.Diagnostics
     [ExecuteAlways]
     public sealed class CoreAiTokenBudgetOverlay : MonoBehaviour
     {
-        [Header("Display Settings")]
-        [Tooltip("Show or hide the overlay window.")]
+        [Header(header: "Display Settings")]
+        [Tooltip(tooltip: "Show or hide the overlay window.")]
         [SerializeField]
         private bool _showOverlay = true;
 
-        [Tooltip("Hotkey that toggles the overlay at runtime. Set to None to disable the hotkey.")]
+        [Tooltip(tooltip: "Hotkey that toggles the overlay at runtime. Set to None to disable the hotkey.")]
         [SerializeField]
         private KeyCode _toggleKey = KeyCode.F10;
 
-        [Tooltip("Rolling window length in seconds for the request-load indicator.")]
+        [Tooltip(tooltip: "Rolling window length in seconds for the request-load indicator.")]
         [SerializeField]
-        [Min(1f)]
+        [Min(min: 1f)]
         private float _rollingWindowSeconds = 60f;
 
         private TokenBudgetRuntimeSource _source;
 
-        private Rect _windowRect = new(10, 300, 380, 260);
+        private Rect _windowRect = new(x: 10, y: 300, width: 380, height: 260);
         private GUIStyle _headerStyle;
         private GUIStyle _valueStyle;
         private GUIStyle _alertStyle;
@@ -78,45 +78,30 @@ namespace CoreAI.Diagnostics
 
         private TokenBudgetRuntimeSource GetOrCreateSource()
         {
-            return _source ??= new TokenBudgetRuntimeSource(_rollingWindowSeconds);
+            return _source ??= new TokenBudgetRuntimeSource(windowSeconds: _rollingWindowSeconds);
         }
 
         private void Update()
         {
-            if (!Application.isPlaying)
-            {
-                return;
-            }
+            if (!Application.isPlaying) return;
 
-            if (IsToggleKeyPressedThisFrame())
-            {
-                _showOverlay = !_showOverlay;
-            }
+            if (IsToggleKeyPressedThisFrame()) _showOverlay = !_showOverlay;
 
             GetOrCreateSource().TickResolve();
         }
 
         private bool IsToggleKeyPressedThisFrame()
         {
-            if (_toggleKey == KeyCode.None)
-            {
-                return false;
-            }
+            if (_toggleKey == KeyCode.None) return false;
 #if ENABLE_LEGACY_INPUT_MANAGER
-            if (Input.GetKeyDown(_toggleKey))
-            {
-                return true;
-            }
+            if (Input.GetKeyDown(key: _toggleKey)) return true;
 #endif
 #if ENABLE_INPUT_SYSTEM && (COREAI_HAS_INPUT_SYSTEM || UNITY_6000_7_OR_NEWER)
             Keyboard kb = Keyboard.current;
             if (kb != null)
             {
-                Key key = ToInputSystemKey(_toggleKey);
-                if (key != Key.None && kb[key].wasPressedThisFrame)
-                {
-                    return true;
-                }
+                Key key = ToInputSystemKey(keyCode: _toggleKey);
+                if (key != Key.None && kb[key: key].wasPressedThisFrame) return true;
             }
 #endif
             return false;
@@ -154,27 +139,24 @@ namespace CoreAI.Diagnostics
 
         private void InitStyles()
         {
-            if (_stylesInitialized)
-            {
-                return;
-            }
+            if (_stylesInitialized) return;
 
-            _headerStyle = new GUIStyle(GUI.skin.label)
+            _headerStyle = new GUIStyle(other: GUI.skin.label)
             {
                 fontStyle = FontStyle.Bold,
                 fontSize = 14,
-                normal = { textColor = new Color(0.3f, 0.8f, 1f) }
+                normal = { textColor = new Color(r: 0.3f, g: 0.8f, b: 1f) }
             };
-            _valueStyle = new GUIStyle(GUI.skin.label)
+            _valueStyle = new GUIStyle(other: GUI.skin.label)
             {
                 fontSize = 12,
                 normal = { textColor = Color.white }
             };
-            _alertStyle = new GUIStyle(GUI.skin.label)
+            _alertStyle = new GUIStyle(other: GUI.skin.label)
             {
                 fontStyle = FontStyle.Bold,
                 fontSize = 12,
-                normal = { textColor = new Color(1f, 0.3f, 0.3f) }
+                normal = { textColor = new Color(r: 1f, g: 0.3f, b: 0.3f) }
             };
 
             _stylesInitialized = true;
@@ -182,50 +164,46 @@ namespace CoreAI.Diagnostics
 
         private void OnGUI()
         {
-            if (!_showOverlay)
-            {
-                return;
-            }
+            if (!_showOverlay) return;
 
             InitStyles();
 
-            _windowRect = GUI.Window(98766, _windowRect, DrawWindow, "CoreAI - Token Budget");
+            _windowRect = GUI.Window(id: 98766, clientRect: _windowRect, func: DrawWindow,
+                text: "CoreAI - Token Budget");
         }
 
         private void DrawWindow(int id)
         {
-            if (GUI.Button(new Rect(_windowRect.width - 58f, 2f, 52f, 18f), "Hide"))
-            {
-                _showOverlay = false;
-            }
+            if (GUI.Button(position: new Rect(x: _windowRect.width - 58f, y: 2f, width: 52f, height: 18f),
+                    text: "Hide")) _showOverlay = false;
 
             TokenBudgetRuntimeSource source = GetOrCreateSource();
 
             if (!Application.isPlaying || !source.IsResolved)
             {
-                GUILayout.Label("no service", _alertStyle);
+                GUILayout.Label(text: "no service", style: _alertStyle);
                 GUILayout.Label(
-                    Application.isPlaying
+                    text: Application.isPlaying
                         ? "  Waiting for CoreAILifetimeScope..."
                         : "  Enter Play Mode with a CoreAILifetimeScope in the scene.",
-                    _valueStyle);
-                GUI.DragWindow(new Rect(0, 0, _windowRect.width, 22f));
+                    style: _valueStyle);
+                GUI.DragWindow(position: new Rect(x: 0, y: 0, width: _windowRect.width, height: 22f));
                 return;
             }
 
-            RefreshViewModelIfDue(source);
+            RefreshViewModelIfDue(source: source);
 
-            GUILayout.Label("Tokens", _headerStyle);
-            GUILayout.Label(_tokensText, _valueStyle);
+            GUILayout.Label(text: "Tokens", style: _headerStyle);
+            GUILayout.Label(text: _tokensText, style: _valueStyle);
 
-            GUILayout.Label("Cost", _headerStyle);
-            GUILayout.Label(_costText, _valueStyle);
+            GUILayout.Label(text: "Cost", style: _headerStyle);
+            GUILayout.Label(text: _costText, style: _valueStyle);
 
-            GUILayout.Label("Request Load", _headerStyle);
-            GUILayout.Label(_loadText, _nearLimitCached ? _alertStyle : _valueStyle);
+            GUILayout.Label(text: "Request Load", style: _headerStyle);
+            GUILayout.Label(text: _loadText, style: _nearLimitCached ? _alertStyle : _valueStyle);
 
-            GUILayout.Label(ToggleHintText, _valueStyle);
-            GUI.DragWindow(new Rect(0, 0, _windowRect.width, 22f));
+            GUILayout.Label(text: ToggleHintText, style: _valueStyle);
+            GUI.DragWindow(position: new Rect(x: 0, y: 0, width: _windowRect.width, height: 22f));
         }
 
         private string _toggleHintText;
@@ -262,32 +240,31 @@ namespace CoreAI.Diagnostics
         private void RefreshViewModelIfDue(TokenBudgetRuntimeSource source)
         {
             float now = Time.unscaledTime;
-            if (now - _lastViewModelRefreshTime < ViewModelRefreshIntervalSeconds)
-            {
-                return;
-            }
+            if (now - _lastViewModelRefreshTime < ViewModelRefreshIntervalSeconds) return;
 
             _lastViewModelRefreshTime = now;
 
             TokenBudgetCalculator calc = source.Calculator;
             double nowSeconds = source.NowSeconds;
 
-            _tokensText = Indent(TokenBudgetTextFormatter.FormatTokens(calc));
+            _tokensText = Indent(text: TokenBudgetTextFormatter.FormatTokens(calc: calc));
 
             double inPrice = source.Settings?.InputTokenPricePer1KUsd ?? 0f;
             double outPrice = source.Settings?.OutputTokenPricePer1KUsd ?? 0f;
-            _costText = Indent(TokenBudgetTextFormatter.FormatCost(calc, inPrice, outPrice));
+            _costText = Indent(text: TokenBudgetTextFormatter.FormatCost(calc: calc, inputPricePer1K: inPrice,
+                outputPricePer1K: outPrice));
 
             RateLimiterMetrics rate = source.ChatService?.GetRateLimiterMetrics() ?? default;
-            string loadText = TokenBudgetTextFormatter.FormatLoad(calc, rate, nowSeconds, out bool nearLimit);
-            _loadText = Indent(loadText);
+            string loadText = TokenBudgetTextFormatter.FormatLoad(calc: calc, rate: rate, nowSeconds: nowSeconds,
+                nearLimit: out bool nearLimit);
+            _loadText = Indent(text: loadText);
             _nearLimitCached = nearLimit;
         }
 
         /// <summary>Prefixes every line with two spaces to match the section headers.</summary>
         private static string Indent(string text)
         {
-            return string.IsNullOrEmpty(text) ? text : "  " + text.Replace("\n", "\n  ");
+            return string.IsNullOrEmpty(value: text) ? text : "  " + text.Replace(oldValue: "\n", newValue: "\n  ");
         }
     }
 }

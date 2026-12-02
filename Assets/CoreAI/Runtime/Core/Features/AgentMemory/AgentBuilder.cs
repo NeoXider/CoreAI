@@ -42,13 +42,16 @@ namespace CoreAI.Ai
         private readonly string _roleId;
         private readonly List<ILlmTool> _tools = new();
         private readonly List<SkillSet> _skills = new();
+        private readonly List<string> _toolProfiles = new();
         private string _systemPrompt;
         private bool _withPerRequestSystemPrompt;
 
         private AgentMode _mode = AgentMode.ToolsAndChat;
+        private bool _enforceMode;
 
         // WHY: Default chat history keeps agent continuity; callers can opt out to save prompt tokens.
         private bool _withChatHistory = true;
+        private bool _chatHistoryChosen;
         private int? _contextWindowTokens;
         private bool _persistChatHistory;
         private int _maxChatHistoryMessages = 30;
@@ -58,7 +61,7 @@ namespace CoreAI.Ai
         private int? _maxOutputTokens;
         private int? _maxToolCallRoundtrips;
         private string _llmProfileId = "";
-        private ToolResultMemoryPolicy _toolResultMemory = ToolResultMemoryPolicy.CompactSummary;
+        private ToolResultMemoryPolicy _toolResultMemory = ToolResultMemoryPolicy.Full;
         private float? _compactionTriggerRatio;
         private bool? _allowDuplicateToolCalls;
         private bool? _enableStreaming;
@@ -73,13 +76,16 @@ namespace CoreAI.Ai
         private ILuaScriptVersionStore _skillVersionStore;
         private bool _skillAuthoring;
         private bool _requireKnownSkillTools = true;
+        private SkillAuthoringLimits _skillAuthoringLimits;
         private ILlmAsyncMarshaler _asyncMarshaler;
 
         private readonly ICoreAISettings _settings;
 
         public AgentBuilder(string roleId, ICoreAISettings settings = null)
         {
-            _roleId = roleId ?? throw new ArgumentNullException(nameof(roleId));
+            if (string.IsNullOrWhiteSpace(value: roleId))
+                throw new ArgumentException(message: "A role id is required.", paramName: nameof(roleId));
+            _roleId = roleId;
             _settings = settings;
         }
 
@@ -100,19 +106,12 @@ namespace CoreAI.Ai
         /// </remarks>
         public AgentBuilder WithSystemPrompt(string prompt, SystemPromptWriteMode mode = SystemPromptWriteMode.Replace)
         {
-            if (prompt == null)
-            {
-                throw new ArgumentNullException(nameof(prompt));
-            }
+            if (prompt == null) throw new ArgumentNullException(paramName: nameof(prompt));
 
-            if (mode == SystemPromptWriteMode.Append && !string.IsNullOrWhiteSpace(_systemPrompt))
-            {
+            if (mode == SystemPromptWriteMode.Append && !string.IsNullOrWhiteSpace(value: _systemPrompt))
                 _systemPrompt = _systemPrompt.TrimEnd() + "\n\n" + prompt.Trim();
-            }
             else
-            {
                 _systemPrompt = prompt;
-            }
 
             return this;
         }
@@ -122,7 +121,7 @@ namespace CoreAI.Ai
         /// </summary>
         public AgentBuilder AppendSystemPrompt(string prompt)
         {
-            return WithSystemPrompt(prompt, SystemPromptWriteMode.Append);
+            return WithSystemPrompt(prompt: prompt, mode: SystemPromptWriteMode.Append);
         }
 
         /// <summary>
@@ -141,12 +140,9 @@ namespace CoreAI.Ai
         /// </summary>
         public AgentBuilder WithTool(ILlmTool tool)
         {
-            if (tool == null)
-            {
-                throw new ArgumentNullException(nameof(tool));
-            }
+            if (tool == null) throw new ArgumentNullException(paramName: nameof(tool));
 
-            _tools.Add(tool);
+            _tools.Add(item: tool);
             return this;
         }
 
@@ -156,12 +152,8 @@ namespace CoreAI.Ai
         public AgentBuilder WithTools(IEnumerable<ILlmTool> tools)
         {
             if (tools != null)
-            {
                 foreach (ILlmTool tool in tools)
-                {
-                    _tools.Add(tool);
-                }
-            }
+                    _tools.Add(item: tool);
 
             return this;
         }
@@ -192,13 +184,10 @@ namespace CoreAI.Ai
         /// </example>
         public AgentBuilder WithSkill(SkillSet skill)
         {
-            if (skill == null)
-            {
-                throw new ArgumentNullException(nameof(skill));
-            }
+            if (skill == null) throw new ArgumentNullException(paramName: nameof(skill));
 
             // WHY: Skill tools are routed through call_skill_tool to keep the prompt surface small.
-            _skills.Add(skill);
+            _skills.Add(item: skill);
 
             return this;
         }
@@ -209,15 +198,9 @@ namespace CoreAI.Ai
         public AgentBuilder WithSkills(params SkillSet[] skills)
         {
             if (skills != null)
-            {
                 foreach (SkillSet skill in skills)
-                {
                     if (skill != null)
-                    {
-                        WithSkill(skill);
-                    }
-                }
-            }
+                        WithSkill(skill: skill);
 
             return this;
         }
@@ -243,15 +226,18 @@ namespace CoreAI.Ai
         /// Optional version store for skill revisions. Null means no auditable history (create/update still work).
         /// </param>
         /// <param name="requireKnownTools">Reject skills referencing tool names the role does not have (default true).</param>
+        /// <param name="limits">Resource bounds; null uses 64 skills, 32768 instruction characters, and 65536 JSON characters. Share one store instance across roles to enforce the world count together.</param>
         public AgentBuilder WithSkillAuthoring(
             ISkillStore store = null,
             ILuaScriptVersionStore versionStore = null,
-            bool requireKnownTools = true)
+            bool requireKnownTools = true,
+            SkillAuthoringLimits limits = null)
         {
             _skillAuthoring = true;
             _skillStore = store;
             _skillVersionStore = versionStore;
             _requireKnownSkillTools = requireKnownTools;
+            _skillAuthoringLimits = limits ?? SkillAuthoringLimits.Default;
             return this;
         }
 
@@ -270,9 +256,45 @@ namespace CoreAI.Ai
         /// <summary>
         /// Selects how the agent may respond: chat only, tools only, or both.
         /// </summary>
+        /// <remarks>
+        /// In this release the mode is enforced only after <see cref="WithModeEnforcement"/>; without it a
+        /// <see cref="AgentMode.ChatOnly"/> agent still receives its tools and a <see cref="AgentMode.ToolsOnly"/>
+        /// agent keeps chat history, and <see cref="Build"/> warns about both. Enforcement becomes the default
+        /// in the next release.
+        /// </remarks>
         public AgentBuilder WithMode(AgentMode mode)
         {
             _mode = mode;
+            return this;
+        }
+
+        /// <summary>
+        /// Makes the policy enforce <see cref="WithMode"/>: a <see cref="AgentMode.ChatOnly"/> agent's requests carry
+        /// no tools (memory, skills and later <see cref="AgentMemoryPolicy.AddToolForRole"/> additions included), and
+        /// a <see cref="AgentMode.ToolsOnly"/> agent sends no chat history unless <see cref="WithChatHistory"/> was
+        /// called explicitly. <see cref="AgentMode.ToolsAndChat"/> is unaffected.
+        /// </summary>
+        public AgentBuilder WithModeEnforcement(bool enforce = true)
+        {
+            _enforceMode = enforce;
+            return this;
+        }
+
+        /// <summary>
+        /// Lets the agent draw tools and skills from the named tool profiles (see <see cref="BuiltInToolProfileIds"/>),
+        /// in addition to the tools added with <see cref="WithTool"/>. Without this call a built agent uses only its
+        /// own tools, as before tool profiles existed, even for a built-in role whose definition lists profiles.
+        /// </summary>
+        public AgentBuilder WithToolProfile(params string[] profileIds)
+        {
+            if (profileIds != null)
+                foreach (string profileId in profileIds)
+                {
+                    string trimmed = profileId?.Trim();
+                    if (!string.IsNullOrEmpty(value: trimmed) && !_toolProfiles.Contains(item: trimmed))
+                        _toolProfiles.Add(item: trimmed);
+                }
+
             return this;
         }
 
@@ -290,13 +312,15 @@ namespace CoreAI.Ai
         /// Enables role-scoped chat history for this agent, optionally persisting it between sessions.
         /// </summary>
         /// <remarks>
-        /// When the history exceeds the configured budget, CoreAI keeps recent turns and can fold
-        /// older context into a summary depending on global and per-agent compaction settings.
+        /// The history the agent sends only grows at its end. When the next request would reach the compaction
+        /// threshold, or more than <paramref name="maxChatHistoryMessages"/> messages were stored since the last
+        /// summary (0 = tokens only), one summarizing request turns it into a frozen summary.
         /// </remarks>
         public AgentBuilder WithChatHistory(int? contextWindowTokens = null, bool persistBetweenSessions = false,
             int maxChatHistoryMessages = 30)
         {
             _withChatHistory = true;
+            _chatHistoryChosen = true;
             _contextWindowTokens = contextWindowTokens;
             _persistChatHistory = persistBetweenSessions;
             _maxChatHistoryMessages = maxChatHistoryMessages;
@@ -310,6 +334,7 @@ namespace CoreAI.Ai
         public AgentBuilder WithoutChatHistory()
         {
             _withChatHistory = false;
+            _chatHistoryChosen = true;
             _persistChatHistory = false;
             return this;
         }
@@ -319,7 +344,7 @@ namespace CoreAI.Ai
         /// </summary>
         public AgentBuilder WithMemory(MemoryToolAction defaultAction = MemoryToolAction.Append)
         {
-            _tools.Add(new MemoryLlmTool());
+            _tools.Add(item: new MemoryLlmTool());
             _memoryDefaultAction = defaultAction;
             return this;
         }
@@ -329,9 +354,10 @@ namespace CoreAI.Ai
         /// the same tool-calling turn. Pass the host async marshaler on Unity WebGL, where
         /// <see cref="Task.Delay(int, CancellationToken)"/> never fires; portable hosts use the default.
         /// </summary>
-        public AgentBuilder WithWaitTool(double maxSeconds = WaitLlmTool.DefaultMaxSeconds, ILlmAsyncMarshaler asyncMarshaler = null)
+        public AgentBuilder WithWaitTool(double maxSeconds = WaitLlmTool.DefaultMaxSeconds,
+            ILlmAsyncMarshaler asyncMarshaler = null)
         {
-            _tools.Add(new WaitLlmTool(maxSeconds, asyncMarshaler));
+            _tools.Add(item: new WaitLlmTool(maxSeconds: maxSeconds, asyncMarshaler: asyncMarshaler));
             return this;
         }
 
@@ -340,7 +366,7 @@ namespace CoreAI.Ai
         /// </summary>
         public AgentBuilder WithAction(string name, string description, Delegate action)
         {
-            _tools.Add(new DelegateLlmTool(name, description, action));
+            _tools.Add(item: new DelegateLlmTool(name: name, description: description, action: action));
             return this;
         }
 
@@ -350,14 +376,11 @@ namespace CoreAI.Ai
         public AgentBuilder WithEventTool(string name, string description, bool hasStringPayload = false)
         {
             if (hasStringPayload)
-            {
-                _tools.Add(new DelegateLlmTool(name, description,
-                    new Action<string>((payload) => CoreAiEvents.Publish(name, payload))));
-            }
+                _tools.Add(item: new DelegateLlmTool(name: name, description: description,
+                    action: new Action<string>((payload) => CoreAiEvents.Publish(eventName: name, payload: payload))));
             else
-            {
-                _tools.Add(new DelegateLlmTool(name, description, new Action(() => CoreAiEvents.Publish(name))));
-            }
+                _tools.Add(item: new DelegateLlmTool(name: name, description: description,
+                    action: new Action(() => CoreAiEvents.Publish(eventName: name))));
 
             return this;
         }
@@ -377,7 +400,7 @@ namespace CoreAI.Ai
         /// <summary>Sets reasoning overrides for this agent. Default effort inherits endpoint settings.</summary>
         public AgentBuilder WithReasoning(LlmReasoningEffort effort, int? budgetTokens = null)
         {
-            _reasoning = new LlmReasoningOptions(effort, budgetTokens);
+            _reasoning = new LlmReasoningOptions(effort: effort, budgetTokens: budgetTokens);
             return this;
         }
 
@@ -437,7 +460,7 @@ namespace CoreAI.Ai
         /// </summary>
         public AgentBuilder WithCompactionTriggerRatio(float? ratio)
         {
-            _compactionTriggerRatio = NormalizeCompactionTriggerRatio(ratio);
+            _compactionTriggerRatio = NormalizeCompactionTriggerRatio(ratio: ratio);
             return this;
         }
 
@@ -484,8 +507,11 @@ namespace CoreAI.Ai
         }
 
         /// <summary>
-        /// Enables or disables LLM-assisted folding of overflowing chat history for this agent.
-        /// When disabled, only deterministic compaction applies. Default when not called: enabled (still gated by global <see cref="ICoreAISettings.EnableLlmContextCompaction"/>).
+        /// Enables or disables automatic compaction for this agent: at the threshold one summarizing request turns the
+        /// history into a frozen summary. Disabled: the fallback (<see cref="ICoreAISettings.ConversationCompactionFallback"/>)
+        /// applies at the threshold; <c>/compact</c> still works. Default when not called: enabled (also gated by the
+        /// global <see cref="ICoreAISettings.EnableConversationHistorySummarization"/>). Changeable at runtime with
+        /// <see cref="AgentMemoryPolicy.ConfigureLlmContextCompaction"/>.
         /// </summary>
         public AgentBuilder WithLlmContextCompaction(bool enabled)
         {
@@ -516,16 +542,20 @@ namespace CoreAI.Ai
         /// for the full set of issue codes if you want to assert on them in your own checks.
         /// </summary>
         /// <remarks>
-        /// Use <see cref="BuildDetached()"/> for policy-free, test-only construction.
+        /// Use <see cref="BuildDetached()"/> for policy-free, test-only construction. When CoreAI has not
+        /// started yet (no <see cref="CoreAIAgent.Policy"/>), the config is queued and applied by
+        /// <see cref="ApplyPendingBuilds"/> when CoreAI initialises; a later build for the same role replaces
+        /// the queued one.
         /// </remarks>
         public AgentConfig Build()
         {
             AgentConfig config = BuildDetached();
 
-            if (CoreAIAgent.Policy != null)
-            {
-                config.ApplyToPolicy(CoreAIAgent.Policy);
-            }
+            AgentMemoryPolicy policy = CoreAIAgent.Policy;
+            if (policy != null)
+                config.ApplyToPolicy(policy: policy);
+            else
+                AgentRoleRegistration.QueuePending(config: config);
 
             return config;
         }
@@ -534,7 +564,8 @@ namespace CoreAI.Ai
         /// Builds the <see cref="AgentConfig"/> and applies it to the current global
         /// <see cref="CoreAIAgent.Policy"/> when available, hydrating persisted skills
         /// asynchronously before the role becomes ready. A hydration failure or cancellation
-        /// leaves the previously ready role untouched.
+        /// leaves the previously ready role untouched. Before CoreAI starts the config is queued
+        /// like <see cref="Build"/>.
         /// </summary>
         public Task<AgentConfig> BuildAsync(CancellationToken cancellationToken = default)
         {
@@ -544,16 +575,39 @@ namespace CoreAI.Ai
             AgentMemoryPolicy policy = CoreAIAgent.Policy;
             if (policy == null)
             {
-                return Task.FromResult(config);
+                AgentRoleRegistration.QueuePending(config: config);
+                return Task.FromResult(result: config);
             }
 
-            return BuildAndApplyAsync(config, policy, cancellationToken);
+            return BuildAndApplyAsync(config: config, policy: policy, cancellationToken: cancellationToken);
+        }
+
+        /// <summary>
+        /// Applies every config that <see cref="Build"/> or <see cref="BuildAsync"/> queued because CoreAI had
+        /// not started, in build order, and clears the queue. CoreAI's initialisation calls this with the new
+        /// policy; a host with its own composition root calls it once its policy exists. Returns how many
+        /// configs were applied.
+        /// </summary>
+        public static int ApplyPendingBuilds(AgentMemoryPolicy policy)
+        {
+            if (policy == null) throw new ArgumentNullException(paramName: nameof(policy));
+
+            return AgentRoleRegistration.ApplyPending(policy: policy);
+        }
+
+        /// <summary>Number of configs queued until CoreAI initialises.</summary>
+        public static int PendingBuildCount => AgentRoleRegistration.PendingCount;
+
+        /// <summary>Drops every queued config (CoreAI's reset hook calls this with the facade reset).</summary>
+        public static void ClearPendingBuilds()
+        {
+            AgentRoleRegistration.ClearPending();
         }
 
         private static async Task<AgentConfig> BuildAndApplyAsync(AgentConfig config,
             AgentMemoryPolicy policy, CancellationToken cancellationToken)
         {
-            await config.ApplyToPolicyAsync(policy, cancellationToken);
+            await config.ApplyToPolicyAsync(policy: policy, cancellationToken: cancellationToken);
             return config;
         }
 
@@ -565,25 +619,29 @@ namespace CoreAI.Ai
             int ctxTokens = _contextWindowTokens ??
                             _settings?.ContextWindowTokens ?? CoreAISettings.ContextWindowTokens;
 
-            if (!SuppressBuildWarnings)
-            {
-                EmitBuildWarnings();
-            }
+            if (!SuppressBuildWarnings) EmitBuildWarnings();
+
+            bool toolsOnlyDefaultsHistoryOff = _enforceMode && _mode == AgentMode.ToolsOnly && !_chatHistoryChosen;
+            bool withChatHistory = !toolsOnlyDefaultsHistoryOff && _withChatHistory;
+            bool persistChatHistory = !toolsOnlyDefaultsHistoryOff && _persistChatHistory;
 
             return new AgentConfig
             {
                 RoleId = _roleId,
                 SystemPrompt = _systemPrompt,
-                Tools = new List<ILlmTool>(_tools),
-                Skills = _skills.Count > 0 ? new List<SkillSet>(_skills) : null,
+                Tools = new List<ILlmTool>(collection: _tools),
+                Skills = _skills.Count > 0 ? new List<SkillSet>(collection: _skills) : null,
                 SkillAuthoringEnabled = _skillAuthoring,
                 SkillStore = _skillStore,
                 SkillVersionStore = _skillVersionStore,
                 RequireKnownSkillTools = _requireKnownSkillTools,
+                SkillAuthoringLimits = _skillAuthoringLimits,
                 Mode = _mode,
-                WithChatHistory = _withChatHistory,
+                EnforceMode = _enforceMode,
+                ToolProfiles = new List<string>(collection: _toolProfiles).AsReadOnly(),
+                WithChatHistory = withChatHistory,
                 ContextWindowTokens = ctxTokens,
-                PersistChatHistoryBetweenSessions = _persistChatHistory,
+                PersistChatHistoryBetweenSessions = persistChatHistory,
                 MaxChatHistoryMessages = _maxChatHistoryMessages,
                 Temperature = _temperature,
                 Reasoning = _reasoning,
@@ -616,105 +674,99 @@ namespace CoreAI.Ai
         public IReadOnlyList<AgentBuilderIssue> ValidateOnBuild()
         {
             List<AgentBuilderIssue> issues = new();
-            CollectIssues(issues);
+            CollectIssues(issues: issues);
             return issues;
         }
 
         private void EmitBuildWarnings()
         {
             List<AgentBuilderIssue> issues = new();
-            CollectIssues(issues);
-            if (issues.Count == 0)
-            {
-                return;
-            }
+            CollectIssues(issues: issues);
+            if (issues.Count == 0) return;
 
             ILog log = Log.Instance ?? NullLog.Instance;
             foreach (AgentBuilderIssue issue in issues)
-            {
-                log.Warn($"[AgentBuilder:{_roleId}] {issue.Code}: {issue.Message}", LogTag.Core);
-            }
+                log.Warn(message: $"[AgentBuilder:{_roleId}] {issue.Code}: {issue.Message}", tag: LogTag.Core);
         }
 
         private static float? NormalizeCompactionTriggerRatio(float? ratio)
         {
-            if (!ratio.HasValue)
-            {
-                return null;
-            }
+            if (!ratio.HasValue) return null;
 
             float value = ratio.Value;
-            if (value <= 0f || value > 1f || float.IsNaN(value) || float.IsInfinity(value))
-            {
-                return null;
-            }
+            if (value <= 0f || value > 1f || float.IsNaN(f: value) || float.IsInfinity(f: value)) return null;
 
             return value;
         }
 
         private void CollectIssues(List<AgentBuilderIssue> issues)
         {
-            if (string.IsNullOrWhiteSpace(_systemPrompt) && !_withPerRequestSystemPrompt)
+            if (string.IsNullOrWhiteSpace(value: _systemPrompt) && !_withPerRequestSystemPrompt)
             {
-                bool hasManifestFallback = !string.IsNullOrEmpty(_roleId)
-                                           && BuiltInAgentRoleIds.IsBuiltIn(_roleId);
+                bool hasManifestFallback = !string.IsNullOrEmpty(value: _roleId)
+                                           && (BuiltInAgentRoleIds.IsBuiltIn(roleId: _roleId) ||
+                                               ExampleAgentRoleIds.IsExample(roleId: _roleId));
                 if (!hasManifestFallback)
-                {
-                    issues.Add(new AgentBuilderIssue(
-                        AgentBuilderIssueCode.MissingSystemPrompt,
-                        "Neither WithSystemPrompt(...) nor WithPerRequestSystemPrompt() was declared, " +
-                        "and the role has no built-in fallback. " +
-                        "The agent will rely solely on the universal prefix (Layer 1) and any manifest entry (Layer 2). " +
-                        "If neither exists, the model gets an empty role prompt."));
-                }
+                    issues.Add(item: new AgentBuilderIssue(
+                        code: AgentBuilderIssueCode.MissingSystemPrompt,
+                        message: "Neither WithSystemPrompt(...) nor WithPerRequestSystemPrompt() was declared, " +
+                                 "and the role has no built-in fallback. " +
+                                 "The agent will rely solely on the universal prefix (Layer 1) and any manifest entry (Layer 2). " +
+                                 "If neither exists, the model gets an empty role prompt."));
             }
 
             if ((_mode == AgentMode.ToolsAndChat || _mode == AgentMode.ToolsOnly) &&
                 _tools.Count == 0 &&
                 _skills.Count == 0 &&
+                _toolProfiles.Count == 0 &&
                 !_skillAuthoring)
-            {
-                issues.Add(new AgentBuilderIssue(
-                    AgentBuilderIssueCode.NoToolsForToolMode,
-                    $"Mode is {_mode} but no tools or skills were registered. " +
-                    "Add tools with WithTool(...), WithAction(...), WithEventTool(...), WithMemory(), or WithSkill(), " +
-                    "or switch to AgentMode.ChatOnly."));
-            }
+                issues.Add(item: new AgentBuilderIssue(
+                    code: AgentBuilderIssueCode.NoToolsForToolMode,
+                    message: $"Mode is {_mode} but no tools or skills were registered. " +
+                             "Add tools with WithTool(...), WithAction(...), WithEventTool(...), WithMemory(), or WithSkill(), " +
+                             "or switch to AgentMode.ChatOnly."));
 
-            if (_mode == AgentMode.ToolsOnly && _tools.Count == 0)
-            {
-                // WHY: Already reported by the rule above; no extra issue here.
-            }
+            if (!_enforceMode && _mode == AgentMode.ChatOnly &&
+                (_tools.Count > 0 || _skills.Count > 0 || _skillAuthoring || _toolProfiles.Count > 0))
+                issues.Add(item: new AgentBuilderIssue(
+                    code: AgentBuilderIssueCode.ChatOnlyModeOffersTools,
+                    message:
+                    "Mode is ChatOnly but tools, skills or tool profiles were added; in this release they are " +
+                    "still offered to the model. From the next release ChatOnly removes every tool. Call " +
+                    "WithModeEnforcement() to get that behaviour now, or use AgentMode.ToolsAndChat."));
+
+            if (!_enforceMode && _mode == AgentMode.ToolsOnly && _withChatHistory && !_chatHistoryChosen)
+                issues.Add(item: new AgentBuilderIssue(
+                    code: AgentBuilderIssueCode.ToolsOnlyModeKeepsChatHistory,
+                    message:
+                    "Mode is ToolsOnly but chat history is on by default; in this release the agent still sends " +
+                    "it. From the next release ToolsOnly turns history off unless WithChatHistory() is called. " +
+                    "Call WithModeEnforcement() or WithoutChatHistory() to get that behaviour now."));
 
             if (_useLlmContextCompaction == true)
             {
-                bool? globalGate = _settings?.EnableLlmContextCompaction;
-                bool effective = globalGate ?? CoreAISettings.EnableLlmContextCompaction;
+                bool? globalGate = _settings?.EnableConversationHistorySummarization;
+                bool effective = globalGate ?? CoreAISettings.EnableConversationHistorySummarization;
                 if (!effective)
-                {
-                    issues.Add(new AgentBuilderIssue(
-                        AgentBuilderIssueCode.CompactionGateDisabled,
-                        "WithLlmContextCompaction(true) was requested but the global gate " +
-                        "ICoreAISettings.EnableLlmContextCompaction is false. Compaction will fall back to " +
-                        "deterministic-only behavior. Enable the global gate on CoreAISettingsAsset to opt in."));
-                }
+                    issues.Add(item: new AgentBuilderIssue(
+                        code: AgentBuilderIssueCode.CompactionGateDisabled,
+                        message: "WithLlmContextCompaction(true) was requested but automatic compaction is off " +
+                                 "globally (ICoreAISettings.EnableConversationHistorySummarization). At the threshold " +
+                                 "the fallback applies instead; /compact still works."));
             }
 
-            if (_maxChatHistoryMessages <= 0 && _withChatHistory)
-            {
-                issues.Add(new AgentBuilderIssue(
-                    AgentBuilderIssueCode.InvalidChatHistorySize,
-                    $"WithChatHistory was enabled with maxChatHistoryMessages={_maxChatHistoryMessages}. " +
-                    "Use a positive value (default 30) or omit the parameter."));
-            }
+            if (_maxChatHistoryMessages < 0 && _withChatHistory)
+                issues.Add(item: new AgentBuilderIssue(
+                    code: AgentBuilderIssueCode.InvalidChatHistorySize,
+                    message: $"WithChatHistory was enabled with maxChatHistoryMessages={_maxChatHistoryMessages}. " +
+                             "Use a positive value (default 30: compact after that many messages) or 0 (compact " +
+                             "by tokens only)."));
 
             if (_temperature is < 0f or > 2f)
-            {
-                issues.Add(new AgentBuilderIssue(
-                    AgentBuilderIssueCode.TemperatureOutOfRange,
-                    $"WithTemperature({_temperature}) is outside the typical 0.0-2.0 range. " +
-                    "Most providers clamp or reject values outside this range."));
-            }
+                issues.Add(item: new AgentBuilderIssue(
+                    code: AgentBuilderIssueCode.TemperatureOutOfRange,
+                    message: $"WithTemperature({_temperature}) is outside the typical 0.0-2.0 range. " +
+                             "Most providers clamp or reject values outside this range."));
         }
     }
 
@@ -723,10 +775,24 @@ namespace CoreAI.Ai
     /// </summary>
     public sealed class AgentConfig
     {
+        /// <summary>One-line prompt guidance included only when skill authoring is enabled.</summary>
+        public const string SkillAuthoringPromptHint =
+            "Use manage_skills to remember reusable procedures as skills (edit changes part of one); host " +
+            "skills are read-only.";
+
         public string RoleId { get; internal set; }
         public string SystemPrompt { get; internal set; }
         public IReadOnlyList<ILlmTool> Tools { get; internal set; }
         public AgentMode Mode { get; internal set; }
+
+        /// <summary>
+        /// Whether the policy enforces <see cref="Mode"/> for this role (<see cref="AgentBuilder.WithModeEnforcement"/>).
+        /// </summary>
+        public bool EnforceMode { get; internal set; }
+
+        /// <summary>Tool profiles the agent draws tools and skills from (<see cref="AgentBuilder.WithToolProfile"/>).</summary>
+        public IReadOnlyList<string> ToolProfiles { get; internal set; } = Array.Empty<string>();
+
         public bool WithChatHistory { get; internal set; }
         public int ContextWindowTokens { get; internal set; }
         public bool PersistChatHistoryBetweenSessions { get; internal set; }
@@ -745,7 +811,7 @@ namespace CoreAI.Ai
         /// </summary>
         public int? MaxToolCallRoundtrips { get; internal set; }
 
-        public ToolResultMemoryPolicy ToolResultMemory { get; internal set; } = ToolResultMemoryPolicy.CompactSummary;
+        public ToolResultMemoryPolicy ToolResultMemory { get; internal set; } = ToolResultMemoryPolicy.Full;
         public float? CompactionTriggerRatio { get; internal set; }
         public bool? AllowDuplicateToolCalls { get; internal set; }
 
@@ -776,6 +842,9 @@ namespace CoreAI.Ai
         /// <summary>When true, authored skills may only reference tool names registered for the role.</summary>
         public bool RequireKnownSkillTools { get; internal set; } = true;
 
+        /// <summary>Limits applied to authored records; null uses the framework defaults.</summary>
+        public SkillAuthoringLimits SkillAuthoringLimits { get; internal set; }
+
         /// <summary>
         /// Host callback marshaler used for asynchronous skill hydration. Resolved at build time
         /// from <see cref="AgentBuilder.WithAsyncMarshaler"/>, else builder settings, else passthrough.
@@ -797,21 +866,21 @@ namespace CoreAI.Ai
         /// </summary>
         public void ApplyToPolicy(AgentMemoryPolicy policy)
         {
-            if (policy == null)
-            {
-                throw new ArgumentNullException(nameof(policy));
-            }
+            if (policy == null) throw new ArgumentNullException(paramName: nameof(policy));
 
             MutableSkillCatalog liveCatalog = null;
             SkillAuthoringCoordinator coordinator = null;
+            AgentMemoryPolicy.SkillAuthoringRuntime authoring = null;
             if (SkillAuthoringEnabled)
             {
-                liveCatalog = new MutableSkillCatalog(Skills);
-                coordinator = CreateCoordinator(liveCatalog);
+                liveCatalog = CreateHostSkillCatalog(policy: policy);
+                authoring = new AgentMemoryPolicy.SkillAuthoringRuntime(limits: SkillAuthoringLimits);
+                coordinator = CreateCoordinator(liveCatalog: liveCatalog, policy: policy, authoring: authoring);
                 coordinator.RehydrateFromStore();
             }
 
-            policy.ApplyPreparedRole(BuildPreparedRole(policy, liveCatalog, coordinator));
+            policy.ApplyPreparedRole(prepared: BuildPreparedRole(policy: policy, liveCatalog: liveCatalog,
+                coordinator: coordinator, authoring: authoring));
         }
 
         /// <summary>
@@ -824,12 +893,10 @@ namespace CoreAI.Ai
         public Task ApplyToPolicyAsync(AgentMemoryPolicy policy,
             CancellationToken cancellationToken = default)
         {
-            if (policy == null)
-            {
-                throw new ArgumentNullException(nameof(policy));
-            }
+            if (policy == null) throw new ArgumentNullException(paramName: nameof(policy));
 
-            return AgentRoleRegistration.ApplyReplacementAsync(policy, this, cancellationToken);
+            return AgentRoleRegistration.ApplyReplacementAsync(policy: policy, config: this,
+                cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -845,23 +912,26 @@ namespace CoreAI.Ai
                 cancellationToken.ThrowIfCancellationRequested();
                 MutableSkillCatalog liveCatalog = null;
                 SkillAuthoringCoordinator coordinator = null;
+                AgentMemoryPolicy.SkillAuthoringRuntime authoring = null;
                 if (SkillAuthoringEnabled)
                 {
-                    liveCatalog = new MutableSkillCatalog(Skills);
-                    coordinator = CreateCoordinator(liveCatalog);
-                    await coordinator.RehydrateFromStoreAsync(cancellationToken);
+                    liveCatalog = CreateHostSkillCatalog(policy: policy);
+                    authoring = new AgentMemoryPolicy.SkillAuthoringRuntime(limits: SkillAuthoringLimits);
+                    coordinator = CreateCoordinator(liveCatalog: liveCatalog, policy: policy, authoring: authoring);
+                    await coordinator.RehydrateFromStoreAsync(cancellationToken: cancellationToken);
                 }
 
                 return await marshaler.InvokeAsync(() =>
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     AgentMemoryPolicy.PreparedAgentRole prepared =
-                        BuildPreparedRole(policy, liveCatalog, coordinator);
+                        BuildPreparedRole(policy: policy, liveCatalog: liveCatalog, coordinator: coordinator,
+                            authoring: authoring);
                     cancellationToken.ThrowIfCancellationRequested();
-                    policy.ApplyPreparedRole(prepared);
-                    return Task.FromResult(true);
-                }, cancellationToken);
-            }, cancellationToken);
+                    policy.ApplyPreparedRole(prepared: prepared);
+                    return Task.FromResult(result: true);
+                }, cancellationToken: cancellationToken);
+            }, cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -869,16 +939,18 @@ namespace CoreAI.Ai
         /// products, system prompt, and role config. Nothing is published here.
         /// </summary>
         private AgentMemoryPolicy.PreparedAgentRole BuildPreparedRole(AgentMemoryPolicy policy,
-            MutableSkillCatalog liveCatalog, SkillAuthoringCoordinator coordinator)
+            MutableSkillCatalog liveCatalog, SkillAuthoringCoordinator coordinator,
+            AgentMemoryPolicy.SkillAuthoringRuntime authoring = null)
         {
             string additionalPrompt = SystemPrompt;
 
             bool? streamingOverride = EnableStreaming;
             if (!streamingOverride.HasValue &&
                 (Mode == AgentMode.ToolsAndChat || Mode == AgentMode.ToolsOnly))
-            {
                 streamingOverride = true;
-            }
+
+            if (EnforceMode && Mode == AgentMode.ChatOnly)
+                return BuildChatOnlyPreparedRole(streamingOverride: streamingOverride);
 
             // WHY: Self-service skills: register catalog context provider + meta-tools.
             // The catalog (name + description per skill) goes into the system prompt.
@@ -889,48 +961,68 @@ namespace CoreAI.Ai
             ILlmTool readSkillTool = null;
             ILlmTool callSkillTool = null;
             ILlmTool manageSkillsTool = null;
-            bool hasSkills = Skills != null && Skills.Count > 0;
+            List<SkillSet> profileSkills = policy.SnapshotProfileSkills(profileIds: ToolProfiles);
+            bool hasSkills = (Skills != null && Skills.Count > 0) || profileSkills.Count > 0;
             if (hasSkills || SkillAuthoringEnabled)
             {
                 // WHY: Policy lookup, dynamic additions and both proxies share one catalog,
                 // including host-provided skills on roles without authoring.
-                liveCatalog ??= new MutableSkillCatalog(Skills);
+                liveCatalog ??= new MutableSkillCatalog(initial: Skills);
                 IReadOnlyList<SkillSet> catalogSkills = liveCatalog;
+
+                List<SkillSet> advertised =
+                    Skills != null ? new List<SkillSet>(collection: Skills) : new List<SkillSet>();
+                HashSet<string> advertisedNames = new(comparer: StringComparer.OrdinalIgnoreCase);
+                foreach (SkillSet skill in advertised) advertisedNames.Add(item: skill.Name);
+                List<SkillSet> mergedProfileSkills = new();
+                foreach (SkillSet skill in profileSkills)
+                {
+                    if (!advertisedNames.Add(item: skill.Name)) continue;
+
+                    liveCatalog.AddOrReplace(skill: skill);
+                    mergedProfileSkills.Add(item: skill);
+                    advertised.Add(item: skill);
+                }
+
+                profileSkills = mergedProfileSkills;
 
                 // WHY: Inject the lightweight catalog into the stable system prefix. Skill catalog data is static
                 // per agent build (host skills), unlike live world-state context, so it stays cacheable.
-                string catalog = SkillSet.BuildCatalog(Skills);
-                if (!string.IsNullOrWhiteSpace(catalog))
-                {
-                    additionalPrompt = string.IsNullOrWhiteSpace(additionalPrompt)
+                string catalog = SkillSet.BuildCatalog(skills: advertised);
+                if (!string.IsNullOrWhiteSpace(value: catalog))
+                    additionalPrompt = string.IsNullOrWhiteSpace(value: additionalPrompt)
                         ? catalog
                         : additionalPrompt.TrimEnd() + "\n\n" + catalog.Trim();
-                }
 
                 // WHY: the provider reads the SAME role's tools, so a top-level tool the model wrapped
                 // in call_skill_tool by analogy with the skill's own tools still runs instead of coming
                 // back as a "not found" the learner never sees.
-                readSkillTool = ReadSkillLlmTool.Create(catalogSkills);
+                readSkillTool = ReadSkillLlmTool.Create(skills: catalogSkills);
                 callSkillTool = CallSkillToolLlmTool.Create(
-                    catalogSkills,
-                    () => policy.GetToolsForRole(RoleId));
-                if (SkillAuthoringEnabled && coordinator != null)
+                    skills: catalogSkills,
+                    () => policy.GetToolsForRole(roleId: RoleId));
+                if (SkillAuthoringEnabled && coordinator != null && authoring != null)
                 {
-                    manageSkillsTool = new ManageSkillsLlmTool(coordinator);
+                    manageSkillsTool = new ManageSkillsLlmTool(coordinator: coordinator,
+                        isEnabled: () => authoring.Enabled);
+                    authoring.ManageTool = manageSkillsTool;
                 }
             }
 
-            List<ILlmTool> tools = Tools != null ? new List<ILlmTool>(Tools) : new List<ILlmTool>();
+            List<ILlmTool> tools = Tools != null ? new List<ILlmTool>(collection: Tools) : new List<ILlmTool>();
             if (readSkillTool != null)
             {
-                tools.RemoveAll(IsSkillProxy);
-                tools.Add(readSkillTool);
-                tools.Add(callSkillTool);
+                tools.RemoveAll(match: IsSkillProxy);
+                tools.Add(item: readSkillTool);
+                tools.Add(item: callSkillTool);
             }
 
             if (manageSkillsTool != null)
             {
-                tools.Add(manageSkillsTool);
+                tools.Add(item: manageSkillsTool);
+                additionalPrompt = string.IsNullOrWhiteSpace(value: additionalPrompt)
+                    ? SkillAuthoringPromptHint
+                    : additionalPrompt.TrimEnd() + "\n" + SkillAuthoringPromptHint;
             }
 
             return new AgentMemoryPolicy.PreparedAgentRole
@@ -955,86 +1047,129 @@ namespace CoreAI.Ai
                 OverrideUniversalPrefix = OverrideUniversalPrefix,
                 StreamingOverride = streamingOverride,
                 AdditionalPrompt = additionalPrompt,
-                LiveCatalog = liveCatalog
+                LiveCatalog = liveCatalog,
+                ToolProfiles = new List<string>(collection: ToolProfiles ?? Array.Empty<string>()),
+                ProfileSkills = profileSkills,
+                EnforcedMode = EnforceMode ? Mode : (AgentMode?)null,
+                SkillAuthoring = manageSkillsTool != null ? authoring : null
             };
         }
 
         /// <summary>
+        /// The prepared role of an enforced <see cref="AgentMode.ChatOnly"/> agent: no tools, no memory tool, no
+        /// skills and no tool profiles, so its requests carry no tool at all.
+        /// </summary>
+        private AgentMemoryPolicy.PreparedAgentRole BuildChatOnlyPreparedRole(bool? streamingOverride)
+        {
+            return new AgentMemoryPolicy.PreparedAgentRole
+            {
+                RoleId = RoleId,
+                Tools = new List<ILlmTool>(),
+                MemoryDefaultAction = MemoryDefaultAction,
+                AllowDuplicateToolCalls = AllowDuplicateToolCalls,
+                HasMemoryTool = false,
+                WithChatHistory = WithChatHistory,
+                ContextWindowTokens = ContextWindowTokens,
+                PersistChatHistory = PersistChatHistoryBetweenSessions,
+                MaxChatHistoryMessages = MaxChatHistoryMessages,
+                UseLlmContextCompaction = UseLlmContextCompaction,
+                MaxOutputTokens = MaxOutputTokens,
+                MaxToolCallRoundtrips = MaxToolCallRoundtrips,
+                Temperature = Temperature,
+                Reasoning = Reasoning,
+                Sampling = Sampling,
+                ToolResultMemory = ToolResultMemory,
+                CompactionTriggerRatio = CompactionTriggerRatio,
+                OverrideUniversalPrefix = OverrideUniversalPrefix,
+                StreamingOverride = streamingOverride,
+                AdditionalPrompt = SystemPrompt,
+                LiveCatalog = null,
+                ToolProfiles = new List<string>(),
+                ProfileSkills = null,
+                EnforcedMode = AgentMode.ChatOnly
+            };
+        }
+
+        private MutableSkillCatalog CreateHostSkillCatalog(AgentMemoryPolicy policy)
+        {
+            MutableSkillCatalog catalog = new(initial: Skills);
+            foreach (SkillSet skill in policy.SnapshotProfileSkills(profileIds: ToolProfiles))
+                if (catalog.Get(name: skill.Name) == null)
+                    catalog.AddOrReplace(skill: skill);
+            return catalog;
+        }
+
+        /// <summary>
         /// Builds the <see cref="SkillAuthoringCoordinator"/> for this role over a detached catalog.
-        /// The tool resolver maps an authored skill's allowlisted name to a real registered tool: the
-        /// role's direct <see cref="Tools"/> plus the tools inside host-registered <see cref="Skills"/>.
+        /// The tool resolver maps an authored skill's allowlisted name to a real registered tool. While the stored
+        /// skills hydrate (before the role is published) it reads the configured <see cref="Tools"/> and the tools of
+        /// host-registered <see cref="Skills"/>; once the role is live it reads the role's CURRENT tools and host
+        /// skills, so a tool the host revoked can no longer be written into a skill. Limits are read per operation.
         /// This is what enforces "a skill may only reference existing tools".
         /// </summary>
-        private SkillAuthoringCoordinator CreateCoordinator(MutableSkillCatalog liveCatalog)
+        private SkillAuthoringCoordinator CreateCoordinator(MutableSkillCatalog liveCatalog, AgentMemoryPolicy policy,
+            AgentMemoryPolicy.SkillAuthoringRuntime authoring)
         {
-            Dictionary<string, ILlmTool> toolsByName = new(StringComparer.OrdinalIgnoreCase);
-            foreach (ILlmTool tool in Tools)
-            {
-                AddAuthorableTool(toolsByName, tool);
-            }
+            Dictionary<string, ILlmTool> toolsByName = new(comparer: StringComparer.OrdinalIgnoreCase);
+            foreach (ILlmTool tool in Tools) AddAuthorableTool(toolsByName: toolsByName, tool: tool);
 
             if (Skills != null)
-            {
                 foreach (SkillSet skill in Skills)
                 {
-                    if (skill?.Tools == null)
-                    {
-                        continue;
-                    }
+                    if (skill?.Tools == null) continue;
 
-                    foreach (ILlmTool tool in skill.Tools)
-                    {
-                        AddAuthorableTool(toolsByName, tool);
-                    }
+                    foreach (ILlmTool tool in skill.Tools) AddAuthorableTool(toolsByName: toolsByName, tool: tool);
                 }
-            }
 
+            string roleId = RoleId;
             SkillToolResolver resolver = name =>
-                !string.IsNullOrWhiteSpace(name) && toolsByName.TryGetValue(name.Trim(), out ILlmTool t) ? t : null;
+            {
+                if (string.IsNullOrWhiteSpace(value: name)) return null;
+                if (authoring.Published)
+                    return ScopedSkillAuthoring.ResolveAuthorableTool(
+                        roleTools: policy.GetToolsForSkillResolution(roleId: roleId), skills: liveCatalog, name: name);
+                return toolsByName.TryGetValue(key: name.Trim(), value: out ILlmTool t) ? t : null;
+            };
 
             return new SkillAuthoringCoordinator(
-                liveCatalog,
-                SkillStore,
-                SkillVersionStore,
-                resolver,
-                RequireKnownSkillTools,
-                AsyncMarshaler ?? PassThroughLlmAsyncMarshaler.Instance);
+                catalog: liveCatalog,
+                store: SkillStore,
+                versionStore: SkillVersionStore,
+                toolResolver: resolver,
+                requireKnownTools: RequireKnownSkillTools,
+                callbackContext: AsyncMarshaler ?? PassThroughLlmAsyncMarshaler.Instance,
+                limits: () => authoring.Limits);
         }
 
         private static void AddAuthorableTool(Dictionary<string, ILlmTool> toolsByName, ILlmTool tool)
         {
             if (tool == null) return;
-            foreach (string name in SkillSetToolResolver.GetCallableToolNames(tool))
+            foreach (string name in SkillSetToolResolver.GetCallableToolNames(tool: tool))
             {
-                if (string.IsNullOrWhiteSpace(name)) continue;
+                if (string.IsNullOrWhiteSpace(value: name)) continue;
                 ILlmTool binding = tool is IAIFunctionsLlmTool functions
-                    ? SkillSetToolResolver.RestrictToAllowedFunctions(functions, new HashSet<string>(StringComparer.Ordinal) { name })
+                    ? SkillSetToolResolver.RestrictToAllowedFunctions(tool: functions,
+                        allowed: new HashSet<string>(comparer: StringComparer.Ordinal) { name })
                     : tool;
-                if (binding != null) toolsByName[name] = binding;
+                if (binding != null) toolsByName[key: name] = binding;
             }
         }
 
         private static bool IsSkillProxy(ILlmTool tool)
         {
             return tool != null &&
-                (string.Equals(tool.Name, "read_skill", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(tool.Name, "call_skill_tool", StringComparison.OrdinalIgnoreCase));
+                   (string.Equals(a: tool.Name, b: "read_skill", comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(a: tool.Name, b: "call_skill_tool",
+                        comparisonType: StringComparison.OrdinalIgnoreCase));
         }
 
         private bool HasMemoryTool()
         {
-            if (Tools == null)
-            {
-                return false;
-            }
+            if (Tools == null) return false;
 
             foreach (ILlmTool tool in Tools)
-            {
                 if (tool is MemoryLlmTool)
-                {
                     return true;
-                }
-            }
 
             return false;
         }

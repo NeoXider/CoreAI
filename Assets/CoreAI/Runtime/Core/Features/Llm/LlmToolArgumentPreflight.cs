@@ -56,24 +56,16 @@ namespace CoreAI.Ai
             bindingError = null;
             MethodInfo method = function?.UnderlyingMethod;
             JsonSerializerOptions options = function?.JsonSerializerOptions;
-            if (method == null || options == null || normalized == null || normalized.Count == 0)
-            {
-                return true;
-            }
+            if (method == null || options == null || normalized == null || normalized.Count == 0) return true;
 
             foreach (ParameterInfo parameter in method.GetParameters())
             {
                 string name = parameter.Name;
-                if (string.IsNullOrEmpty(name) || parameter.ParameterType == typeof(CancellationToken) ||
-                    !normalized.TryGetValue(name, out object raw) || raw == null)
-                {
+                if (string.IsNullOrEmpty(value: name) || parameter.ParameterType == typeof(CancellationToken) ||
+                    !normalized.TryGetValue(key: name, value: out object raw) || raw == null)
                     continue;
-                }
 
-                if (parameter.ParameterType.IsInstanceOfType(raw))
-                {
-                    continue;
-                }
+                if (parameter.ParameterType.IsInstanceOfType(o: raw)) continue;
 
                 try
                 {
@@ -89,18 +81,25 @@ namespace CoreAI.Ai
                     // gate is not mirrored: a non-JSON string fails the content read at its first token
                     // with the very JsonException the binder falls through on.
                     bool boundAsJsonContent = raw is string rawJson && parameter.ParameterType != typeof(string) &&
-                                              BindsAsJsonContent(rawJson, parameter.ParameterType, options);
+                                              BindsAsJsonContent(rawJson: rawJson,
+                                                  parameterType: parameter.ParameterType, options: options);
                     if (!boundAsJsonContent)
                     {
-                        JsonElement element = JsonSerializer.SerializeToElement(raw, raw.GetType(), options);
-                        JsonSerializer.Deserialize(element, parameter.ParameterType, options);
+                        JsonElement element = JsonSerializer.SerializeToElement(value: raw, inputType: raw.GetType(),
+                            options: options);
+                        JsonSerializer.Deserialize(element: element, returnType: parameter.ParameterType,
+                            options: options);
                     }
                 }
                 catch (Exception ex) when (ex is JsonException || ex is FormatException ||
-                                            ex is InvalidCastException || ex is NotSupportedException)
+                                           ex is InvalidCastException || ex is NotSupportedException)
                 {
+                    // WHY not ex.Message: the serializer's text names CLR types and byte positions, which a
+                    // model cannot act on; what the argument must be, and what was sent, it can.
                     bindingError =
-                        $"Argument '{name}' does not match the expected type for tool '{function.Name}': {ex.Message}";
+                        $"Argument '{name}' does not match the expected type for tool '{function.Name}': it must be " +
+                        $"{LlmToolArgumentRepair.DescribeExpected(type: parameter.ParameterType)}, not " +
+                        $"{LlmToolArgumentRepair.ShowValue(value: raw)}.";
                     return false;
                 }
                 catch (ArgumentException)
@@ -127,7 +126,7 @@ namespace CoreAI.Ai
         {
             try
             {
-                JsonSerializer.Deserialize(rawJson, parameterType, options);
+                JsonSerializer.Deserialize(json: rawJson, returnType: parameterType, options: options);
                 return true;
             }
             catch (JsonException)

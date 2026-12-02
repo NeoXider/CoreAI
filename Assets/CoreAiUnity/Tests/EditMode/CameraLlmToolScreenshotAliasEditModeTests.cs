@@ -15,12 +15,8 @@ namespace CoreAI.Tests.EditMode
         private static AIFunction FindFunction(CameraLlmTool tool, string name)
         {
             foreach (AIFunction function in tool.CreateAIFunctions())
-            {
                 if (function.Name == name)
-                {
                     return function;
-                }
-            }
 
             return null;
         }
@@ -28,25 +24,27 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void CreateAIFunctions_ExposesScreenshotAlias()
         {
-            CameraLlmTool tool = new(new AgentCameraService(), "SomeRole");
+            CameraLlmTool tool = new(service: new AgentCameraService(), agentRoleId: "SomeRole");
 
-            AIFunction screenshot = FindFunction(tool, "screenshot");
+            AIFunction screenshot = FindFunction(tool: tool, name: "screenshot");
 
-            Assert.IsNotNull(screenshot, "a tool literally named 'screenshot' must be discoverable");
-            StringAssert.Contains("screenshot", screenshot.Description.ToLowerInvariant());
-            StringAssert.Contains("see", screenshot.Description.ToLowerInvariant());
+            Assert.IsNotNull(anObject: screenshot, message: "a tool literally named 'screenshot' must be discoverable");
+            StringAssert.Contains(expected: "screenshot", actual: screenshot.Description.ToLowerInvariant());
+            // WHY: the alias explains itself by naming the canonical tool; the "see" wording belongs to
+            // camera_capture's own description, which the sibling test pins.
+            StringAssert.Contains(expected: "camera_capture", actual: screenshot.Description.ToLowerInvariant());
         }
 
         [Test]
         public void CreateAIFunctions_CameraCaptureDescription_MentionsScreenshotAndSeeing()
         {
-            CameraLlmTool tool = new(new AgentCameraService(), "SomeRole");
+            CameraLlmTool tool = new(service: new AgentCameraService(), agentRoleId: "SomeRole");
 
-            AIFunction capture = FindFunction(tool, "camera_capture");
+            AIFunction capture = FindFunction(tool: tool, name: "camera_capture");
 
-            Assert.IsNotNull(capture);
-            StringAssert.Contains("screenshot", capture.Description.ToLowerInvariant());
-            StringAssert.Contains("see", capture.Description.ToLowerInvariant());
+            Assert.IsNotNull(anObject: capture);
+            StringAssert.Contains(expected: "screenshot", actual: capture.Description.ToLowerInvariant());
+            StringAssert.Contains(expected: "see", actual: capture.Description.ToLowerInvariant());
         }
     }
 }

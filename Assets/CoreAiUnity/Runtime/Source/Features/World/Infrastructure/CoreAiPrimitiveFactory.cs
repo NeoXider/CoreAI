@@ -15,7 +15,7 @@ namespace CoreAI.Infrastructure.World
         /// <summary>True when <paramref name="key"/> names a built-in primitive or an empty object.</summary>
         public static bool IsPrimitiveKey(string key)
         {
-            return TryNormalize(key, out _, out _);
+            return TryNormalize(key: key, isEmpty: out _, type: out _);
         }
 
         /// <summary>
@@ -24,10 +24,7 @@ namespace CoreAI.Infrastructure.World
         /// </summary>
         public static bool TryGetPrimitiveType(string key, out PrimitiveType type)
         {
-            if (TryNormalize(key, out bool isEmpty, out type) && !isEmpty)
-            {
-                return true;
-            }
+            if (TryNormalize(key: key, isEmpty: out bool isEmpty, type: out type) && !isEmpty) return true;
 
             type = PrimitiveType.Cube;
             return false;
@@ -39,18 +36,12 @@ namespace CoreAI.Infrastructure.World
         /// </summary>
         public static GameObject Create(string key)
         {
-            if (!TryNormalize(key, out bool isEmpty, out PrimitiveType type))
-            {
-                return null;
-            }
+            if (!TryNormalize(key: key, isEmpty: out bool isEmpty, type: out PrimitiveType type)) return null;
 
-            if (isEmpty)
-            {
-                return new GameObject();
-            }
+            if (isEmpty) return new GameObject();
 
-            GameObject go = GameObject.CreatePrimitive(type);
-            EnsureRenderPipelineCompatibleMaterial(go);
+            GameObject go = GameObject.CreatePrimitive(type: type);
+            EnsureRenderPipelineCompatibleMaterial(go: go);
             return go;
         }
 
@@ -65,49 +56,32 @@ namespace CoreAI.Infrastructure.World
         /// </summary>
         public static void EnsureRenderPipelineCompatibleMaterial(GameObject go)
         {
-            if (go == null || UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline == null)
-            {
-                return;
-            }
+            if (go == null || UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline == null) return;
 
             Renderer renderer = go.GetComponent<Renderer>();
-            if (renderer == null)
-            {
-                return;
-            }
+            if (renderer == null) return;
 
             Material current = renderer.sharedMaterial;
             if (current != null && current.shader != null && current.shader.isSupported &&
                 current.shader.name != "Standard")
-            {
                 return;
-            }
 
             Material replacement = GetOrCreateRuntimeDefaultMaterial();
-            if (replacement != null)
-            {
-                renderer.sharedMaterial = replacement;
-            }
+            if (replacement != null) renderer.sharedMaterial = replacement;
         }
 
         private static Material GetOrCreateRuntimeDefaultMaterial()
         {
-            if (_runtimeDefaultMaterial != null)
-            {
-                return _runtimeDefaultMaterial;
-            }
+            if (_runtimeDefaultMaterial != null) return _runtimeDefaultMaterial;
 
             // Shader.Find only resolves shaders included in the build; URP Lit is referenced by any
             // URP scene material, Simple Lit / HDRP Lit are fallbacks for stripped-down setups.
-            Shader shader = Shader.Find("Universal Render Pipeline/Lit")
-                            ?? Shader.Find("Universal Render Pipeline/Simple Lit")
-                            ?? Shader.Find("HDRP/Lit");
-            if (shader == null)
-            {
-                return null;
-            }
+            Shader shader = Shader.Find(name: "Universal Render Pipeline/Lit")
+                            ?? Shader.Find(name: "Universal Render Pipeline/Simple Lit")
+                            ?? Shader.Find(name: "HDRP/Lit");
+            if (shader == null) return null;
 
-            _runtimeDefaultMaterial = new Material(shader);
+            _runtimeDefaultMaterial = new Material(shader: shader);
             return _runtimeDefaultMaterial;
         }
 
@@ -115,10 +89,7 @@ namespace CoreAI.Infrastructure.World
         {
             isEmpty = false;
             type = PrimitiveType.Cube;
-            if (string.IsNullOrWhiteSpace(key))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: key)) return false;
 
             switch (key.Trim().ToLowerInvariant())
             {

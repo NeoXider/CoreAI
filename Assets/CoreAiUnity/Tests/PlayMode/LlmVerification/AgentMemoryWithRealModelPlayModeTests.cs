@@ -76,12 +76,12 @@ namespace CoreAI.Tests.PlayMode
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task t1 = _requests.Track(setup.Orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint = "Please remember for later that the player likes apples."
             }, cts.Token));
             yield return setup.RunAndWait(t1, _requests.Cap(240f), "creator memory write", cts);
 
-            if (!setup.MemoryStore.TryLoad(BuiltInAgentRoleIds.Creator, out AgentMemoryState st) ||
+            if (!setup.MemoryStore.TryLoad(ExampleAgentRoleIds.Creator, out AgentMemoryState st) ||
                 string.IsNullOrWhiteSpace(st.Memory))
             {
                 Debug.LogWarning("[Test] Model did not write memory");
@@ -121,7 +121,7 @@ namespace CoreAI.Tests.PlayMode
 
                 Task<string> tRecall = _requests.Track(orch2.RunTaskAsync(new AiTaskRequest
                 {
-                    RoleId = BuiltInAgentRoleIds.Creator,
+                    RoleId = ExampleAgentRoleIds.Creator,
                     Hint = "What is your available memory about apples?"
                 }, cts.Token));
                 yield return setup.RunAndWait(tRecall, _requests.Cap(120f),

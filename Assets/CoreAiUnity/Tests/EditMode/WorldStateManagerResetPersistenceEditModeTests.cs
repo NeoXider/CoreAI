@@ -1,8 +1,12 @@
 using System;
 using System.IO;
+using System.Reflection;
 using CoreAI.Infrastructure.Logging;
 using CoreAI.Infrastructure.World;
+using CoreAI.Hub;
+using CoreAI.Hub.UI;
 using NUnit.Framework;
+using UnityEngine.UIElements;
 
 namespace CoreAI.Tests.EditMode
 {
@@ -20,25 +24,46 @@ namespace CoreAI.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _ownedDirectory = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),
-                "CoreAI-world-reset-" + Guid.NewGuid().ToString("N")));
-            _saveFilePath = Path.Combine(_ownedDirectory.FullName, "world_state.json");
+            _ownedDirectory = Directory.CreateDirectory(path: Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAI-world-reset-" + Guid.NewGuid().ToString(format: "N")));
+            _saveFilePath = Path.Combine(path1: _ownedDirectory.FullName, path2: "world_state.json");
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (_ownedDirectory != null && _ownedDirectory.Exists)
-            {
-                _ownedDirectory.Delete(true);
-            }
+            if (_ownedDirectory != null && _ownedDirectory.Exists) _ownedDirectory.Delete(recursive: true);
+        }
+
+        [Test]
+        public void LegacyOnlyWorldTab_CancelKeepsExistingSnapshot_ConfirmRemovesIt()
+        {
+            File.WriteAllText(path: _saveFilePath, contents: "{\"objects\":[]}");
+            using WorldStateManager manager = new(logger: GameLoggerUnscopedFallback.Instance, prefabRegistry: null,
+                allowPrimitives: true, saveFilePath: _saveFilePath) { WebGlFlushSync = () => true };
+            HubPageRegistry registry = new();
+            HubBuiltInPages.RegisterLegacyWorld(registry: registry, manager: manager);
+            Assert.IsTrue(condition: registry.TryGet(pageId: HubBuiltInPages.WorldPageId, factory: out _));
+            Assert.IsFalse(condition: registry.TryGet(pageId: WorldStateHubPage.DefaultPageId, factory: out _));
+            using HubContractRegressionTests.WindowHarness window = new(registry: registry);
+            window.Window.SetCollapsed(collapsed: false);
+            window.Window.ActivatePage(pageId: HubBuiltInPages.WorldPageId);
+            VisualElement root = window.Window.PopupBounds;
+            Button remove = root.Q<Button>(name: "coreai-hub-worldstate-reset");
+            HubContractRegressionTests.Submit(control: remove);
+            HubContractRegressionTests.Submit(control: root.Q<Button>(name: "coreai-hub-worldstate-cancel"));
+            Assert.AreEqual(expected: "{\"objects\":[]}", actual: File.ReadAllText(path: _saveFilePath));
+            HubContractRegressionTests.Submit(control: remove);
+            HubContractRegressionTests.Submit(control: root.Q<Button>(name: "coreai-hub-worldstate-confirm"));
+            Assert.IsFalse(condition: File.Exists(path: _saveFilePath));
         }
 
         [Test]
         public void Reset_DeletesSaveFileAndTmpFile_AndFlushesPersistence()
         {
             int flushCount = 0;
-            using WorldStateManager manager = new(GameLoggerUnscopedFallback.Instance, null, true, _saveFilePath)
+            using WorldStateManager manager = new(logger: GameLoggerUnscopedFallback.Instance, prefabRegistry: null,
+                allowPrimitives: true, saveFilePath: _saveFilePath)
             {
                 WebGlFlushSync = () =>
                 {
@@ -47,23 +72,30 @@ namespace CoreAI.Tests.EditMode
                 }
             };
 
-            Directory.CreateDirectory(Path.GetDirectoryName(_saveFilePath));
-            File.WriteAllText(_saveFilePath, "{}");
-            File.WriteAllText(_saveFilePath + ".tmp", "{}");
+            Directory.CreateDirectory(path: Path.GetDirectoryName(path: _saveFilePath));
+            File.WriteAllText(path: _saveFilePath, contents: "{}");
+            File.WriteAllText(path: _saveFilePath + ".tmp", contents: "{}");
 
             manager.Reset();
 
-            Assert.IsFalse(File.Exists(_saveFilePath), "Reset must delete the save file.");
-            Assert.IsFalse(File.Exists(_saveFilePath + ".tmp"), "Reset must delete the .tmp file.");
-            Assert.AreEqual(1, flushCount,
-                "Reset must flush persistence after the deletes, or a WebGL reload resurrects the save.");
+            Assert.IsFalse(condition: File.Exists(path: _saveFilePath), message: "Reset must delete the save file.");
+            Assert.IsFalse(condition: File.Exists(path: _saveFilePath + ".tmp"),
+                message: "Reset must delete the .tmp file.");
+            Assert.AreEqual(expected: 1, actual: flushCount,
+                message: "Reset must flush persistence after the deletes, or a WebGL reload resurrects the save.");
+
+            typeof(WorldStateManager).GetMethod(name: "OnApplicationQuitting",
+                bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic).Invoke(obj: manager, parameters: null);
+            Assert.IsFalse(condition: File.Exists(path: _saveFilePath), message: "An empty automatic save must not recreate the removed file.");
+            Assert.AreEqual(expected: 1, actual: flushCount);
         }
 
         [Test]
         public void Reset_WithoutSaveFile_StillFlushesPersistence()
         {
             int flushCount = 0;
-            using WorldStateManager manager = new(GameLoggerUnscopedFallback.Instance, null, true, _saveFilePath)
+            using WorldStateManager manager = new(logger: GameLoggerUnscopedFallback.Instance, prefabRegistry: null,
+                allowPrimitives: true, saveFilePath: _saveFilePath)
             {
                 WebGlFlushSync = () =>
                 {
@@ -72,12 +104,12 @@ namespace CoreAI.Tests.EditMode
                 }
             };
 
-            Assert.IsFalse(File.Exists(_saveFilePath));
+            Assert.IsFalse(condition: File.Exists(path: _saveFilePath));
             manager.Reset();
 
-            Assert.AreEqual(1, flushCount,
-                "Flush must not be conditioned on the save file existing: a WebGL reload would still " +
-                "serve the IndexedDB copy of a file deleted in an earlier session.");
+            Assert.AreEqual(expected: 1, actual: flushCount,
+                message: "Flush must not be conditioned on the save file existing: a WebGL reload would still " +
+                         "serve the IndexedDB copy of a file deleted in an earlier session.");
         }
     }
 }

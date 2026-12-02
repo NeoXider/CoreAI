@@ -7,7 +7,7 @@ using NUnit.Framework.Interfaces;
 using UnityEngine;
 using UnityEngine.TestRunner;
 
-[assembly: TestRunCallback(typeof(CoreAiTestStorageRootRunCallback))]
+[assembly: TestRunCallback(type: typeof(CoreAiTestStorageRootRunCallback))]
 
 namespace CoreAI.Tests.PlayMode
 {
@@ -42,15 +42,15 @@ namespace CoreAI.Tests.PlayMode
         // WHY 10 hex characters: the per-run root must not be longer than the engine default it
         // replaces, or Windows path-budget checks in the mod source store would reject paths in tests
         // that production accepts. %TEMP%\cai-ts-<10 hex> is no longer than LocalLow\<company>\<product>.
-        private static readonly Regex RunDirectoryName = new("^" + RunDirectoryPrefix + "[0-9a-f]{10}$");
+        private static readonly Regex RunDirectoryName = new(pattern: "^" + RunDirectoryPrefix + "[0-9a-f]{10}$");
 
-        private static readonly TimeSpan StaleAge = TimeSpan.FromHours(12);
+        private static readonly TimeSpan StaleAge = TimeSpan.FromHours(value: 12);
 
         private static IDisposable _scope;
         private static string _runRoot;
 
         /// <summary>The root this callback applied for the current run, or null outside a run.</summary>
-        public static string ActiveRunRoot => _runRoot ?? Environment.GetEnvironmentVariable(RunRootVariable);
+        public static string ActiveRunRoot => _runRoot ?? Environment.GetEnvironmentVariable(variable: RunRootVariable);
 
         /// <inheritdoc />
         public void RunStarted(ITest testsToRun)
@@ -61,10 +61,7 @@ namespace CoreAI.Tests.PlayMode
         /// <inheritdoc />
         public void TestStarted(ITest test)
         {
-            if (!CoreAiStorageRoot.IsOverridden)
-            {
-                Apply();
-            }
+            if (!CoreAiStorageRoot.IsOverridden) Apply();
         }
 
         /// <inheritdoc />
@@ -79,58 +76,54 @@ namespace CoreAI.Tests.PlayMode
             _scope?.Dispose();
             _scope = null;
             _runRoot = null;
-            Environment.SetEnvironmentVariable(RunRootVariable, null);
-            DeleteOwnedRoot(root);
+            Environment.SetEnvironmentVariable(variable: RunRootVariable, value: null);
+            DeleteOwnedRoot(root: root);
         }
 
         private static void Apply()
         {
-            if (_scope != null && CoreAiStorageRoot.IsOverridden)
-            {
-                return;
-            }
+            if (_scope != null && CoreAiStorageRoot.IsOverridden) return;
 
-            string root = Environment.GetEnvironmentVariable(RunRootVariable);
-            if (string.IsNullOrEmpty(root) || !IsOwnedRunRoot(root))
+            string root = Environment.GetEnvironmentVariable(variable: RunRootVariable);
+            if (string.IsNullOrEmpty(value: root) || !IsOwnedRunRoot(root: root))
             {
                 DeleteStaleRoots();
                 root = CreateRunRoot();
-                Environment.SetEnvironmentVariable(RunRootVariable, root);
+                Environment.SetEnvironmentVariable(variable: RunRootVariable, value: root);
             }
             else
             {
-                Directory.CreateDirectory(root);
+                Directory.CreateDirectory(path: root);
             }
 
             _runRoot = root;
-            _scope = CoreAiStorageRoot.Override(root);
+            _scope = CoreAiStorageRoot.Override(rootDirectory: root);
         }
 
         private static string CreateRunRoot()
         {
-            string temp = Path.GetFullPath(Path.GetTempPath());
-            string engineDefault = Path.GetFullPath(Application.persistentDataPath);
-            if (IsUnder(temp, engineDefault))
-            {
+            string temp = Path.GetFullPath(path: Path.GetTempPath());
+            string engineDefault = Path.GetFullPath(path: Application.persistentDataPath);
+            if (IsUnder(path: temp, root: engineDefault))
                 throw new InvalidOperationException(
-                    "The system temporary folder is inside the persistent data path; refusing to run tests " +
-                    "with storage that would land in the developer's saves.");
-            }
+                    message: "The system temporary folder is inside the persistent data path; refusing to run tests " +
+                             "with storage that would land in the developer's saves.");
 
             for (int attempt = 0; attempt < 8; attempt++)
             {
-                string candidate = Path.Combine(temp, RunDirectoryPrefix + Guid.NewGuid().ToString("N").Substring(0, 10));
-                if (Directory.Exists(candidate))
-                {
-                    continue;
-                }
+                string candidate =
+                    Path.Combine(path1: temp,
+                        path2: RunDirectoryPrefix +
+                               Guid.NewGuid().ToString(format: "N").Substring(startIndex: 0, length: 10));
+                if (Directory.Exists(path: candidate)) continue;
 
-                Directory.CreateDirectory(candidate);
-                File.WriteAllText(Path.Combine(candidate, MarkerFileName), DateTime.UtcNow.ToString("O"));
+                Directory.CreateDirectory(path: candidate);
+                File.WriteAllText(path: Path.Combine(path1: candidate, path2: MarkerFileName),
+                    contents: DateTime.UtcNow.ToString(format: "O"));
                 return candidate;
             }
 
-            throw new IOException("Could not allocate a unique CoreAI test storage directory.");
+            throw new IOException(message: "Could not allocate a unique CoreAI test storage directory.");
         }
 
         /// <summary>
@@ -139,34 +132,30 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         public static bool IsOwnedRunRoot(string root)
         {
-            if (string.IsNullOrWhiteSpace(root) || !Path.IsPathFullyQualified(root))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: root) || !Path.IsPathFullyQualified(path: root)) return false;
 
-            string full = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            string parent = Path.GetDirectoryName(full);
-            string temp = Path.GetFullPath(Path.GetTempPath())
+            string full = Path.GetFullPath(path: root)
+                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string parent = Path.GetDirectoryName(path: full);
+            string temp = Path.GetFullPath(path: Path.GetTempPath())
                 .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             return parent != null
-                   && string.Equals(parent, temp, StringComparison.OrdinalIgnoreCase)
-                   && RunDirectoryName.IsMatch(Path.GetFileName(full));
+                   && string.Equals(a: parent, b: temp, comparisonType: StringComparison.OrdinalIgnoreCase)
+                   && RunDirectoryName.IsMatch(input: Path.GetFileName(path: full));
         }
 
         private static void DeleteOwnedRoot(string root)
         {
-            if (!IsOwnedRunRoot(root) || !Directory.Exists(root))
-            {
-                return;
-            }
+            if (!IsOwnedRunRoot(root: root) || !Directory.Exists(path: root)) return;
 
             try
             {
-                Directory.Delete(root, true);
+                Directory.Delete(path: root, recursive: true);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                Debug.LogWarning($"[CoreAiTestStorageRoot] Could not remove test storage '{root}': {ex.Message}");
+                Debug.LogWarning(
+                    message: $"[CoreAiTestStorageRoot] Could not remove test storage '{root}': {ex.Message}");
             }
         }
 
@@ -176,7 +165,7 @@ namespace CoreAI.Tests.PlayMode
             string[] candidates;
             try
             {
-                candidates = Directory.GetDirectories(temp, RunDirectoryPrefix + "*");
+                candidates = Directory.GetDirectories(path: temp, searchPattern: RunDirectoryPrefix + "*");
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
@@ -185,12 +174,8 @@ namespace CoreAI.Tests.PlayMode
 
             DateTime cutoff = DateTime.UtcNow - StaleAge;
             foreach (string candidate in candidates)
-            {
-                if (IsOwnedRunRoot(candidate) && Directory.GetLastWriteTimeUtc(candidate) < cutoff)
-                {
-                    DeleteOwnedRoot(candidate);
-                }
-            }
+                if (IsOwnedRunRoot(root: candidate) && Directory.GetLastWriteTimeUtc(path: candidate) < cutoff)
+                    DeleteOwnedRoot(root: candidate);
         }
 
         private static bool IsUnder(string path, string root)
@@ -199,7 +184,7 @@ namespace CoreAI.Tests.PlayMode
                                     + Path.DirectorySeparatorChar;
             string normalizedPath = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                                     + Path.DirectorySeparatorChar;
-            return normalizedPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase);
+            return normalizedPath.StartsWith(value: normalizedRoot, comparisonType: StringComparison.OrdinalIgnoreCase);
         }
     }
 }

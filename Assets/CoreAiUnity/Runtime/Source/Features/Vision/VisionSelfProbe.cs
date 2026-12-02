@@ -5,263 +5,167 @@ using System.Threading.Tasks;
 using CoreAI.Ai;
 using CoreAI.Composition;
 using CoreAI.Infrastructure.Llm;
+using Cysharp.Threading.Tasks;
 using Microsoft.Extensions.AI;
 using UnityEngine;
 
 namespace CoreAI.Vision
 {
-    /// <summary>
-    /// Adaptive vision capability probe: sends the currently-routed model a deterministic in-memory test
-    /// image (a solid pure-green square) and asks for its dominant color. A correct reply proves the
-    /// backend actually parses image parts, upgrading the model-name heuristic of
-    /// <see cref="VisionCapability"/> to an empirical answer. Results are cached per model name so
-    /// re-probing the same model is instant. The probe intentionally BYPASSES the
-    /// <see cref="CoreAISettingsAsset.IsVisionEnabled"/> gate — it must be able to test a model whose
-    /// vision support is currently Off/undetected — by issuing the image request directly through the
-    /// resolved <see cref="ILlmClient"/>, mirroring the chat service's user-image message shape.
-    /// </summary>
+    /// <summary>Discovers image input with a synthetic image, without taking a game screenshot.</summary>
     public sealed class VisionSelfProbe
     {
-        private const int ProbeImageSize = 96;
-        private const string ExpectedColorWord = "green";
+        private static readonly byte[] ProbePng = Convert.FromBase64String(s:
+            "iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAK0lEQVR4nO3PsQkAAAgEsd9/aR1CLJTA9eGSym4AAAAAuAE8WAAAAABApjU4afwu1uWnaAAAAABJRU5ErkJggg==");
 
-        private const string ProbePrompt =
-            "Reply with ONLY the single dominant color word of this image.";
+        private static readonly Dictionary<(string Origin, string Model), bool> DefaultResults = new();
+        private static readonly object CacheGate = new();
 
-        // WHY: pure green is unambiguous across models and JPEG-free PNG encoding keeps it exact;
-        // deterministic by design (no Random) so the expected answer is always "green".
-        private static readonly Color32 ProbeColor = new(0, 255, 0, 255);
-
-        // WHY: probe outcomes are stable per model, so a static cache lets every probe instance and
-        // repeated UI clicks reuse the first definitive answer without another network roundtrip.
-        private static readonly Dictionary<string, bool> ResultsByModel = new(StringComparer.OrdinalIgnoreCase);
-        private static readonly object CacheLock = new();
-
-        /// <summary>
-        /// Returns a previously probed result for <paramref name="modelName"/> without any network call.
-        /// </summary>
+        /// <summary>Reads a default-route probe result for the current endpoint and supplied model.</summary>
         public bool TryGetCached(string modelName, out bool visionOk)
         {
-            visionOk = false;
-            if (string.IsNullOrWhiteSpace(modelName))
-            {
-                return false;
-            }
-
-            lock (CacheLock)
-            {
-                return ResultsByModel.TryGetValue(modelName.Trim(), out visionOk);
-            }
+            CoreAISettingsAsset settings = CoreAISettingsAsset.Instance;
+            return TryReadDefault(origin: settings?.ApiBaseUrl, model: modelName, visionOk: out visionOk);
         }
 
-        /// <summary>
-        /// Sends one completion carrying the test image to the currently-routed model and returns
-        /// <c>true</c> iff the reply contains the expected color word. Returns <c>false</c> (with a
-        /// warning) on any error, timeout, or when no CoreAI scope is running. Definitive model replies
-        /// (successful completions) are cached per model name; transport failures are NOT cached so a
-        /// temporarily unreachable backend can be re-probed. Must be called from the Unity main thread
-        /// (the test texture is built with the Unity API).
-        /// </summary>
+        internal static bool TryReadDefault(string origin, string model, out bool visionOk)
+        {
+            lock (CacheGate)
+                return DefaultResults.TryGetValue(key: (origin ?? "", model ?? ""), value: out visionOk);
+        }
+
+        /// <summary>Probes the legacy default backend and caches definitive results.</summary>
         public async Task<bool> ProbeAsync(int timeoutSeconds = 30, CancellationToken ct = default)
         {
             CoreAISettingsAsset settings = CoreAISettingsAsset.Instance;
-            string modelName = settings != null ? settings.ModelName : "";
-            if (TryGetCached(modelName, out bool cached))
-            {
-                return cached;
-            }
-
-            if (!TryResolveClient(out ILlmClient client))
-            {
-                Debug.LogWarning(
-                    "[VisionSelfProbe] CoreAI scope is not running (no CoreAILifetimeScope with a built " +
-                    "container); cannot probe vision support.");
-                return false;
-            }
-
-            byte[] png;
-            try
-            {
-                png = BuildProbePng();
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[VisionSelfProbe] Failed to build the test image: {ex.Message}");
-                return false;
-            }
-
-            try
-            {
-                using CancellationTokenSource timeoutCts = new(TimeSpan.FromSeconds(
-                    timeoutSeconds <= 0 ? 30 : timeoutSeconds));
-                using CancellationTokenSource linked =
-                    CancellationTokenSource.CreateLinkedTokenSource(ct, timeoutCts.Token);
-
-                // TODO: verify the image-content wire shape live against the backend — the probe assumes
-                // the provider client serializes a user ChatMessage DataContent ("image/png") to an
-                // OpenAI image_url part exactly like the camera send path does with image/jpeg.
-                Microsoft.Extensions.AI.ChatMessage userMessage = new(ChatRole.User, new List<AIContent>
-                {
-                    new TextContent(ProbePrompt),
-                    new DataContent(png, "image/png")
-                });
-
-                LlmCompletionRequest request = new()
-                {
-                    AgentRoleId = BuiltInAgentRoleIds.SmartChat,
-                    SystemPrompt = "",
-                    UserPayload = "",
-                    ChatHistory = new List<Microsoft.Extensions.AI.ChatMessage> { userMessage },
-                    // WHY: generous budget for reasoning models whose thinking counts toward max_tokens;
-                    // the visible answer is one word so the actual cost stays negligible.
-                    MaxOutputTokens = 262144
-                };
-
-                LlmCompletionResult result = await client.CompleteAsync(request, linked.Token);
-                if (result == null || !result.Ok)
-                {
-                    Debug.LogWarning(
-                        "[VisionSelfProbe] Probe request failed: " +
-                        (result == null
-                            ? "null result"
-                            : string.IsNullOrEmpty(result.Error)
-                                ? "unknown error"
-                                : result.Error));
-                    return false;
-                }
-
-                // WHY: a successful completion is a definitive answer either way — a text-only model
-                // that ignored the image part and replied nonsense is exactly the Off signal we want.
-                bool visionOk = (result.Content ?? "").Trim()
-                    .IndexOf(ExpectedColorWord, StringComparison.OrdinalIgnoreCase) >= 0;
-                StoreResult(modelName, visionOk);
-                return visionOk;
-            }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-            {
-                Debug.LogWarning(
-                    $"[VisionSelfProbe] Probe timed out after {(timeoutSeconds <= 0 ? 30 : timeoutSeconds)}s.");
-                return false;
-            }
-            catch (OperationCanceledException)
-            {
-                // WHY: a caller cancel is not a "text-only model" verdict; swallowing it here would let
-                // DetectAndApplyAsync persist VisionSupportMode.Off and disable the camera path for good.
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Debug.LogWarning($"[VisionSelfProbe] Probe failed: {ex.Message}");
-                return false;
-            }
+            LlmClientRegistry registry = ResolveRegistry();
+            if (settings == null || registry == null) return false;
+            ILlmClient client = registry.ResolveDefaultVisionProbeClient();
+            return await ResolveDefaultAsync(client: client, origin: settings.ApiBaseUrl, model: settings.ModelName, key: settings.ApiKey,
+                timeoutSeconds: timeoutSeconds, cancellationToken: ct) == true;
         }
 
-        /// <summary>
-        /// <see cref="ProbeAsync"/> plus an explicit "was it cancelled" answer, so callers that persist the
-        /// outcome can leave the stored setting untouched instead of recording a cancel as "no vision".
-        /// </summary>
-        private async Task<(bool VisionOk, bool Cancelled)> ProbeWithCancellationAsync(
-            int timeoutSeconds, CancellationToken ct)
+        /// <summary>Runs detection for the selected saved endpoint and saves the result on that endpoint.</summary>
+        public Task<bool?> DetectEndpointAsync(string endpointId, CancellationToken cancellationToken)
         {
-            try
-            {
-                return (await ProbeAsync(timeoutSeconds, ct), false);
-            }
-            catch (OperationCanceledException)
-            {
-                return (false, true);
-            }
+            LlmClientRegistry registry = ResolveRegistry() ??
+                throw new InvalidOperationException(message: "Start CoreAI before detecting endpoint vision.");
+            return registry.DetectEndpointVisionAsync(endpointId: endpointId, cancellationToken: cancellationToken);
         }
 
-        /// <summary>
-        /// Runs <see cref="ProbeAsync"/> and persists the outcome into <paramref name="asset"/> as an
-        /// explicit <see cref="VisionSupportMode.On"/> / <see cref="VisionSupportMode.Off"/>, replacing
-        /// the Auto model-name heuristic with the measured answer. Null-tolerant: with a <c>null</c>
-        /// asset the probe still runs and the detected mode is returned without being persisted.
-        /// A cancelled probe writes nothing and returns the asset's current mode.
-        /// </summary>
+        /// <summary>Detects vision for the legacy default route without replacing its explicit override.</summary>
         public async Task<VisionSupportMode> DetectAndApplyAsync(
             CoreAISettingsAsset asset, int timeoutSeconds = 30, CancellationToken ct = default)
         {
-            (bool visionOk, bool cancelled) = await ProbeWithCancellationAsync(timeoutSeconds, ct);
-            if (cancelled)
-            {
-                return asset != null ? asset.VisionSupport : VisionSupportMode.Off;
-            }
-
-            VisionSupportMode mode = visionOk ? VisionSupportMode.On : VisionSupportMode.Off;
-            asset?.SetVisionSupport(mode);
-            return mode;
+            LlmClientRegistry registry = ResolveRegistry();
+            if (asset == null || registry == null) return VisionSupportMode.Auto;
+            ILlmClient client = registry.ResolveDefaultVisionProbeClient();
+            bool? verdict = await ResolveDefaultAsync(client: client, origin: asset.ApiBaseUrl, model: asset.ModelName, key: asset.ApiKey,
+                timeoutSeconds: timeoutSeconds, cancellationToken: ct);
+            return verdict == true ? VisionSupportMode.On : verdict == false ? VisionSupportMode.Off : VisionSupportMode.Auto;
         }
 
-        private static void StoreResult(string modelName, bool visionOk)
+        internal static async UniTask<bool?> ResolveDefaultAsync(ILlmClient client, string origin, string model,
+            string key, int timeoutSeconds, CancellationToken cancellationToken)
         {
-            if (string.IsNullOrWhiteSpace(modelName))
-            {
-                return;
-            }
-
-            lock (CacheLock)
-            {
-                ResultsByModel[modelName.Trim()] = visionOk;
-            }
+            bool? known = LlmConnectionCheck.KnownModelVision(baseUrl: origin, model: model);
+            if (known.HasValue) return known;
+            if (TryReadDefault(origin: origin, model: model, visionOk: out bool cached)) return cached;
+            bool? tested = await FetchMetadataAsync(http: CoreAiBackend.ConnectionHttp, baseUrl: origin,
+                model: model, key: key, cancellationToken: cancellationToken);
+            tested ??= await ProbeClientAsync(client: client, timeoutSeconds: timeoutSeconds,
+                cancellationToken: cancellationToken);
+            if (tested.HasValue)
+                lock (CacheGate)
+                    DefaultResults[(origin ?? "", model ?? "")] = tested.Value;
+            return tested;
         }
 
-        // WHY: mirrors CoreAiBackend's scope resolution so the probe stays self-contained and works
-        // from any caller (Hub UI, tests) whenever a CoreAI scope is up.
-        private static bool TryResolveClient(out ILlmClient client)
+        internal static async UniTask<bool?> ProbeClientAsync(ILlmClient client, int timeoutSeconds,
+            CancellationToken cancellationToken)
         {
-            client = null;
-            CoreAILifetimeScope scope =
-                UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(FindObjectsInactive.Include);
-            if (scope == null || scope.Container == null)
-            {
-                return false;
-            }
-
+            if (client == null) return null;
+            await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
+            using CancellationTokenSource deadline =
+                CancellationTokenSource.CreateLinkedTokenSource(token1: cancellationToken, token2: CancellationToken.None);
+            using IDisposable timer = deadline.CancelAfterSlim(delayTimeSpan: TimeSpan.FromSeconds(
+                value: Math.Max(val1: 1, val2: timeoutSeconds)), delayType: DelayType.Realtime);
             try
             {
-                if (scope.Container.Resolve(typeof(ILlmClientRegistry)) is not ILlmClientRegistry registry)
+                Microsoft.Extensions.AI.ChatMessage message = new(role: ChatRole.User, contents: new List<AIContent>
                 {
-                    return false;
-                }
-
-                client = registry.ResolveClientForRole(BuiltInAgentRoleIds.SmartChat);
-                return client != null;
+                    new TextContent(text: "Reply with the two colors in the image from top to bottom, separated by a space."),
+                    new DataContent(data: ProbePng, mediaType: "image/png")
+                });
+                LlmCompletionResult result = await client.CompleteAsync(request: new LlmCompletionRequest
+                {
+                    AgentRoleId = BuiltInAgentRoleIds.SmartChat,
+                    ChatHistory = new[] { message },
+                    Reasoning = new LlmReasoningOptions(effort: LlmReasoningEffort.None),
+                    MaxOutputTokens = 128
+                }, cancellationToken: deadline.Token).AsUniTask().AttachExternalCancellation(cancellationToken: deadline.Token);
+                if (result?.Ok != true) return RejectsImageInput(error: result?.Error) ? false : null;
+                if (string.IsNullOrWhiteSpace(value: result.Content)) return null;
+                int green = result.Content.IndexOf(value: "green", comparisonType: StringComparison.OrdinalIgnoreCase);
+                int blue = result.Content.IndexOf(value: "blue", comparisonType: StringComparison.OrdinalIgnoreCase);
+                return green >= 0 && blue > green;
             }
-            catch
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                return false;
+                return null;
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+                return null;
             }
         }
 
-        private static byte[] BuildProbePng()
-        {
-            Texture2D texture = new(ProbeImageSize, ProbeImageSize, TextureFormat.RGBA32, false);
-            try
-            {
-                Color32[] pixels = new Color32[ProbeImageSize * ProbeImageSize];
-                for (int i = 0; i < pixels.Length; i++)
-                {
-                    pixels[i] = ProbeColor;
-                }
+        private static bool RejectsImageInput(string error) =>
+            error != null &&
+            (error.IndexOf(value: "does not support image", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 ||
+             error.IndexOf(value: "image input is not supported", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 ||
+             error.IndexOf(value: "does not support vision", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0 ||
+             error.IndexOf(value: "only supports text", comparisonType: StringComparison.OrdinalIgnoreCase) >= 0);
 
-                texture.SetPixels32(pixels);
-                texture.Apply(false, false);
-                return ImageConversion.EncodeToPNG(texture);
-            }
-            finally
+        internal static async UniTask<bool?> FetchMetadataAsync(ILlmConnectionHttp http, string baseUrl,
+            string model, string key, CancellationToken cancellationToken)
+        {
+            if (http == null || !Uri.TryCreate(uriString: baseUrl, uriKind: UriKind.Absolute, result: out Uri uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+                return null;
+
+            string root = baseUrl.TrimEnd('/');
+            string models = root + "/models";
+            string info = (root.EndsWith(value: "/v1", comparisonType: StringComparison.OrdinalIgnoreCase)
+                ? root.Substring(startIndex: 0, length: root.Length - 3) : root) + "/model/info";
+            string[] urls = uri.IdnHost == "openrouter.ai" ? new[] { models } : new[] { models, info };
+            foreach (string url in urls)
             {
-                // WHY: Destroy is deferred and play-mode-only; DestroyImmediate covers edit-mode callers.
-                if (Application.isPlaying)
+                try
                 {
-                    UnityEngine.Object.Destroy(texture);
+                    await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
+                    LlmConnectionHttpResponse response = await http.SendAsync(request: new LlmConnectionHttpRequest
+                    {
+                        Url = url, ApiKey = key, TimeoutSeconds = 3
+                    }, cancellationToken: cancellationToken);
+                    if (response?.StatusCode is >= 200 and < 300)
+                    {
+                        bool? verdict = LlmConnectionCheck.ReadModelVision(json: response.Body, model: model);
+                        if (verdict.HasValue) return verdict;
+                    }
                 }
-                else
+                catch (Exception) when (!cancellationToken.IsCancellationRequested)
                 {
-                    UnityEngine.Object.DestroyImmediate(texture);
+                    continue;
                 }
             }
+            return null;
+        }
+
+        private static LlmClientRegistry ResolveRegistry()
+        {
+            CoreAILifetimeScope scope = UnityEngine.Object.FindAnyObjectByType<CoreAILifetimeScope>(
+                findObjectsInactive: FindObjectsInactive.Include);
+            return scope?.Container?.Resolve(type: typeof(ILlmClientRegistry)) as LlmClientRegistry;
         }
     }
 }

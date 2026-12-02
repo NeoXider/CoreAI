@@ -31,6 +31,7 @@ namespace CoreAI.Infrastructure.Llm
         public string Url { get; set; } = "";
         public string JsonBody { get; set; } = "";
         public bool AcceptEventStream { get; set; }
+
         /// <summary>Optional total request timeout in seconds; zero disables it.</summary>
         public int TransportTimeoutSeconds { get; set; }
 
@@ -45,6 +46,7 @@ namespace CoreAI.Infrastructure.Llm
     {
         public int StatusCode { get; set; }
         public string BodyText { get; set; } = "";
+        public string TransportError { get; set; } = "";
         public bool IsSuccessStatusCode => StatusCode >= 200 && StatusCode < 300;
 
         public IReadOnlyDictionary<string, IEnumerable<string>> ResponseHeaders { get; set; } =
@@ -74,7 +76,7 @@ namespace CoreAI.Infrastructure.Llm
         {
             _stream = stream;
             _responseDispose = response;
-            _httpClient = httpClient ?? throw new System.ArgumentNullException(nameof(httpClient));
+            _httpClient = httpClient ?? throw new System.ArgumentNullException(paramName: nameof(httpClient));
             return this;
         }
 

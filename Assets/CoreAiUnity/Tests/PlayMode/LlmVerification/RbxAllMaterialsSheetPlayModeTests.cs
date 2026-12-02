@@ -50,24 +50,24 @@ namespace CoreAI.Tests.PlayMode
         };
 
         [UnityTest]
-        [Timeout(600000)]
+        [Timeout(timeout: 600000)]
         public IEnumerator EveryCataloguedMaterial_IsPhotographedForInspection()
         {
             LogAssert.ignoreFailingMessages = true;
 
             GameObject rig = BuildRig();
-            GameObject worldObject = new("MaterialSheetWorld");
+            GameObject worldObject = new(name: "MaterialSheetWorld");
             RbxWorldHost world = worldObject.AddComponent<RbxWorldHost>();
             world.Initialize();
 
             ContainerBuilder builder = new();
-            builder.Register<DefaultGameLogSettings>(Lifetime.Singleton).As<IGameLogSettings>();
+            builder.Register<DefaultGameLogSettings>(lifetime: Lifetime.Singleton).As<IGameLogSettings>();
             builder.RegisterCore();
             IObjectResolver container = builder.Build();
             ActorContext actor = container.Resolve<IActorIdentityProvider>()
-                .GetActorContext(BuiltInAgentRoleIds.Programmer);
+                .GetActorContext(roleId: BuiltInAgentRoleIds.Agent);
 
-            LuaCsModStack stack = LuaCsModRuntimeFactory.Create(new LuaCsModStackOptions
+            LuaCsModStack stack = LuaCsModRuntimeFactory.Create(options: new LuaCsModStackOptions
             {
                 Logger = GameLoggerUnscopedFallback.Instance,
                 CommandSink = new NullSink(),
@@ -86,23 +86,25 @@ namespace CoreAI.Tests.PlayMode
             try
             {
                 Task<LuaTool.LuaResult> build =
-                    stack.ToolExecutor.ExecuteAsync(BuildLua(), actor, CancellationToken.None);
-                yield return PlayModeTestAwait.WaitTask(build, 120f, "material sheet build", null);
-                Assert.IsTrue(build.Result.Success, $"sheet Lua failed: {build.Result.Error}");
+                    stack.ToolExecutor.ExecuteAsync(code: BuildLua(), actorContext: actor,
+                        cancellationToken: CancellationToken.None);
+                yield return PlayModeTestAwait.WaitTask(task: build, timeoutSeconds: 120f,
+                    operationName: "material sheet build", cancellationOnTimeout: null);
+                Assert.IsTrue(condition: build.Result.Success, message: $"sheet Lua failed: {build.Result.Error}");
 
                 // The binder materializes over several frames; wait until the count stops growing.
                 int stable = 0;
                 int last = -1;
                 for (int frame = 0; frame < 600 && stable < 20; frame++)
                 {
-                    int now = Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None).Length;
+                    int now = Object.FindObjectsByType<MeshRenderer>(sortMode: FindObjectsSortMode.None).Length;
                     stable = now == last ? stable + 1 : 0;
                     last = now;
                     yield return null;
                 }
 
-                Assert.GreaterOrEqual(last, Materials.Length * 3,
-                    "every material must materialize as slab, cylinder and ball before the sheet is shot");
+                Assert.GreaterOrEqual(arg1: last, arg2: Materials.Length * 3,
+                    message: "every material must materialize as slab, cylinder and ball before the sheet is shot");
 
                 Camera camera = rig.GetComponentInChildren<Camera>();
 
@@ -112,48 +114,43 @@ namespace CoreAI.Tests.PlayMode
                 int sheet = 0;
                 for (int first = 0; first < Materials.Length; first += Columns)
                 {
-                    int count = Mathf.Min(Columns, Materials.Length - first);
+                    int count = Mathf.Min(a: Columns, b: Materials.Length - first);
                     // WHY: two traps here. camera.aspect still reports the screen's ratio, because
                     // PlayModeCameraShot only binds its RenderTexture inside Capture. And Lua places
                     // parts in STUDS while the camera lives in metres, so deriving the distance from
                     // Spacing framed a view three and a half times too wide. Measure what actually
                     // rendered instead, and the units take care of themselves.
                     camera.aspect = (float)PlayModeCameraShot.Width / PlayModeCameraShot.Height;
-                    Bounds group = GroupBounds(first, count);
+                    Bounds group = GroupBounds(first: first, count: count);
                     float horizontalHalfAngle = Mathf.Atan(
-                        Mathf.Tan(camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * camera.aspect);
+                        f: Mathf.Tan(f: camera.fieldOfView * 0.5f * Mathf.Deg2Rad) * camera.aspect);
                     // The 1.15 is margin: framing the bounds exactly puts the outer pieces on the
                     // frame edge, where perspective clips them.
                     float distance = group.extents.x * 1.15f
-                                     / Mathf.Max(Mathf.Tan(horizontalHalfAngle), 0.01f);
+                                     / Mathf.Max(a: Mathf.Tan(f: horizontalHalfAngle), b: 0.01f);
                     camera.transform.position = new Vector3(
-                        group.center.x, group.center.y, group.max.z + distance + group.extents.z);
-                    camera.transform.LookAt(group.center);
+                        x: group.center.x, y: group.center.y, z: group.max.z + distance + group.extents.z);
+                    camera.transform.LookAt(worldPosition: group.center);
                     yield return null;
                     sheet++;
                     // WHY: the material's own name is the filename. An unlabelled contact sheet shows
                     // that something is wrong but not which material it is, which is most of its value.
-                    PlayModeCameraShot.Capture(camera,
-                        PlayModeCameraShot.ArtifactPath("material-" + Materials[first] + ".png"));
-                    TestContext.WriteLine("[MaterialSheet] sheet " + sheet + ": " +
-                                          string.Join(", ", Materials, first, count));
+                    PlayModeCameraShot.Capture(camera: camera,
+                        path: PlayModeCameraShot.ArtifactPath(fileName: "material-" + Materials[first] + ".png"));
+                    TestContext.WriteLine(value: "[MaterialSheet] sheet " + sheet + ": " +
+                                                 string.Join(separator: ", ", value: Materials, startIndex: first,
+                                                     count: count));
                 }
 
-                TestContext.WriteLine("[MaterialSheet] " + Materials.Length + " materials, " +
-                                      sheet + " sheets, " + last + " renderers");
+                TestContext.WriteLine(value: "[MaterialSheet] " + Materials.Length + " materials, " +
+                                             sheet + " sheets, " + last + " renderers");
             }
             finally
             {
                 container?.Dispose();
-                if (worldObject != null)
-                {
-                    Object.Destroy(worldObject);
-                }
+                if (worldObject != null) Object.Destroy(obj: worldObject);
 
-                if (rig != null)
-                {
-                    Object.Destroy(rig);
-                }
+                if (rig != null) Object.Destroy(obj: rig);
 
                 LogAssert.ignoreFailingMessages = false;
             }
@@ -165,18 +162,14 @@ namespace CoreAI.Tests.PlayMode
             Bounds bounds = new();
             bool started = false;
             foreach (MeshRenderer renderer in
-                     Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None))
-            {
+                     Object.FindObjectsByType<MeshRenderer>(sortMode: FindObjectsSortMode.None))
                 for (int i = first; i < first + count; i++)
                 {
-                    if (!BelongsTo(renderer, Materials[i]))
-                    {
-                        continue;
-                    }
+                    if (!BelongsTo(renderer: renderer, material: Materials[i])) continue;
 
                     if (started)
                     {
-                        bounds.Encapsulate(renderer.bounds);
+                        bounds.Encapsulate(bounds: renderer.bounds);
                     }
                     else
                     {
@@ -186,9 +179,8 @@ namespace CoreAI.Tests.PlayMode
 
                     break;
                 }
-            }
 
-            return started ? bounds : new Bounds(Vector3.zero, Vector3.one * 10f);
+            return started ? bounds : new Bounds(center: Vector3.zero, size: Vector3.one * 10f);
         }
 
         /// <summary>The suffix each shape's part name carries, so a name match can be exact.</summary>
@@ -201,15 +193,9 @@ namespace CoreAI.Tests.PlayMode
             // WoodPlanks, so a group's bounds stretched across the whole row and the sheet photographed
             // all 36 materials at once. The name must match a piece exactly.
             for (Transform node = renderer.transform; node != null; node = node.parent)
-            {
-                for (int i = 0; i < PieceSuffixes.Length; i++)
-                {
-                    if (node.name == "Mat_" + material + PieceSuffixes[i])
-                    {
-                        return true;
-                    }
-                }
-            }
+            for (int i = 0; i < PieceSuffixes.Length; i++)
+                if (node.name == "Mat_" + material + PieceSuffixes[i])
+                    return true;
 
             return false;
         }
@@ -221,66 +207,70 @@ namespace CoreAI.Tests.PlayMode
             // WHY: a flat slab alone hides the two defects that matter most — box projection smearing
             // and a tile that is too fine or too coarse. Both are obvious on a curved surface, so every
             // material also gets a cylinder and a ball.
-            lua.AppendLine("local function piece(name, suffix, size, cframe, shape)");
-            lua.AppendLine("  local p = Instance.new(\"Part\")");
-            lua.AppendLine("  p.Name = \"Mat_\" .. name .. suffix");
-            lua.AppendLine("  p.Size = size");
-            lua.AppendLine("  p.CFrame = cframe");
-            lua.AppendLine("  p.Material = Enum.Material[name]");
-            lua.AppendLine("  p.Shape = shape");
-            lua.AppendLine("  p.Anchored = true");
-            lua.AppendLine("  p.Parent = workspace");
-            lua.AppendLine("end");
-            lua.AppendLine("local function slab(name, x, z)");
-            lua.AppendLine("  piece(name, \"Flat\", Vector3.new(9, 9, 1), CFrame.new(x - 5.5, 5, z), Enum.PartType.Block)");
+            lua.AppendLine(value: "local function piece(name, suffix, size, cframe, shape)");
+            lua.AppendLine(value: "  local p = Instance.new(\"Part\")");
+            lua.AppendLine(value: "  p.Name = \"Mat_\" .. name .. suffix");
+            lua.AppendLine(value: "  p.Size = size");
+            lua.AppendLine(value: "  p.CFrame = cframe");
+            lua.AppendLine(value: "  p.Material = Enum.Material[name]");
+            lua.AppendLine(value: "  p.Shape = shape");
+            lua.AppendLine(value: "  p.Anchored = true");
+            lua.AppendLine(value: "  p.Parent = workspace");
+            lua.AppendLine(value: "end");
+            lua.AppendLine(value: "local function slab(name, x, z)");
+            lua.AppendLine(
+                value: "  piece(name, \"Flat\", Vector3.new(9, 9, 1), CFrame.new(x - 5.5, 5, z), Enum.PartType.Block)");
             // A Cylinder runs along X, so a standing drum needs the quarter turn about Z.
-            lua.AppendLine("  piece(name, \"Round\", Vector3.new(9, 5, 5), CFrame.new(x + 1.5, 5, z) * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)");
-            lua.AppendLine("  piece(name, \"Ball\", Vector3.new(6, 6, 6), CFrame.new(x + 7.5, 3, z), Enum.PartType.Ball)");
-            lua.AppendLine("  local base = Instance.new(\"Part\")");
-            lua.AppendLine("  base.Name = \"Base_\" .. name");
-            lua.AppendLine("  base.Size = Vector3.new(18, 1, 8)");
-            lua.AppendLine("  base.CFrame = CFrame.new(x, 0.5, z)");
-            lua.AppendLine("  base.Material = Enum.Material.SmoothPlastic");
-            lua.AppendLine("  base.Color = Color3.fromRGB(70, 70, 74)");
-            lua.AppendLine("  base.Anchored = true");
-            lua.AppendLine("  base.Parent = workspace");
-            lua.AppendLine("end");
+            lua.AppendLine(
+                value:
+                "  piece(name, \"Round\", Vector3.new(9, 5, 5), CFrame.new(x + 1.5, 5, z) * CFrame.Angles(0, 0, math.rad(90)), Enum.PartType.Cylinder)");
+            lua.AppendLine(
+                value: "  piece(name, \"Ball\", Vector3.new(6, 6, 6), CFrame.new(x + 7.5, 3, z), Enum.PartType.Ball)");
+            lua.AppendLine(value: "  local base = Instance.new(\"Part\")");
+            lua.AppendLine(value: "  base.Name = \"Base_\" .. name");
+            lua.AppendLine(value: "  base.Size = Vector3.new(18, 1, 8)");
+            lua.AppendLine(value: "  base.CFrame = CFrame.new(x, 0.5, z)");
+            lua.AppendLine(value: "  base.Material = Enum.Material.SmoothPlastic");
+            lua.AppendLine(value: "  base.Color = Color3.fromRGB(70, 70, 74)");
+            lua.AppendLine(value: "  base.Anchored = true");
+            lua.AppendLine(value: "  base.Parent = workspace");
+            lua.AppendLine(value: "end");
             for (int i = 0; i < Materials.Length; i++)
             {
                 float x = i * Spacing;
                 const float z = 0f;
-                lua.AppendLine($"slab(\"{Materials[i]}\", {x:0.##}, {z:0.##})");
+                lua.AppendLine(value: $"slab(\"{Materials[i]}\", {x:0.##}, {z:0.##})");
             }
 
-            lua.AppendLine("return \"ok\"");
+            lua.AppendLine(value: "return \"ok\"");
             return lua.ToString();
         }
 
         private static GameObject BuildRig()
         {
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-            RenderSettings.ambientSkyColor = new Color(0.34f, 0.39f, 0.47f);
-            RenderSettings.ambientEquatorColor = new Color(0.25f, 0.26f, 0.28f);
-            RenderSettings.ambientGroundColor = new Color(0.15f, 0.14f, 0.13f);
+            RenderSettings.ambientSkyColor = new Color(r: 0.34f, g: 0.39f, b: 0.47f);
+            RenderSettings.ambientEquatorColor = new Color(r: 0.25f, g: 0.26f, b: 0.28f);
+            RenderSettings.ambientGroundColor = new Color(r: 0.15f, g: 0.14f, b: 0.13f);
             RenderSettings.ambientIntensity = 1f;
 
-            GameObject rig = new("MaterialSheetRig");
-            GameObject cameraObject = new("MaterialSheetCamera");
-            cameraObject.transform.SetParent(rig.transform);
+            GameObject rig = new(name: "MaterialSheetRig");
+            GameObject cameraObject = new(name: "MaterialSheetCamera");
+            cameraObject.transform.SetParent(p: rig.transform);
             Camera camera = cameraObject.AddComponent<Camera>();
             camera.fieldOfView = 60f;
             camera.nearClipPlane = 0.1f;
             camera.farClipPlane = 600f;
             camera.clearFlags = CameraClearFlags.SolidColor;
-            camera.backgroundColor = new Color(0.55f, 0.71f, 0.87f);
+            camera.backgroundColor = new Color(r: 0.55f, g: 0.71f, b: 0.87f);
             cameraObject.tag = "MainCamera";
 
-            GameObject lightObject = new("MaterialSheetSun");
-            lightObject.transform.SetParent(rig.transform);
+            GameObject lightObject = new(name: "MaterialSheetSun");
+            lightObject.transform.SetParent(p: rig.transform);
             Light sun = lightObject.AddComponent<Light>();
             sun.type = LightType.Directional;
             sun.intensity = 1.15f;
-            sun.color = new Color(1f, 0.96f, 0.9f);
+            sun.color = new Color(r: 1f, g: 0.96f, b: 0.9f);
             sun.shadows = LightShadows.Soft;
             // WHY: under SRP the pipeline picks the main light from RenderSettings.sun when it is set,
             // and a light built at runtime is not registered there. Without this the sheet was lit by
@@ -291,7 +281,7 @@ namespace CoreAI.Tests.PlayMode
             // BACK and every material is photographed on ambient alone — which read as "everything is
             // too dark" and nearly cost several sets a replacement they did not need. Aim it back
             // along -z, high and slightly to the right, so the face being judged is the face that is lit.
-            lightObject.transform.rotation = Quaternion.Euler(40f, 205f, 0f);
+            lightObject.transform.rotation = Quaternion.Euler(x: 40f, y: 205f, z: 0f);
             return rig;
         }
 

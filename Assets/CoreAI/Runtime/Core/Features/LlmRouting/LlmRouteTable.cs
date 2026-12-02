@@ -19,42 +19,31 @@ namespace CoreAI.Ai
         public IReadOnlyList<string> Validate()
         {
             List<string> errors = new();
-            HashSet<string> profileIds = new(StringComparer.Ordinal);
+            HashSet<string> profileIds = new(comparer: StringComparer.Ordinal);
             foreach (LlmRouteProfile profile in Profiles ?? Array.Empty<LlmRouteProfile>())
             {
-                if (profile == null || string.IsNullOrWhiteSpace(profile.ProfileId))
+                if (profile == null || string.IsNullOrWhiteSpace(value: profile.ProfileId))
                 {
-                    errors.Add("Route profile id is empty.");
+                    errors.Add(item: "Route profile id is empty.");
                     continue;
                 }
 
-                if (!profileIds.Add(profile.ProfileId.Trim()))
-                {
-                    errors.Add($"Duplicate route profile id: {profile.ProfileId.Trim()}.");
-                }
+                if (!profileIds.Add(item: profile.ProfileId.Trim()))
+                    errors.Add(item: $"Duplicate route profile id: {profile.ProfileId.Trim()}.");
             }
 
             foreach (LlmRouteRule rule in Rules ?? Array.Empty<LlmRouteRule>())
             {
-                if (rule == null)
-                {
-                    continue;
-                }
+                if (rule == null) continue;
 
-                if (string.IsNullOrWhiteSpace(rule.RolePattern))
-                {
-                    errors.Add("Route rule role pattern is empty.");
-                }
+                if (string.IsNullOrWhiteSpace(value: rule.RolePattern))
+                    errors.Add(item: "Route rule role pattern is empty.");
 
                 string profileId = rule.ProfileId?.Trim();
-                if (string.IsNullOrWhiteSpace(profileId))
-                {
-                    errors.Add($"Route rule '{rule.RolePattern}' has empty profile id.");
-                }
-                else if (!profileIds.Contains(profileId))
-                {
-                    errors.Add($"Route rule '{rule.RolePattern}' references missing profile '{profileId}'.");
-                }
+                if (string.IsNullOrWhiteSpace(value: profileId))
+                    errors.Add(item: $"Route rule '{rule.RolePattern}' has empty profile id.");
+                else if (!profileIds.Contains(item: profileId))
+                    errors.Add(item: $"Route rule '{rule.RolePattern}' references missing profile '{profileId}'.");
             }
 
             return errors;
@@ -64,9 +53,9 @@ namespace CoreAI.Ai
         public IReadOnlyDictionary<string, LlmRouteProfile> ProfilesById()
         {
             return (Profiles ?? Array.Empty<LlmRouteProfile>())
-                .Where(p => p != null && !string.IsNullOrWhiteSpace(p.ProfileId))
-                .GroupBy(p => p.ProfileId.Trim(), StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
+                .Where(p => p != null && !string.IsNullOrWhiteSpace(value: p.ProfileId))
+                .GroupBy(p => p.ProfileId.Trim(), comparer: StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.First(), comparer: StringComparer.Ordinal);
         }
     }
 }

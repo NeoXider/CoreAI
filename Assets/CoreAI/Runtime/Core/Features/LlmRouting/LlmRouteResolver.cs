@@ -18,66 +18,51 @@ namespace CoreAI.Ai
             table ??= new LlmRouteTable();
             _profiles = table.ProfilesById();
             _rules = (table.Rules ?? Array.Empty<LlmRouteRule>())
-                .Where(r => r != null && !string.IsNullOrWhiteSpace(r.RolePattern) &&
-                            !string.IsNullOrWhiteSpace(r.ProfileId))
+                .Where(r => r != null && !string.IsNullOrWhiteSpace(value: r.RolePattern) &&
+                            !string.IsNullOrWhiteSpace(value: r.ProfileId))
                 .OrderBy(r => r.SortOrder)
-                .ThenBy(r => Specificity(r.RolePattern))
+                .ThenBy(r => Specificity(pattern: r.RolePattern))
                 .ToList();
         }
 
         /// <inheritdoc />
         public LlmRouteResolution Resolve(string roleId)
         {
-            string role = string.IsNullOrWhiteSpace(roleId) ? BuiltInAgentRoleIds.Creator : roleId.Trim();
+            string role = string.IsNullOrWhiteSpace(value: roleId) ? BuiltInAgentRoleIds.Agent : roleId.Trim();
             foreach (LlmRouteRule rule in _rules)
             {
-                if (!RoleMatches(rule.RolePattern, role))
-                {
-                    continue;
-                }
+                if (!RoleMatches(pattern: rule.RolePattern, roleId: role)) continue;
 
                 string profileId = rule.ProfileId.Trim();
-                if (_profiles.TryGetValue(profileId, out LlmRouteProfile profile))
-                {
-                    return new LlmRouteResolution(role, profile, rule);
-                }
+                if (_profiles.TryGetValue(key: profileId, value: out LlmRouteProfile profile))
+                    return new LlmRouteResolution(roleId: role, profile: profile, rule: rule);
             }
 
-            return new LlmRouteResolution(role, null, null);
+            return new LlmRouteResolution(roleId: role, profile: null, rule: null);
         }
 
         /// <summary>Returns whether a role pattern matches a role id.</summary>
         public static bool RoleMatches(string pattern, string roleId)
         {
-            if (string.IsNullOrWhiteSpace(pattern))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: pattern)) return false;
 
             pattern = pattern.Trim();
-            roleId = string.IsNullOrWhiteSpace(roleId) ? BuiltInAgentRoleIds.Creator : roleId.Trim();
-            if (pattern == "*")
-            {
-                return true;
-            }
+            roleId = string.IsNullOrWhiteSpace(value: roleId) ? BuiltInAgentRoleIds.Agent : roleId.Trim();
+            if (pattern == "*") return true;
 
-            if (pattern.EndsWith("*", StringComparison.Ordinal) && pattern.Length > 1)
-            {
-                return roleId.StartsWith(pattern.Substring(0, pattern.Length - 1), StringComparison.Ordinal);
-            }
+            if (pattern.EndsWith(value: "*", comparisonType: StringComparison.Ordinal) && pattern.Length > 1)
+                return roleId.StartsWith(value: pattern.Substring(startIndex: 0, length: pattern.Length - 1),
+                    comparisonType: StringComparison.Ordinal);
 
-            return string.Equals(pattern, roleId, StringComparison.Ordinal);
+            return string.Equals(a: pattern, b: roleId, comparisonType: StringComparison.Ordinal);
         }
 
         private static int Specificity(string pattern)
         {
             pattern = pattern?.Trim();
-            if (pattern == "*")
-            {
-                return 2;
-            }
+            if (pattern == "*") return 2;
 
-            return pattern != null && pattern.EndsWith("*", StringComparison.Ordinal) ? 1 : 0;
+            return pattern != null && pattern.EndsWith(value: "*", comparisonType: StringComparison.Ordinal) ? 1 : 0;
         }
     }
 }

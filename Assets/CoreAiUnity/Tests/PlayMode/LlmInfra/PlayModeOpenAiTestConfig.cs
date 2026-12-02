@@ -63,7 +63,8 @@ namespace CoreAI.Tests.PlayMode
         public const string ReasoningEffortBodyKey = "reasoning_effort";
 
         /// <summary>Accepted efforts (kept equal to <c>BenchmarkTargetList.ReasoningEfforts</c>).</summary>
-        public static readonly IReadOnlyList<string> ReasoningEfforts = new[] { "none", "low", "medium", "high", "xhigh" };
+        public static readonly IReadOnlyList<string> ReasoningEfforts = new[]
+            { "none", "low", "medium", "high", "xhigh" };
 
         // ----- Legacy env aliases (kept so existing setups keep working) -----
         private const string LegacyEnvBase = "COREAI_OPENAI_TEST_BASE";
@@ -120,7 +121,8 @@ namespace CoreAI.Tests.PlayMode
             public string ReasoningEffort { get; }
 
             /// <summary>True when both base URL and model resolved to non-empty values.</summary>
-            public bool IsComplete => !string.IsNullOrWhiteSpace(BaseUrl) && !string.IsNullOrWhiteSpace(Model);
+            public bool IsComplete =>
+                !string.IsNullOrWhiteSpace(value: BaseUrl) && !string.IsNullOrWhiteSpace(value: Model);
 
             internal ResolvedConfig(
                 string baseUrl,
@@ -138,24 +140,22 @@ namespace CoreAI.Tests.PlayMode
                 NativeTools = nativeTools;
                 Temperature = temperature;
                 ExtraBodyJson = extraBodyJson ?? "";
-                ReasoningEffort = ReadReasoningEffort(ExtraBodyJson);
+                ReasoningEffort = ReadReasoningEffort(extraBodyJson: ExtraBodyJson);
             }
 
             internal ResolvedConfig WithExtraBody(string extraBodyJson)
             {
-                return new ResolvedConfig(BaseUrl, ApiKey, Model, Streaming, NativeTools, extraBodyJson, Temperature);
+                return new ResolvedConfig(baseUrl: BaseUrl, apiKey: ApiKey, model: Model, streaming: Streaming,
+                    nativeTools: NativeTools, extraBodyJson: extraBodyJson, temperature: Temperature);
             }
 
             private static string ReadReasoningEffort(string extraBodyJson)
             {
-                if (string.IsNullOrWhiteSpace(extraBodyJson))
-                {
-                    return "";
-                }
+                if (string.IsNullOrWhiteSpace(value: extraBodyJson)) return "";
 
                 try
                 {
-                    JToken effort = JObject.Parse(extraBodyJson)[ReasoningEffortBodyKey];
+                    JToken effort = JObject.Parse(json: extraBodyJson)[propertyName: ReasoningEffortBodyKey];
                     return effort != null && effort.Type == JTokenType.String ? effort.Value<string>() ?? "" : "";
                 }
                 catch (JsonException)
@@ -177,33 +177,36 @@ namespace CoreAI.Tests.PlayMode
             ProjectAssetConfig asset = LoadProjectAssetConfig();
 
             string baseUrl = FirstNonEmpty(
-                GetEnv(EnvBaseUrl),
-                GetEnv(LegacyEnvBase),
+                GetEnv(name: EnvBaseUrl),
+                GetEnv(name: LegacyEnvBase),
                 asset?.BaseUrl,
                 file?.BaseUrl,
                 ProjectDefaultsEnabled() ? FallbackLmStudioBaseUrl : null);
-            baseUrl = NormalizeBaseUrl(baseUrl);
+            baseUrl = NormalizeBaseUrl(baseUrl: baseUrl);
 
             string apiKey = FirstNonEmpty(
-                GetEnv(EnvApiKey),
-                GetEnv(LegacyEnvApiKey),
+                GetEnv(name: EnvApiKey),
+                GetEnv(name: LegacyEnvApiKey),
                 file?.ApiKey) ?? "";
 
             string model = FirstNonEmpty(
                 modelOverride,
-                GetEnv(EnvModel),
-                GetEnv(LegacyEnvModel),
+                GetEnv(name: EnvModel),
+                GetEnv(name: LegacyEnvModel),
                 asset?.Model,
                 file?.Model,
                 ProjectDefaultsEnabled() ? FallbackLmStudioModelId : null);
             model = model?.Trim();
 
-            bool streaming = ResolveBool(GetEnv(EnvStreaming), file?.Streaming, true);
-            bool nativeTools = ResolveBool(GetEnv(EnvNativeTools), file?.NativeTools, true);
-            string extraBodyJson = FirstNonEmpty(GetEnv(EnvExtraBodyJson), file?.ExtraBodyJson);
-            extraBodyJson = NormalizeSafeExtraBodyJson(extraBodyJson);
+            bool streaming = ResolveBool(envValue: GetEnv(name: EnvStreaming), fileValue: file?.Streaming,
+                fallback: true);
+            bool nativeTools = ResolveBool(envValue: GetEnv(name: EnvNativeTools), fileValue: file?.NativeTools,
+                fallback: true);
+            string extraBodyJson = FirstNonEmpty(GetEnv(name: EnvExtraBodyJson), file?.ExtraBodyJson);
+            extraBodyJson = NormalizeSafeExtraBodyJson(json: extraBodyJson);
 
-            return new ResolvedConfig(baseUrl, apiKey, model, streaming, nativeTools, extraBodyJson);
+            return new ResolvedConfig(baseUrl: baseUrl, apiKey: apiKey, model: model, streaming: streaming,
+                nativeTools: nativeTools, extraBodyJson: extraBodyJson);
         }
 
         /// <summary>
@@ -221,24 +224,26 @@ namespace CoreAI.Tests.PlayMode
             string extraBodyJson = null, string reasoningEffort = null, string defaultReasoningEffort = null,
             float? temperature = null)
         {
-            if (temperature.HasValue && (float.IsNaN(temperature.Value) || float.IsInfinity(temperature.Value) ||
-                temperature.Value < 0f || temperature.Value > 2f))
-            {
-                throw new ArgumentOutOfRangeException(nameof(temperature), "Temperature must be a finite number from 0 to 2.");
-            }
+            if (temperature.HasValue && (float.IsNaN(f: temperature.Value) || float.IsInfinity(f: temperature.Value) ||
+                                         temperature.Value < 0f || temperature.Value > 2f))
+                throw new ArgumentOutOfRangeException(paramName: nameof(temperature),
+                    message: "Temperature must be a finite number from 0 to 2.");
 
-            ResolvedConfig shared = Resolve(model);
-            string normalized = NormalizeBaseUrl(baseUrl);
+            ResolvedConfig shared = Resolve(modelOverride: model);
+            string normalized = NormalizeBaseUrl(baseUrl: baseUrl);
             bool sameEndpoint = normalized != null &&
-                                string.Equals(normalized, shared.BaseUrl, StringComparison.OrdinalIgnoreCase);
-            string key = !string.IsNullOrWhiteSpace(apiKey)
+                                string.Equals(a: normalized, b: shared.BaseUrl,
+                                    comparisonType: StringComparison.OrdinalIgnoreCase);
+            string key = !string.IsNullOrWhiteSpace(value: apiKey)
                 ? apiKey.Trim()
                 : sameEndpoint
                     ? shared.ApiKey
                     : "";
-            return new ResolvedConfig(normalized, key, model?.Trim(), shared.Streaming, shared.NativeTools,
-                ComposeProviderBody(sameEndpoint ? shared.ExtraBodyJson : "", extraBodyJson, reasoningEffort,
-                    defaultReasoningEffort), temperature);
+            return new ResolvedConfig(baseUrl: normalized, apiKey: key, model: model?.Trim(),
+                streaming: shared.Streaming, nativeTools: shared.NativeTools,
+                extraBodyJson: ComposeProviderBody(sharedBody: sameEndpoint ? shared.ExtraBodyJson : "",
+                    targetBody: extraBodyJson, targetEffort: reasoningEffort,
+                    defaultEffort: defaultReasoningEffort), temperature: temperature);
         }
 
         /// <summary>
@@ -253,27 +258,22 @@ namespace CoreAI.Tests.PlayMode
         public static string ComposeProviderBody(string sharedBody, string targetBody, string targetEffort,
             string defaultEffort)
         {
-            string body = NormalizeSafeExtraBodyJson(sharedBody);
-            string fallback = NormalizeReasoningEffort(defaultEffort);
+            string body = NormalizeSafeExtraBodyJson(json: sharedBody);
+            string fallback = NormalizeReasoningEffort(effort: defaultEffort);
             if (fallback.Length > 0)
-            {
-                body = OpenAiProviderBodyParameters.Set(body, ReasoningEffortBodyKey, fallback);
-            }
+                body = OpenAiProviderBodyParameters.Set(extraBodyJson: body, key: ReasoningEffortBodyKey,
+                    value: fallback);
 
-            string own = NormalizeSafeExtraBodyJson(targetBody);
+            string own = NormalizeSafeExtraBodyJson(json: targetBody);
             if (own.Length > 0)
-            {
-                foreach (JProperty property in JObject.Parse(own).Properties())
-                {
-                    body = OpenAiProviderBodyParameters.Set(body, property.Name, property.Value);
-                }
-            }
+                foreach (JProperty property in JObject.Parse(json: own).Properties())
+                    body = OpenAiProviderBodyParameters.Set(extraBodyJson: body, key: property.Name,
+                        value: property.Value);
 
-            string effort = NormalizeReasoningEffort(targetEffort);
+            string effort = NormalizeReasoningEffort(effort: targetEffort);
             if (effort.Length > 0)
-            {
-                body = OpenAiProviderBodyParameters.Set(body, ReasoningEffortBodyKey, effort);
-            }
+                body = OpenAiProviderBodyParameters.Set(extraBodyJson: body, key: ReasoningEffortBodyKey,
+                    value: effort);
 
             return body;
         }
@@ -285,21 +285,15 @@ namespace CoreAI.Tests.PlayMode
         public static string NormalizeReasoningEffort(string effort)
         {
             string trimmed = (effort ?? "").Trim().ToLowerInvariant();
-            if (trimmed.Length == 0)
-            {
-                return "";
-            }
+            if (trimmed.Length == 0) return "";
 
             foreach (string allowed in ReasoningEfforts)
-            {
                 if (trimmed == allowed)
-                {
                     return trimmed;
-                }
-            }
 
             throw new ArgumentException(
-                $"Reasoning effort '{effort.Trim()}' must be one of {string.Join(", ", ReasoningEfforts)}.");
+                message:
+                $"Reasoning effort '{effort.Trim()}' must be one of {string.Join(separator: ", ", values: ReasoningEfforts)}.");
         }
 
         /// <summary>The validated <see cref="EnvBenchmarkReasoningEffort"/> value, or empty when unset.</summary>
@@ -308,11 +302,11 @@ namespace CoreAI.Tests.PlayMode
         {
             try
             {
-                return NormalizeReasoningEffort(GetEnv(EnvBenchmarkReasoningEffort));
+                return NormalizeReasoningEffort(effort: GetEnv(name: EnvBenchmarkReasoningEffort));
             }
             catch (ArgumentException ex)
             {
-                throw new ArgumentException($"{EnvBenchmarkReasoningEffort}: {ex.Message}");
+                throw new ArgumentException(message: $"{EnvBenchmarkReasoningEffort}: {ex.Message}");
             }
         }
 
@@ -322,12 +316,10 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         public static ResolvedConfig WithReasoningEffortDefault(ResolvedConfig config, string defaultEffort)
         {
-            if (config == null || string.IsNullOrWhiteSpace(defaultEffort))
-            {
-                return config;
-            }
+            if (config == null || string.IsNullOrWhiteSpace(value: defaultEffort)) return config;
 
-            return config.WithExtraBody(ComposeProviderBody(config.ExtraBodyJson, null, null, defaultEffort));
+            return config.WithExtraBody(extraBodyJson: ComposeProviderBody(sharedBody: config.ExtraBodyJson,
+                targetBody: null, targetEffort: null, defaultEffort: defaultEffort));
         }
 
         /// <summary>
@@ -336,7 +328,7 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         public static bool IsPromptCacheProbeEnabled()
         {
-            return ParseBool(GetEnv(EnvPromptCacheProbe), false);
+            return ParseBool(value: GetEnv(name: EnvPromptCacheProbe), fallback: false);
         }
 
         /// <summary>
@@ -345,8 +337,8 @@ namespace CoreAI.Tests.PlayMode
         public static string BuildIgnoreReason(ResolvedConfig config = null)
         {
             config ??= Resolve();
-            string missing = string.IsNullOrWhiteSpace(config.BaseUrl)
-                ? string.IsNullOrWhiteSpace(config.Model) ? "base URL and model" : "base URL"
+            string missing = string.IsNullOrWhiteSpace(value: config.BaseUrl)
+                ? string.IsNullOrWhiteSpace(value: config.Model) ? "base URL and model" : "base URL"
                 : "model";
 
             return
@@ -382,7 +374,7 @@ namespace CoreAI.Tests.PlayMode
 
         private static CoreAISettingsAsset LoadProjectSettings()
         {
-            return Resources.Load<CoreAISettingsAsset>("CoreAISettings");
+            return Resources.Load<CoreAISettingsAsset>(path: "CoreAISettings");
         }
 
         /// <summary>
@@ -398,20 +390,15 @@ namespace CoreAI.Tests.PlayMode
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[PlayModeOpenAiTestConfig] project CoreAISettings asset unavailable: {ex.Message}");
+                Debug.LogWarning(
+                    message: $"[PlayModeOpenAiTestConfig] project CoreAISettings asset unavailable: {ex.Message}");
                 return null;
             }
 
-            if (settings == null || !settings.UseHttpApi)
-            {
-                return null;
-            }
+            if (settings == null || !settings.UseHttpApi) return null;
 
             string model = settings.ModelName;
-            if (string.IsNullOrWhiteSpace(model))
-            {
-                return null;
-            }
+            if (string.IsNullOrWhiteSpace(value: model)) return null;
 
             return new ProjectAssetConfig
             {
@@ -422,60 +409,44 @@ namespace CoreAI.Tests.PlayMode
 
         private static bool ProjectDefaultsEnabled()
         {
-            string e = GetEnv(EnvUseProjectDefaults);
-            if (!string.IsNullOrWhiteSpace(e))
-            {
-                return ParseBool(e, UseProjectDefaults);
-            }
+            string e = GetEnv(name: EnvUseProjectDefaults);
+            if (!string.IsNullOrWhiteSpace(value: e)) return ParseBool(value: e, fallback: UseProjectDefaults);
 
             return UseProjectDefaults;
         }
 
         private static string GetEnv(string name)
         {
-            string v = Environment.GetEnvironmentVariable(name);
-            return string.IsNullOrWhiteSpace(v) ? null : v.Trim();
+            string v = Environment.GetEnvironmentVariable(variable: name);
+            return string.IsNullOrWhiteSpace(value: v) ? null : v.Trim();
         }
 
         private static string FirstNonEmpty(params string[] values)
         {
-            if (values == null)
-            {
-                return null;
-            }
+            if (values == null) return null;
 
             foreach (string v in values)
-            {
-                if (!string.IsNullOrWhiteSpace(v))
-                {
+                if (!string.IsNullOrWhiteSpace(value: v))
                     return v.Trim();
-                }
-            }
 
             return null;
         }
 
         private static string NormalizeBaseUrl(string baseUrl)
         {
-            return string.IsNullOrWhiteSpace(baseUrl) ? null : baseUrl.Trim().TrimEnd('/');
+            return string.IsNullOrWhiteSpace(value: baseUrl) ? null : baseUrl.Trim().TrimEnd(trimChar: '/');
         }
 
         private static bool ResolveBool(string envValue, bool? fileValue, bool fallback)
         {
-            if (!string.IsNullOrWhiteSpace(envValue))
-            {
-                return ParseBool(envValue, fallback);
-            }
+            if (!string.IsNullOrWhiteSpace(value: envValue)) return ParseBool(value: envValue, fallback: fallback);
 
             return fileValue ?? fallback;
         }
 
         private static bool ParseBool(string value, bool fallback)
         {
-            if (string.IsNullOrWhiteSpace(value))
-            {
-                return fallback;
-            }
+            if (string.IsNullOrWhiteSpace(value: value)) return fallback;
 
             switch (value.Trim().ToLowerInvariant())
             {
@@ -499,19 +470,16 @@ namespace CoreAI.Tests.PlayMode
         /// <summary>Resolves the local config file path: explicit env override, else project root.</summary>
         public static string ResolveLocalConfigPath()
         {
-            string explicitPath = GetEnv(EnvLocalConfigPath);
-            if (!string.IsNullOrWhiteSpace(explicitPath))
-            {
-                return explicitPath;
-            }
+            string explicitPath = GetEnv(name: EnvLocalConfigPath);
+            if (!string.IsNullOrWhiteSpace(value: explicitPath)) return explicitPath;
 
             // Application.dataPath ends with "/Assets"; the project root is its parent.
             string dataPath = Application.dataPath;
-            string projectRoot = string.IsNullOrEmpty(dataPath)
+            string projectRoot = string.IsNullOrEmpty(value: dataPath)
                 ? Directory.GetCurrentDirectory()
-                : Directory.GetParent(dataPath)?.FullName ?? Directory.GetCurrentDirectory();
+                : Directory.GetParent(path: dataPath)?.FullName ?? Directory.GetCurrentDirectory();
 
-            return Path.Combine(projectRoot, LocalConfigFileName);
+            return Path.Combine(path1: projectRoot, path2: LocalConfigFileName);
         }
 
         private static LocalFileConfig LoadLocalFile()
@@ -519,24 +487,18 @@ namespace CoreAI.Tests.PlayMode
             try
             {
                 string path = ResolveLocalConfigPath();
-                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-                {
-                    return null;
-                }
+                if (string.IsNullOrWhiteSpace(value: path) || !File.Exists(path: path)) return null;
 
-                string json = File.ReadAllText(path);
-                if (string.IsNullOrWhiteSpace(json))
-                {
-                    return null;
-                }
+                string json = File.ReadAllText(path: path);
+                if (string.IsNullOrWhiteSpace(value: json)) return null;
 
-                return ParseLocalFileJson(json);
+                return ParseLocalFileJson(json: json);
             }
             catch (Exception)
             {
                 Debug.LogWarning(
-                    $"[PlayModeOpenAiTestConfig] '{LocalConfigFileName}' is unreadable or invalid. " +
-                    "No API key or provider-body value was logged; see RUNNING_LIVE_TESTS.md for the schema.");
+                    message: $"[PlayModeOpenAiTestConfig] '{LocalConfigFileName}' is unreadable or invalid. " +
+                             "No API key or provider-body value was logged; see RUNNING_LIVE_TESTS.md for the schema.");
                 return null;
             }
         }
@@ -549,109 +511,93 @@ namespace CoreAI.Tests.PlayMode
                 CommentHandling = CommentHandling.Ignore,
                 LineInfoHandling = LineInfoHandling.Ignore
             };
-            JObject root = JObject.Parse(json, loadSettings);
+            JObject root = JObject.Parse(json: json, settings: loadSettings);
             return new LocalFileConfig
             {
-                BaseUrl = ReadString(root, "baseUrl", "base_url", "BaseUrl"),
-                ApiKey = ReadString(root, "apiKey", "api_key", "ApiKey"),
-                Model = ReadString(root, "model", "Model"),
-                Streaming = ReadBool(root, "streaming", "Streaming"),
-                NativeTools = ReadBool(root, "nativeTools", "native_tools", "NativeTools"),
-                ExtraBodyJson = ReadExtraBodyJson(root)
+                BaseUrl = ReadString(root: root, "baseUrl", "base_url", "BaseUrl"),
+                ApiKey = ReadString(root: root, "apiKey", "api_key", "ApiKey"),
+                Model = ReadString(root: root, "model", "Model"),
+                Streaming = ReadBool(root: root, "streaming", "Streaming"),
+                NativeTools = ReadBool(root: root, "nativeTools", "native_tools", "NativeTools"),
+                ExtraBodyJson = ReadExtraBodyJson(root: root)
             };
         }
 
         internal static ResolvedConfig ResolveLocalJsonForTests(string json)
         {
-            LocalFileConfig file = ParseLocalFileJson(json);
+            LocalFileConfig file = ParseLocalFileJson(json: json);
             return new ResolvedConfig(
-                NormalizeBaseUrl(file.BaseUrl),
-                file.ApiKey ?? "",
-                file.Model?.Trim(),
-                file.Streaming ?? true,
-                file.NativeTools ?? true,
-                NormalizeSafeExtraBodyJson(file.ExtraBodyJson));
+                baseUrl: NormalizeBaseUrl(baseUrl: file.BaseUrl),
+                apiKey: file.ApiKey ?? "",
+                model: file.Model?.Trim(),
+                streaming: file.Streaming ?? true,
+                nativeTools: file.NativeTools ?? true,
+                extraBodyJson: NormalizeSafeExtraBodyJson(json: file.ExtraBodyJson));
         }
 
         private static string ReadExtraBodyJson(JObject root)
         {
-            JToken structured = root["extraBody"] ?? root["extra_body"] ?? root["ExtraBody"];
+            JToken structured = root[propertyName: "extraBody"] ??
+                                root[propertyName: "extra_body"] ?? root[propertyName: "ExtraBody"];
             if (structured != null && structured.Type != JTokenType.Null)
             {
                 if (structured.Type != JTokenType.Object)
-                {
-                    throw new ArgumentException("Live-test extraBody must be a JSON object.");
-                }
+                    throw new ArgumentException(message: "Live-test extraBody must be a JSON object.");
 
-                return structured.ToString(Formatting.None);
+                return structured.ToString(formatting: Formatting.None);
             }
 
-            return ReadString(root, "extraBodyJson", "extra_body_json", "ExtraBodyJson");
+            return ReadString(root: root, "extraBodyJson", "extra_body_json", "ExtraBodyJson");
         }
 
         private static string NormalizeSafeExtraBodyJson(string json)
         {
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: json)) return "";
 
-            string normalized = OpenAiProviderBodyParameters.NormalizeRawJson(json);
-            JObject root = JObject.Parse(normalized);
+            string normalized = OpenAiProviderBodyParameters.NormalizeRawJson(extraBodyJson: json);
+            JObject root = JObject.Parse(json: normalized);
             foreach (JProperty property in root.Properties())
-            {
-                if (OpenAiProviderBodyParameters.IsReserved(property.Name))
-                {
+                if (OpenAiProviderBodyParameters.IsReserved(key: property.Name))
                     throw new ArgumentException(
-                        $"Live-test provider body key '{property.Name}' is controlled by CoreAI.");
-                }
-            }
+                        message: $"Live-test provider body key '{property.Name}' is controlled by CoreAI.");
 
-            ValidateOpaqueRoutingId(root["session_id"]);
+            ValidateOpaqueRoutingId(sessionId: root[propertyName: "session_id"]);
             return normalized;
         }
 
         private static void ValidateOpaqueRoutingId(JToken sessionId)
         {
-            if (sessionId == null || sessionId.Type == JTokenType.Null)
-            {
-                return;
-            }
+            if (sessionId == null || sessionId.Type == JTokenType.Null) return;
 
             if (sessionId.Type != JTokenType.String)
-            {
-                throw new ArgumentException("Live-test session_id must be an opaque application/cohort string.");
-            }
+                throw new ArgumentException(
+                    message: "Live-test session_id must be an opaque application/cohort string.");
 
             string value = sessionId.Value<string>() ?? "";
             string lower = value.ToLowerInvariant();
-            bool looksPersonal = value.IndexOf('@') >= 0 ||
-                                 Guid.TryParse(value, out _) ||
-                                 lower.Contains("student") ||
-                                 lower.Contains("learner") ||
-                                 lower.Contains("userid") ||
-                                 lower.Contains("user_id") ||
-                                 lower.Contains("email");
-            if (string.IsNullOrWhiteSpace(value) || value.Length > 128 || looksPersonal)
-            {
+            bool looksPersonal = value.IndexOf(value: '@') >= 0 ||
+                                 Guid.TryParse(input: value, result: out _) ||
+                                 lower.Contains(value: "student") ||
+                                 lower.Contains(value: "learner") ||
+                                 lower.Contains(value: "userid") ||
+                                 lower.Contains(value: "user_id") ||
+                                 lower.Contains(value: "email");
+            if (string.IsNullOrWhiteSpace(value: value) || value.Length > 128 || looksPersonal)
                 throw new ArgumentException(
+                    message:
                     "Live-test session_id must identify an opaque application/agent cohort, never a student, user, " +
                     "email, GUID, or other PII-derived value.");
-            }
         }
 
         private static string ReadString(JObject root, params string[] keys)
         {
             foreach (string key in keys)
             {
-                JToken token = root[key];
+                JToken token = root[propertyName: key];
                 if (token != null && token.Type != JTokenType.Null)
                 {
                     string v = token.ToString();
-                    if (!string.IsNullOrWhiteSpace(v))
-                    {
-                        return v.Trim();
-                    }
+                    if (!string.IsNullOrWhiteSpace(value: v)) return v.Trim();
                 }
             }
 
@@ -662,18 +608,12 @@ namespace CoreAI.Tests.PlayMode
         {
             foreach (string key in keys)
             {
-                JToken token = root[key];
-                if (token == null || token.Type == JTokenType.Null)
-                {
-                    continue;
-                }
+                JToken token = root[propertyName: key];
+                if (token == null || token.Type == JTokenType.Null) continue;
 
-                if (token.Type == JTokenType.Boolean)
-                {
-                    return token.Value<bool>();
-                }
+                if (token.Type == JTokenType.Boolean) return token.Value<bool>();
 
-                bool parsed = ParseBool(token.ToString(), false);
+                bool parsed = ParseBool(value: token.ToString(), fallback: false);
                 return parsed;
             }
 
@@ -709,30 +649,32 @@ namespace CoreAI.Tests.PlayMode
             }";
 
             PlayModeOpenAiTestConfig.ResolvedConfig config =
-                PlayModeOpenAiTestConfig.ResolveLocalJsonForTests(json);
+                PlayModeOpenAiTestConfig.ResolveLocalJsonForTests(json: json);
 
-            Assert.AreEqual("https://openrouter.ai/api/v1", config.BaseUrl);
-            Assert.AreEqual("vendor/model", config.Model);
-            Assert.IsFalse(config.Streaming);
-            JObject body = JObject.Parse(config.ExtraBodyJson);
-            Assert.AreEqual("coreai-teacher-v3", body["session_id"]?.Value<string>());
-            Assert.AreEqual("cloudflare/fp8", body["provider"]?["order"]?[0]?.Value<string>());
-            Assert.AreEqual(false, body["provider"]?["allow_fallbacks"]?.Value<bool>());
+            Assert.AreEqual(expected: "https://openrouter.ai/api/v1", actual: config.BaseUrl);
+            Assert.AreEqual(expected: "vendor/model", actual: config.Model);
+            Assert.IsFalse(condition: config.Streaming);
+            JObject body = JObject.Parse(json: config.ExtraBodyJson);
+            Assert.AreEqual(expected: "coreai-teacher-v3", actual: body[propertyName: "session_id"]?.Value<string>());
+            Assert.AreEqual(expected: "cloudflare/fp8",
+                actual: body[propertyName: "provider"]?["order"]?[0]?.Value<string>());
+            Assert.AreEqual(expected: false,
+                actual: body[propertyName: "provider"]?["allow_fallbacks"]?.Value<bool>());
         }
 
-        [TestCase("student-123")]
-        [TestCase("learner@example.org")]
-        [TestCase("01234567-89ab-cdef-0123-456789abcdef")]
+        [TestCase(arg: "student-123")]
+        [TestCase(arg: "learner@example.org")]
+        [TestCase(arg: "01234567-89ab-cdef-0123-456789abcdef")]
         public void LocalConfig_PersonalSessionId_IsRejectedWithoutEchoingIt(string personalId)
         {
             string json = "{'baseUrl':'https://example.test/v1','model':'m','extraBody':{'session_id':" +
-                          JsonConvert.SerializeObject(personalId) + "}}";
+                          JsonConvert.SerializeObject(value: personalId) + "}}";
 
             ArgumentException ex = Assert.Throws<ArgumentException>(() =>
-                PlayModeOpenAiTestConfig.ResolveLocalJsonForTests(json));
+                PlayModeOpenAiTestConfig.ResolveLocalJsonForTests(json: json));
 
-            StringAssert.Contains("never a student", ex.Message);
-            StringAssert.DoesNotContain(personalId, ex.ToString());
+            StringAssert.Contains(expected: "never a student", actual: ex.Message);
+            StringAssert.DoesNotContain(expected: personalId, actual: ex.ToString());
         }
 
         [Test]
@@ -740,8 +682,8 @@ namespace CoreAI.Tests.PlayMode
         {
             const string json = "{'baseUrl':'https://example.test/v1','model':'m','extraBody':{'messages':[]}}";
             ArgumentException ex = Assert.Throws<ArgumentException>(() =>
-                PlayModeOpenAiTestConfig.ResolveLocalJsonForTests(json));
-            StringAssert.Contains("messages", ex.Message);
+                PlayModeOpenAiTestConfig.ResolveLocalJsonForTests(json: json));
+            StringAssert.Contains(expected: "messages", actual: ex.Message);
         }
     }
 }

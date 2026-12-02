@@ -15,6 +15,6 @@ namespace CoreAI.Crafting
         public JObject ParsedObject { get; set; }
 
         /// <summary>Error summary.</summary>
-        public string ErrorSummary => Errors.Count > 0 ? string.Join("; ", Errors) : null;
+        public string ErrorSummary => Errors.Count > 0 ? string.Join(separator: "; ", values: Errors) : null;
     }
 }

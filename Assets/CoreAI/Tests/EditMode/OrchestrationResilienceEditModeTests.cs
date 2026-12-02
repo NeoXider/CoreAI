@@ -30,13 +30,13 @@ namespace CoreAI.Core.Tests.EditMode
         public void DetachSynchronizationContext()
         {
             _previousSynchronizationContext = SynchronizationContext.Current;
-            SynchronizationContext.SetSynchronizationContext(null);
+            SynchronizationContext.SetSynchronizationContext(syncContext: null);
         }
 
         [TearDown]
         public void RestoreSynchronizationContext()
         {
-            SynchronizationContext.SetSynchronizationContext(_previousSynchronizationContext);
+            SynchronizationContext.SetSynchronizationContext(syncContext: _previousSynchronizationContext);
         }
 
         private const int RaceRounds = 200;
@@ -45,12 +45,12 @@ namespace CoreAI.Core.Tests.EditMode
         [Test]
         public void QueuedOrchestrator_CancelRacingThePump_DoesNotDeadlock()
         {
-            Task scenario = Task.Run(RunCancelPumpRace);
+            Task scenario = Task.Run(action: RunCancelPumpRace);
 
             Assert.IsTrue(
-                scenario.Wait(TimeSpan.FromSeconds(30)),
-                "QueuedAiOrchestrator deadlocked: the pump waited for a cancellation callback " +
-                "while holding the lock that callback needs.");
+                condition: scenario.Wait(timeout: TimeSpan.FromSeconds(value: 30)),
+                message: "QueuedAiOrchestrator deadlocked: the pump waited for a cancellation callback " +
+                         "while holding the lock that callback needs.");
 
             scenario.GetAwaiter().GetResult();
         }
@@ -59,12 +59,12 @@ namespace CoreAI.Core.Tests.EditMode
         public async Task RetryingStreamingDecorator_ForeignTokenCancellation_PropagatesWithoutRetry()
         {
             ForeignCancelStreamingClient inner = new();
-            RetryingStreamingLlmClientDecorator sut = new(inner, 3);
+            RetryingStreamingLlmClientDecorator sut = new(inner: inner, maxRetryAttempts: 3);
 
             bool cancelled = false;
             try
             {
-                await DrainAsync(sut);
+                await DrainAsync(client: sut);
             }
             catch (OperationCanceledException)
             {
@@ -72,85 +72,91 @@ namespace CoreAI.Core.Tests.EditMode
             }
 
             Assert.IsTrue(
-                cancelled,
-                "A cancellation carried by a non-caller token must propagate, not become a retryable " +
-                "provider error.");
-            Assert.AreEqual(1, inner.StreamOpens, "A cancelled stream must never be re-opened.");
+                condition: cancelled,
+                message: "A cancellation carried by a non-caller token must propagate, not become a retryable " +
+                         "provider error.");
+            Assert.AreEqual(expected: 1, actual: inner.StreamOpens,
+                message: "A cancelled stream must never be re-opened.");
         }
 
         [Test]
         public async Task RetryingStreamingDecorator_PaymentRequired_FailsOnTheFirstAttemptWithoutWaiting()
         {
             ReplayableStreamingClient inner = new(
-                new LlmClientException("HTTP error 402: out of credit", LlmErrorCode.PaymentRequired, 402));
+                failure: new LlmClientException(message: "HTTP error 402: out of credit",
+                    errorCode: LlmErrorCode.PaymentRequired, httpStatus: 402));
             List<int> scheduledBackoffs = new();
             RetryingStreamingLlmClientDecorator sut = new(
-                inner,
-                3,
+                inner: inner,
+                maxRetryAttempts: 3,
                 attempt =>
                 {
-                    scheduledBackoffs.Add(attempt);
-                    return TimeSpan.FromSeconds(5);
+                    scheduledBackoffs.Add(item: attempt);
+                    return TimeSpan.FromSeconds(value: 5);
                 });
 
-            List<LlmStreamChunk> chunks = await DrainAsync(sut);
+            List<LlmStreamChunk> chunks = await DrainAsync(client: sut);
 
             Assert.AreEqual(
-                1, inner.StreamOpens,
-                "HTTP 402 answers every replay identically, so the stream must be opened exactly once.");
-            Assert.AreEqual(0, sut.RetryCount);
+                expected: 1, actual: inner.StreamOpens,
+                message: "HTTP 402 answers every replay identically, so the stream must be opened exactly once.");
+            Assert.AreEqual(expected: 0, actual: sut.RetryCount);
             CollectionAssert.IsEmpty(
-                scheduledBackoffs,
-                "A permanent failure must not schedule any backoff wait - that wait is the delay the " +
-                "player actually sits through.");
-            Assert.AreEqual(1, chunks.Count);
-            Assert.IsTrue(chunks[0].IsDone);
+                collection: scheduledBackoffs,
+                message: "A permanent failure must not schedule any backoff wait - that wait is the delay the " +
+                         "player actually sits through.");
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.IsTrue(condition: chunks[index: 0].IsDone);
             Assert.AreEqual(
-                LlmErrorCode.PaymentRequired, chunks[0].ErrorCode,
+                expected: LlmErrorCode.PaymentRequired, actual: chunks[index: 0].ErrorCode,
+                message:
                 "The adapter's classification must survive the decorator instead of collapsing to ProviderError.");
-            Assert.AreEqual(402, chunks[0].HttpStatus, "The HTTP status must reach the caller.");
-            StringAssert.Contains("402", chunks[0].Error);
+            Assert.AreEqual(expected: 402, actual: chunks[index: 0].HttpStatus,
+                message: "The HTTP status must reach the caller.");
+            StringAssert.Contains(expected: "402", actual: chunks[index: 0].Error);
         }
 
-        [TestCase(LlmErrorCode.BackendUnavailable, 503)]
-        [TestCase(LlmErrorCode.RateLimited, 429)]
-        [TestCase(LlmErrorCode.Timeout, 408)]
-        [TestCase(LlmErrorCode.ProviderError, 0)]
+        [TestCase(arg1: LlmErrorCode.BackendUnavailable, arg2: 503)]
+        [TestCase(arg1: LlmErrorCode.RateLimited, arg2: 429)]
+        [TestCase(arg1: LlmErrorCode.Timeout, arg2: 408)]
+        [TestCase(arg1: LlmErrorCode.ProviderError, arg2: 0)]
         public async Task RetryingStreamingDecorator_TransientFailure_KeepsRetryingAndRecovers(
             LlmErrorCode code, int httpStatus)
         {
             ReplayableStreamingClient inner = new(
-                new LlmClientException("transient backend fault", code, httpStatus == 0 ? null : httpStatus),
-                2);
-            RetryingStreamingLlmClientDecorator sut = new(inner, 3, _ => TimeSpan.Zero);
+                failure: new LlmClientException(message: "transient backend fault", errorCode: code,
+                    httpStatus: httpStatus == 0 ? null : httpStatus),
+                failingOpens: 2);
+            RetryingStreamingLlmClientDecorator sut = new(inner: inner, maxRetryAttempts: 3, _ => TimeSpan.Zero);
 
-            List<LlmStreamChunk> chunks = await DrainAsync(sut);
+            List<LlmStreamChunk> chunks = await DrainAsync(client: sut);
 
             Assert.AreEqual(
-                3, inner.StreamOpens,
-                $"{code} is transient: tightening the permanent-failure rule must not cost it its retries.");
-            Assert.AreEqual(2, sut.RetryCount);
-            Assert.IsTrue(chunks.Exists(c => c.Text == "recovered"));
+                expected: 3, actual: inner.StreamOpens,
+                message: $"{code} is transient: tightening the permanent-failure rule must not cost it its retries.");
+            Assert.AreEqual(expected: 2, actual: sut.RetryCount);
+            Assert.IsTrue(condition: chunks.Exists(c => c.Text == "recovered"));
         }
 
         [Test]
         public async Task RetryingStreamingDecorator_PaymentRequiredErrorChunk_IsForwardedWithoutRetry()
         {
-            TerminalErrorChunkClient inner = new(new LlmStreamChunk
+            TerminalErrorChunkClient inner = new(terminal: new LlmStreamChunk
             {
                 IsDone = true,
                 Error = "HTTP error 402: out of credit",
                 ErrorCode = LlmErrorCode.PaymentRequired,
                 HttpStatus = 402
             });
-            RetryingStreamingLlmClientDecorator sut = new(inner, 3, _ => TimeSpan.Zero);
+            RetryingStreamingLlmClientDecorator sut = new(inner: inner, maxRetryAttempts: 3, _ => TimeSpan.Zero);
 
-            List<LlmStreamChunk> chunks = await DrainAsync(sut);
+            List<LlmStreamChunk> chunks = await DrainAsync(client: sut);
 
-            Assert.AreEqual(1, inner.StreamOpens, "A permanent error chunk must not re-open the stream.");
-            Assert.AreEqual(1, chunks.Count);
-            Assert.AreEqual(LlmErrorCode.PaymentRequired, chunks[0].ErrorCode);
-            Assert.AreEqual(402, chunks[0].HttpStatus);
+            Assert.AreEqual(expected: 1, actual: inner.StreamOpens,
+                message: "A permanent error chunk must not re-open the stream.");
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.AreEqual(expected: LlmErrorCode.PaymentRequired, actual: chunks[index: 0].ErrorCode);
+            Assert.AreEqual(expected: 402, actual: chunks[index: 0].HttpStatus);
         }
 
         [Test]
@@ -158,81 +164,78 @@ namespace CoreAI.Core.Tests.EditMode
         {
             ProbeStreamingClient inner = new();
             long nowMs = 0;
-            CircuitBreakerLlmClientDecorator sut = new(inner, 1, 10, () => nowMs);
+            CircuitBreakerLlmClientDecorator sut = new(inner: inner, failureThreshold: 1, openDurationMs: 10,
+                () => nowMs);
 
             inner.Mode = ProbeMode.TransientError;
-            await DrainAsync(sut);
-            Assert.AreEqual("Open", sut.StateName);
+            await DrainAsync(client: sut);
+            Assert.AreEqual(expected: "Open", actual: sut.StateName);
 
             nowMs = 100;
             inner.Mode = ProbeMode.ThrowBeforeEnumerating;
             try
             {
-                await DrainAsync(sut);
-                Assert.Fail("The half-open probe was expected to throw.");
+                await DrainAsync(client: sut);
+                Assert.Fail(message: "The half-open probe was expected to throw.");
             }
             catch (InvalidOperationException)
             {
             }
 
             inner.Mode = ProbeMode.Success;
-            List<LlmStreamChunk> chunks = await DrainAsync(sut);
+            List<LlmStreamChunk> chunks = await DrainAsync(client: sut);
 
             Assert.AreEqual(
-                "Closed", sut.StateName,
-                "The failed probe leaked its slot, so the breaker rejects every later call forever.");
-            Assert.IsTrue(chunks.Exists(c => c.Text == "ok"));
+                expected: "Closed", actual: sut.StateName,
+                message: "The failed probe leaked its slot, so the breaker rejects every later call forever.");
+            Assert.IsTrue(condition: chunks.Exists(c => c.Text == "ok"));
         }
 
         [Test]
         public async Task AiOrchestrator_RunTaskAsync_NullTask_MatchesStreamingTwin()
         {
             AiOrchestrator sut = new(
-                new SoloAuthorityHost(), null, null, null, null, null, null, null, null,
-                new CoreAISettingsOptions(),
-                new LocalActorIdentityProvider("orchestration-resilience-test"));
+                authority: new SoloAuthorityHost(), llm: null, commandSink: null, telemetry: null, promptComposer: null,
+                memoryStore: null, memoryPolicy: null, structuredPolicy: null, metrics: null,
+                settings: new CoreAISettingsOptions(),
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "orchestration-resilience-test"));
 
-            string result = await sut.RunTaskAsync(null);
-            Assert.IsNull(result);
+            string result = await sut.RunTaskAsync(task: null);
+            Assert.IsNull(anObject: result);
 
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in sut.RunStreamingAsync(null))
-            {
-                chunks.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in sut.RunStreamingAsync(task: null)) chunks.Add(item: chunk);
 
-            Assert.AreEqual(1, chunks.Count);
-            Assert.IsTrue(chunks[0].IsDone);
+            Assert.AreEqual(expected: 1, actual: chunks.Count);
+            Assert.IsTrue(condition: chunks[index: 0].IsDone);
         }
 
         private static void RunCancelPumpRace()
         {
             using QueuedAiOrchestrator queue = new(
-                new ImmediateOrchestrator(),
-                new AiOrchestrationQueueOptions { MaxConcurrent = 2, MaxPending = 512 });
+                inner: new ImmediateOrchestrator(),
+                options: new AiOrchestrationQueueOptions { MaxConcurrent = 2, MaxPending = 512 });
 
             for (int round = 0; round < RaceRounds; round++)
             {
-                List<Task> started = new(RaceBatch);
-                List<CancellationTokenSource> sources = new(RaceBatch);
+                List<Task> started = new(capacity: RaceBatch);
+                List<CancellationTokenSource> sources = new(capacity: RaceBatch);
 
                 for (int i = 0; i < RaceBatch; i++)
                 {
                     CancellationTokenSource cts = new();
-                    sources.Add(cts);
+                    sources.Add(item: cts);
 
                     // The cancellation callback races the pump that is starting this very work item.
                     Task canceller = Task.Run(() => cts.Cancel());
-                    started.Add(canceller);
-                    started.Add(Swallow(queue.RunTaskAsync(new AiTaskRequest(), cts.Token)));
+                    started.Add(item: canceller);
+                    started.Add(item: Swallow(task: queue.RunTaskAsync(task: new AiTaskRequest(),
+                        cancellationToken: cts.Token)));
                 }
 
-                Task.WaitAll(started.ToArray(), TimeSpan.FromSeconds(20));
+                Task.WaitAll(tasks: started.ToArray(), timeout: TimeSpan.FromSeconds(value: 20));
 
-                foreach (CancellationTokenSource cts in sources)
-                {
-                    cts.Dispose();
-                }
+                foreach (CancellationTokenSource cts in sources) cts.Dispose();
             }
         }
 
@@ -240,7 +243,7 @@ namespace CoreAI.Core.Tests.EditMode
         {
             try
             {
-                await task.ConfigureAwait(false);
+                await task.ConfigureAwait(continueOnCapturedContext: false);
             }
             catch (OperationCanceledException)
             {
@@ -253,10 +256,8 @@ namespace CoreAI.Core.Tests.EditMode
         private static async Task<List<LlmStreamChunk>> DrainAsync(ILlmClient client)
         {
             List<LlmStreamChunk> chunks = new();
-            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(new LlmCompletionRequest()))
-            {
-                chunks.Add(chunk);
-            }
+            await foreach (LlmStreamChunk chunk in client.CompleteStreamingAsync(request: new LlmCompletionRequest()))
+                chunks.Add(item: chunk);
 
             return chunks;
         }
@@ -265,7 +266,7 @@ namespace CoreAI.Core.Tests.EditMode
         {
             public Task<string> RunTaskAsync(AiTaskRequest task, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult("done");
+                return Task.FromResult(result: "done");
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> RunStreamingAsync(
@@ -289,7 +290,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -332,7 +333,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "" });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -343,10 +344,7 @@ namespace CoreAI.Core.Tests.EditMode
                 StreamOpens++;
                 bool shouldFail = StreamOpens <= _failingOpens;
                 await Task.Yield();
-                if (shouldFail)
-                {
-                    throw _failure;
-                }
+                if (shouldFail) throw _failure;
 
                 yield return new LlmStreamChunk { Text = "recovered" };
                 yield return new LlmStreamChunk { IsDone = true, Text = "" };
@@ -367,7 +365,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = false, Error = _terminal.Error });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = false, Error = _terminal.Error });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -395,7 +393,7 @@ namespace CoreAI.Core.Tests.EditMode
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request, CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "ok" });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "ok" });
             }
 
             public IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -403,11 +401,9 @@ namespace CoreAI.Core.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 if (Mode == ProbeMode.ThrowBeforeEnumerating)
-                {
-                    throw new InvalidOperationException("connection refused");
-                }
+                    throw new InvalidOperationException(message: "connection refused");
 
-                return Iterate(Mode);
+                return Iterate(mode: Mode);
             }
 
             private static async IAsyncEnumerable<LlmStreamChunk> Iterate(ProbeMode mode)

@@ -41,8 +41,8 @@ namespace CoreAI.Tests.EditMode
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                Requests.Add(request);
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = _reply });
+                Requests.Add(item: request);
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = _reply });
             }
         }
 
@@ -60,9 +60,9 @@ namespace CoreAI.Tests.EditMode
                 string sessionApiKey,
                 CancellationToken cancellationToken)
             {
-                return Task.FromResult(new LlmEndpointClientActivation
+                return Task.FromResult(result: new LlmEndpointClientActivation
                 {
-                    Client = _clients[descriptor.EndpointId],
+                    Client = _clients[key: descriptor.EndpointId],
                     Mode = LlmExecutionMode.ClientOwnedApi
                 });
             }
@@ -70,14 +70,11 @@ namespace CoreAI.Tests.EditMode
 
         private sealed class MemoryStore : ILlmEndpointRegistryStore
         {
-            public LlmEndpointRegistryState Load()
-            {
-                return new LlmEndpointRegistryState();
-            }
+            public LlmEndpointRegistryState State { get; private set; } = new();
 
-            public void Save(LlmEndpointRegistryState state)
-            {
-            }
+            public LlmEndpointRegistryState Load() => State;
+
+            public void Save(LlmEndpointRegistryState state) => State = state;
         }
 
         private sealed class HistoryMemoryStore : IAgentMemoryStore
@@ -105,7 +102,7 @@ namespace CoreAI.Tests.EditMode
 
             public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
             {
-                _history.Add(new ChatMessage { Role = role, Content = content });
+                _history.Add(item: new ChatMessage { Role = role, Content = content });
             }
 
             public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
@@ -188,72 +185,130 @@ namespace CoreAI.Tests.EditMode
         [TearDown]
         public void TearDown()
         {
-            UnityEngine.Object.DestroyImmediate(_registrySettings);
+            UnityEngine.Object.DestroyImmediate(obj: _registrySettings);
+        }
+
+        [Test]
+        public void VisionFingerprint_ChangesForAReplacementAtTheSameLocalPath()
+        {
+            string path = System.IO.Path.GetTempFileName();
+            try
+            {
+                byte[] bytes = new byte[8192];
+                System.IO.File.WriteAllBytes(path: path, bytes: bytes);
+                DateTime stamp = System.IO.File.GetLastWriteTimeUtc(path: path);
+                string before = LlmEndpointClientFactory.FingerprintLocalModel(path: path);
+                bytes[4096] = 1;
+                System.IO.File.WriteAllBytes(path: path, bytes: bytes);
+                System.IO.File.SetLastWriteTimeUtc(path: path, lastWriteTimeUtc: stamp);
+                Assert.AreNotEqual(expected: before, actual: LlmEndpointClientFactory.FingerprintLocalModel(path: path));
+            }
+            finally
+            {
+                System.IO.File.Delete(path: path);
+            }
+        }
+
+        [Test]
+        public async Task DetectVision_ProbesOnlyTheSelectedEndpointAndPersistsItsEvidence()
+        {
+            CapturingClient endpointA = new(reply: "default", nativeTools: false);
+            CapturingClient endpointB = new(reply: "green blue", nativeTools: true);
+            MemoryStore store = new();
+            using LlmClientRegistry registry = new(logger: GameLoggerUnscopedFallback.Instance,
+                settings: _registrySettings, memoryStore: null, persistenceStore: store,
+                endpointClientFactory: new PerEndpointFactory(clients: new Dictionary<string, ILlmClient>
+                {
+                    ["endpoint-a"] = endpointA,
+                    ["endpoint-b"] = endpointB
+                }));
+            await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-a", contextWindowTokens: 8192));
+            await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-b", contextWindowTokens: 8192));
+            registry.AssignRoleProfile(rolePattern: BuiltInAgentRoleIds.SmartChat, profileId: "endpoint-a");
+
+            Assert.AreEqual(expected: true, actual: await registry.DetectEndpointVisionAsync(endpointId: "endpoint-b",
+                cancellationToken: CancellationToken.None));
+            Assert.AreEqual(expected: true, actual: await registry.DetectEndpointVisionAsync(endpointId: "endpoint-b",
+                cancellationToken: CancellationToken.None));
+            Assert.AreEqual(expected: 0, actual: endpointA.Requests.Count);
+            Assert.AreEqual(expected: 1, actual: endpointB.Requests.Count);
+
+            foreach (LlmEndpointDescriptor descriptor in store.State.Endpoints)
+                Assert.AreEqual(expected: descriptor.EndpointId == "endpoint-b" ? (bool?)true : null,
+                    actual: descriptor.ResolveVision());
         }
 
         [Test]
         public async Task MidConversationEndpointSwitch_PreservesHistoryAndFollowsTheNewEndpoint()
         {
-            CapturingClient endpointA = new("Understood: velvet.", false);
-            CapturingClient endpointB = new("The code word is velvet.", true);
+            CapturingClient endpointA = new(reply: "Understood: velvet.", nativeTools: false);
+            CapturingClient endpointB = new(reply: "The code word is velvet.", nativeTools: true);
             LlmClientRegistry registry = new(
-                GameLoggerUnscopedFallback.Instance,
-                _registrySettings,
-                null,
-                new MemoryStore(),
-                new PerEndpointFactory(new Dictionary<string, ILlmClient>
+                logger: GameLoggerUnscopedFallback.Instance,
+                settings: _registrySettings,
+                memoryStore: null,
+                persistenceStore: new MemoryStore(),
+                endpointClientFactory: new PerEndpointFactory(clients: new Dictionary<string, ILlmClient>
                 {
-                    ["endpoint-a"] = endpointA,
-                    ["endpoint-b"] = endpointB
+                    [key: "endpoint-a"] = endpointA,
+                    [key: "endpoint-b"] = endpointB
                 }));
-            await registry.AddOrUpdateEndpointAsync(Descriptor("endpoint-a", 128000));
-            await registry.AddOrUpdateEndpointAsync(Descriptor("endpoint-b", 8192));
-            registry.AssignRoleProfile(BuiltInAgentRoleIds.Programmer, "endpoint-a");
+            await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-a",
+                contextWindowTokens: 128000));
+            await registry.AddOrUpdateEndpointAsync(descriptor: Descriptor(id: "endpoint-b",
+                contextWindowTokens: 8192));
+            registry.AssignRoleProfile(rolePattern: BuiltInAgentRoleIds.Agent, profileId: "endpoint-a");
 
-            RoutingLlmClient routing = new(registry);
+            RoutingLlmClient routing = new(registry: registry);
             AgentMemoryPolicy policy = new();
             TestSettings settings = new();
             HistoryMemoryStore memory = new();
             AiOrchestrator orchestrator = new(
-                new TestAuthority(), routing, new TestSink(), new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null, null, policy, settings),
-                memory, policy, null, null, settings,
-                new LocalActorIdentityProvider("endpoint-switch-test"));
+                authority: new TestAuthority(), llm: routing, commandSink: new TestSink(),
+                telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: policy, settings: settings),
+                memoryStore: memory, memoryPolicy: policy, structuredPolicy: null, metrics: null, settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "endpoint-switch-test"));
 
-            await orchestrator.RunTaskAsync(new AiTaskRequest
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Programmer,
+                RoleId = BuiltInAgentRoleIds.Agent,
                 Hint = "Remember the code word: velvet.",
                 SourceTag = "Chat"
             });
-            Assert.AreEqual(1, endpointA.Requests.Count, "Turn 1 must reach endpoint A.");
-            Assert.AreEqual(0, endpointB.Requests.Count);
+            Assert.AreEqual(expected: 1, actual: endpointA.Requests.Count, message: "Turn 1 must reach endpoint A.");
+            Assert.AreEqual(expected: 0, actual: endpointB.Requests.Count);
 
             // The switch: same agent, same conversation, new endpoint.
-            registry.AssignRoleProfile(BuiltInAgentRoleIds.Programmer, "endpoint-b");
+            registry.AssignRoleProfile(rolePattern: BuiltInAgentRoleIds.Agent, profileId: "endpoint-b");
 
-            await orchestrator.RunTaskAsync(new AiTaskRequest
+            await orchestrator.RunTaskAsync(task: new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Programmer,
+                RoleId = BuiltInAgentRoleIds.Agent,
                 Hint = "What was the code word?",
                 SourceTag = "Chat"
             });
 
-            Assert.AreEqual(1, endpointA.Requests.Count, "Turn 2 must not reach the old endpoint.");
-            Assert.AreEqual(1, endpointB.Requests.Count, "Turn 2 must reach the newly routed endpoint.");
+            Assert.AreEqual(expected: 1, actual: endpointA.Requests.Count,
+                message: "Turn 2 must not reach the old endpoint.");
+            Assert.AreEqual(expected: 1, actual: endpointB.Requests.Count,
+                message: "Turn 2 must reach the newly routed endpoint.");
             LlmCompletionRequest turn2 = endpointB.LastRequest;
-            Assert.IsNotNull(turn2.ChatHistory, "History must survive the endpoint switch.");
-            string history = string.Join("\n", turn2.ChatHistory.Select(m => m.Text ?? ""));
-            StringAssert.Contains("velvet", history,
-                "The new endpoint must see the conversation held on the old endpoint.");
-            StringAssert.Contains("Understood: velvet.", history,
-                "The old endpoint's reply must be part of the carried-over history.");
-            Assert.AreEqual("endpoint-b", turn2.RoutingProfileId,
-                "The request must be annotated with the effective new profile.");
-            Assert.AreEqual(8192, turn2.ContextWindowTokens,
-                "Routing metadata must report the new endpoint's context window.");
-            Assert.IsTrue(routing.SupportsNativeToolCallingForRole(BuiltInAgentRoleIds.Programmer, ""),
-                "Tool strategy must follow the new endpoint after the switch.");
+            Assert.IsNotNull(anObject: turn2.ChatHistory, message: "History must survive the endpoint switch.");
+            string history = string.Join(separator: "\n", values: turn2.ChatHistory.Select(m => m.Text ?? ""));
+            StringAssert.Contains(expected: "velvet", actual: history,
+                message: "The new endpoint must see the conversation held on the old endpoint.");
+            StringAssert.Contains(expected: "Understood: velvet.", actual: history,
+                message: "The old endpoint's reply must be part of the carried-over history.");
+            Assert.AreEqual(expected: "endpoint-b", actual: turn2.RoutingProfileId,
+                message: "The request must be annotated with the effective new profile.");
+            Assert.AreEqual(expected: 8192, actual: turn2.ContextWindowTokens,
+                message: "Routing metadata must report the new endpoint's context window.");
+            Assert.IsTrue(
+                condition: routing.SupportsNativeToolCallingForRole(agentRoleId: BuiltInAgentRoleIds.Agent,
+                    routingProfileId: ""),
+                message: "Tool strategy must follow the new endpoint after the switch.");
 
             registry.Dispose();
         }

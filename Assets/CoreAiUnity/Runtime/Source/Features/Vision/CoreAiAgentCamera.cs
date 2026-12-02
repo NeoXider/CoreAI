@@ -12,18 +12,19 @@ namespace CoreAI.Vision
     /// <see cref="AgentCameraService"/>; this component only declares intent.
     /// </para>
     /// </summary>
-    [AddComponentMenu("CoreAI/Agent Camera")]
-    [RequireComponent(typeof(Camera))]
+    [AddComponentMenu(menuName: "CoreAI/Agent Camera")]
+    [RequireComponent(requiredComponent: typeof(Camera))]
     [DisallowMultipleComponent]
     public sealed class CoreAiAgentCamera : MonoBehaviour
     {
-        [Tooltip("Restrict control to a single agent role (e.g. 'Programmer'). Leave empty so any agent " +
-                 "may control this camera. Capture is always allowed regardless of this value.")]
+        [Tooltip(tooltip: "Restrict control to a single agent role (e.g. 'Agent'). Leave empty so any agent " +
+                          "may control this camera. Capture is always allowed regardless of this value.")]
         [SerializeField]
         private string agentRoleId = string.Empty;
 
-        [Tooltip("When true, agents may move/rotate this camera via the 'camera_look' tool. When false the " +
-                 "camera is capture-only but still counts as the agent's assigned camera for capture defaulting.")]
+        [Tooltip(tooltip: "When true, agents may move/rotate this camera via 'camera_look' and 'camera_orbit'. When " +
+                          "false the camera is capture-only but still counts as the agent's assigned camera for capture " +
+                          "defaulting.")]
         [SerializeField]
         private bool allowMove = true;
 
@@ -43,10 +44,7 @@ namespace CoreAI.Vision
         {
             get
             {
-                if (_camera == null)
-                {
-                    _camera = GetComponent<Camera>();
-                }
+                if (_camera == null) _camera = GetComponent<Camera>();
 
                 return _camera;
             }
@@ -58,19 +56,17 @@ namespace CoreAI.Vision
         /// </summary>
         public bool AppliesToRole(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(agentRoleId))
-            {
-                return true;
-            }
+            if (string.IsNullOrWhiteSpace(value: agentRoleId)) return true;
 
-            return !string.IsNullOrWhiteSpace(roleId) &&
-                   string.Equals(agentRoleId.Trim(), roleId.Trim(), System.StringComparison.OrdinalIgnoreCase);
+            return !string.IsNullOrWhiteSpace(value: roleId) &&
+                   string.Equals(a: agentRoleId.Trim(), b: roleId.Trim(),
+                       comparisonType: System.StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>True when <paramref name="roleId"/> may move this camera (marked, movement enabled, role match).</summary>
         public bool IsMovableBy(string roleId)
         {
-            return allowMove && AppliesToRole(roleId);
+            return allowMove && AppliesToRole(roleId: roleId);
         }
 
         /// <summary>
@@ -79,7 +75,13 @@ namespace CoreAI.Vision
         /// </summary>
         internal void SetConfigurationForTests(string role, bool move)
         {
-            agentRoleId = role;
+            Configure(role: role, move: move);
+        }
+
+        /// <summary>Sets the role scope and movement flag of a marker created in code (the free agent camera).</summary>
+        internal void Configure(string role, bool move)
+        {
+            agentRoleId = role ?? string.Empty;
             allowMove = move;
         }
     }

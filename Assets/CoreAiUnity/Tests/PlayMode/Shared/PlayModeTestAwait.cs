@@ -12,7 +12,8 @@ namespace CoreAI.Tests.PlayMode
     {
         public static IEnumerator WaitTask(Task task, float timeoutSeconds, string operationName)
         {
-            return WaitTask(task, timeoutSeconds, operationName, null);
+            return WaitTask(task: task, timeoutSeconds: timeoutSeconds, operationName: operationName,
+                cancellationOnTimeout: null);
         }
 
         public static IEnumerator WaitTask(
@@ -28,36 +29,29 @@ namespace CoreAI.Tests.PlayMode
                 {
                     cancellationOnTimeout?.Cancel();
                     float cancelStarted = Time.realtimeSinceStartup;
-                    while (!task.IsCompleted && Time.realtimeSinceStartup - cancelStarted <= 5f)
-                    {
-                        yield return null;
-                    }
+                    while (!task.IsCompleted && Time.realtimeSinceStartup - cancelStarted <= 5f) yield return null;
 
                     string stillRunning = "";
                     if (!task.IsCompleted)
                     {
-                        ObserveFaults(task);
+                        ObserveFaults(task: task);
                         stillRunning = cancellationOnTimeout == null
                             ? " The task is STILL RUNNING and could not be cancelled: no CancellationTokenSource " +
                               "was passed to WaitTask, so it leaks into the following tests."
                             : " The task did not observe cancellation within 5s and is still running.";
                     }
 
-                    Assert.Fail($"Timeout waiting '{operationName}' after {timeoutSeconds:0.##}s.{stillRunning}");
+                    Assert.Fail(
+                        message: $"Timeout waiting '{operationName}' after {timeoutSeconds:0.##}s.{stillRunning}");
                 }
 
                 yield return null;
             }
 
-            if (task.IsCanceled)
-            {
-                Assert.Fail($"Task canceled: {operationName}");
-            }
+            if (task.IsCanceled) Assert.Fail(message: $"Task canceled: {operationName}");
 
             if (task.IsFaulted)
-            {
-                Assert.Fail(task.Exception?.GetBaseException().Message ?? $"Task faulted: {operationName}");
-            }
+                Assert.Fail(message: task.Exception?.GetBaseException().Message ?? $"Task faulted: {operationName}");
         }
 
         /// <summary>
@@ -69,9 +63,10 @@ namespace CoreAI.Tests.PlayMode
         {
             task.ContinueWith(
                 completed => { _ = completed.Exception; },
-                CancellationToken.None,
-                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
-                TaskScheduler.Default);
+                cancellationToken: CancellationToken.None,
+                continuationOptions: TaskContinuationOptions.OnlyOnFaulted |
+                                     TaskContinuationOptions.ExecuteSynchronously,
+                scheduler: TaskScheduler.Default);
         }
 
         public static IEnumerator WaitUntil(Func<bool> predicate, float timeoutSeconds, string operationName)
@@ -80,9 +75,7 @@ namespace CoreAI.Tests.PlayMode
             while (!predicate())
             {
                 if (Time.realtimeSinceStartup - started > timeoutSeconds)
-                {
-                    Assert.Fail($"Timeout waiting '{operationName}' after {timeoutSeconds:0.##}s.");
-                }
+                    Assert.Fail(message: $"Timeout waiting '{operationName}' after {timeoutSeconds:0.##}s.");
 
                 yield return null;
             }
@@ -133,19 +126,19 @@ namespace CoreAI.Tests.PlayMode
         }
 
         /// <summary>Seconds left before the reserve; never negative.</summary>
-        public float SecondsLeft => Mathf.Max(0f, _deadline - Time.realtimeSinceStartup);
+        public float SecondsLeft => Mathf.Max(a: 0f, b: _deadline - Time.realtimeSinceStartup);
 
         /// <summary>Returns <paramref name="desiredSeconds"/> clamped to [0, <see cref="SecondsLeft"/>].</summary>
         public float Cap(float desiredSeconds)
         {
-            return Mathf.Clamp(desiredSeconds, 0f, SecondsLeft);
+            return Mathf.Clamp(value: desiredSeconds, min: 0f, max: SecondsLeft);
         }
 
         /// <summary>Creates a source that <see cref="CancelAll"/> cancels and disposes; do not dispose it yourself.</summary>
         public CancellationTokenSource CreateCancellation()
         {
             CancellationTokenSource source = new();
-            _sources.Add(source);
+            _sources.Add(item: source);
             return source;
         }
 
@@ -155,10 +148,7 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         public T Track<T>(T task) where T : Task
         {
-            if (task != null)
-            {
-                _tracked.Add(task);
-            }
+            if (task != null) _tracked.Add(item: task);
 
             return task;
         }
@@ -185,16 +175,12 @@ namespace CoreAI.Tests.PlayMode
             ObserveTrackedFaults();
 
             float started = Time.realtimeSinceStartup;
-            while (HasRunningTrackedTask() && Time.realtimeSinceStartup - started < maxSeconds)
-            {
-                yield return null;
-            }
+            while (HasRunningTrackedTask() && Time.realtimeSinceStartup - started < maxSeconds) yield return null;
 
             if (HasRunningTrackedTask())
-            {
-                Debug.LogWarning($"[LiveTestRequestScope] a cancelled request was still running after {maxSeconds:0.#}s; " +
-                                 "teardown continues and its fault stays observed.");
-            }
+                Debug.LogWarning(
+                    message: $"[LiveTestRequestScope] a cancelled request was still running after {maxSeconds:0.#}s; " +
+                             "teardown continues and its fault stays observed.");
 
             DisposeSources();
             _tracked.Clear();
@@ -203,28 +189,20 @@ namespace CoreAI.Tests.PlayMode
         private bool HasRunningTrackedTask()
         {
             foreach (Task task in _tracked)
-            {
                 if (!task.IsCompleted)
-                {
                     return true;
-                }
-            }
 
             return false;
         }
 
         private void ObserveTrackedFaults()
         {
-            foreach (Task task in _tracked)
-            {
-                PlayModeTestAwait.ObserveFaults(task);
-            }
+            foreach (Task task in _tracked) PlayModeTestAwait.ObserveFaults(task: task);
         }
 
         private void CancelSources()
         {
             foreach (CancellationTokenSource source in _sources)
-            {
                 try
                 {
                     source.Cancel();
@@ -235,17 +213,15 @@ namespace CoreAI.Tests.PlayMode
                 catch (AggregateException ex)
                 {
                     // WHY: teardown must keep releasing the remaining sources even if one registration throws.
-                    Debug.LogWarning($"[LiveTestRequestScope] cancellation callback failed: {ex.GetBaseException().Message}");
+                    Debug.LogWarning(
+                        message:
+                        $"[LiveTestRequestScope] cancellation callback failed: {ex.GetBaseException().Message}");
                 }
-            }
         }
 
         private void DisposeSources()
         {
-            foreach (CancellationTokenSource source in _sources)
-            {
-                source.Dispose();
-            }
+            foreach (CancellationTokenSource source in _sources) source.Dispose();
 
             _sources.Clear();
         }

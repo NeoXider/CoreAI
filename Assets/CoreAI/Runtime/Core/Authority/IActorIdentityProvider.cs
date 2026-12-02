@@ -41,13 +41,14 @@ namespace CoreAI.Authority
         /// its capability-guarded default instead.
         /// </summary>
         public LocalActorIdentityProvider()
-            : this(DefaultActorId)
+            : this(actorId: DefaultActorId)
         {
         }
 
         /// <summary>Starts an unprivileged synthetic actor with a durable id and a new connection session.</summary>
         public LocalActorIdentityProvider(string actorId)
-            : this(actorId, Guid.NewGuid().ToString("N"), "", ActorGrantSet.None, AgentMemoryScope.Empty)
+            : this(actorId: actorId, sessionId: Guid.NewGuid().ToString(format: "N"), worldId: "",
+                grants: ActorGrantSet.None, memoryScope: AgentMemoryScope.Empty)
         {
         }
 
@@ -58,7 +59,8 @@ namespace CoreAI.Authority
             string worldId,
             ActorGrantSet grants,
             AgentMemoryScope memoryScope)
-            : this(null, actorId, sessionId, worldId, grants, memoryScope)
+            : this(issuanceCapability: null, actorId: actorId, sessionId: sessionId, worldId: worldId, grants: grants,
+                memoryScope: memoryScope)
         {
         }
 
@@ -72,19 +74,19 @@ namespace CoreAI.Authority
         {
             ActorContext validated = issuanceCapability == null
                 ? ActorContext.IssueRestricted(
-                    actorId,
-                    sessionId,
-                    BuiltInAgentRoleIds.Creator,
-                    worldId,
-                    grants,
-                    memoryScope)
+                    actorId: actorId,
+                    sessionId: sessionId,
+                    roleId: BuiltInAgentRoleIds.Agent,
+                    worldId: worldId,
+                    grants: grants,
+                    memoryScope: memoryScope)
                 : ActorContext.IssueForComposition(
-                    issuanceCapability,
-                    actorId,
-                    sessionId,
-                    BuiltInAgentRoleIds.Creator,
-                    worldId,
-                    memoryScope);
+                    issuanceCapability: issuanceCapability,
+                    actorId: actorId,
+                    sessionId: sessionId,
+                    roleId: BuiltInAgentRoleIds.Agent,
+                    worldId: worldId,
+                    memoryScope: memoryScope);
             _actorId = validated.ActorId;
             _sessionId = validated.SessionId;
             _worldId = validated.WorldId;
@@ -97,14 +99,15 @@ namespace CoreAI.Authority
         public override ActorContext GetActorContext(string roleId)
         {
             return _issuanceCapability == null
-                ? ActorContext.IssueRestricted(_actorId, _sessionId, roleId, _worldId, _grants, _memoryScope)
+                ? ActorContext.IssueRestricted(actorId: _actorId, sessionId: _sessionId, roleId: roleId,
+                    worldId: _worldId, grants: _grants, memoryScope: _memoryScope)
                 : ActorContext.IssueForComposition(
-                    _issuanceCapability,
-                    _actorId,
-                    _sessionId,
-                    roleId,
-                    _worldId,
-                    _memoryScope);
+                    issuanceCapability: _issuanceCapability,
+                    actorId: _actorId,
+                    sessionId: _sessionId,
+                    roleId: roleId,
+                    worldId: _worldId,
+                    memoryScope: _memoryScope);
         }
 
         internal static LocalActorIdentityProvider CreateForComposition(
@@ -114,14 +117,14 @@ namespace CoreAI.Authority
             string worldId,
             AgentMemoryScope memoryScope)
         {
-            ActorIdentityComposition.AssertIssuanceCapability(issuanceCapability);
+            ActorIdentityComposition.AssertIssuanceCapability(issuanceCapability: issuanceCapability);
             return new LocalActorIdentityProvider(
-                issuanceCapability,
-                actorId,
-                sessionId,
-                worldId,
-                ActorGrantSet.Unrestricted,
-                memoryScope);
+                issuanceCapability: issuanceCapability,
+                actorId: actorId,
+                sessionId: sessionId,
+                worldId: worldId,
+                grants: ActorGrantSet.Unrestricted,
+                memoryScope: memoryScope);
         }
     }
 
@@ -138,22 +141,20 @@ namespace CoreAI.Authority
 
         internal static LocalActorIdentityProvider CreateLocalHost(object compositionEntryPoint)
         {
-            AssertCompositionEntryPoint(compositionEntryPoint);
+            AssertCompositionEntryPoint(compositionEntryPoint: compositionEntryPoint);
             return LocalActorIdentityProvider.CreateForComposition(
-                IssuanceCapability,
-                LocalActorIdentityProvider.DefaultActorId,
-                Guid.NewGuid().ToString("N"),
-                "",
-                AgentMemoryScope.Empty);
+                issuanceCapability: IssuanceCapability,
+                actorId: LocalActorIdentityProvider.DefaultActorId,
+                sessionId: Guid.NewGuid().ToString(format: "N"),
+                worldId: "",
+                memoryScope: AgentMemoryScope.Empty);
         }
 
         internal static void AssertIssuanceCapability(object issuanceCapability)
         {
-            if (!ReferenceEquals(issuanceCapability, IssuanceCapability))
-            {
+            if (!ReferenceEquals(objA: issuanceCapability, objB: IssuanceCapability))
                 throw new InvalidOperationException(
-                    "Unrestricted actor contexts may only be issued by host composition.");
-            }
+                    message: "Unrestricted actor contexts may only be issued by host composition.");
         }
 
         private static void AssertCompositionEntryPoint(object compositionEntryPoint)
@@ -163,12 +164,12 @@ namespace CoreAI.Authority
             if (proofType == null ||
                 !proofType.IsNestedPrivate ||
                 declaringType == null ||
-                !string.Equals(declaringType.FullName, CompositionEntryPointTypeName, StringComparison.Ordinal) ||
-                !string.Equals(proofType.Assembly.GetName().Name, CompositionAssemblyName, StringComparison.Ordinal))
-            {
+                !string.Equals(a: declaringType.FullName, b: CompositionEntryPointTypeName,
+                    comparisonType: StringComparison.Ordinal) ||
+                !string.Equals(a: proofType.Assembly.GetName().Name, b: CompositionAssemblyName,
+                    comparisonType: StringComparison.Ordinal))
                 throw new InvalidOperationException(
-                    "Unrestricted actor providers may only be created by the CoreAI composition entry point.");
-            }
+                    message: "Unrestricted actor providers may only be created by the CoreAI composition entry point.");
         }
     }
 }

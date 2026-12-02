@@ -35,7 +35,7 @@ namespace CoreAI.Tests.PlayMode
 
             public bool TryResolve(string keyOrName, out GameObject prefab)
             {
-                if (string.Equals(keyOrName, _key, System.StringComparison.Ordinal))
+                if (string.Equals(a: keyOrName, b: _key, comparisonType: System.StringComparison.Ordinal))
                 {
                     prefab = _prefab;
                     return true;
@@ -63,12 +63,14 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator SetUp()
         {
             _ownedRoot = null;
-            _ownedDirectoryName = "CoreAI-world-playmode-" + System.Guid.NewGuid().ToString("N");
-            string directory = Path.GetFullPath(Path.Combine(Path.GetTempPath(), _ownedDirectoryName));
-            Assert.IsFalse(Directory.Exists(directory), "The owned test directory must not already exist.");
-            Directory.CreateDirectory(directory);
+            _ownedDirectoryName = "CoreAI-world-playmode-" + System.Guid.NewGuid().ToString(format: "N");
+            string directory =
+                Path.GetFullPath(path: Path.Combine(path1: Path.GetTempPath(), path2: _ownedDirectoryName));
+            Assert.IsFalse(condition: Directory.Exists(path: directory),
+                message: "The owned test directory must not already exist.");
+            Directory.CreateDirectory(path: directory);
             _ownedRoot = directory;
-            _saveFilePath = Path.Combine(_ownedRoot, "world_state.json");
+            _saveFilePath = Path.Combine(path1: _ownedRoot, path2: "world_state.json");
 
             DestroyAllWorldObjects();
             yield return null;
@@ -78,20 +80,20 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator TearDown()
         {
             DestroyAllWorldObjects();
-            foreach (WorldStateManager manager in _managers)
-            {
-                manager.Dispose();
-            }
+            foreach (WorldStateManager manager in _managers) manager.Dispose();
             _managers.Clear();
 
-            if (!string.IsNullOrEmpty(_ownedRoot) && Directory.Exists(_ownedRoot))
+            if (!string.IsNullOrEmpty(value: _ownedRoot) && Directory.Exists(path: _ownedRoot))
             {
-                Assert.AreEqual(Path.GetFullPath(Path.Combine(Path.GetTempPath(), _ownedDirectoryName)), _ownedRoot,
-                    "Cleanup may remove only this test's GUID-owned temporary directory.");
-                Assert.IsFalse((File.GetAttributes(_ownedRoot) & FileAttributes.ReparsePoint) != 0,
-                    "Cleanup refuses a redirected temporary directory.");
-                Directory.Delete(_ownedRoot, true);
+                Assert.AreEqual(
+                    expected: Path.GetFullPath(
+                        path: Path.Combine(path1: Path.GetTempPath(), path2: _ownedDirectoryName)), actual: _ownedRoot,
+                    message: "Cleanup may remove only this test's GUID-owned temporary directory.");
+                Assert.IsFalse(condition: (File.GetAttributes(path: _ownedRoot) & FileAttributes.ReparsePoint) != 0,
+                    message: "Cleanup refuses a redirected temporary directory.");
+                Directory.Delete(path: _ownedRoot, recursive: true);
             }
+
             _ownedRoot = null;
 
             yield return null;
@@ -99,8 +101,9 @@ namespace CoreAI.Tests.PlayMode
 
         private WorldStateManager CreateManager(ICoreAiPrefabRegistry prefabRegistry = null)
         {
-            WorldStateManager manager = new(GameLoggerUnscopedFallback.Instance, prefabRegistry, true, _saveFilePath);
-            _managers.Add(manager);
+            WorldStateManager manager = new(logger: GameLoggerUnscopedFallback.Instance, prefabRegistry: prefabRegistry,
+                allowPrimitives: true, saveFilePath: _saveFilePath);
+            _managers.Add(item: manager);
             return manager;
         }
 
@@ -108,14 +111,10 @@ namespace CoreAI.Tests.PlayMode
         {
             WorldObjectComponent[] tags =
                 Object.FindObjectsByType<WorldObjectComponent>(
-                    FindObjectsInactive.Include, FindObjectsSortMode.None);
+                    findObjectsInactive: FindObjectsInactive.Include, sortMode: FindObjectsSortMode.None);
             foreach (WorldObjectComponent t in tags)
-            {
                 if (t != null && t.gameObject != null)
-                {
-                    Object.DestroyImmediate(t.gameObject);
-                }
-            }
+                    Object.DestroyImmediate(obj: t.gameObject);
         }
 
         private static WorldObjectComponent Tag(GameObject go, string key)
@@ -130,30 +129,28 @@ namespace CoreAI.Tests.PlayMode
         {
             MaterialPropertyBlock mpb = new();
             Renderer r = go.GetComponent<Renderer>();
-            r.GetPropertyBlock(mpb);
-            mpb.SetColor("_Color", color);
-            r.SetPropertyBlock(mpb);
+            r.GetPropertyBlock(properties: mpb);
+            mpb.SetColor(name: "_Color", value: color);
+            r.SetPropertyBlock(properties: mpb);
         }
 
         private string SavedParentFor(string objectName)
         {
-            SavedWorldData data = JsonUtility.FromJson<SavedWorldData>(File.ReadAllText(_saveFilePath));
+            SavedWorldData data = JsonUtility.FromJson<SavedWorldData>(json: File.ReadAllText(path: _saveFilePath));
             foreach (SavedObjectData obj in data.objects)
-            {
                 if (obj.name == objectName)
-                {
                     return obj.parent;
-                }
-            }
 
-            Assert.Fail($"Saved object '{objectName}' was not found.");
+            Assert.Fail(message: $"Saved object '{objectName}' was not found.");
             return null;
         }
 
         private static void ExecuteParent(CoreAiWorldCommandExecutor executor, string childName, string parentName)
         {
-            string json = JsonUtility.ToJson(CoreAiWorldCommandEnvelope.Parent(childName, parentName));
-            Assert.IsTrue(executor.TryExecute(new ApplyAiGameCommand
+            string json =
+                JsonUtility.ToJson(
+                    obj: CoreAiWorldCommandEnvelope.Parent(childName: childName, parentName: parentName));
+            Assert.IsTrue(condition: executor.TryExecute(cmd: new ApplyAiGameCommand
             {
                 CommandTypeId = AiGameCommandTypeIds.WorldCommand,
                 JsonPayload = json,
@@ -166,14 +163,10 @@ namespace CoreAI.Tests.PlayMode
         private static GameObject FindInactiveByName(string name)
         {
             WorldObjectComponent[] tags = Object.FindObjectsByType<WorldObjectComponent>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Include, sortMode: FindObjectsSortMode.None);
             foreach (WorldObjectComponent t in tags)
-            {
                 if (t != null && t.gameObject != null && t.gameObject.name == name)
-                {
                     return t.gameObject;
-                }
-            }
 
             return null;
         }
@@ -185,22 +178,19 @@ namespace CoreAI.Tests.PlayMode
             GameObject[] objects = new GameObject[3];
             Vector3[] localScales =
             {
-                new Vector3(2f, 3f, 4f), new Vector3(1.25f, 0.75f, 2f), new Vector3(0.5f, 1.5f, 0.8f)
+                new(x: 2f, y: 3f, z: 4f), new(x: 1.25f, y: 0.75f, z: 2f), new(x: 0.5f, y: 1.5f, z: 0.8f)
             };
             Vector3[] positions = new Vector3[3];
             Quaternion[] rotations = new Quaternion[3];
             for (int i = 0; i < objects.Length; i++)
             {
-                objects[i] = CoreAiPrimitiveFactory.Create("cube");
+                objects[i] = CoreAiPrimitiveFactory.Create(key: "cube");
                 objects[i].name = names[i];
-                Tag(objects[i], "cube");
-                if (i > 0)
-                {
-                    objects[i].transform.SetParent(objects[i - 1].transform, false);
-                }
+                Tag(go: objects[i], key: "cube");
+                if (i > 0) objects[i].transform.SetParent(parent: objects[i - 1].transform, worldPositionStays: false);
 
-                objects[i].transform.localPosition = new Vector3(i + 1f, 0.5f * i, -i);
-                objects[i].transform.localRotation = Quaternion.Euler(13f * i, 22f + i * 7f, 9f * i);
+                objects[i].transform.localPosition = new Vector3(x: i + 1f, y: 0.5f * i, z: -i);
+                objects[i].transform.localRotation = Quaternion.Euler(x: 13f * i, y: 22f + i * 7f, z: 9f * i);
                 objects[i].transform.localScale = localScales[i];
                 positions[i] = objects[i].transform.position;
                 rotations[i] = objects[i].transform.rotation;
@@ -211,29 +201,29 @@ namespace CoreAI.Tests.PlayMode
             {
                 for (int round = 0; round < 2; round++)
                 {
-                    Assert.IsTrue(manager.SaveWithResult().LocalOperationSucceeded);
+                    Assert.IsTrue(condition: manager.SaveWithResult().LocalOperationSucceeded);
                     Newtonsoft.Json.Linq.JObject snapshot =
-                        Newtonsoft.Json.Linq.JObject.Parse(File.ReadAllText(_saveFilePath));
-                    Newtonsoft.Json.Linq.JArray rows = (Newtonsoft.Json.Linq.JArray)snapshot["objects"];
-                    Newtonsoft.Json.Linq.JArray reversed = new Newtonsoft.Json.Linq.JArray();
-                    for (int i = rows.Count - 1; i >= 0; i--)
-                    {
-                        reversed.Add(rows[i].DeepClone());
-                    }
+                        Newtonsoft.Json.Linq.JObject.Parse(json: File.ReadAllText(path: _saveFilePath));
+                    Newtonsoft.Json.Linq.JArray rows = (Newtonsoft.Json.Linq.JArray)snapshot[propertyName: "objects"];
+                    Newtonsoft.Json.Linq.JArray reversed = new();
+                    for (int i = rows.Count - 1; i >= 0; i--) reversed.Add(item: rows[index: i].DeepClone());
 
-                    snapshot["objects"] = reversed;
-                    File.WriteAllText(_saveFilePath, snapshot.ToString());
-                    Assert.IsTrue(manager.TryLoad());
+                    snapshot[propertyName: "objects"] = reversed;
+                    File.WriteAllText(path: _saveFilePath, contents: snapshot.ToString());
+                    Assert.IsTrue(condition: manager.TryLoad());
                     yield return null;
 
                     for (int i = 0; i < names.Length; i++)
                     {
-                        GameObject loaded = GameObject.Find(names[i]);
-                        Assert.IsNotNull(loaded);
-                        Assert.That(Vector3.Distance(localScales[i], loaded.transform.localScale), Is.LessThan(0.0001f));
-                        Assert.That(Vector3.Distance(positions[i], loaded.transform.position), Is.LessThan(0.0001f));
-                        Assert.That(Quaternion.Angle(rotations[i], loaded.transform.rotation), Is.LessThan(0.01f));
-                        Assert.AreEqual(i == 0 ? null : names[i - 1], loaded.transform.parent?.name);
+                        GameObject loaded = GameObject.Find(name: names[i]);
+                        Assert.IsNotNull(anObject: loaded);
+                        Assert.That(actual: Vector3.Distance(a: localScales[i], b: loaded.transform.localScale),
+                            expression: Is.LessThan(expected: 0.0001f));
+                        Assert.That(actual: Vector3.Distance(a: positions[i], b: loaded.transform.position),
+                            expression: Is.LessThan(expected: 0.0001f));
+                        Assert.That(actual: Quaternion.Angle(a: rotations[i], b: loaded.transform.rotation),
+                            expression: Is.LessThan(expected: 0.01f));
+                        Assert.AreEqual(expected: i == 0 ? null : names[i - 1], actual: loaded.transform.parent?.name);
                     }
                 }
             }
@@ -247,77 +237,81 @@ namespace CoreAI.Tests.PlayMode
         public IEnumerator Save_ThenLoad_RestoresTransformsAndExplicitColors()
         {
             // Coloured primitive.
-            GameObject cube = CoreAiPrimitiveFactory.Create("cube");
+            GameObject cube = CoreAiPrimitiveFactory.Create(key: "cube");
             cube.name = "ColorCube";
-            cube.transform.position = new Vector3(1, 2, 3);
-            cube.transform.localScale = new Vector3(2, 2, 2);
-            Tag(cube, "cube");
-            SetColor(cube, Color.red);
+            cube.transform.position = new Vector3(x: 1, y: 2, z: 3);
+            cube.transform.localScale = new Vector3(x: 2, y: 2, z: 2);
+            Tag(go: cube, key: "cube");
+            SetColor(go: cube, color: Color.red);
 
             // Plain primitive — no explicit colour, must keep default material on reload.
-            GameObject sphere = CoreAiPrimitiveFactory.Create("sphere");
+            GameObject sphere = CoreAiPrimitiveFactory.Create(key: "sphere");
             sphere.name = "PlainSphere";
-            sphere.transform.position = new Vector3(-1, 0.5f, 4);
-            Tag(sphere, "sphere");
+            sphere.transform.position = new Vector3(x: -1, y: 0.5f, z: 4);
+            Tag(go: sphere, key: "sphere");
 
             WorldStateManager manager = CreateManager();
             manager.Save();
-            Assert.IsTrue(File.Exists(_saveFilePath), "Save should write the world_state.json file.");
+            Assert.IsTrue(condition: File.Exists(path: _saveFilePath),
+                message: "Save should write the world_state.json file.");
 
-            Object.DestroyImmediate(cube);
-            Object.DestroyImmediate(sphere);
+            Object.DestroyImmediate(obj: cube);
+            Object.DestroyImmediate(obj: sphere);
             yield return null;
 
-            Assert.IsTrue(manager.TryLoad(), "TryLoad should succeed.");
+            Assert.IsTrue(condition: manager.TryLoad(), message: "TryLoad should succeed.");
             yield return null;
 
-            GameObject loadedCube = GameObject.Find("ColorCube");
-            GameObject loadedSphere = GameObject.Find("PlainSphere");
-            Assert.IsNotNull(loadedCube);
-            Assert.IsNotNull(loadedSphere);
+            GameObject loadedCube = GameObject.Find(name: "ColorCube");
+            GameObject loadedSphere = GameObject.Find(name: "PlainSphere");
+            Assert.IsNotNull(anObject: loadedCube);
+            Assert.IsNotNull(anObject: loadedSphere);
 
-            Assert.AreEqual(new Vector3(1, 2, 3), loadedCube.transform.position);
-            Assert.AreEqual(new Vector3(2, 2, 2), loadedCube.transform.localScale);
+            Assert.AreEqual(expected: new Vector3(x: 1, y: 2, z: 3), actual: loadedCube.transform.position);
+            Assert.AreEqual(expected: new Vector3(x: 2, y: 2, z: 2), actual: loadedCube.transform.localScale);
 
             MaterialPropertyBlock mpb = new();
-            loadedCube.GetComponent<Renderer>().GetPropertyBlock(mpb);
-            Assert.IsTrue(mpb.HasColor("_Color"), "Explicit colour should be restored via MPB.");
-            Assert.AreEqual(Color.red, mpb.GetColor("_Color"));
+            loadedCube.GetComponent<Renderer>().GetPropertyBlock(properties: mpb);
+            Assert.IsTrue(condition: mpb.HasColor(name: "_Color"),
+                message: "Explicit colour should be restored via MPB.");
+            Assert.AreEqual(expected: Color.red, actual: mpb.GetColor(name: "_Color"));
 
             MaterialPropertyBlock sphereMpb = new();
-            loadedSphere.GetComponent<Renderer>().GetPropertyBlock(sphereMpb);
-            Assert.IsFalse(sphereMpb.HasColor("_Color"),
-                "Plain primitive should NOT get an MPB colour override on reload.");
+            loadedSphere.GetComponent<Renderer>().GetPropertyBlock(properties: sphereMpb);
+            Assert.IsFalse(condition: sphereMpb.HasColor(name: "_Color"),
+                message: "Plain primitive should NOT get an MPB colour override on reload.");
         }
 
         [UnityTest]
         public IEnumerator Save_ThenLoad_PrefabKeepsOriginalMaterialWithoutColorOverride()
         {
-            GameObject prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
-            Assert.IsNotNull(prefab, "Demo enemy.basic prefab should exist.");
+            GameObject prefab = LoadEditorPrefab(
+                assetPath: "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
+            Assert.IsNotNull(anObject: prefab, message: "Demo enemy.basic prefab should exist.");
 
-            GameObject enemy = Object.Instantiate(prefab, new Vector3(5, 0.5f, 0), Quaternion.identity);
+            GameObject enemy = Object.Instantiate(original: prefab, position: new Vector3(x: 5, y: 0.5f, z: 0),
+                rotation: Quaternion.identity);
             enemy.name = "TestEnemy";
-            Tag(enemy, "enemy.basic");
+            Tag(go: enemy, key: "enemy.basic");
             // Intentionally no SetColor — prefab material must be preserved.
 
-            WorldStateManager manager = CreateManager(new StubPrefabRegistry(prefab, "enemy.basic"));
+            WorldStateManager manager =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: prefab, key: "enemy.basic"));
             manager.Save();
-            Object.DestroyImmediate(enemy);
+            Object.DestroyImmediate(obj: enemy);
             yield return null;
 
-            Assert.IsTrue(manager.TryLoad(), "Prefab should reload from the registry.");
+            Assert.IsTrue(condition: manager.TryLoad(), message: "Prefab should reload from the registry.");
             yield return null;
 
-            GameObject loaded = GameObject.Find("TestEnemy");
-            Assert.IsNotNull(loaded, "Prefab instance should be re-created.");
-            Assert.AreEqual("enemy.basic", loaded.GetComponent<WorldObjectComponent>().prefabKey);
+            GameObject loaded = GameObject.Find(name: "TestEnemy");
+            Assert.IsNotNull(anObject: loaded, message: "Prefab instance should be re-created.");
+            Assert.AreEqual(expected: "enemy.basic", actual: loaded.GetComponent<WorldObjectComponent>().prefabKey);
 
             MaterialPropertyBlock mpb = new();
-            loaded.GetComponent<Renderer>().GetPropertyBlock(mpb);
-            Assert.IsFalse(mpb.HasColor("_Color"),
-                "Prefab without explicit colour must not receive an MPB override.");
+            loaded.GetComponent<Renderer>().GetPropertyBlock(properties: mpb);
+            Assert.IsFalse(condition: mpb.HasColor(name: "_Color"),
+                message: "Prefab without explicit colour must not receive an MPB override.");
         }
 
         [UnityTest]
@@ -325,56 +319,57 @@ namespace CoreAI.Tests.PlayMode
         {
             // Untracked decoy sharing the real parent's name — GameObject.Find() could resolve to
             // either of the two, so parenting must never rely on name when the parent is tracked.
-            GameObject decoy = new("SharedParentName");
+            GameObject decoy = new(name: "SharedParentName");
 
             try
             {
-                GameObject parentGo = CoreAiPrimitiveFactory.Create("cube");
+                GameObject parentGo = CoreAiPrimitiveFactory.Create(key: "cube");
                 parentGo.name = "SharedParentName";
-                Tag(parentGo, "cube");
+                Tag(go: parentGo, key: "cube");
 
-                GameObject childGo = CoreAiPrimitiveFactory.Create("sphere");
+                GameObject childGo = CoreAiPrimitiveFactory.Create(key: "sphere");
                 childGo.name = "ChildSphere";
-                Tag(childGo, "sphere");
-                childGo.transform.SetParent(parentGo.transform, true);
+                Tag(go: childGo, key: "sphere");
+                childGo.transform.SetParent(parent: parentGo.transform, worldPositionStays: true);
 
                 WorldStateManager manager = CreateManager();
                 manager.Save();
 
-                Object.DestroyImmediate(childGo);
-                Object.DestroyImmediate(parentGo);
+                Object.DestroyImmediate(obj: childGo);
+                Object.DestroyImmediate(obj: parentGo);
                 yield return null;
 
-                Assert.IsTrue(manager.TryLoad(), "TryLoad should succeed.");
+                Assert.IsTrue(condition: manager.TryLoad(), message: "TryLoad should succeed.");
                 yield return null;
 
-                GameObject loadedChild = GameObject.Find("ChildSphere");
-                Assert.IsNotNull(loadedChild, "Child should be re-created.");
-                Assert.IsNotNull(loadedChild.transform.parent, "Child should have a parent after load.");
-                Assert.IsNotNull(loadedChild.transform.parent.GetComponent<WorldObjectComponent>(),
-                    "Child must be re-parented to the tracked world object resolved by persistentId, " +
-                    "not the untracked decoy sharing its name.");
-                Assert.AreNotEqual(decoy.transform, loadedChild.transform.parent,
-                    "Parent resolution must not fall back to the untracked decoy with the same name.");
+                GameObject loadedChild = GameObject.Find(name: "ChildSphere");
+                Assert.IsNotNull(anObject: loadedChild, message: "Child should be re-created.");
+                Assert.IsNotNull(anObject: loadedChild.transform.parent,
+                    message: "Child should have a parent after load.");
+                Assert.IsNotNull(anObject: loadedChild.transform.parent.GetComponent<WorldObjectComponent>(),
+                    message: "Child must be re-parented to the tracked world object resolved by persistentId, " +
+                             "not the untracked decoy sharing its name.");
+                Assert.AreNotEqual(expected: decoy.transform, actual: loadedChild.transform.parent,
+                    message: "Parent resolution must not fall back to the untracked decoy with the same name.");
             }
             finally
             {
-                Object.DestroyImmediate(decoy);
+                Object.DestroyImmediate(obj: decoy);
             }
         }
 
         [UnityTest]
         public IEnumerator Save_EmptyWorld_RoundTrip_LoadsZeroObjects()
         {
-            GameObject cube = CoreAiPrimitiveFactory.Create("cube");
+            GameObject cube = CoreAiPrimitiveFactory.Create(key: "cube");
             cube.name = "TempCube";
-            Tag(cube, "cube");
+            Tag(go: cube, key: "cube");
 
             WorldStateManager manager = CreateManager();
             manager.Save();
-            Assert.IsTrue(File.Exists(_saveFilePath));
+            Assert.IsTrue(condition: File.Exists(path: _saveFilePath));
 
-            Object.DestroyImmediate(cube);
+            Object.DestroyImmediate(obj: cube);
             yield return null;
 
             // Save again with zero tracked objects — the stale snapshot (still listing "TempCube")
@@ -382,259 +377,277 @@ namespace CoreAI.Tests.PlayMode
             manager.Save();
             yield return null;
 
-            Assert.IsTrue(manager.TryLoad(), "TryLoad of an empty snapshot should still succeed (clean slate).");
+            Assert.IsTrue(condition: manager.TryLoad(),
+                message: "TryLoad of an empty snapshot should still succeed (clean slate).");
             yield return null;
 
-            Assert.IsNull(GameObject.Find("TempCube"),
-                "Deleted object must not reappear after loading the empty snapshot.");
-            int count = Object.FindObjectsByType<WorldObjectComponent>(FindObjectsSortMode.None).Length;
-            Assert.AreEqual(0, count, "World should contain zero tracked objects after loading an empty snapshot.");
+            Assert.IsNull(anObject: GameObject.Find(name: "TempCube"),
+                message: "Deleted object must not reappear after loading the empty snapshot.");
+            int count = Object.FindObjectsByType<WorldObjectComponent>(sortMode: FindObjectsSortMode.None).Length;
+            Assert.AreEqual(expected: 0, actual: count,
+                message: "World should contain zero tracked objects after loading an empty snapshot.");
         }
 
         [UnityTest]
         public IEnumerator Save_MissingPrefab_RetainsObjectUntilPrefabReturns()
         {
-            GameObject prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
-            Assert.IsNotNull(prefab, "Demo enemy.basic prefab should exist.");
+            GameObject prefab = LoadEditorPrefab(
+                assetPath: "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
+            Assert.IsNotNull(anObject: prefab, message: "Demo enemy.basic prefab should exist.");
 
-            GameObject enemy = Object.Instantiate(prefab, new Vector3(2, 0, 0), Quaternion.identity);
+            GameObject enemy = Object.Instantiate(original: prefab, position: new Vector3(x: 2, y: 0, z: 0),
+                rotation: Quaternion.identity);
             enemy.name = "RetainedEnemy";
-            Tag(enemy, "enemy.basic");
+            Tag(go: enemy, key: "enemy.basic");
 
-            StubPrefabRegistry withPrefab = new(prefab, "enemy.basic");
-            WorldStateManager manager = CreateManager(withPrefab);
+            StubPrefabRegistry withPrefab = new(prefab: prefab, key: "enemy.basic");
+            WorldStateManager manager = CreateManager(prefabRegistry: withPrefab);
             manager.Save();
-            Object.DestroyImmediate(enemy);
+            Object.DestroyImmediate(obj: enemy);
             yield return null;
 
             // Simulate the prefab becoming unavailable (registry never resolves it) — load must
             // fail to spawn it but retain it in memory instead of dropping it.
-            WorldStateManager managerNoPrefab = CreateManager(new StubPrefabRegistry(null, "no-such-key"));
-            Assert.IsTrue(managerNoPrefab.TryLoad(), "TryLoad should still succeed even if a prefab is unresolved.");
+            WorldStateManager managerNoPrefab =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: null, key: "no-such-key"));
+            Assert.IsTrue(condition: managerNoPrefab.TryLoad(),
+                message: "TryLoad should still succeed even if a prefab is unresolved.");
             yield return null;
 
-            Assert.IsNull(GameObject.Find("RetainedEnemy"), "Object should not spawn while its prefab is unresolved.");
+            Assert.IsNull(anObject: GameObject.Find(name: "RetainedEnemy"),
+                message: "Object should not spawn while its prefab is unresolved.");
 
             // Save while the prefab is still missing — the retained entry must survive in the file.
             managerNoPrefab.Save();
             yield return null;
 
             // Prefab becomes available again; loading should now restore the retained object.
-            WorldStateManager managerPrefabRestored = CreateManager(withPrefab);
-            Assert.IsTrue(managerPrefabRestored.TryLoad(),
-                "TryLoad should succeed once the prefab is available again.");
+            WorldStateManager managerPrefabRestored = CreateManager(prefabRegistry: withPrefab);
+            Assert.IsTrue(condition: managerPrefabRestored.TryLoad(),
+                message: "TryLoad should succeed once the prefab is available again.");
             yield return null;
 
-            GameObject restored = GameObject.Find("RetainedEnemy");
-            Assert.IsNotNull(restored,
-                "Object retained through the missing-prefab window must be restored once the prefab returns.");
+            GameObject restored = GameObject.Find(name: "RetainedEnemy");
+            Assert.IsNotNull(anObject: restored,
+                message: "Object retained through the missing-prefab window must be restored once the prefab returns.");
         }
 
         [UnityTest]
         public IEnumerator Save_ChildOfUnresolvedParent_KeepsParentLinkUntilPrefabReturns()
         {
-            GameObject prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
-            Assert.IsNotNull(prefab, "Demo enemy.basic prefab should exist.");
+            GameObject prefab = LoadEditorPrefab(
+                assetPath: "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
+            Assert.IsNotNull(anObject: prefab, message: "Demo enemy.basic prefab should exist.");
 
-            GameObject parentGo = Object.Instantiate(prefab, new Vector3(1, 0, 0), Quaternion.identity);
+            GameObject parentGo = Object.Instantiate(original: prefab, position: new Vector3(x: 1, y: 0, z: 0),
+                rotation: Quaternion.identity);
             parentGo.name = "LinkParent";
-            WorldObjectComponent parentTag = Tag(parentGo, "enemy.basic");
+            WorldObjectComponent parentTag = Tag(go: parentGo, key: "enemy.basic");
             string parentId = parentTag.persistentId;
 
-            GameObject childGo = CoreAiPrimitiveFactory.Create("cube");
+            GameObject childGo = CoreAiPrimitiveFactory.Create(key: "cube");
             childGo.name = "LinkChild";
-            Tag(childGo, "cube");
-            childGo.transform.SetParent(parentGo.transform, true);
+            Tag(go: childGo, key: "cube");
+            childGo.transform.SetParent(parent: parentGo.transform, worldPositionStays: true);
 
-            StubPrefabRegistry withPrefab = new(prefab, "enemy.basic");
-            WorldStateManager manager = CreateManager(withPrefab);
+            StubPrefabRegistry withPrefab = new(prefab: prefab, key: "enemy.basic");
+            WorldStateManager manager = CreateManager(prefabRegistry: withPrefab);
             manager.Save();
-            Object.DestroyImmediate(childGo);
-            Object.DestroyImmediate(parentGo);
+            Object.DestroyImmediate(obj: childGo);
+            Object.DestroyImmediate(obj: parentGo);
             yield return null;
 
             // WHY: With the parent's prefab unresolvable the child (a primitive) still spawns, but at
             // the scene root — exactly the state a periodic auto-save would then snapshot.
-            WorldStateManager managerNoPrefab = CreateManager(new StubPrefabRegistry(null, "no-such-key"));
-            Assert.IsTrue(managerNoPrefab.TryLoad(), "TryLoad should succeed with the parent unresolved.");
+            WorldStateManager managerNoPrefab =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: null, key: "no-such-key"));
+            Assert.IsTrue(condition: managerNoPrefab.TryLoad(),
+                message: "TryLoad should succeed with the parent unresolved.");
             yield return null;
 
-            GameObject orphan = GameObject.Find("LinkChild");
-            Assert.IsNotNull(orphan, "Child should spawn even while its parent is unresolved.");
-            Assert.IsNull(orphan.transform.parent, "Child sits at the scene root while the parent is unresolved.");
+            GameObject orphan = GameObject.Find(name: "LinkChild");
+            Assert.IsNotNull(anObject: orphan, message: "Child should spawn even while its parent is unresolved.");
+            Assert.IsNull(anObject: orphan.transform.parent,
+                message: "Child sits at the scene root while the parent is unresolved.");
 
-            GameObject transientCarrier = new("TransientCarrier");
-            orphan.transform.SetParent(transientCarrier.transform, true);
+            GameObject transientCarrier = new(name: "TransientCarrier");
+            orphan.transform.SetParent(parent: transientCarrier.transform, worldPositionStays: true);
             managerNoPrefab.Save();
             yield return null;
-            Assert.AreEqual("TransientCarrier", SavedParentFor("LinkChild"),
-                "A transient live parent keeps the existing save representation for that save.");
+            Assert.AreEqual(expected: "TransientCarrier", actual: SavedParentFor(objectName: "LinkChild"),
+                message: "A transient live parent keeps the existing save representation for that save.");
 
-            orphan.transform.SetParent(null, true);
-            Object.DestroyImmediate(transientCarrier);
+            orphan.transform.SetParent(parent: null, worldPositionStays: true);
+            Object.DestroyImmediate(obj: transientCarrier);
 
             // WHY: This Save() is the regression trigger — before the fix it wrote parent="" from the
             // live root transform and orphaned the child forever.
             managerNoPrefab.Save();
             yield return null;
 
-            string json = File.ReadAllText(_saveFilePath);
-            StringAssert.Contains($"\"parent\": \"{parentId}\"", json,
-                "A save taken while the parent is unresolved must keep the child's intended parent id.");
+            string json = File.ReadAllText(path: _saveFilePath);
+            StringAssert.Contains(expected: $"\"parent\": \"{parentId}\"", actual: json,
+                message: "A save taken while the parent is unresolved must keep the child's intended parent id.");
 
-            WorldStateManager managerRestored = CreateManager(withPrefab);
-            Assert.IsTrue(managerRestored.TryLoad(), "TryLoad should succeed once the parent prefab returns.");
+            WorldStateManager managerRestored = CreateManager(prefabRegistry: withPrefab);
+            Assert.IsTrue(condition: managerRestored.TryLoad(),
+                message: "TryLoad should succeed once the parent prefab returns.");
             yield return null;
 
-            GameObject restoredChild = GameObject.Find("LinkChild");
-            Assert.IsNotNull(restoredChild, "Child must be restored after the parent prefab returns.");
-            Assert.IsNotNull(restoredChild.transform.parent,
-                "Child must be reattached once the parent's prefab resolves again.");
+            GameObject restoredChild = GameObject.Find(name: "LinkChild");
+            Assert.IsNotNull(anObject: restoredChild,
+                message: "Child must be restored after the parent prefab returns.");
+            Assert.IsNotNull(anObject: restoredChild.transform.parent,
+                message: "Child must be reattached once the parent's prefab resolves again.");
             WorldObjectComponent restoredParentTag =
                 restoredChild.transform.parent.GetComponent<WorldObjectComponent>();
-            Assert.IsNotNull(restoredParentTag, "Restored parent must be the tracked world object.");
-            Assert.AreEqual(parentId, restoredParentTag.persistentId,
-                "Child must be reattached to its original parent, not orphaned by the interim save.");
+            Assert.IsNotNull(anObject: restoredParentTag, message: "Restored parent must be the tracked world object.");
+            Assert.AreEqual(expected: parentId, actual: restoredParentTag.persistentId,
+                message: "Child must be reattached to its original parent, not orphaned by the interim save.");
         }
 
         [UnityTest]
         public IEnumerator ExplicitDetach_ClearsPendingParentAndDoesNotReattachWhenPrefabReturns()
         {
-            GameObject prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
-            Assert.IsNotNull(prefab);
+            GameObject prefab = LoadEditorPrefab(
+                assetPath: "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
+            Assert.IsNotNull(anObject: prefab);
 
-            GameObject parentGo = Object.Instantiate(prefab);
+            GameObject parentGo = Object.Instantiate(original: prefab);
             parentGo.name = "DetachParent";
-            Tag(parentGo, "enemy.basic");
-            GameObject childGo = CoreAiPrimitiveFactory.Create("cube");
+            Tag(go: parentGo, key: "enemy.basic");
+            GameObject childGo = CoreAiPrimitiveFactory.Create(key: "cube");
             childGo.name = "DetachChild";
-            Tag(childGo, "cube");
-            childGo.transform.SetParent(parentGo.transform, true);
+            Tag(go: childGo, key: "cube");
+            childGo.transform.SetParent(parent: parentGo.transform, worldPositionStays: true);
 
-            StubPrefabRegistry withPrefab = new(prefab, "enemy.basic");
-            WorldStateManager manager = CreateManager(withPrefab);
+            StubPrefabRegistry withPrefab = new(prefab: prefab, key: "enemy.basic");
+            WorldStateManager manager = CreateManager(prefabRegistry: withPrefab);
             manager.Save();
-            Object.DestroyImmediate(childGo);
-            Object.DestroyImmediate(parentGo);
+            Object.DestroyImmediate(obj: childGo);
+            Object.DestroyImmediate(obj: parentGo);
             yield return null;
 
-            WorldStateManager managerNoPrefab = CreateManager(new StubPrefabRegistry(null, "no-such-key"));
-            Assert.IsTrue(managerNoPrefab.TryLoad());
+            WorldStateManager managerNoPrefab =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: null, key: "no-such-key"));
+            Assert.IsTrue(condition: managerNoPrefab.TryLoad());
             yield return null;
 
-            CoreAiWorldCommandExecutor executor = new(GameLoggerUnscopedFallback.Instance);
-            ExecuteParent(executor, "DetachChild", "none");
+            CoreAiWorldCommandExecutor executor = new(logger: GameLoggerUnscopedFallback.Instance);
+            ExecuteParent(executor: executor, childName: "DetachChild", parentName: "none");
             managerNoPrefab.Save();
             yield return null;
-            Assert.AreEqual("", SavedParentFor("DetachChild"));
+            Assert.AreEqual(expected: "", actual: SavedParentFor(objectName: "DetachChild"));
 
-            WorldStateManager managerRestored = CreateManager(withPrefab);
-            Assert.IsTrue(managerRestored.TryLoad());
+            WorldStateManager managerRestored = CreateManager(prefabRegistry: withPrefab);
+            Assert.IsTrue(condition: managerRestored.TryLoad());
             yield return null;
-            Assert.IsNull(GameObject.Find("DetachChild").transform.parent,
-                "An explicitly detached child must remain at the root after the prefab returns.");
+            Assert.IsNull(anObject: GameObject.Find(name: "DetachChild").transform.parent,
+                message: "An explicitly detached child must remain at the root after the prefab returns.");
         }
 
         [UnityTest]
         public IEnumerator TryLoad_ParseFailure_ClearsPendingParentBeforeEarlyReturn()
         {
-            GameObject prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
-            Assert.IsNotNull(prefab);
+            GameObject prefab = LoadEditorPrefab(
+                assetPath: "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
+            Assert.IsNotNull(anObject: prefab);
 
-            GameObject parentGo = Object.Instantiate(prefab);
+            GameObject parentGo = Object.Instantiate(original: prefab);
             parentGo.name = "ParseParent";
-            Tag(parentGo, "enemy.basic");
-            GameObject childGo = CoreAiPrimitiveFactory.Create("cube");
+            Tag(go: parentGo, key: "enemy.basic");
+            GameObject childGo = CoreAiPrimitiveFactory.Create(key: "cube");
             childGo.name = "ParseChild";
-            Tag(childGo, "cube");
-            childGo.transform.SetParent(parentGo.transform, true);
+            Tag(go: childGo, key: "cube");
+            childGo.transform.SetParent(parent: parentGo.transform, worldPositionStays: true);
 
-            WorldStateManager manager = CreateManager(new StubPrefabRegistry(prefab, "enemy.basic"));
+            WorldStateManager manager =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: prefab, key: "enemy.basic"));
             manager.Save();
-            Object.DestroyImmediate(childGo);
-            Object.DestroyImmediate(parentGo);
+            Object.DestroyImmediate(obj: childGo);
+            Object.DestroyImmediate(obj: parentGo);
             yield return null;
 
-            WorldStateManager managerB = CreateManager(new StubPrefabRegistry(null, "no-such-key"));
-            Assert.IsTrue(managerB.TryLoad());
+            WorldStateManager managerB =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: null, key: "no-such-key"));
+            Assert.IsTrue(condition: managerB.TryLoad());
             yield return null;
 
-            WorldStateManager managerA = CreateManager(new StubPrefabRegistry(null, "no-such-key"));
-            Assert.IsTrue(managerA.TryLoad());
+            WorldStateManager managerA =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: null, key: "no-such-key"));
+            Assert.IsTrue(condition: managerA.TryLoad());
             yield return null;
-            File.WriteAllText(_saveFilePath, "not-json");
-            Assert.IsFalse(managerB.TryLoad());
+            File.WriteAllText(path: _saveFilePath, contents: "not-json");
+            Assert.IsFalse(condition: managerB.TryLoad());
 
             managerB.Save();
             yield return null;
-            Assert.AreEqual("", SavedParentFor("ParseChild"),
-                "A failed load must clear the failing manager's previous pending-parent link.");
+            Assert.AreEqual(expected: "", actual: SavedParentFor(objectName: "ParseChild"),
+                message: "A failed load must clear the failing manager's previous pending-parent link.");
 
-            CoreAiWorldCommandExecutor executor = new(GameLoggerUnscopedFallback.Instance);
-            ExecuteParent(executor, "ParseChild", "none");
+            CoreAiWorldCommandExecutor executor = new(logger: GameLoggerUnscopedFallback.Instance);
+            ExecuteParent(executor: executor, childName: "ParseChild", parentName: "none");
             managerA.Save();
             yield return null;
-            Assert.AreEqual("", SavedParentFor("ParseChild"),
-                "A failed load must leave pending-parent ownership with the last successful manager.");
+            Assert.AreEqual(expected: "", actual: SavedParentFor(objectName: "ParseChild"),
+                message: "A failed load must leave pending-parent ownership with the last successful manager.");
         }
 
         [UnityTest]
         public IEnumerator TryLoad_DisposedManager_DoesNotRedirectForgetPendingParent()
         {
-            GameObject prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
-            Assert.IsNotNull(prefab);
+            GameObject prefab = LoadEditorPrefab(
+                assetPath: "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
+            Assert.IsNotNull(anObject: prefab);
 
-            GameObject parentGo = Object.Instantiate(prefab);
+            GameObject parentGo = Object.Instantiate(original: prefab);
             parentGo.name = "DisposedOwnerParent";
-            Tag(parentGo, "enemy.basic");
-            GameObject childGo = CoreAiPrimitiveFactory.Create("cube");
+            Tag(go: parentGo, key: "enemy.basic");
+            GameObject childGo = CoreAiPrimitiveFactory.Create(key: "cube");
             childGo.name = "DisposedOwnerChild";
-            Tag(childGo, "cube");
-            childGo.transform.SetParent(parentGo.transform, true);
+            Tag(go: childGo, key: "cube");
+            childGo.transform.SetParent(parent: parentGo.transform, worldPositionStays: true);
 
-            WorldStateManager snapshotManager = CreateManager(new StubPrefabRegistry(prefab, "enemy.basic"));
+            WorldStateManager snapshotManager =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: prefab, key: "enemy.basic"));
             snapshotManager.Save();
-            Object.DestroyImmediate(childGo);
-            Object.DestroyImmediate(parentGo);
+            Object.DestroyImmediate(obj: childGo);
+            Object.DestroyImmediate(obj: parentGo);
             yield return null;
 
-            WorldStateManager managerA = CreateManager(new StubPrefabRegistry(null, "no-such-key"));
-            Assert.IsTrue(managerA.TryLoad());
+            WorldStateManager managerA =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: null, key: "no-such-key"));
+            Assert.IsTrue(condition: managerA.TryLoad());
             yield return null;
 
             WorldStateManager managerB = CreateManager();
             managerB.Dispose();
-            Assert.IsFalse(managerB.TryLoad());
+            Assert.IsFalse(condition: managerB.TryLoad());
 
-            CoreAiWorldCommandExecutor executor = new(GameLoggerUnscopedFallback.Instance);
-            ExecuteParent(executor, "DisposedOwnerChild", "none");
+            CoreAiWorldCommandExecutor executor = new(logger: GameLoggerUnscopedFallback.Instance);
+            ExecuteParent(executor: executor, childName: "DisposedOwnerChild", parentName: "none");
             managerA.Save();
             yield return null;
-            Assert.AreEqual("", SavedParentFor("DisposedOwnerChild"),
-                "TryLoad on a disposed manager must not steal pending-parent ownership.");
+            Assert.AreEqual(expected: "", actual: SavedParentFor(objectName: "DisposedOwnerChild"),
+                message: "TryLoad on a disposed manager must not steal pending-parent ownership.");
         }
 
         [UnityTest]
         public IEnumerator Reset_DeletesSaveFileAndDestroysObjects()
         {
-            GameObject cube = CoreAiPrimitiveFactory.Create("cube");
+            GameObject cube = CoreAiPrimitiveFactory.Create(key: "cube");
             cube.name = "ResetCube";
-            Tag(cube, "cube");
+            Tag(go: cube, key: "cube");
 
             WorldStateManager manager = CreateManager();
             manager.Save();
-            Assert.IsTrue(File.Exists(_saveFilePath));
+            Assert.IsTrue(condition: File.Exists(path: _saveFilePath));
 
             manager.Reset();
             yield return null;
-            Assert.IsFalse(File.Exists(_saveFilePath), "Reset must delete the save file.");
-            Assert.IsNull(GameObject.Find("ResetCube"), "Reset must destroy tracked objects.");
-            Assert.IsFalse(manager.HasSavedState);
+            Assert.IsFalse(condition: File.Exists(path: _saveFilePath), message: "Reset must delete the save file.");
+            Assert.IsNull(anObject: GameObject.Find(name: "ResetCube"), message: "Reset must destroy tracked objects.");
+            Assert.IsFalse(condition: manager.HasSavedState);
 
             yield return null;
         }
@@ -642,102 +655,129 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator Save_ThenLoad_PreservesInactiveObjectAcrossMultipleRoundTrips()
         {
-            GameObject cube = CoreAiPrimitiveFactory.Create("cube");
+            GameObject cube = CoreAiPrimitiveFactory.Create(key: "cube");
             cube.name = "InactiveCube";
-            Tag(cube, "cube");
-            cube.SetActive(false);
+            Tag(go: cube, key: "cube");
+            cube.SetActive(value: false);
 
             WorldStateManager manager = CreateManager();
             manager.Save();
-            Object.DestroyImmediate(cube);
+            Object.DestroyImmediate(obj: cube);
             yield return null;
 
-            Assert.IsTrue(manager.TryLoad(), "TryLoad should succeed.");
+            Assert.IsTrue(condition: manager.TryLoad(), message: "TryLoad should succeed.");
             yield return null;
 
-            GameObject loaded = FindInactiveByName("InactiveCube");
-            Assert.IsNotNull(loaded, "Inactive object must be restored by load.");
-            Assert.IsFalse(loaded.activeSelf, "Restored object must keep its saved inactive state.");
+            GameObject loaded = FindInactiveByName(name: "InactiveCube");
+            Assert.IsNotNull(anObject: loaded, message: "Inactive object must be restored by load.");
+            Assert.IsFalse(condition: loaded.activeSelf,
+                message: "Restored object must keep its saved inactive state.");
 
             // F-04A: an inactive object must not be dropped by a subsequent Save().
             manager.Save();
             yield return null;
 
-            Assert.IsTrue(manager.TryLoad(), "Second TryLoad should succeed.");
+            Assert.IsTrue(condition: manager.TryLoad(), message: "Second TryLoad should succeed.");
             yield return null;
 
-            GameObject loadedAgain = FindInactiveByName("InactiveCube");
-            Assert.IsNotNull(loadedAgain, "Inactive object must still be present after a second save/load round-trip.");
-            Assert.IsFalse(loadedAgain.activeSelf, "Object must remain inactive after the second round-trip.");
+            GameObject loadedAgain = FindInactiveByName(name: "InactiveCube");
+            Assert.IsNotNull(anObject: loadedAgain,
+                message: "Inactive object must still be present after a second save/load round-trip.");
+            Assert.IsFalse(condition: loadedAgain.activeSelf,
+                message: "Object must remain inactive after the second round-trip.");
         }
 
         [UnityTest]
         public IEnumerator Load_CleanSlate_DestroysPreExistingInactiveTrackedObject()
         {
-            GameObject cube = CoreAiPrimitiveFactory.Create("cube");
+            GameObject cube = CoreAiPrimitiveFactory.Create(key: "cube");
             cube.name = "SnapshotCube";
-            WorldObjectComponent cubeTag = Tag(cube, "cube");
+            WorldObjectComponent cubeTag = Tag(go: cube, key: "cube");
             string sharedId = cubeTag.persistentId;
 
             WorldStateManager manager = CreateManager();
             manager.Save();
-            Object.DestroyImmediate(cube);
+            Object.DestroyImmediate(obj: cube);
             yield return null;
 
             // Simulate a stale INACTIVE tracked object left behind in the scene, sharing the
             // snapshot's persistentId (e.g. a survivor of a previously buggy load). Clean-slate
             // must destroy it too, not just active objects, or the reloaded scene ends up with a
             // duplicate persistentId.
-            GameObject stale = CoreAiPrimitiveFactory.Create("cube");
+            GameObject stale = CoreAiPrimitiveFactory.Create(key: "cube");
             stale.name = "StaleLeftover";
             WorldObjectComponent staleTag = stale.AddComponent<WorldObjectComponent>();
             staleTag.persistentId = sharedId;
             staleTag.prefabKey = "cube";
-            stale.SetActive(false);
+            stale.SetActive(value: false);
             yield return null;
 
-            Assert.IsTrue(manager.TryLoad(), "TryLoad should succeed.");
+            Assert.IsTrue(condition: manager.TryLoad(), message: "TryLoad should succeed.");
             yield return null;
 
             WorldObjectComponent[] afterLoad = Object.FindObjectsByType<WorldObjectComponent>(
-                FindObjectsInactive.Include, FindObjectsSortMode.None);
+                findObjectsInactive: FindObjectsInactive.Include, sortMode: FindObjectsSortMode.None);
             int matching = 0;
             foreach (WorldObjectComponent t in afterLoad)
-            {
                 if (t != null && t.persistentId == sharedId)
-                {
                     matching++;
-                }
-            }
 
-            Assert.AreEqual(1, matching,
-                "Clean-slate load must destroy the stale inactive object, leaving exactly one " +
-                "object with the shared persistentId.");
+            Assert.AreEqual(expected: 1, actual: matching,
+                message: "Clean-slate load must destroy the stale inactive object, leaving exactly one " +
+                         "object with the shared persistentId.");
+        }
+
+        [UnityTest]
+        public IEnumerator ResetRemovesLiveNativeObjectsBeforeAnySnapshotExists()
+        {
+            WorldStateManager manager = CreateManager(prefabRegistry: null);
+            GameObject native = new(name: "Native object without snapshot");
+            GameObject unrelated = new(name: "Untracked");
+            try
+            {
+                Tag(go: native, key: "cube");
+                Assert.IsFalse(condition: manager.HasSavedState);
+                Assert.IsTrue(condition: manager.HasLiveObjects);
+                manager.Reset();
+                Assert.IsFalse(condition: manager.HasLiveObjects);
+                yield return null;
+                Assert.IsTrue(condition: native == null);
+                Assert.IsTrue(condition: unrelated != null);
+                Assert.IsFalse(condition: File.Exists(path: _saveFilePath));
+            }
+            finally
+            {
+                if (native != null) Object.DestroyImmediate(obj: native);
+                Object.DestroyImmediate(obj: unrelated);
+            }
         }
 
         [UnityTest]
         public IEnumerator Reset_ClearsUnresolvedObjects_SoTheyDoNotReturnAfterReSave()
         {
-            GameObject prefab = UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(
-                "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
-            Assert.IsNotNull(prefab, "Demo enemy.basic prefab should exist.");
+            GameObject prefab = LoadEditorPrefab(
+                assetPath: "Assets/CoreAI.Demos/Shared/EnemyBasic.prefab");
+            Assert.IsNotNull(anObject: prefab, message: "Demo enemy.basic prefab should exist.");
 
-            GameObject enemy = Object.Instantiate(prefab, new Vector3(3, 0, 0), Quaternion.identity);
+            GameObject enemy = Object.Instantiate(original: prefab, position: new Vector3(x: 3, y: 0, z: 0),
+                rotation: Quaternion.identity);
             enemy.name = "UnresolvedThenReset";
-            Tag(enemy, "enemy.basic");
+            Tag(go: enemy, key: "enemy.basic");
 
-            StubPrefabRegistry withPrefab = new(prefab, "enemy.basic");
-            WorldStateManager manager = CreateManager(withPrefab);
+            StubPrefabRegistry withPrefab = new(prefab: prefab, key: "enemy.basic");
+            WorldStateManager manager = CreateManager(prefabRegistry: withPrefab);
             manager.Save();
-            Object.DestroyImmediate(enemy);
+            Object.DestroyImmediate(obj: enemy);
             yield return null;
 
             // Load while the prefab is unavailable — the object is retained in memory as unresolved.
-            WorldStateManager managerNoPrefab = CreateManager(new StubPrefabRegistry(null, "no-such-key"));
-            Assert.IsTrue(managerNoPrefab.TryLoad(), "TryLoad should succeed even with an unresolved prefab.");
+            WorldStateManager managerNoPrefab =
+                CreateManager(prefabRegistry: new StubPrefabRegistry(prefab: null, key: "no-such-key"));
+            Assert.IsTrue(condition: managerNoPrefab.TryLoad(),
+                message: "TryLoad should succeed even with an unresolved prefab.");
             yield return null;
-            Assert.IsNull(GameObject.Find("UnresolvedThenReset"),
-                "Object should not spawn while its prefab is unresolved.");
+            Assert.IsNull(anObject: GameObject.Find(name: "UnresolvedThenReset"),
+                message: "Object should not spawn while its prefab is unresolved.");
 
             // F-04B: Reset must be truly final — it must discard the retained-unresolved list, not
             // just delete the save file.
@@ -748,12 +788,26 @@ namespace CoreAI.Tests.PlayMode
             yield return null;
 
             // Prefab becomes available again — the object must NOT resurrect since Reset discarded it.
-            WorldStateManager managerPrefabRestored = CreateManager(withPrefab);
-            Assert.IsTrue(managerPrefabRestored.TryLoad(), "TryLoad should succeed after reset+re-save.");
+            WorldStateManager managerPrefabRestored = CreateManager(prefabRegistry: withPrefab);
+            Assert.IsTrue(condition: managerPrefabRestored.TryLoad(),
+                message: "TryLoad should succeed after reset+re-save.");
             yield return null;
 
-            Assert.IsNull(GameObject.Find("UnresolvedThenReset"),
-                "Object discarded by Reset must not come back after the prefab becomes available again.");
+            Assert.IsNull(anObject: GameObject.Find(name: "UnresolvedThenReset"),
+                message: "Object discarded by Reset must not come back after the prefab becomes available again.");
+        }
+
+        /// <summary>A demo prefab by asset path; the tests that need one are ignored outside the editor.</summary>
+        private static GameObject LoadEditorPrefab(string assetPath)
+        {
+#if UNITY_EDITOR
+            return UnityEditor.AssetDatabase.LoadAssetAtPath<GameObject>(assetPath: assetPath);
+#else
+            // WHY: a player test build has no AssetDatabase; an unguarded call stopped this assembly from
+            // compiling for any player (`-testPlatform WebGL`), not just these tests from running.
+            Assert.Ignore(message: "needs UnityEditor.AssetDatabase to load " + assetPath);
+            return null;
+#endif
         }
     }
 }

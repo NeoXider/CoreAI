@@ -28,10 +28,7 @@ namespace CoreAI.Tests.PlayMode
         public void ReleaseGates()
         {
             // WHY: a failed assertion must not leave a stub request parked on its gate for the rest of the run.
-            foreach (TaskCompletionSource<bool> gate in _gates)
-            {
-                gate.TrySetResult(true);
-            }
+            foreach (TaskCompletionSource<bool> gate in _gates) gate.TrySetResult(result: true);
 
             _gates.Clear();
         }
@@ -39,111 +36,121 @@ namespace CoreAI.Tests.PlayMode
         [Test]
         public void Cap_NeverExceedsSecondsLeft_AndIsNeverNegative()
         {
-            LiveTestRequestScope roomy = new(RoomyTimeoutMs);
+            LiveTestRequestScope roomy = new(frameworkTimeoutMilliseconds: RoomyTimeoutMs);
             float left = roomy.SecondsLeft;
-            Assert.That(left, Is.GreaterThan(0f).And.LessThanOrEqualTo(
-                RoomyTimeoutMs / 1000f - LiveTestRequestScope.ReserveSeconds));
-            Assert.AreEqual(1f, roomy.Cap(1f), "A wait shorter than the budget is left unchanged.");
-            float capped = roomy.Cap(100000f);
-            Assert.That(capped, Is.GreaterThan(0f).And.LessThanOrEqualTo(left),
-                "A wait longer than the budget is clamped to what is left.");
+            Assert.That(actual: left, expression: Is.GreaterThan(expected: 0f).And.LessThanOrEqualTo(
+                expected: RoomyTimeoutMs / 1000f - LiveTestRequestScope.ReserveSeconds));
+            Assert.AreEqual(expected: 1f, actual: roomy.Cap(desiredSeconds: 1f),
+                message: "A wait shorter than the budget is left unchanged.");
+            float capped = roomy.Cap(desiredSeconds: 100000f);
+            Assert.That(actual: capped, expression: Is.GreaterThan(expected: 0f).And.LessThanOrEqualTo(expected: left),
+                message: "A wait longer than the budget is clamped to what is left.");
 
             // WHY: a framework timeout shorter than the reserve leaves no budget at all, the state a slow model
             // load produces; every wait must then collapse to zero rather than go negative.
-            LiveTestRequestScope spent = new(1000);
-            Assert.AreEqual(0f, spent.SecondsLeft);
-            Assert.AreEqual(0f, spent.Cap(30f));
-            Assert.AreEqual(0f, spent.Cap(-5f), "A negative wait is clamped to zero.");
-            Assert.AreEqual(0f, roomy.Cap(-5f), "A negative wait is clamped to zero even with budget left.");
+            LiveTestRequestScope spent = new(frameworkTimeoutMilliseconds: 1000);
+            Assert.AreEqual(expected: 0f, actual: spent.SecondsLeft);
+            Assert.AreEqual(expected: 0f, actual: spent.Cap(desiredSeconds: 30f));
+            Assert.AreEqual(expected: 0f, actual: spent.Cap(desiredSeconds: -5f),
+                message: "A negative wait is clamped to zero.");
+            Assert.AreEqual(expected: 0f, actual: roomy.Cap(desiredSeconds: -5f),
+                message: "A negative wait is clamped to zero even with budget left.");
         }
 
         [UnityTest]
         public IEnumerator CancelAllAndDrain_CancelsTheSource_AndTheTrackedRequestEnds()
         {
-            LiveTestRequestScope scope = new(RoomyTimeoutMs);
+            LiveTestRequestScope scope = new(frameworkTimeoutMilliseconds: RoomyTimeoutMs);
             CancellationTokenSource source = scope.CreateCancellation();
             CancellationToken token = source.Token;
-            Task request = scope.Track(HonourCancellationAsync(token, 0));
+            Task request = scope.Track(task: HonourCancellationAsync(token: token, unwindMilliseconds: 0));
             yield return null;
-            Assert.IsFalse(request.IsCompleted, "The stub request waits for cancellation.");
+            Assert.IsFalse(condition: request.IsCompleted, message: "The stub request waits for cancellation.");
 
             yield return scope.CancelAllAndDrain();
 
-            Assert.IsTrue(token.IsCancellationRequested, "The drain must cancel every source the scope created.");
-            Assert.IsTrue(request.IsCompleted, "The drain must return only after the tracked request ended.");
-            Assert.IsFalse(request.IsFaulted, request.Exception?.GetBaseException().Message);
+            Assert.IsTrue(condition: token.IsCancellationRequested,
+                message: "The drain must cancel every source the scope created.");
+            Assert.IsTrue(condition: request.IsCompleted,
+                message: "The drain must return only after the tracked request ended.");
+            Assert.IsFalse(condition: request.IsFaulted, message: request.Exception?.GetBaseException().Message);
         }
 
         [UnityTest]
         public IEnumerator CancelAllAndDrain_ReturnsWhenTrackedRequestsFinish_WithoutWaitingTheFullBound()
         {
             const int unwindMilliseconds = 200;
-            LiveTestRequestScope scope = new(RoomyTimeoutMs);
+            LiveTestRequestScope scope = new(frameworkTimeoutMilliseconds: RoomyTimeoutMs);
             CancellationTokenSource source = scope.CreateCancellation();
-            Task request = scope.Track(HonourCancellationAsync(source.Token, unwindMilliseconds));
+            Task request =
+                scope.Track(task: HonourCancellationAsync(token: source.Token, unwindMilliseconds: unwindMilliseconds));
             yield return null;
 
             float started = Time.realtimeSinceStartup;
             yield return scope.CancelAllAndDrain();
             float elapsed = Time.realtimeSinceStartup - started;
 
-            Assert.IsTrue(request.IsCompleted);
-            Assert.That(elapsed, Is.GreaterThanOrEqualTo(unwindMilliseconds / 1000f * 0.75f),
-                "The drain must wait for a request that unwinds on later frames.");
-            Assert.That(elapsed, Is.LessThan(LiveTestRequestScope.DrainSeconds - 2f),
-                "The drain must return as soon as the tracked requests finished, not after its full bound.");
+            Assert.IsTrue(condition: request.IsCompleted);
+            Assert.That(actual: elapsed,
+                expression: Is.GreaterThanOrEqualTo(expected: unwindMilliseconds / 1000f * 0.75f),
+                message: "The drain must wait for a request that unwinds on later frames.");
+            Assert.That(actual: elapsed, expression: Is.LessThan(expected: LiveTestRequestScope.DrainSeconds - 2f),
+                message: "The drain must return as soon as the tracked requests finished, not after its full bound.");
         }
 
         [UnityTest]
         public IEnumerator CancelAllAndDrain_RequestIgnoringCancellation_StopsAtMaxSecondsAndOnlyWarns()
         {
             const float maxSeconds = 0.3f;
-            LiveTestRequestScope scope = new(RoomyTimeoutMs);
+            LiveTestRequestScope scope = new(frameworkTimeoutMilliseconds: RoomyTimeoutMs);
             scope.CreateCancellation();
             TaskCompletionSource<bool> stuck = OpenGate();
-            scope.Track(stuck.Task);
-            LogAssert.Expect(LogType.Warning, new Regex(@"\[LiveTestRequestScope\].*still running after"));
+            scope.Track(task: stuck.Task);
+            LogAssert.Expect(type: LogType.Warning,
+                message: new Regex(pattern: @"\[LiveTestRequestScope\].*still running after"));
 
             float started = Time.realtimeSinceStartup;
-            yield return scope.CancelAllAndDrain(maxSeconds);
+            yield return scope.CancelAllAndDrain(maxSeconds: maxSeconds);
             float elapsed = Time.realtimeSinceStartup - started;
 
-            Assert.IsFalse(stuck.Task.IsCompleted, "The stub ignores cancellation, so it must still be running.");
-            Assert.That(elapsed, Is.GreaterThanOrEqualTo(maxSeconds).And.LessThan(maxSeconds + 2f),
-                "The drain must give up at maxSeconds instead of hanging the teardown.");
+            Assert.IsFalse(condition: stuck.Task.IsCompleted,
+                message: "The stub ignores cancellation, so it must still be running.");
+            Assert.That(actual: elapsed,
+                expression: Is.GreaterThanOrEqualTo(expected: maxSeconds).And.LessThan(expected: maxSeconds + 2f),
+                message: "The drain must give up at maxSeconds instead of hanging the teardown.");
         }
 
         [UnityTest]
         public IEnumerator CancelAllAndDrain_DisposesTheSources()
         {
-            LiveTestRequestScope scope = new(RoomyTimeoutMs);
+            LiveTestRequestScope scope = new(frameworkTimeoutMilliseconds: RoomyTimeoutMs);
             CancellationTokenSource source = scope.CreateCancellation();
             CancellationToken token = source.Token;
 
             yield return scope.CancelAllAndDrain();
 
             Assert.Throws<ObjectDisposedException>(() => { _ = token.WaitHandle; },
-                "A disposed source throws when its wait handle is requested.");
-            Assert.Throws<ObjectDisposedException>(() => source.CancelAfter(1),
-                "A disposed source rejects a new cancellation timer.");
+                message: "A disposed source throws when its wait handle is requested.");
+            Assert.Throws<ObjectDisposedException>(() => source.CancelAfter(millisecondsDelay: 1),
+                message: "A disposed source rejects a new cancellation timer.");
         }
 
         [UnityTest]
         public IEnumerator CancelAll_Twice_IsSafe_AndLeavesTheDrainSafe()
         {
-            LiveTestRequestScope scope = new(RoomyTimeoutMs);
+            LiveTestRequestScope scope = new(frameworkTimeoutMilliseconds: RoomyTimeoutMs);
             CancellationTokenSource source = scope.CreateCancellation();
             CancellationToken token = source.Token;
-            Task request = scope.Track(HonourCancellationAsync(token, 0));
+            Task request = scope.Track(task: HonourCancellationAsync(token: token, unwindMilliseconds: 0));
 
-            Assert.DoesNotThrow(scope.CancelAll);
-            Assert.DoesNotThrow(scope.CancelAll);
-            Assert.IsTrue(token.IsCancellationRequested);
+            Assert.DoesNotThrow(code: scope.CancelAll);
+            Assert.DoesNotThrow(code: scope.CancelAll);
+            Assert.IsTrue(condition: token.IsCancellationRequested);
             Assert.Throws<ObjectDisposedException>(() => { _ = token.WaitHandle; },
-                "CancelAll disposes the sources it cancelled.");
+                message: "CancelAll disposes the sources it cancelled.");
 
             yield return scope.CancelAllAndDrain();
-            Assert.IsTrue(request.IsCompleted);
+            Assert.IsTrue(condition: request.IsCompleted);
         }
 
         [UnityTest]
@@ -151,18 +158,21 @@ namespace CoreAI.Tests.PlayMode
         {
             InFlightMeter meter = new();
             TaskCompletionSource<bool> gate = OpenGate();
-            InFlightCountingLlmClient first = new(new GatedLlmClient(gate.Task), meter);
-            InFlightCountingLlmClient second = new(new GatedLlmClient(gate.Task), meter);
+            InFlightCountingLlmClient first = new(inner: new GatedLlmClient(gate: gate.Task), meter: meter);
+            InFlightCountingLlmClient second = new(inner: new GatedLlmClient(gate: gate.Task), meter: meter);
 
-            Task<LlmCompletionResult> a = first.CompleteAsync(Request());
-            Task<LlmCompletionResult> b = second.CompleteAsync(Request());
-            Assert.AreEqual(2, meter.Current, "Both calls are inside the client boundary while the gate is shut.");
+            Task<LlmCompletionResult> a = first.CompleteAsync(request: Request());
+            Task<LlmCompletionResult> b = second.CompleteAsync(request: Request());
+            Assert.AreEqual(expected: 2, actual: meter.Current,
+                message: "Both calls are inside the client boundary while the gate is shut.");
 
-            gate.SetResult(true);
-            yield return PlayModeTestAwait.WaitTask(Task.WhenAll(a, b), StubWaitSeconds, "gated completions");
+            gate.SetResult(result: true);
+            yield return PlayModeTestAwait.WaitTask(task: Task.WhenAll(a, b), timeoutSeconds: StubWaitSeconds,
+                operationName: "gated completions");
 
-            Assert.AreEqual(2, meter.Peak);
-            Assert.AreEqual(0, meter.Current, "Each call leaves the meter when its completion returns.");
+            Assert.AreEqual(expected: 2, actual: meter.Peak);
+            Assert.AreEqual(expected: 0, actual: meter.Current,
+                message: "Each call leaves the meter when its completion returns.");
         }
 
         [UnityTest]
@@ -171,22 +181,24 @@ namespace CoreAI.Tests.PlayMode
             InFlightMeter meter = new();
             TaskCompletionSource<bool> firstGate = OpenGate();
             TaskCompletionSource<bool> secondGate = OpenGate();
-            InFlightCountingLlmClient first = new(new GatedLlmClient(firstGate.Task), meter);
-            InFlightCountingLlmClient second = new(new GatedLlmClient(secondGate.Task), meter);
+            InFlightCountingLlmClient first = new(inner: new GatedLlmClient(gate: firstGate.Task), meter: meter);
+            InFlightCountingLlmClient second = new(inner: new GatedLlmClient(gate: secondGate.Task), meter: meter);
 
-            Task<LlmCompletionResult> a = first.CompleteAsync(Request());
-            Assert.AreEqual(1, meter.Current);
-            firstGate.SetResult(true);
-            yield return PlayModeTestAwait.WaitTask(a, StubWaitSeconds, "first completion");
-            Assert.AreEqual(0, meter.Current);
+            Task<LlmCompletionResult> a = first.CompleteAsync(request: Request());
+            Assert.AreEqual(expected: 1, actual: meter.Current);
+            firstGate.SetResult(result: true);
+            yield return PlayModeTestAwait.WaitTask(task: a, timeoutSeconds: StubWaitSeconds,
+                operationName: "first completion");
+            Assert.AreEqual(expected: 0, actual: meter.Current);
 
-            Task<LlmCompletionResult> b = second.CompleteAsync(Request());
-            Assert.AreEqual(1, meter.Current);
-            secondGate.SetResult(true);
-            yield return PlayModeTestAwait.WaitTask(b, StubWaitSeconds, "second completion");
+            Task<LlmCompletionResult> b = second.CompleteAsync(request: Request());
+            Assert.AreEqual(expected: 1, actual: meter.Current);
+            secondGate.SetResult(result: true);
+            yield return PlayModeTestAwait.WaitTask(task: b, timeoutSeconds: StubWaitSeconds,
+                operationName: "second completion");
 
-            Assert.AreEqual(1, meter.Peak);
-            Assert.AreEqual(0, meter.Current);
+            Assert.AreEqual(expected: 1, actual: meter.Peak);
+            Assert.AreEqual(expected: 0, actual: meter.Current);
         }
 
         [UnityTest]
@@ -194,32 +206,39 @@ namespace CoreAI.Tests.PlayMode
         {
             InFlightMeter meter = new();
             TaskCompletionSource<bool> gate = OpenGate();
-            InFlightCountingLlmClient first = new(new GatedLlmClient(gate.Task), meter);
-            InFlightCountingLlmClient second = new(new GatedLlmClient(gate.Task), meter);
+            InFlightCountingLlmClient first = new(inner: new GatedLlmClient(gate: gate.Task), meter: meter);
+            InFlightCountingLlmClient second = new(inner: new GatedLlmClient(gate: gate.Task), meter: meter);
 
-            IAsyncEnumerator<LlmStreamChunk> a = first.CompleteStreamingAsync(Request()).GetAsyncEnumerator();
-            IAsyncEnumerator<LlmStreamChunk> b = second.CompleteStreamingAsync(Request()).GetAsyncEnumerator();
-            Assert.AreEqual(0, meter.Current, "An async iterator runs no code before its first MoveNextAsync.");
+            IAsyncEnumerator<LlmStreamChunk> a = first.CompleteStreamingAsync(request: Request()).GetAsyncEnumerator();
+            IAsyncEnumerator<LlmStreamChunk> b = second.CompleteStreamingAsync(request: Request()).GetAsyncEnumerator();
+            Assert.AreEqual(expected: 0, actual: meter.Current,
+                message: "An async iterator runs no code before its first MoveNextAsync.");
 
             Task<bool> firstChunkA = a.MoveNextAsync().AsTask();
             Task<bool> firstChunkB = b.MoveNextAsync().AsTask();
-            Assert.AreEqual(2, meter.Current, "Both streams entered the client boundary on their first MoveNextAsync.");
+            Assert.AreEqual(expected: 2, actual: meter.Current,
+                message: "Both streams entered the client boundary on their first MoveNextAsync.");
 
-            gate.SetResult(true);
-            yield return PlayModeTestAwait.WaitTask(Task.WhenAll(firstChunkA, firstChunkB), StubWaitSeconds,
-                "first stream chunks");
-            Assert.IsTrue(firstChunkA.Result && firstChunkB.Result, "Each stub stream yields one chunk.");
-            Assert.AreEqual(2, meter.Current, "A stream stays in flight until the inner stream ends.");
+            gate.SetResult(result: true);
+            yield return PlayModeTestAwait.WaitTask(task: Task.WhenAll(firstChunkA, firstChunkB),
+                timeoutSeconds: StubWaitSeconds,
+                operationName: "first stream chunks");
+            Assert.IsTrue(condition: firstChunkA.Result && firstChunkB.Result,
+                message: "Each stub stream yields one chunk.");
+            Assert.AreEqual(expected: 2, actual: meter.Current,
+                message: "A stream stays in flight until the inner stream ends.");
 
             Task<bool> endA = a.MoveNextAsync().AsTask();
             Task<bool> endB = b.MoveNextAsync().AsTask();
-            yield return PlayModeTestAwait.WaitTask(Task.WhenAll(endA, endB), StubWaitSeconds, "stream ends");
-            Assert.IsFalse(endA.Result || endB.Result);
+            yield return PlayModeTestAwait.WaitTask(task: Task.WhenAll(endA, endB), timeoutSeconds: StubWaitSeconds,
+                operationName: "stream ends");
+            Assert.IsFalse(condition: endA.Result || endB.Result);
             yield return PlayModeTestAwait.WaitTask(
-                Task.WhenAll(a.DisposeAsync().AsTask(), b.DisposeAsync().AsTask()), StubWaitSeconds, "stream disposal");
+                task: Task.WhenAll(a.DisposeAsync().AsTask(), b.DisposeAsync().AsTask()),
+                timeoutSeconds: StubWaitSeconds, operationName: "stream disposal");
 
-            Assert.AreEqual(2, meter.Peak);
-            Assert.AreEqual(0, meter.Current);
+            Assert.AreEqual(expected: 2, actual: meter.Peak);
+            Assert.AreEqual(expected: 0, actual: meter.Current);
         }
 
         [UnityTest]
@@ -227,35 +246,40 @@ namespace CoreAI.Tests.PlayMode
         {
             InFlightMeter meter = new();
             TaskCompletionSource<bool> gate = OpenGate();
-            gate.SetResult(true);
-            InFlightCountingLlmClient client = new(new GatedLlmClient(gate.Task), meter);
+            gate.SetResult(result: true);
+            InFlightCountingLlmClient client = new(inner: new GatedLlmClient(gate: gate.Task), meter: meter);
 
-            IAsyncEnumerator<LlmStreamChunk> a = client.CompleteStreamingAsync(Request()).GetAsyncEnumerator();
+            IAsyncEnumerator<LlmStreamChunk> a = client.CompleteStreamingAsync(request: Request()).GetAsyncEnumerator();
             Task<bool> firstChunk = a.MoveNextAsync().AsTask();
-            yield return PlayModeTestAwait.WaitTask(firstChunk, StubWaitSeconds, "first stream chunk");
-            Assert.IsTrue(firstChunk.Result);
-            Assert.AreEqual(1, meter.Current);
+            yield return PlayModeTestAwait.WaitTask(task: firstChunk, timeoutSeconds: StubWaitSeconds,
+                operationName: "first stream chunk");
+            Assert.IsTrue(condition: firstChunk.Result);
+            Assert.AreEqual(expected: 1, actual: meter.Current);
 
             // WHY: an abandoned stream is disposed without being read to the end; the meter must still see it leave.
-            yield return PlayModeTestAwait.WaitTask(a.DisposeAsync().AsTask(), StubWaitSeconds, "abandoned stream");
-            Assert.AreEqual(0, meter.Current);
+            yield return PlayModeTestAwait.WaitTask(task: a.DisposeAsync().AsTask(), timeoutSeconds: StubWaitSeconds,
+                operationName: "abandoned stream");
+            Assert.AreEqual(expected: 0, actual: meter.Current);
 
-            IAsyncEnumerator<LlmStreamChunk> b = client.CompleteStreamingAsync(Request()).GetAsyncEnumerator();
+            IAsyncEnumerator<LlmStreamChunk> b = client.CompleteStreamingAsync(request: Request()).GetAsyncEnumerator();
             Task<bool> secondChunk = b.MoveNextAsync().AsTask();
-            yield return PlayModeTestAwait.WaitTask(secondChunk, StubWaitSeconds, "second stream chunk");
+            yield return PlayModeTestAwait.WaitTask(task: secondChunk, timeoutSeconds: StubWaitSeconds,
+                operationName: "second stream chunk");
             Task<bool> secondEnd = b.MoveNextAsync().AsTask();
-            yield return PlayModeTestAwait.WaitTask(secondEnd, StubWaitSeconds, "second stream end");
-            Assert.IsFalse(secondEnd.Result);
-            yield return PlayModeTestAwait.WaitTask(b.DisposeAsync().AsTask(), StubWaitSeconds, "second stream disposal");
+            yield return PlayModeTestAwait.WaitTask(task: secondEnd, timeoutSeconds: StubWaitSeconds,
+                operationName: "second stream end");
+            Assert.IsFalse(condition: secondEnd.Result);
+            yield return PlayModeTestAwait.WaitTask(task: b.DisposeAsync().AsTask(), timeoutSeconds: StubWaitSeconds,
+                operationName: "second stream disposal");
 
-            Assert.AreEqual(1, meter.Peak);
-            Assert.AreEqual(0, meter.Current);
+            Assert.AreEqual(expected: 1, actual: meter.Peak);
+            Assert.AreEqual(expected: 0, actual: meter.Current);
         }
 
         private TaskCompletionSource<bool> OpenGate()
         {
             TaskCompletionSource<bool> gate = new();
-            _gates.Add(gate);
+            _gates.Add(item: gate);
             return gate;
         }
 
@@ -274,16 +298,13 @@ namespace CoreAI.Tests.PlayMode
         {
             try
             {
-                await Task.Delay(Timeout.Infinite, token);
+                await Task.Delay(millisecondsDelay: Timeout.Infinite, cancellationToken: token);
             }
             catch (OperationCanceledException)
             {
             }
 
-            if (unwindMilliseconds > 0)
-            {
-                await Task.Delay(unwindMilliseconds);
-            }
+            if (unwindMilliseconds > 0) await Task.Delay(millisecondsDelay: unwindMilliseconds);
         }
 
         /// <summary>Stub client whose completion and stream both wait on one gate before answering.</summary>

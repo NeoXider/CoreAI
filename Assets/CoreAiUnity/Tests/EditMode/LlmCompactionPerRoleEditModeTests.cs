@@ -28,7 +28,7 @@ namespace CoreAI.Tests.EditMode
 
             public FlatTokenEstimator(int n)
             {
-                _n = Math.Max(1, n);
+                _n = Math.Max(val1: 1, val2: n);
             }
 
             public int EstimateText(string text)
@@ -43,16 +43,17 @@ namespace CoreAI.Tests.EditMode
 
             public FixedHistoryBudgetPolicy(int historyBudget)
             {
-                _historyBudget = Math.Max(1, historyBudget);
+                _historyBudget = Math.Max(val1: 1, val2: historyBudget);
             }
 
             public ContextBudget Compute(ContextBudgetRequest request, ITokenEstimator estimator)
             {
-                return new ContextBudget(8192, 256, 50, _historyBudget, 0);
+                return new ContextBudget(maxContextTokens: 8192, reservedForCompletion: 256,
+                    estimatedFixedPromptTokens: 50, historyTokenBudget: _historyBudget, reservedSlackTokens: 0);
             }
         }
 
-        /// <summary>Counts compaction-role calls separately from orchestrator/main LLM calls.</summary>
+        /// <summary>Counts the summarizing requests of compactions apart from the turns' own requests.</summary>
         private sealed class SplitCountingLlm : ILlmClient
         {
             private readonly ILlmClient _inner;
@@ -60,28 +61,25 @@ namespace CoreAI.Tests.EditMode
 
             public SplitCountingLlm(ILlmClient inner)
             {
-                _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+                _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
             }
 
             public void SetTools(IReadOnlyList<ILlmTool> tools)
             {
-                _inner.SetTools(tools);
+                _inner.SetTools(tools: tools);
             }
 
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                if (string.Equals(
-                        request.AgentRoleId,
-                        BuiltInAgentRoleIds.ContextCompactionAux,
-                        StringComparison.Ordinal))
+                if ((request.TraceId ?? "").EndsWith(value: ":compact", comparisonType: StringComparison.Ordinal))
                 {
                     CompactionCompletes++;
-                    return Task.FromResult(new LlmCompletionResult { Ok = true, Content = "rollup-text" });
+                    return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = "rollup-text" });
                 }
 
-                return _inner.CompleteAsync(request, cancellationToken);
+                return _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
             }
         }
 
@@ -116,7 +114,7 @@ namespace CoreAI.Tests.EditMode
                 if (maxMessages > 0 && FakeHistory.Count > maxMessages)
                 {
                     int skip = FakeHistory.Count - maxMessages;
-                    return FakeHistory.GetRange(skip, maxMessages).ToArray();
+                    return FakeHistory.GetRange(index: skip, count: maxMessages).ToArray();
                 }
 
                 return FakeHistory.ToArray();
@@ -180,7 +178,6 @@ namespace CoreAI.Tests.EditMode
 
         private sealed class StubCoreSettingsWithCompaction : ICoreAISettings
         {
-            public bool EnableLlmContextCompaction => true;
             public int MaxLuaRepairRetries => 1;
             public bool EnableMeaiDebugLogging => false;
             public float LlmRequestTimeoutSeconds => 60f;
@@ -205,12 +202,11 @@ namespace CoreAI.Tests.EditMode
         private static AgentMemoryPolicy MakePolicyForRole(string roleId, bool chatHistory = true)
         {
             AgentMemoryPolicy policy = new();
-            policy.DisableMemoryTool(roleId);
-            policy.SetToolsForRole(roleId, Array.Empty<ILlmTool>());
+            policy.DisableMemoryTool(roleId: roleId);
+            policy.SetToolsForRole(roleId: roleId, tools: Array.Empty<ILlmTool>());
             if (chatHistory)
-            {
-                policy.ConfigureChatHistory(roleId, true, 8192, false, 50);
-            }
+                policy.ConfigureChatHistory(roleId: roleId, enabled: true, tokens: 8192, persist: false,
+                    maxChatHistoryMessages: 50);
 
             return policy;
         }
@@ -218,121 +214,84 @@ namespace CoreAI.Tests.EditMode
         private static void SeedHistory(TestMemoryStore mem, int count)
         {
             for (int i = 0; i < count; i++)
-            {
-                mem.FakeHistory.Add(new ChatMessage
+                mem.FakeHistory.Add(item: new ChatMessage
                 {
                     Role = i % 2 == 0 ? "user" : "assistant",
-                    Content = $"m{i}-".PadRight(40, 'x')
+                    Content = $"m{i}-".PadRight(totalWidth: 40, paddingChar: 'x')
                 });
-            }
         }
 
         [Test]
-        public void AgentMemoryPolicy_Programmer_DisablesLlmCompaction_ByDefault()
+        public void AgentMemoryPolicy_Agent_CompactsLikeEveryRole_ByDefault()
         {
             AgentMemoryPolicy policy = new();
-            Assert.IsFalse(policy.GetRoleConfig(BuiltInAgentRoleIds.Programmer).UseLlmContextCompaction);
+            Assert.IsTrue(condition: policy.GetRoleConfig(roleId: BuiltInAgentRoleIds.Agent)
+                .UseLlmContextCompaction, message: "The window is only the fallback; the Agent compacts.");
         }
 
         [Test]
         public void AgentMemoryPolicy_Creator_EnablesLlmCompaction_ByDefault()
         {
             AgentMemoryPolicy policy = new();
-            Assert.IsTrue(policy.GetRoleConfig(BuiltInAgentRoleIds.Creator).UseLlmContextCompaction);
+            Assert.IsTrue(condition: policy.GetRoleConfig(roleId: ExampleAgentRoleIds.Creator).UseLlmContextCompaction);
         }
 
         [Test]
         public void AgentBuilder_WithLlmContextCompaction_False_WrittenToPolicy()
         {
             AgentMemoryPolicy policy = new();
-            new AgentBuilder("CustomNoSmart")
-                .WithSystemPrompt("x")
-                .WithChatHistory(4096)
-                .WithLlmContextCompaction(false)
+            new AgentBuilder(roleId: "CustomNoSmart")
+                .WithSystemPrompt(prompt: "x")
+                .WithChatHistory(contextWindowTokens: 4096)
+                .WithLlmContextCompaction(enabled: false)
                 .Build()
-                .ApplyToPolicy(policy);
+                .ApplyToPolicy(policy: policy);
 
-            Assert.IsFalse(policy.GetRoleConfig("CustomNoSmart").UseLlmContextCompaction);
+            Assert.IsFalse(condition: policy.GetRoleConfig(roleId: "CustomNoSmart").UseLlmContextCompaction);
         }
 
         [Test]
-        public async Task Orchestrator_PerRole_UseLlmContextCompaction_CompactionCallOnlyWhenEnabled()
+        public async Task Orchestrator_PerRole_UseLlmContextCompaction_OffOnOff_AppliesFromTheNextTurn()
         {
-            const string smartRole = "smart_role_compact";
-            string programmerRole = BuiltInAgentRoleIds.Programmer;
-
-            TestMemoryStore memSmart = new();
-            SeedHistory(memSmart, 8);
-
-            TestMemoryStore memProg = new();
-            SeedHistory(memProg, 8);
-
-            StubLlmClient stub = new();
-            SplitCountingLlm counting = new(stub);
-
-            InMemoryConversationSummaryStore summaryStore = new();
-            ITokenEstimator compactEstimator = new FlatTokenEstimator(10);
-            IConversationContextManager ctxMgr = ConversationContextManagerFactories.Create(
-                true,
-                summaryStore,
-                compactEstimator,
-                counting,
-                null);
-
+            const string role = "smart_role_compact";
+            AgentMemoryPolicy policy = MakePolicyForRole(roleId: role);
+            policy.ConfigureChatHistory(roleId: role, enabled: true, tokens: 8192, persist: false,
+                maxChatHistoryMessages: 4);
             StubCoreSettingsWithCompaction settings = new();
+            SplitCountingLlm counting = new(inner: new StubLlmClient());
+            InMemoryConversationSummaryStore summaryStore = new();
 
-            AgentMemoryPolicy policySmart = MakePolicyForRole(smartRole);
-            AiOrchestrator orchSmart = new(
-                new TestAuthority(),
-                counting,
-                new TestSink(),
-                new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null, null, policySmart, settings),
-                memSmart,
-                policySmart,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("compaction-smart-test"),
-                ctxMgr,
-                null,
-                new FixedHistoryBudgetPolicy(25));
+            async Task<int> TurnAsync(bool compacts)
+            {
+                policy.ConfigureLlmContextCompaction(roleId: role, enabled: compacts);
+                TestMemoryStore memory = new();
+                SeedHistory(mem: memory, count: 8);
+                summaryStore.ClearSummary(roleId: role);
+                AiOrchestrator orchestrator = new(
+                    authority: new TestAuthority(), llm: counting, commandSink: new TestSink(),
+                    telemetry: new TestTelemetry(),
+                    promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                        luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: policy, settings: settings),
+                    memoryStore: memory, memoryPolicy: policy, structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                    metrics: new NullAiOrchestrationMetrics(), settings: settings,
+                    actorIdentityProvider: new LocalActorIdentityProvider(actorId: "compaction-role-test"),
+                    contextManager: new CheckpointConversationContextManager(summaryStore: summaryStore,
+                        tokenEstimator: new FlatTokenEstimator(n: 10)),
+                    traceSink: null, contextBudgetPolicy: new FixedHistoryBudgetPolicy(historyBudget: 25));
+                int before = counting.CompactionCompletes;
+                await orchestrator.RunTaskAsync(task: new AiTaskRequest { RoleId = role, Hint = "hi" });
+                return counting.CompactionCompletes - before;
+            }
 
-            await orchSmart.RunTaskAsync(new AiTaskRequest { RoleId = smartRole, Hint = "hi" }).ConfigureAwait(false);
-            Assert.GreaterOrEqual(counting.CompactionCompletes, 1, "Smart role should trigger auxiliary compaction.");
-
-            StubLlmClient stub2 = new();
-            SplitCountingLlm counting2 = new(stub2);
-            IConversationContextManager ctxMgr2 = ConversationContextManagerFactories.Create(
-                true,
-                new InMemoryConversationSummaryStore(),
-                compactEstimator,
-                counting2,
-                null);
-
-            AgentMemoryPolicy policyProg = MakePolicyForRole(programmerRole);
-            AiOrchestrator orchProg = new(
-                new TestAuthority(),
-                counting2,
-                new TestSink(),
-                new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null, null, policyProg, settings),
-                memProg,
-                policyProg,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("compaction-programmer-test"),
-                ctxMgr2,
-                null,
-                new FixedHistoryBudgetPolicy(25));
-
-            await orchProg.RunTaskAsync(new AiTaskRequest { RoleId = programmerRole, Hint = "hi" })
-                .ConfigureAwait(false);
-            Assert.AreEqual(
-                0,
-                counting2.CompactionCompletes,
-                "Programmer role should skip LLM compaction by default.");
+            Assert.AreEqual(expected: 0, actual: await TurnAsync(compacts: false),
+                message: "Off: eight messages over the role's limit of four take the fallback window, no summary.");
+            StringAssert.Contains(expected: "u=", actual: summaryStore.LoadSummary(roleId: role),
+                message: "The fallback window is anchored in the checkpoint.");
+            Assert.AreEqual(expected: 1, actual: await TurnAsync(compacts: true),
+                message: "On at runtime: the next turn writes one summary.");
+            StringAssert.StartsWith(expected: "rollup-text", actual: summaryStore.LoadSummary(roleId: role));
+            Assert.AreEqual(expected: 0, actual: await TurnAsync(compacts: false),
+                message: "Off again: the next turn takes the fallback.");
         }
 
         [Test]
@@ -343,67 +302,70 @@ namespace CoreAI.Tests.EditMode
             StubCoreSettingsWithCompaction settings = new() { ConversationCompactionTriggerRatio = 0.8f };
 
             TestMemoryStore globalMem = new();
-            SeedHistory(globalMem, 2);
+            SeedHistory(mem: globalMem, count: 2);
             CapturingContextManager globalCtxMgr = new();
-            AgentMemoryPolicy globalPolicy = MakePolicyForRole(globalRole);
+            AgentMemoryPolicy globalPolicy = MakePolicyForRole(roleId: globalRole);
             AiOrchestrator globalOrchestrator = new(
-                new TestAuthority(),
-                new StubLlmClient(),
-                new TestSink(),
-                new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null, null, globalPolicy, settings),
-                globalMem,
-                globalPolicy,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("compaction-global-test"),
-                globalCtxMgr,
-                null,
-                new FixedHistoryBudgetPolicy(25));
+                authority: new TestAuthority(),
+                llm: new StubLlmClient(),
+                commandSink: new TestSink(),
+                telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: globalPolicy, settings: settings),
+                memoryStore: globalMem,
+                memoryPolicy: globalPolicy,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "compaction-global-test"),
+                contextManager: globalCtxMgr,
+                traceSink: null,
+                contextBudgetPolicy: new FixedHistoryBudgetPolicy(historyBudget: 25));
 
-            await globalOrchestrator.RunTaskAsync(new AiTaskRequest { RoleId = globalRole, Hint = "hi" })
-                .ConfigureAwait(false);
-            Assert.AreEqual(1, globalCtxMgr.BuildCalls);
-            Assert.IsNotNull(globalCtxMgr.LastBuildArgs);
+            await globalOrchestrator.RunTaskAsync(task: new AiTaskRequest { RoleId = globalRole, Hint = "hi" })
+                .ConfigureAwait(continueOnCapturedContext: false);
+            Assert.AreEqual(expected: 1, actual: globalCtxMgr.BuildCalls);
+            Assert.IsNotNull(anObject: globalCtxMgr.LastBuildArgs);
             Assert.AreEqual(
-                0.8f,
-                globalCtxMgr.LastBuildArgs.CompactionTriggerRatio,
-                "Global ratio should be used when the role has no override.");
-            Assert.IsNull(globalCtxMgr.LastRoleConfig.CompactionTriggerRatio);
+                expected: 0.8f,
+                actual: globalCtxMgr.LastBuildArgs.CompactionTriggerRatio,
+                message: "Global ratio should be used when the role has no override.");
+            Assert.IsNull(anObject: globalCtxMgr.LastRoleConfig.CompactionTriggerRatio);
 
             TestMemoryStore overrideMem = new();
-            SeedHistory(overrideMem, 2);
+            SeedHistory(mem: overrideMem, count: 2);
             CapturingContextManager overrideCtxMgr = new();
-            AgentMemoryPolicy overridePolicy = MakePolicyForRole(overrideRole);
-            overridePolicy.SetCompactionTriggerRatio(overrideRole, 1f);
+            AgentMemoryPolicy overridePolicy = MakePolicyForRole(roleId: overrideRole);
+            overridePolicy.SetCompactionTriggerRatio(roleId: overrideRole, ratio: 1f);
             AiOrchestrator overrideOrchestrator = new(
-                new TestAuthority(),
-                new StubLlmClient(),
-                new TestSink(),
-                new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null, null, overridePolicy, settings),
-                overrideMem,
-                overridePolicy,
-                new NoOpRoleStructuredResponsePolicy(),
-                new NullAiOrchestrationMetrics(),
-                settings,
-                new LocalActorIdentityProvider("compaction-override-test"),
-                overrideCtxMgr,
-                null,
-                new FixedHistoryBudgetPolicy(25));
+                authority: new TestAuthority(),
+                llm: new StubLlmClient(),
+                commandSink: new TestSink(),
+                telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: overridePolicy,
+                    settings: settings),
+                memoryStore: overrideMem,
+                memoryPolicy: overridePolicy,
+                structuredPolicy: new NoOpRoleStructuredResponsePolicy(),
+                metrics: new NullAiOrchestrationMetrics(),
+                settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "compaction-override-test"),
+                contextManager: overrideCtxMgr,
+                traceSink: null,
+                contextBudgetPolicy: new FixedHistoryBudgetPolicy(historyBudget: 25));
 
-            await overrideOrchestrator.RunTaskAsync(new AiTaskRequest { RoleId = overrideRole, Hint = "hi" })
-                .ConfigureAwait(false);
+            await overrideOrchestrator.RunTaskAsync(task: new AiTaskRequest { RoleId = overrideRole, Hint = "hi" })
+                .ConfigureAwait(continueOnCapturedContext: false);
             Assert.AreEqual(
-                1,
-                overrideCtxMgr.BuildCalls);
-            Assert.IsNotNull(overrideCtxMgr.LastBuildArgs);
+                expected: 1,
+                actual: overrideCtxMgr.BuildCalls);
+            Assert.IsNotNull(anObject: overrideCtxMgr.LastBuildArgs);
             Assert.AreEqual(
-                1f,
-                overrideCtxMgr.LastBuildArgs.CompactionTriggerRatio,
-                "Per-role ratio should override the global ratio for this request.");
-            Assert.AreEqual(1f, overrideCtxMgr.LastRoleConfig.CompactionTriggerRatio);
+                expected: 1f,
+                actual: overrideCtxMgr.LastBuildArgs.CompactionTriggerRatio,
+                message: "Per-role ratio should override the global ratio for this request.");
+            Assert.AreEqual(expected: 1f, actual: overrideCtxMgr.LastRoleConfig.CompactionTriggerRatio);
         }
     }
 }

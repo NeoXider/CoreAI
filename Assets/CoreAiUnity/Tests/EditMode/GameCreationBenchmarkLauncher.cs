@@ -115,21 +115,21 @@ namespace CoreAI.Tests.EditMode
 
         public static bool IsRunning { get; private set; }
 
-        [MenuItem("CoreAI/Benchmarks/Run Game-Creation Benchmark", priority = 100)]
+        [MenuItem(itemName: "CoreAI/Benchmarks/Run Game-Creation Benchmark", priority = 100)]
         public static void RunFromMenu()
         {
             // One-click run honors the last settings chosen in the Benchmark Window (groups, reps, and
             // connection override). Set them once in the window, then this menu reuses them.
             ApplySavedConfig();
-            ConfigureResume(null);
-            RunViaTestRunner(true, false);
+            ConfigureResume(runId: null);
+            RunViaTestRunner(revealOnFinish: true, exitOnFinish: false);
         }
 
         /// <summary>Chooses the existing run to continue; null starts a new run.</summary>
         public static void ConfigureResume(string runId, string onlyTargetsCsv = null)
         {
-            SetOrClear(EnvResume, runId);
-            SetOrClear(EnvOnlyTargets, onlyTargetsCsv);
+            SetOrClear(key: EnvResume, value: runId);
+            SetOrClear(key: EnvOnlyTargets, value: onlyTargetsCsv);
         }
 
         /// <summary>Continues an interrupted run using its original manifest settings.</summary>
@@ -138,14 +138,14 @@ namespace CoreAI.Tests.EditMode
             if (IsRunning) return;
             try
             {
-                PrepareResumeEnvironment(ResultsRoot(), runId);
-                RunViaTestRunner(true, false);
+                PrepareResumeEnvironment(root: ResultsRoot(), runId: runId);
+                RunViaTestRunner(revealOnFinish: true, exitOnFinish: false);
             }
             catch (Exception error)
             {
                 RestoreResumeEnvironment();
                 LastStatus = error.Message;
-                Debug.LogWarning("[Benchmark] Cannot resume: " + error.Message);
+                Debug.LogWarning(message: "[Benchmark] Cannot resume: " + error.Message);
             }
         }
 
@@ -164,73 +164,104 @@ namespace CoreAI.Tests.EditMode
             if (state == PlayModeStateChange.EnteredEditMode) RestoreResumeEnvironment();
         }
 
-        private static bool IsRunEnvironment(string key) => key.StartsWith("COREAI_BENCHMARK_", StringComparison.Ordinal) ||
-            key.StartsWith("COREAI_TEST_", StringComparison.Ordinal);
+        private static bool IsRunEnvironment(string key)
+        {
+            return key.StartsWith(value: "COREAI_BENCHMARK_", comparisonType: StringComparison.Ordinal) ||
+                   key.StartsWith(value: "COREAI_TEST_", comparisonType: StringComparison.Ordinal);
+        }
 
         /// <summary>Restores the editor's environment after the runner, including across Play Mode domain reloads.</summary>
         internal static void RestoreResumeEnvironment()
         {
-            string saved = SessionState.GetString(ResumeEnvironmentSnapshotKey, "");
+            string saved = SessionState.GetString(key: ResumeEnvironmentSnapshotKey, defaultValue: "");
             if (saved.Length == 0) return;
-            Dictionary<string, string> snapshot = Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, string>>(saved);
+            Dictionary<string, string> snapshot =
+                Newtonsoft.Json.JsonConvert.DeserializeObject<Dictionary<string, string>>(value: saved);
             foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
-                if (IsRunEnvironment((string)entry.Key)) Environment.SetEnvironmentVariable((string)entry.Key, null);
-            foreach (KeyValuePair<string, string> entry in snapshot) Environment.SetEnvironmentVariable(entry.Key, entry.Value);
-            SessionState.EraseString(ResumeEnvironmentSnapshotKey);
+                if (IsRunEnvironment(key: (string)entry.Key))
+                    Environment.SetEnvironmentVariable(variable: (string)entry.Key, value: null);
+            foreach (KeyValuePair<string, string> entry in snapshot)
+                Environment.SetEnvironmentVariable(variable: entry.Key, value: entry.Value);
+            SessionState.EraseString(key: ResumeEnvironmentSnapshotKey);
         }
 
         /// <summary>Uses manifest configuration and existing secret sources, never a stale target specification.</summary>
         internal static void PrepareResumeEnvironment(string root, string runId)
         {
-            if (SessionState.GetString(ResumeEnvironmentSnapshotKey, "").Length > 0)
-                throw new InvalidOperationException("A benchmark resume environment is already active.");
-            Dictionary<string, string> snapshot = new(StringComparer.Ordinal);
+            if (SessionState.GetString(key: ResumeEnvironmentSnapshotKey, defaultValue: "").Length > 0)
+                throw new InvalidOperationException(message: "A benchmark resume environment is already active.");
+            Dictionary<string, string> snapshot = new(comparer: StringComparer.Ordinal);
             foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
-                if (IsRunEnvironment((string)entry.Key)) snapshot[(string)entry.Key] = (string)entry.Value;
-            SessionState.SetString(ResumeEnvironmentSnapshotKey, Newtonsoft.Json.JsonConvert.SerializeObject(snapshot));
+                if (IsRunEnvironment(key: (string)entry.Key))
+                    snapshot[key: (string)entry.Key] = (string)entry.Value;
+            SessionState.SetString(key: ResumeEnvironmentSnapshotKey,
+                value: Newtonsoft.Json.JsonConvert.SerializeObject(value: snapshot));
             try
             {
-                BenchmarkRunStore store = new(root, runId);
+                BenchmarkRunStore store = new(resultsRoot: root, runId: runId);
                 BenchmarkRunManifest manifest = store.LoadManifest();
                 List<BenchmarkTarget> secretSources = new();
-                string originalSpec = Environment.GetEnvironmentVariable(EnvTargets);
-                if (BenchmarkTargetList.TryParse(originalSpec, out List<BenchmarkTarget> processTargets, out _))
-                    secretSources.AddRange(processTargets);
+                string originalSpec = Environment.GetEnvironmentVariable(variable: EnvTargets);
+                if (BenchmarkTargetList.TryParse(spec: originalSpec, targets: out List<BenchmarkTarget> processTargets,
+                        error: out _))
+                    secretSources.AddRange(collection: processTargets);
                 if (manifest.TargetsFileReference.Length > 0 &&
-                    BenchmarkTargetList.TryParse(manifest.TargetsFileReference, out List<BenchmarkTarget> fileTargets, out _))
-                    secretSources.AddRange(fileTargets);
+                    BenchmarkTargetList.TryParse(spec: manifest.TargetsFileReference,
+                        targets: out List<BenchmarkTarget> fileTargets,
+                        error: out _))
+                    secretSources.AddRange(collection: fileTargets);
                 List<BenchmarkTargetRow> sessionRows = LoadSessionTargetRows();
                 if (sessionRows != null)
                     foreach (BenchmarkTargetRow row in sessionRows)
-                        if (BenchmarkTargetList.TryParse("[" + Newtonsoft.Json.JsonConvert.SerializeObject(row) + "]", out List<BenchmarkTarget> rows, out _))
-                            secretSources.AddRange(rows);
+                        if (BenchmarkTargetList.TryParse(
+                                spec: "[" + Newtonsoft.Json.JsonConvert.SerializeObject(value: row) + "]",
+                                targets: out List<BenchmarkTarget> rows, error: out _))
+                            secretSources.AddRange(collection: rows);
                 List<BenchmarkTarget> resolved = new();
                 foreach (BenchmarkStoredTarget target in manifest.Targets)
                 {
-                    List<BenchmarkTarget> matching = secretSources.Where(t => t.Model == target.Model && t.Label == target.Label &&
+                    List<BenchmarkTarget> matching = secretSources.Where(t =>
+                        t.Model == target.Model && t.Label == target.Label &&
                         (target.ConfigurationDeferred || t.BaseUrl == target.BaseUrl)).ToList();
-                    BenchmarkTarget source = matching.LastOrDefault(t => !string.IsNullOrWhiteSpace(t.ApiKey)) ?? matching.LastOrDefault();
-                    bool complete = !store.NeedsWork(manifest, target);
+                    BenchmarkTarget source = matching.LastOrDefault(t => !string.IsNullOrWhiteSpace(value: t.ApiKey)) ??
+                                             matching.LastOrDefault();
+                    bool complete = !store.NeedsWork(manifest: manifest, target: target);
                     if (target.ConfigurationDeferred)
                     {
-                        if (source == null && !complete) throw new InvalidOperationException($"Target '{target.LabelOrModel}' needs its original legacy target configuration.");
-                        resolved.Add(source ?? new BenchmarkTarget(target.Model, target.BaseUrl, target.KeyReference, target.Label));
+                        if (source == null && !complete)
+                            throw new InvalidOperationException(
+                                message:
+                                $"Target '{target.LabelOrModel}' needs its original legacy target configuration.");
+                        resolved.Add(item: source ?? new BenchmarkTarget(model: target.Model, baseUrl: target.BaseUrl,
+                            apiKey: target.KeyReference,
+                            label: target.Label,
+                            displayName: target.DisplayName));
                         continue;
                     }
+
                     string key = target.KeyReference;
                     if (target.RequiresExternalKey)
                     {
                         key = source?.ApiKey ?? "";
-                        if (!complete && string.IsNullOrWhiteSpace(key) && !target.UsesDefaultSecretSource && !manifest.UseDefaultSecretSource)
-                            throw new InvalidOperationException($"Target '{target.LabelOrModel}' needs a literal API key that is unavailable. Restore its original targets file or enter its key in the benchmark window before resuming.");
+                        if (!complete && string.IsNullOrWhiteSpace(value: key) && !target.UsesDefaultSecretSource &&
+                            !manifest.UseDefaultSecretSource)
+                            throw new InvalidOperationException(
+                                message:
+                                $"Target '{target.LabelOrModel}' needs a literal API key that is unavailable. Restore its original targets file or enter its key in the benchmark window before resuming.");
                     }
-                    resolved.Add(new BenchmarkTarget(target.Model, target.BaseUrl, key, target.Label,
-                        target.ReasoningEffort, target.ExtraBodyJson, target.Temperature));
+
+                    resolved.Add(item: new BenchmarkTarget(model: target.Model, baseUrl: target.BaseUrl, apiKey: key,
+                        label: target.Label,
+                        reasoningEffort: target.ReasoningEffort, extraBodyJson: target.ExtraBodyJson,
+                        temperature: target.Temperature, displayName: target.DisplayName));
                 }
-                SetOrClear(EnvTargets, BenchmarkTargetList.ToJson(resolved, true));
+
+                SetOrClear(key: EnvTargets,
+                    value: BenchmarkTargetList.ToJson(targets: resolved, includeLiteralKeys: true));
                 foreach (KeyValuePair<string, string> option in manifest.Options)
-                    if (option.Key != EnvRetries) SetOrClear(option.Key, option.Value);
-                ConfigureResume(runId);
+                    if (option.Key != EnvRetries)
+                        SetOrClear(key: option.Key, value: option.Value);
+                ConfigureResume(runId: runId);
             }
             catch
             {
@@ -246,60 +277,71 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         public static void ApplySavedConfig()
         {
-            bool over = EditorPrefs.GetBool(PrefOverride, false);
-            bool g2 = EditorPrefs.GetBool(PrefG2, true);
-            bool g1 = EditorPrefs.GetBool(PrefG1, true);
-            bool g3 = EditorPrefs.GetBool(PrefG3, true);
-            bool g4 = EditorPrefs.GetBool(PrefG4, true);
-            bool g5 = EditorPrefs.GetBool(PrefG5, true);
-            bool g6 = EditorPrefs.GetBool(PrefG6, false);
-            bool g7 = EditorPrefs.GetBool(PrefG7, false);
+            bool over = EditorPrefs.GetBool(key: PrefOverride, defaultValue: false);
+            bool g2 = EditorPrefs.GetBool(key: PrefG2, defaultValue: true);
+            bool g1 = EditorPrefs.GetBool(key: PrefG1, defaultValue: true);
+            bool g3 = EditorPrefs.GetBool(key: PrefG3, defaultValue: true);
+            bool g4 = EditorPrefs.GetBool(key: PrefG4, defaultValue: true);
+            bool g5 = EditorPrefs.GetBool(key: PrefG5, defaultValue: true);
+            bool g6 = EditorPrefs.GetBool(key: PrefG6, defaultValue: false);
+            bool g7 = EditorPrefs.GetBool(key: PrefG7, defaultValue: false);
             bool g8 = LoadSavedG8Preference();
-            int reps = EditorPrefs.GetInt(PrefReps, 1);
-            int retries = EditorPrefs.GetInt(PrefRetries, 1);
-            int timeout = EditorPrefs.GetInt(PrefTimeout, 0);
-            string groups = GroupsCsv(g1, g2, g3, g4, g5, g6, g7, g8);
+            int reps = EditorPrefs.GetInt(key: PrefReps, defaultValue: 1);
+            int retries = EditorPrefs.GetInt(key: PrefRetries, defaultValue: 1);
+            int timeout = EditorPrefs.GetInt(key: PrefTimeout, defaultValue: 0);
+            string groups = GroupsCsv(g1: g1, g2: g2, g3: g3, g4: g4, g5: g5, g6: g6, g7: g7, g8: g8);
 
             // Override on: empty fields fall back to the project asset (so "model only" works). Off: pass
             // null connection so Configure clears the env vars and the asset is used.
-            string model = over ? OrConfigured(EditorPrefs.GetString(PrefModel, ""), ConfiguredModel) : null;
-            string baseUrl = over ? OrConfigured(EditorPrefs.GetString(PrefBaseUrl, ""), ConfiguredBaseUrl) : null;
-            string apiKey = over ? OrConfigured("", ConfiguredApiKey) : null;
+            string model = over
+                ? OrConfigured(field: EditorPrefs.GetString(key: PrefModel, defaultValue: ""),
+                    configured: ConfiguredModel)
+                : null;
+            string baseUrl = over
+                ? OrConfigured(field: EditorPrefs.GetString(key: PrefBaseUrl, defaultValue: ""),
+                    configured: ConfiguredBaseUrl)
+                : null;
+            string apiKey = over ? OrConfigured(field: "", configured: ConfiguredApiKey) : null;
 
             Configure(
-                model,
-                baseUrl,
-                apiKey,
-                over ? ConnectionMode(EditorPrefs.GetInt(PrefStreaming, 0)) : (bool?)null,
-                over ? ConnectionMode(EditorPrefs.GetInt(PrefNativeTools, 0)) : (bool?)null,
-                groups,
-                reps,
-                retries,
-                timeout > 0 ? timeout : (int?)null);
+                model: model,
+                baseUrl: baseUrl,
+                apiKey: apiKey,
+                streaming: over
+                    ? ConnectionMode(mode: EditorPrefs.GetInt(key: PrefStreaming, defaultValue: 0))
+                    : (bool?)null,
+                nativeTools: over
+                    ? ConnectionMode(mode: EditorPrefs.GetInt(key: PrefNativeTools, defaultValue: 0))
+                    : (bool?)null,
+                groupsCsv: groups,
+                repetitions: reps,
+                retries: retries,
+                timeoutSeconds: timeout > 0 ? timeout : (int?)null);
 
             // WHY: this editor session's rows still hold the keys typed in the window; after a restart only the
             // saved rows remain, which carry env: references but no literal keys. An invalid list is not applied.
             List<BenchmarkTargetRow> rows = LoadSessionTargetRows() ?? LoadSavedTargetRows();
-            if (TryBuildTargetSpec(rows, out string spec, out string error))
+            if (TryBuildTargetSpec(rows: rows, spec: out string spec, error: out string error))
             {
-                ConfigureTargets(spec, EditorPrefs.GetInt(PrefParallel, 0));
+                ConfigureTargets(targetSpec: spec, parallel: EditorPrefs.GetInt(key: PrefParallel, defaultValue: 0));
             }
             else
             {
-                Debug.LogWarning($"[Benchmark] Saved target list ignored: {error}");
-                ConfigureTargets(null, null);
+                Debug.LogWarning(message: $"[Benchmark] Saved target list ignored: {error}");
+                ConfigureTargets(targetSpec: null, parallel: null);
             }
 
-            string savedEffort = EditorPrefs.GetString(PrefReasoningEffort, "");
-            if (BenchmarkTargetList.TryNormalizeReasoningEffort(savedEffort, out string effort))
+            string savedEffort = EditorPrefs.GetString(key: PrefReasoningEffort, defaultValue: "");
+            if (BenchmarkTargetList.TryNormalizeReasoningEffort(raw: savedEffort, effort: out string effort))
             {
-                ConfigureReasoningEffort(effort);
+                ConfigureReasoningEffort(effort: effort);
             }
             else
             {
-                Debug.LogWarning($"[Benchmark] Saved {BenchmarkTargetList.ReasoningEffortError(savedEffort)}; " +
-                                 "using the provider default.");
-                ConfigureReasoningEffort(null);
+                Debug.LogWarning(
+                    message: $"[Benchmark] Saved {BenchmarkTargetList.ReasoningEffortError(raw: savedEffort)}; " +
+                             "using the provider default.");
+                ConfigureReasoningEffort(effort: null);
             }
         }
 
@@ -309,7 +351,7 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         public static void ConfigureReasoningEffort(string effort)
         {
-            SetOrClear(EnvReasoningEffort, effort);
+            SetOrClear(key: EnvReasoningEffort, value: effort);
         }
 
         /// <summary>One editable row of the window's target list.</summary>
@@ -318,6 +360,10 @@ namespace CoreAI.Tests.EditMode
         {
             public bool enabled = true;
             public string label = "";
+
+            /// <summary>Optional name reports show (e.g. the provider's model name); empty uses the label, else the model id.</summary>
+            public string displayName = "";
+
             public string model = "";
             public string baseUrl = "";
 
@@ -343,19 +389,16 @@ namespace CoreAI.Tests.EditMode
         /// <summary>The window's saved target rows; a literal API key is never part of them.</summary>
         public static List<BenchmarkTargetRow> LoadSavedTargetRows()
         {
-            string json = EditorPrefs.GetString(PrefTargets, "");
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return new List<BenchmarkTargetRow>();
-            }
+            string json = EditorPrefs.GetString(key: PrefTargets, defaultValue: "");
+            if (string.IsNullOrWhiteSpace(value: json)) return new List<BenchmarkTargetRow>();
 
             try
             {
-                return JsonUtility.FromJson<SavedTargetRows>(json)?.rows ?? new List<BenchmarkTargetRow>();
+                return JsonUtility.FromJson<SavedTargetRows>(json: json)?.rows ?? new List<BenchmarkTargetRow>();
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Benchmark] Saved target rows are unreadable: {ex.Message}");
+                Debug.LogWarning(message: $"[Benchmark] Saved target rows are unreadable: {ex.Message}");
                 return new List<BenchmarkTargetRow>();
             }
         }
@@ -366,15 +409,12 @@ namespace CoreAI.Tests.EditMode
         /// <summary>This editor session's rows (literal keys included), or null when the window stored none.</summary>
         public static List<BenchmarkTargetRow> LoadSessionTargetRows()
         {
-            string json = SessionState.GetString(SessionTargetsKey, "");
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return null;
-            }
+            string json = SessionState.GetString(key: SessionTargetsKey, defaultValue: "");
+            if (string.IsNullOrWhiteSpace(value: json)) return null;
 
             try
             {
-                return JsonUtility.FromJson<SavedTargetRows>(json)?.rows;
+                return JsonUtility.FromJson<SavedTargetRows>(json: json)?.rows;
             }
             catch (Exception)
             {
@@ -386,8 +426,8 @@ namespace CoreAI.Tests.EditMode
         public static void SaveSessionTargetRows(IEnumerable<BenchmarkTargetRow> rows)
         {
             SavedTargetRows session = new();
-            session.rows.AddRange(rows ?? Enumerable.Empty<BenchmarkTargetRow>());
-            SessionState.SetString(SessionTargetsKey, JsonUtility.ToJson(session));
+            session.rows.AddRange(collection: rows ?? Enumerable.Empty<BenchmarkTargetRow>());
+            SessionState.SetString(key: SessionTargetsKey, value: JsonUtility.ToJson(obj: session));
         }
 
         /// <summary>Saves <paramref name="rows"/>, dropping literal API keys (env: references are kept).</summary>
@@ -397,13 +437,15 @@ namespace CoreAI.Tests.EditMode
             foreach (BenchmarkTargetRow row in rows ?? Enumerable.Empty<BenchmarkTargetRow>())
             {
                 string key = (row.apiKey ?? "").Trim();
-                saved.rows.Add(new BenchmarkTargetRow
+                saved.rows.Add(item: new BenchmarkTargetRow
                 {
                     enabled = row.enabled,
                     label = row.label ?? "",
+                    displayName = row.displayName ?? "",
                     model = row.model ?? "",
                     baseUrl = row.baseUrl ?? "",
-                    apiKey = key.StartsWith(BenchmarkTarget.ApiKeyEnvPrefix, StringComparison.OrdinalIgnoreCase)
+                    apiKey = key.StartsWith(value: BenchmarkTarget.ApiKeyEnvPrefix,
+                        comparisonType: StringComparison.OrdinalIgnoreCase)
                         ? key
                         : "",
                     reasoningEffort = row.reasoningEffort ?? "",
@@ -412,7 +454,7 @@ namespace CoreAI.Tests.EditMode
                 });
             }
 
-            EditorPrefs.SetString(PrefTargets, JsonUtility.ToJson(saved));
+            EditorPrefs.SetString(key: PrefTargets, value: JsonUtility.ToJson(obj: saved));
         }
 
         /// <summary>
@@ -429,57 +471,59 @@ namespace CoreAI.Tests.EditMode
             foreach (BenchmarkTargetRow row in rows ?? Enumerable.Empty<BenchmarkTargetRow>())
             {
                 number++;
-                if (!row.enabled)
+                if (!row.enabled) continue;
+
+                if (string.IsNullOrWhiteSpace(value: row.model))
                 {
+                    problems.Add(item: $"row {number} has no model id");
                     continue;
                 }
 
-                if (string.IsNullOrWhiteSpace(row.model))
+                if (!BenchmarkTargetList.IsHttpUrl(value: row.baseUrl))
                 {
-                    problems.Add($"row {number} has no model id");
+                    problems.Add(item: $"row {number} ({row.model.Trim()}) needs an absolute http(s) base URL");
                     continue;
                 }
 
-                if (!BenchmarkTargetList.IsHttpUrl(row.baseUrl))
+                if (!BenchmarkTargetList.TryNormalizeReasoningEffort(raw: row.reasoningEffort,
+                        effort: out string effort))
                 {
-                    problems.Add($"row {number} ({row.model.Trim()}) needs an absolute http(s) base URL");
+                    problems.Add(item: $"row {number} ({row.model.Trim()}): " +
+                                       BenchmarkTargetList.ReasoningEffortError(raw: row.reasoningEffort));
                     continue;
                 }
 
-                if (!BenchmarkTargetList.TryNormalizeReasoningEffort(row.reasoningEffort, out string effort))
+                if (!TryValidateExtraBody(json: row.extraBody, normalized: out string body,
+                        error: out string bodyError))
                 {
-                    problems.Add($"row {number} ({row.model.Trim()}): " +
-                                 BenchmarkTargetList.ReasoningEffortError(row.reasoningEffort));
+                    problems.Add(item: $"row {number} ({row.model.Trim()}): {bodyError}");
                     continue;
                 }
 
-                if (!TryValidateExtraBody(row.extraBody, out string body, out string bodyError))
+                if (!BenchmarkTargetList.TryParseTemperature(raw: row.temperature, temperature: out float? temperature))
                 {
-                    problems.Add($"row {number} ({row.model.Trim()}): {bodyError}");
+                    problems.Add(item: $"row {number} ({row.model.Trim()}): temperature must be a number from 0 to 2");
                     continue;
                 }
 
-                if (!BenchmarkTargetList.TryParseTemperature(row.temperature, out float? temperature))
-                {
-                    problems.Add($"row {number} ({row.model.Trim()}): temperature must be a number from 0 to 2");
-                    continue;
-                }
-
-                targets.Add(new BenchmarkTarget(row.model, row.baseUrl, row.apiKey, row.label, effort, body, temperature));
+                targets.Add(item: new BenchmarkTarget(model: row.model, baseUrl: row.baseUrl, apiKey: row.apiKey,
+                    label: row.label, reasoningEffort: effort, extraBodyJson: body,
+                    temperature: temperature,
+                    displayName: row.displayName));
             }
 
             if (problems.Count > 0)
             {
-                error = string.Join("; ", problems);
+                error = string.Join(separator: "; ", values: problems);
                 return false;
             }
 
             if (targets.Count > 0)
-            {
                 // WHY: round-trips through the parser so duplicate names get the same #n labels the suite uses.
                 spec = BenchmarkTargetList.ToJson(
-                    BenchmarkTargetList.Parse(BenchmarkTargetList.ToJson(targets, true)), true);
-            }
+                    targets: BenchmarkTargetList.Parse(
+                        spec: BenchmarkTargetList.ToJson(targets: targets, includeLiteralKeys: true)),
+                    includeLiteralKeys: true);
 
             error = null;
             return true;
@@ -494,23 +538,18 @@ namespace CoreAI.Tests.EditMode
         {
             normalized = "";
             error = null;
-            if (string.IsNullOrWhiteSpace(json))
-            {
-                return true;
-            }
+            if (string.IsNullOrWhiteSpace(value: json)) return true;
 
             try
             {
-                normalized = Infrastructure.Llm.OpenAiProviderBodyParameters.NormalizeRawJson(json);
-                foreach (JProperty property in BenchmarkJson.ParseObject(normalized).Properties())
-                {
-                    if (Infrastructure.Llm.OpenAiProviderBodyParameters.IsReserved(property.Name))
+                normalized = Infrastructure.Llm.OpenAiProviderBodyParameters.NormalizeRawJson(extraBodyJson: json);
+                foreach (JProperty property in BenchmarkJson.ParseObject(json: normalized).Properties())
+                    if (Infrastructure.Llm.OpenAiProviderBodyParameters.IsReserved(key: property.Name))
                     {
                         normalized = "";
                         error = $"extra body field '{property.Name}' is controlled by CoreAI";
                         return false;
                     }
-                }
 
                 return true;
             }
@@ -528,8 +567,8 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         public static void ConfigureTargets(string targetSpec, int? parallel)
         {
-            SetOrClear(EnvTargets, targetSpec);
-            SetOrClear(EnvParallel, string.IsNullOrWhiteSpace(targetSpec) || parallel is null or <= 0
+            SetOrClear(key: EnvTargets, value: targetSpec);
+            SetOrClear(key: EnvParallel, value: string.IsNullOrWhiteSpace(value: targetSpec) || parallel is null or <= 0
                 ? null
                 : parallel.Value.ToString());
         }
@@ -543,23 +582,20 @@ namespace CoreAI.Tests.EditMode
         /// <summary>Loads G8 without expanding an existing saved subset created before the G8 toggle.</summary>
         internal static bool LoadSavedG8Preference()
         {
-            if (EditorPrefs.HasKey(PrefG8))
-            {
-                return EditorPrefs.GetBool(PrefG8);
-            }
+            if (EditorPrefs.HasKey(key: PrefG8)) return EditorPrefs.GetBool(key: PrefG8);
 
             // WHY: Effective legacy values must use the same per-group defaults as the consumers
             // (G1-G5 default on, G6/G7 default off) - only when ALL seven were effectively on did the
             // pre-toggle launcher emit an empty CSV that implicitly included G8. A fresh config
             // effectively ran G1-G5 (non-empty CSV, no G8), so it must not gain G8 on migration.
             bool allEnabled =
-                EditorPrefs.GetBool(PrefG1, true) &&
-                EditorPrefs.GetBool(PrefG2, true) &&
-                EditorPrefs.GetBool(PrefG3, true) &&
-                EditorPrefs.GetBool(PrefG4, true) &&
-                EditorPrefs.GetBool(PrefG5, true) &&
-                EditorPrefs.GetBool(PrefG6, false) &&
-                EditorPrefs.GetBool(PrefG7, false);
+                EditorPrefs.GetBool(key: PrefG1, defaultValue: true) &&
+                EditorPrefs.GetBool(key: PrefG2, defaultValue: true) &&
+                EditorPrefs.GetBool(key: PrefG3, defaultValue: true) &&
+                EditorPrefs.GetBool(key: PrefG4, defaultValue: true) &&
+                EditorPrefs.GetBool(key: PrefG5, defaultValue: true) &&
+                EditorPrefs.GetBool(key: PrefG6, defaultValue: false) &&
+                EditorPrefs.GetBool(key: PrefG7, defaultValue: false);
 
             return allEnabled;
         }
@@ -576,116 +612,102 @@ namespace CoreAI.Tests.EditMode
             bool[] flags = { g2, g1, g3, g4, g5, g6, g7, g8 };
             List<string> on = new();
             for (int i = 0; i < AllGroupIds.Length; i++)
-            {
                 if (flags[i])
-                {
-                    on.Add(AllGroupIds[i]);
-                }
-            }
+                    on.Add(item: AllGroupIds[i]);
 
-            if (on.Count == 0 || on.Count == AllGroupIds.Length)
-            {
-                return "";
-            }
+            if (on.Count == 0 || on.Count == AllGroupIds.Length) return "";
 
             List<string> off = new();
             foreach (string id in AllGroupIds)
-            {
-                if (!on.Contains(id))
-                {
-                    off.Add(id);
-                }
-            }
+                if (!on.Contains(item: id))
+                    off.Add(item: id);
 
-            Debug.Log($"[Benchmark] Group subset: running {string.Join(",", on)}; " +
-                      $"excluded {string.Join(",", off)} (suite score is averaged over the selected groups only).");
-            return string.Join(",", on);
+            Debug.Log(message: $"[Benchmark] Group subset: running {string.Join(separator: ",", values: on)}; " +
+                               $"excluded {string.Join(separator: ",", values: off)} (suite score is averaged over the selected groups only).");
+            return string.Join(separator: ",", values: on);
         }
 
-        [MenuItem("CoreAI/Benchmarks/Open Latest Results", priority = 120)]
+        [MenuItem(itemName: "CoreAI/Benchmarks/Open Latest Results", priority = 120)]
         public static void OpenLatestResults()
         {
             string latest = FindLatestResult();
-            if (string.IsNullOrEmpty(latest))
+            if (string.IsNullOrEmpty(value: latest))
             {
-                EditorUtility.DisplayDialog("CoreAI Benchmark",
-                    "No benchmark results found yet. Run the benchmark first.", "OK");
+                EditorUtility.DisplayDialog(title: "CoreAI Benchmark",
+                    message: "No benchmark results found yet. Run the benchmark first.", ok: "OK");
                 return;
             }
 
-            EditorUtility.RevealInFinder(latest);
+            EditorUtility.RevealInFinder(path: latest);
         }
 
-        [MenuItem("CoreAI/Benchmarks/Open Benchmark Index", priority = 121)]
+        [MenuItem(itemName: "CoreAI/Benchmarks/Open Benchmark Index", priority = 121)]
         public static void OpenIndex()
         {
-            string index = Path.Combine(ResultsRoot(), "INDEX.md");
-            if (!File.Exists(index))
+            string index = Path.Combine(path1: ResultsRoot(), path2: "INDEX.md");
+            if (!File.Exists(path: index))
             {
-                EditorUtility.DisplayDialog("CoreAI Benchmark",
-                    "No index yet — run the benchmark at least once.", "OK");
+                EditorUtility.DisplayDialog(title: "CoreAI Benchmark",
+                    message: "No index yet — run the benchmark at least once.", ok: "OK");
                 return;
             }
 
-            EditorUtility.RevealInFinder(index);
+            EditorUtility.RevealInFinder(path: index);
         }
 
-        [MenuItem("CoreAI/Benchmarks/Stop Running Benchmark (save partial)", priority = 90)]
+        [MenuItem(itemName: "CoreAI/Benchmarks/Stop Running Benchmark (save partial)", priority = 90)]
         public static void StopRunningBenchmark()
         {
             if (!BenchmarkProgress.IsRunning)
             {
-                EditorUtility.DisplayDialog("CoreAI Benchmark", "No benchmark is currently running.", "OK");
+                EditorUtility.DisplayDialog(title: "CoreAI Benchmark", message: "No benchmark is currently running.",
+                    ok: "OK");
                 return;
             }
 
             // Cooperative stop: the suite loop breaks between scenario reps and still writes the report for
             // everything finished so far (partial), instead of the run vanishing with no artifacts.
             BenchmarkProgress.RequestStop();
-            Debug.Log("[Benchmark] Stop requested — the suite will finish the current scenario, then save a "
-                      + "partial report and exit.");
+            Debug.Log(message: "[Benchmark] Stop requested — the suite will finish the current scenario, then save a "
+                               + "partial report and exit.");
         }
 
-        [MenuItem("CoreAI/Benchmarks/Stop Running Benchmark (save partial)", validate = true)]
+        [MenuItem(itemName: "CoreAI/Benchmarks/Stop Running Benchmark (save partial)", validate = true)]
         public static bool StopRunningBenchmarkValidate()
         {
             return BenchmarkProgress.IsRunning && !BenchmarkProgress.StopRequested;
         }
 
-        [MenuItem("CoreAI/Benchmarks/Build Model Comparison Report", priority = 140)]
+        [MenuItem(itemName: "CoreAI/Benchmarks/Build Model Comparison Report", priority = 140)]
         public static void BuildComparisonReport()
         {
             string root = ResultsRoot();
-            if (!Directory.Exists(root))
+            if (!Directory.Exists(path: root))
             {
-                EditorUtility.DisplayDialog("CoreAI Benchmark", "No results yet.", "OK");
+                EditorUtility.DisplayDialog(title: "CoreAI Benchmark", message: "No results yet.", ok: "OK");
                 return;
             }
 
             // Newest run per model, parsed from the machine-readable JSON reports.
             Dictionary<string, ModelSummary> latestByModel = new();
-            foreach (FileInfo f in new DirectoryInfo(root).GetFiles("BENCHMARK_*.json"))
+            foreach (FileInfo f in new DirectoryInfo(path: root).GetFiles(searchPattern: "BENCHMARK_*.json"))
             {
-                ModelSummary s = TryParseSummary(f.FullName);
-                if (s == null)
-                {
-                    continue;
-                }
+                ModelSummary s = TryParseSummary(jsonPath: f.FullName);
+                if (s == null) continue;
 
-                if (!latestByModel.TryGetValue(s.ModelId, out ModelSummary prev)
-                    || string.CompareOrdinal(s.RunId, prev.RunId) > 0)
-                {
-                    latestByModel[s.ModelId] = s;
-                }
+                if (!latestByModel.TryGetValue(key: s.ModelId, value: out ModelSummary prev)
+                    || string.CompareOrdinal(strA: s.RunId, strB: prev.RunId) > 0)
+                    latestByModel[key: s.ModelId] = s;
             }
 
             if (latestByModel.Count == 0)
             {
-                EditorUtility.DisplayDialog("CoreAI Benchmark", "No parseable JSON reports found.", "OK");
+                EditorUtility.DisplayDialog(title: "CoreAI Benchmark", message: "No parseable JSON reports found.",
+                    ok: "OK");
                 return;
             }
 
-            WriteComparison(root, latestByModel.Values.ToList(), null);
+            WriteComparison(root: root, models: latestByModel.Values.ToList(), pinnedModelId: null);
         }
 
         /// <summary>
@@ -695,17 +717,18 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         public static string WriteComparison(string root, List<ModelSummary> models, string pinnedModelId)
         {
-            string md = ModelComparison.Build(models, BenchmarkInfo.TitleWithVersion, pinnedModelId);
-            string svg = ModelComparison.ToComparisonSvg(models, pinnedModelId);
-            string mdPath = Path.Combine(root, "COMPARISON.md");
-            File.WriteAllText(mdPath, md);
-            File.WriteAllText(Path.Combine(root, "COMPARISON.svg"), svg);
-            File.WriteAllText(Path.Combine(root, "COMPARISON_groups.svg"),
-                ModelComparison.ToGroupHeatmapSvg(models, pinnedModelId));
-            File.WriteAllText(Path.Combine(root, "COMPARISON_extreme.svg"),
-                ModelComparison.ToExtremeRankingSvg(models, pinnedModelId));
-            Debug.Log($"[Benchmark] Comparison of {models.Count} model(s): {mdPath}");
-            EditorUtility.RevealInFinder(mdPath);
+            string md = ModelComparison.Build(models: models, title: BenchmarkInfo.TitleWithVersion,
+                pinnedModelId: pinnedModelId);
+            string svg = ModelComparison.ToComparisonSvg(models: models, pinnedModelId: pinnedModelId);
+            string mdPath = Path.Combine(path1: root, path2: "COMPARISON.md");
+            File.WriteAllText(path: mdPath, contents: md);
+            File.WriteAllText(path: Path.Combine(path1: root, path2: "COMPARISON.svg"), contents: svg);
+            File.WriteAllText(path: Path.Combine(path1: root, path2: "COMPARISON_groups.svg"),
+                contents: ModelComparison.ToGroupHeatmapSvg(models: models, pinnedModelId: pinnedModelId));
+            File.WriteAllText(path: Path.Combine(path1: root, path2: "COMPARISON_extreme.svg"),
+                contents: ModelComparison.ToExtremeRankingSvg(models: models, pinnedModelId: pinnedModelId));
+            Debug.Log(message: $"[Benchmark] Comparison of {models.Count} model(s): {mdPath}");
+            EditorUtility.RevealInFinder(path: mdPath);
             return mdPath;
         }
 
@@ -722,21 +745,15 @@ namespace CoreAI.Tests.EditMode
         {
             List<RunEntry> list = new();
             string root = ResultsRoot();
-            if (!Directory.Exists(root))
-            {
-                return list;
-            }
+            if (!Directory.Exists(path: root)) return list;
 
-            foreach (FileInfo f in new DirectoryInfo(root).GetFiles("BENCHMARK_*.json"))
+            foreach (FileInfo f in new DirectoryInfo(path: root).GetFiles(searchPattern: "BENCHMARK_*.json"))
             {
-                ModelSummary s = TryParseSummary(f.FullName);
-                if (s == null)
-                {
-                    continue;
-                }
+                ModelSummary s = TryParseSummary(jsonPath: f.FullName);
+                if (s == null) continue;
 
-                string md = f.FullName.Substring(0, f.FullName.Length - ".json".Length) + ".md";
-                list.Add(new RunEntry { Summary = s, JsonPath = f.FullName, MdPath = md });
+                string md = f.FullName.Substring(startIndex: 0, length: f.FullName.Length - ".json".Length) + ".md";
+                list.Add(item: new RunEntry { Summary = s, JsonPath = f.FullName, MdPath = md });
             }
 
             return list.OrderByDescending(e => e.Summary.RunId).ToList();
@@ -751,28 +768,20 @@ namespace CoreAI.Tests.EditMode
         {
             try
             {
-                if (entry == null || string.IsNullOrEmpty(entry.JsonPath))
-                {
-                    return false;
-                }
+                if (entry == null || string.IsNullOrEmpty(value: entry.JsonPath)) return false;
 
-                string dir = Path.GetDirectoryName(entry.JsonPath);
-                string stem = Path.GetFileNameWithoutExtension(entry.JsonPath);
-                if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(stem) || !Directory.Exists(dir))
-                {
-                    return false;
-                }
+                string dir = Path.GetDirectoryName(path: entry.JsonPath);
+                string stem = Path.GetFileNameWithoutExtension(path: entry.JsonPath);
+                if (string.IsNullOrEmpty(value: dir) || string.IsNullOrEmpty(value: stem) ||
+                    !Directory.Exists(path: dir)) return false;
 
-                foreach (string file in RunCompanionFiles(dir, stem))
-                {
-                    File.Delete(file);
-                }
+                foreach (string file in RunCompanionFiles(dir: dir, stem: stem)) File.Delete(path: file);
 
                 return true;
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Benchmark] could not delete run: {ex.Message}");
+                Debug.LogWarning(message: $"[Benchmark] could not delete run: {ex.Message}");
                 return false;
             }
         }
@@ -786,28 +795,23 @@ namespace CoreAI.Tests.EditMode
         public static List<string> RunCompanionFiles(string dir, string stem)
         {
             List<string> files = new();
-            if (string.IsNullOrEmpty(dir) || string.IsNullOrEmpty(stem) || !Directory.Exists(dir))
-            {
-                return files;
-            }
+            if (string.IsNullOrEmpty(value: dir) || string.IsNullOrEmpty(value: stem) ||
+                !Directory.Exists(path: dir)) return files;
 
-            List<string> longerStems = Directory.GetFiles(dir, "BENCHMARK_*.json")
-                .Select(Path.GetFileNameWithoutExtension)
-                .Where(other => other.Length > stem.Length && other.StartsWith(stem, StringComparison.Ordinal))
+            List<string> longerStems = Directory.GetFiles(path: dir, searchPattern: "BENCHMARK_*.json")
+                .Select(selector: Path.GetFileNameWithoutExtension)
+                .Where(other =>
+                    other.Length > stem.Length &&
+                    other.StartsWith(value: stem, comparisonType: StringComparison.Ordinal))
                 .ToList();
             foreach (string pattern in new[] { stem + ".*", stem + "_*" })
+            foreach (string file in Directory.GetFiles(path: dir, searchPattern: pattern))
             {
-                foreach (string file in Directory.GetFiles(dir, pattern))
-                {
-                    string name = Path.GetFileName(file);
-                    bool otherRun = longerStems.Any(other =>
-                        name.StartsWith(other + ".", StringComparison.Ordinal) ||
-                        name.StartsWith(other + "_", StringComparison.Ordinal));
-                    if (!otherRun && !files.Contains(file))
-                    {
-                        files.Add(file);
-                    }
-                }
+                string name = Path.GetFileName(path: file);
+                bool otherRun = longerStems.Any(other =>
+                    name.StartsWith(value: other + ".", comparisonType: StringComparison.Ordinal) ||
+                    name.StartsWith(value: other + "_", comparisonType: StringComparison.Ordinal));
+                if (!otherRun && !files.Contains(item: file)) files.Add(item: file);
             }
 
             return files;
@@ -817,29 +821,19 @@ namespace CoreAI.Tests.EditMode
         public static int DeleteAllRuns()
         {
             List<RunEntry> runs = ListRuns();
-            if (runs.Count == 0)
-            {
-                return 0;
-            }
+            if (runs.Count == 0) return 0;
 
             int deleted = 0;
             foreach (RunEntry entry in runs)
-            {
-                if (DeleteRun(entry))
-                {
+                if (DeleteRun(entry: entry))
                     deleted++;
-                }
-            }
 
             return deleted;
         }
 
         public static void OpenReport(string path)
         {
-            if (!string.IsNullOrEmpty(path) && File.Exists(path))
-            {
-                EditorUtility.RevealInFinder(path);
-            }
+            if (!string.IsNullOrEmpty(value: path) && File.Exists(path: path)) EditorUtility.RevealInFinder(path: path);
         }
 
         /// <summary>
@@ -849,7 +843,7 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         public static ModelSummary ParseSummary(string jsonPath)
         {
-            return TryParseSummary(jsonPath);
+            return TryParseSummary(jsonPath: jsonPath);
         }
 
         private static ModelSummary TryParseSummary(string jsonPath)
@@ -858,16 +852,17 @@ namespace CoreAI.Tests.EditMode
             {
                 // WHY: one parser for the window, editor scripts and the core comparison, so the group and
                 // extreme-tier fields reach the heatmap; it also reads pre-2.0 reports.
-                return ModelComparison.ParseSummaryJson(File.ReadAllText(jsonPath));
+                return ModelComparison.ParseSummaryJson(json: File.ReadAllText(path: jsonPath));
             }
             catch (Exception ex)
             {
-                Debug.LogWarning($"[Benchmark] could not parse {Path.GetFileName(jsonPath)}: {ex.Message}");
+                Debug.LogWarning(
+                    message: $"[Benchmark] could not parse {Path.GetFileName(path: jsonPath)}: {ex.Message}");
                 return null;
             }
         }
 
-        [MenuItem("CoreAI/Benchmarks/Run Game-Creation Benchmark", validate = true)]
+        [MenuItem(itemName: "CoreAI/Benchmarks/Run Game-Creation Benchmark", validate = true)]
         private static bool NotRunning()
         {
             return !IsRunning;
@@ -876,21 +871,18 @@ namespace CoreAI.Tests.EditMode
         /// <summary>Project-root <c>TestResults/CoreAI/Benchmarks</c> directory (created lazily by the suite).</summary>
         public static string ResultsRoot()
         {
-            string projectRoot = Directory.GetParent(Application.dataPath)?.FullName ?? Application.dataPath;
-            return Path.Combine(projectRoot, "TestResults", "CoreAI", "Benchmarks");
+            string projectRoot = Directory.GetParent(path: Application.dataPath)?.FullName ?? Application.dataPath;
+            return Path.Combine(path1: projectRoot, path2: "TestResults", path3: "CoreAI", path4: "Benchmarks");
         }
 
         /// <summary>Newest <c>BENCHMARK_&lt;date&gt;_&lt;model&gt;.md</c> report file, or null if none yet.</summary>
         public static string FindLatestResult()
         {
             string root = ResultsRoot();
-            if (!Directory.Exists(root))
-            {
-                return null;
-            }
+            if (!Directory.Exists(path: root)) return null;
 
-            return new DirectoryInfo(root)
-                .GetFiles("BENCHMARK_*.md")
+            return new DirectoryInfo(path: root)
+                .GetFiles(searchPattern: "BENCHMARK_*.md")
                 .OrderByDescending(f => f.LastWriteTimeUtc)
                 .Select(f => f.FullName)
                 .FirstOrDefault();
@@ -907,31 +899,32 @@ namespace CoreAI.Tests.EditMode
         {
             // Connection vars: set when provided, otherwise CLEAR them — so an empty/disabled field falls
             // back to the project CoreAISettings asset instead of leaving a stale value from a prior run.
-            SetOrClear(EnvModel, model);
-            SetOrClear(EnvBaseUrl, baseUrl);
-            SetOrClear(EnvApiKey, apiKey);
-            SetOrClear(EnvStreaming, streaming.HasValue ? streaming.Value ? "1" : "0" : null);
-            SetOrClear(EnvNativeTools, nativeTools.HasValue ? nativeTools.Value ? "1" : "0" : null);
+            SetOrClear(key: EnvModel, value: model);
+            SetOrClear(key: EnvBaseUrl, value: baseUrl);
+            SetOrClear(key: EnvApiKey, value: apiKey);
+            SetOrClear(key: EnvStreaming, value: streaming.HasValue ? streaming.Value ? "1" : "0" : null);
+            SetOrClear(key: EnvNativeTools, value: nativeTools.HasValue ? nativeTools.Value ? "1" : "0" : null);
 
-            Environment.SetEnvironmentVariable(EnvGroups, groupsCsv ?? "");
-            SetOrClear(EnvRepetitions, repetitions?.ToString());
-            SetOrClear(EnvRetries, retries?.ToString());
-            SetOrClear(EnvTimeout, timeoutSeconds is > 0 ? timeoutSeconds.Value.ToString() : null);
+            Environment.SetEnvironmentVariable(variable: EnvGroups, value: groupsCsv ?? "");
+            SetOrClear(key: EnvRepetitions, value: repetitions?.ToString());
+            SetOrClear(key: EnvRetries, value: retries?.ToString());
+            SetOrClear(key: EnvTimeout, value: timeoutSeconds is > 0 ? timeoutSeconds.Value.ToString() : null);
         }
 
         /// <summary>Clears every per-run connection env var so the project CoreAISettings asset is used.</summary>
         public static void ClearConnectionOverrides()
         {
-            SetOrClear(EnvModel, null);
-            SetOrClear(EnvBaseUrl, null);
-            SetOrClear(EnvApiKey, null);
-            SetOrClear(EnvStreaming, null);
-            SetOrClear(EnvNativeTools, null);
+            SetOrClear(key: EnvModel, value: null);
+            SetOrClear(key: EnvBaseUrl, value: null);
+            SetOrClear(key: EnvApiKey, value: null);
+            SetOrClear(key: EnvStreaming, value: null);
+            SetOrClear(key: EnvNativeTools, value: null);
         }
 
         private static void SetOrClear(string key, string value)
         {
-            Environment.SetEnvironmentVariable(key, string.IsNullOrWhiteSpace(value) ? null : value);
+            Environment.SetEnvironmentVariable(variable: key,
+                value: string.IsNullOrWhiteSpace(value: value) ? null : value);
         }
 
         /// <summary>
@@ -950,14 +943,14 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         public static void RunHeadless()
         {
-            RunViaTestRunner(false, true);
+            RunViaTestRunner(revealOnFinish: false, exitOnFinish: true);
         }
 
         public static void RunViaTestRunner(bool revealOnFinish, bool exitOnFinish)
         {
             if (IsRunning)
             {
-                Debug.LogWarning("[Benchmark] A run is already in progress.");
+                Debug.LogWarning(message: "[Benchmark] A run is already in progress.");
                 return;
             }
 
@@ -966,8 +959,8 @@ namespace CoreAI.Tests.EditMode
             _startedAt = EditorApplication.timeSinceStartup;
 
             _api = ScriptableObject.CreateInstance<TestRunnerApi>();
-            _callbacks = new Callbacks(revealOnFinish, exitOnFinish);
-            _api.RegisterCallbacks(_callbacks);
+            _callbacks = new Callbacks(reveal: revealOnFinish, exit: exitOnFinish);
+            _api.RegisterCallbacks(testCallbacks: _callbacks);
             EditorApplication.update += Watchdog;
 
             ExecutionSettings settings = new(new Filter
@@ -976,8 +969,8 @@ namespace CoreAI.Tests.EditMode
                 testNames = new[] { SuiteTestName }
             });
 
-            Debug.Log($"[Benchmark] Launching {SuiteTestName} …");
-            _api.Execute(settings);
+            Debug.Log(message: $"[Benchmark] Launching {SuiteTestName} …");
+            _api.Execute(executionSettings: settings);
         }
 
         private static void Cleanup()
@@ -987,12 +980,9 @@ namespace CoreAI.Tests.EditMode
             IsRunning = false;
             if (_api != null)
             {
-                if (_callbacks != null)
-                {
-                    _api.UnregisterCallbacks(_callbacks);
-                }
+                if (_callbacks != null) _api.UnregisterCallbacks(testCallbacks: _callbacks);
 
-                UnityEngine.Object.DestroyImmediate(_api);
+                UnityEngine.Object.DestroyImmediate(obj: _api);
                 _api = null;
                 _callbacks = null;
             }
@@ -1010,19 +1000,16 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         public static void RunFromCli()
         {
-            if (!TryApplyCliArguments(Environment.GetCommandLineArgs(), out string error))
+            if (!TryApplyCliArguments(args: Environment.GetCommandLineArgs(), error: out string error))
             {
-                Debug.LogError($"[Benchmark] {error}");
+                Debug.LogError(message: $"[Benchmark] {error}");
                 LastStatus = error;
-                if (Application.isBatchMode)
-                {
-                    EditorApplication.Exit(2);
-                }
+                if (Application.isBatchMode) EditorApplication.Exit(returnValue: 2);
 
                 return;
             }
 
-            RunViaTestRunner(false, true);
+            RunViaTestRunner(revealOnFinish: false, exitOnFinish: true);
         }
 
         /// <summary>
@@ -1031,23 +1018,23 @@ namespace CoreAI.Tests.EditMode
         /// </summary>
         internal static bool TryApplyCliArguments(string[] args, out string error)
         {
-            string model = ReadArg(args, ArgModel);
-            string groups = ReadArg(args, ArgGroups);
-            string repsRaw = ReadArg(args, ArgReps);
-            int? reps = int.TryParse(repsRaw, out int r) ? r : (int?)null;
-            string targetsArg = ReadArg(args, ArgTargets);
-            string parallelArg = ReadArg(args, ArgParallel);
-            string resumeArg = ReadArg(args, ArgResume);
-            string onlyTargetsArg = ReadArg(args, ArgOnlyTargets);
-            string resume = HasArg(args, ArgResume)
+            string model = ReadArg(args: args, name: ArgModel);
+            string groups = ReadArg(args: args, name: ArgGroups);
+            string repsRaw = ReadArg(args: args, name: ArgReps);
+            int? reps = int.TryParse(s: repsRaw, result: out int r) ? r : (int?)null;
+            string targetsArg = ReadArg(args: args, name: ArgTargets);
+            string parallelArg = ReadArg(args: args, name: ArgParallel);
+            string resumeArg = ReadArg(args: args, name: ArgResume);
+            string onlyTargetsArg = ReadArg(args: args, name: ArgOnlyTargets);
+            string resume = HasArg(args: args, name: ArgResume)
                 ? resumeArg.Trim()
-                : Environment.GetEnvironmentVariable(EnvResume)?.Trim();
-            string onlyTargets = HasArg(args, ArgOnlyTargets)
+                : Environment.GetEnvironmentVariable(variable: EnvResume)?.Trim();
+            string onlyTargets = HasArg(args: args, name: ArgOnlyTargets)
                 ? onlyTargetsArg.Trim()
-                : Environment.GetEnvironmentVariable(EnvOnlyTargets)?.Trim();
+                : Environment.GetEnvironmentVariable(variable: EnvOnlyTargets)?.Trim();
 
-            if ((HasArg(args, ArgResume) && string.IsNullOrWhiteSpace(resume)) ||
-                (!string.IsNullOrEmpty(resume) &&
+            if ((HasArg(args: args, name: ArgResume) && string.IsNullOrWhiteSpace(value: resume)) ||
+                (!string.IsNullOrEmpty(value: resume) &&
                  resume.Any(c => !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') &&
                                  !(c >= '0' && c <= '9') && c != '_' && c != '-')))
             {
@@ -1055,100 +1042,83 @@ namespace CoreAI.Tests.EditMode
                 return false;
             }
 
-            if ((HasArg(args, ArgOnlyTargets) && string.IsNullOrWhiteSpace(onlyTargets)) ||
-                (!string.IsNullOrEmpty(onlyTargets) && onlyTargets.Split(',').Any(string.IsNullOrWhiteSpace)))
+            if ((HasArg(args: args, name: ArgOnlyTargets) && string.IsNullOrWhiteSpace(value: onlyTargets)) ||
+                (!string.IsNullOrEmpty(value: onlyTargets) &&
+                 onlyTargets.Split(separator: ',').Any(predicate: string.IsNullOrWhiteSpace)))
             {
                 error = $"{ArgOnlyTargets}/{EnvOnlyTargets} must contain comma-separated target labels.";
                 return false;
             }
 
-            if (HasArg(args, ArgReps) && (!reps.HasValue || reps.Value < 1))
+            if (HasArg(args: args, name: ArgReps) && (!reps.HasValue || reps.Value < 1))
             {
                 error = $"{ArgReps} must be a positive whole number, got '{repsRaw}'.";
                 return false;
             }
 
-            string targetSpec = string.IsNullOrWhiteSpace(targetsArg)
-                ? Environment.GetEnvironmentVariable(EnvTargets)
+            string targetSpec = string.IsNullOrWhiteSpace(value: targetsArg)
+                ? Environment.GetEnvironmentVariable(variable: EnvTargets)
                 : targetsArg;
-            if (!BenchmarkTargetList.TryParse(targetSpec, out List<BenchmarkTarget> targets, out error))
-            {
-                return false;
-            }
+            if (!BenchmarkTargetList.TryParse(spec: targetSpec, targets: out List<BenchmarkTarget> targets,
+                    error: out error)) return false;
 
             foreach (BenchmarkTarget target in targets)
             {
-                if (!string.IsNullOrWhiteSpace(onlyTargets) && !onlyTargets.Split(',').Any(label => label.Trim() == target.DisplayName)) continue;
-                if (!TryValidateExtraBody(target.ExtraBodyJson, out _, out string bodyError))
+                if (!string.IsNullOrWhiteSpace(value: onlyTargets) &&
+                    !onlyTargets.Split(separator: ',').Any(label => label.Trim() == target.Handle)) continue;
+                if (!TryValidateExtraBody(json: target.ExtraBodyJson, normalized: out _, error: out string bodyError))
                 {
                     error = $"Target '{target.DisplayName}': {bodyError}";
                     return false;
                 }
             }
 
-            if (!string.IsNullOrWhiteSpace(parallelArg) &&
-                (!int.TryParse(parallelArg, out int parallel) || parallel < 0))
+            if (!string.IsNullOrWhiteSpace(value: parallelArg) &&
+                (!int.TryParse(s: parallelArg, result: out int parallel) || parallel < 0))
             {
                 error = $"{ArgParallel} must be a whole number (0 = all targets), got '{parallelArg}'.";
                 return false;
             }
 
-            string effortArg = ReadArg(args, ArgReasoningEffort);
-            string effortSource = string.IsNullOrWhiteSpace(effortArg)
-                ? Environment.GetEnvironmentVariable(EnvReasoningEffort)
+            string effortArg = ReadArg(args: args, name: ArgReasoningEffort);
+            string effortSource = string.IsNullOrWhiteSpace(value: effortArg)
+                ? Environment.GetEnvironmentVariable(variable: EnvReasoningEffort)
                 : effortArg;
-            if (!BenchmarkTargetList.TryNormalizeReasoningEffort(effortSource, out string effort))
+            if (!BenchmarkTargetList.TryNormalizeReasoningEffort(raw: effortSource, effort: out string effort))
             {
-                error = $"{(string.IsNullOrWhiteSpace(effortArg) ? EnvReasoningEffort : ArgReasoningEffort)}: " +
-                        BenchmarkTargetList.ReasoningEffortError(effortSource);
+                error = $"{(string.IsNullOrWhiteSpace(value: effortArg) ? EnvReasoningEffort : ArgReasoningEffort)}: " +
+                        BenchmarkTargetList.ReasoningEffortError(raw: effortSource);
                 return false;
             }
 
-            if (!string.IsNullOrWhiteSpace(effortArg))
-            {
-                ConfigureReasoningEffort(effort);
-            }
+            if (!string.IsNullOrWhiteSpace(value: effortArg)) ConfigureReasoningEffort(effort: effort);
 
-            if (HasArg(args, ArgModel))
-            {
-                SetOrClear(EnvModel, model);
-            }
+            if (HasArg(args: args, name: ArgModel)) SetOrClear(key: EnvModel, value: model);
 
-            if (HasArg(args, ArgGroups))
-            {
-                SetOrClear(EnvGroups, groups);
-            }
+            if (HasArg(args: args, name: ArgGroups)) SetOrClear(key: EnvGroups, value: groups);
 
-            if (HasArg(args, ArgReps))
-            {
-                SetOrClear(EnvRepetitions, repsRaw.Trim());
-            }
+            if (HasArg(args: args, name: ArgReps)) SetOrClear(key: EnvRepetitions, value: repsRaw.Trim());
 
-            if (HasArg(args, ArgResume))
-            {
-                SetOrClear(EnvResume, string.Equals(resume, "latest", StringComparison.OrdinalIgnoreCase) ? "latest" : resume);
-            }
+            if (HasArg(args: args, name: ArgResume))
+                SetOrClear(key: EnvResume,
+                    value: string.Equals(a: resume, b: "latest", comparisonType: StringComparison.OrdinalIgnoreCase)
+                        ? "latest"
+                        : resume);
 
-            if (HasArg(args, ArgOnlyTargets))
-            {
-                SetOrClear(EnvOnlyTargets, string.Join(",", onlyTargets.Split(',').Select(label => label.Trim())));
-            }
+            if (HasArg(args: args, name: ArgOnlyTargets))
+                SetOrClear(key: EnvOnlyTargets,
+                    value: string.Join(separator: ",",
+                        values: onlyTargets.Split(separator: ',').Select(label => label.Trim())));
 
-            if (!string.IsNullOrWhiteSpace(targetsArg))
-            {
-                SetOrClear(EnvTargets, targetsArg);
-            }
+            if (!string.IsNullOrWhiteSpace(value: targetsArg)) SetOrClear(key: EnvTargets, value: targetsArg);
 
-            if (!string.IsNullOrWhiteSpace(parallelArg))
-            {
-                SetOrClear(EnvParallel, parallelArg.Trim());
-            }
+            if (!string.IsNullOrWhiteSpace(value: parallelArg)) SetOrClear(key: EnvParallel, value: parallelArg.Trim());
 
             if (targets.Count > 0)
-            {
-                Debug.Log($"[Benchmark] Multi-target run: {string.Join(", ", targets.Select(t => t.DisplayName))}" +
-                          $" (parallel {BenchmarkTargetList.ResolveParallelism(Environment.GetEnvironmentVariable(EnvParallel), targets.Count)}).");
-            }
+                Debug.Log(
+                    message:
+                    $"[Benchmark] Multi-target run: {string.Join(separator: ", ", values: targets.Select(t => t.DisplayName))}" +
+                    $" (parallel {BenchmarkTargetList.ResolveParallelism(raw: Environment.GetEnvironmentVariable(variable: EnvParallel), targetCount: targets.Count)}).");
 
             error = null;
             return true;
@@ -1156,18 +1126,12 @@ namespace CoreAI.Tests.EditMode
 
         private static void Watchdog()
         {
-            if (EditorApplication.timeSinceStartup - _startedAt < TimeoutSeconds)
-            {
-                return;
-            }
+            if (EditorApplication.timeSinceStartup - _startedAt < TimeoutSeconds) return;
 
             Cleanup();
             LastStatus = "Timed out.";
-            Debug.LogError($"[Benchmark] Timed out after {TimeoutSeconds:0} seconds.");
-            if (Application.isBatchMode)
-            {
-                EditorApplication.Exit(124);
-            }
+            Debug.LogError(message: $"[Benchmark] Timed out after {TimeoutSeconds:0} seconds.");
+            if (Application.isBatchMode) EditorApplication.Exit(returnValue: 124);
         }
 
         // --- Project CoreAISettings asset (used when no override / for empty override fields) ---
@@ -1182,26 +1146,25 @@ namespace CoreAI.Tests.EditMode
         /// <summary>Fills an empty override field from the project asset so "model only" overrides work.</summary>
         public static string OrConfigured(string field, string configured)
         {
-            return string.IsNullOrWhiteSpace(field) ? configured : field;
+            return string.IsNullOrWhiteSpace(value: field) ? configured : field;
         }
 
         private static string ReadArg(string[] args, string name)
         {
             for (int i = 0; i < args.Length - 1; i++)
-            {
-                if (string.Equals(args[i], name, StringComparison.Ordinal))
+                if (string.Equals(a: args[i], b: name, comparisonType: StringComparison.Ordinal))
                 {
                     string value = args[i + 1] ?? "";
-                    return value.StartsWith("-", StringComparison.Ordinal) ? "" : value;
+                    return value.StartsWith(value: "-", comparisonType: StringComparison.Ordinal) ? "" : value;
                 }
-            }
 
             return "";
         }
 
         private static bool HasArg(string[] args, string name)
         {
-            return Array.Exists(args, arg => string.Equals(arg, name, StringComparison.Ordinal));
+            return Array.Exists(array: args,
+                arg => string.Equals(a: arg, b: name, comparisonType: StringComparison.Ordinal));
         }
 
         private sealed class Callbacks : ICallbacks
@@ -1228,23 +1191,21 @@ namespace CoreAI.Tests.EditMode
                 LastStatus = skipped
                     ? "Skipped — no model configured (see Console)."
                     : $"Finished: {state} (passed {result?.PassCount}, failed {result?.FailCount}).";
-                Debug.Log($"[Benchmark] {LastStatus}");
+                Debug.Log(message: $"[Benchmark] {LastStatus}");
 
                 string latest = FindLatestResult();
-                if (!string.IsNullOrEmpty(latest))
+                if (!string.IsNullOrEmpty(value: latest))
                 {
-                    Debug.Log($"[Benchmark] Report: {latest}");
-                    if (_reveal)
-                    {
-                        EditorUtility.RevealInFinder(latest);
-                    }
+                    Debug.Log(message: $"[Benchmark] Report: {latest}");
+                    if (_reveal) EditorUtility.RevealInFinder(path: latest);
                 }
 
                 if (_exit)
                 {
                     bool failed = result != null &&
-                                  (result.FailCount > 0 || state.StartsWith("Failed", StringComparison.Ordinal));
-                    EditorApplication.Exit(failed ? 1 : 0);
+                                  (result.FailCount > 0 || state.StartsWith(value: "Failed",
+                                      comparisonType: StringComparison.Ordinal));
+                    EditorApplication.Exit(returnValue: failed ? 1 : 0);
                 }
             }
 

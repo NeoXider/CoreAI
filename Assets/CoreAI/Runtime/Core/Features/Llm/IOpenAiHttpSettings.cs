@@ -1,4 +1,6 @@
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using CoreAI.Ai;
 
 namespace CoreAI.Infrastructure.Llm
@@ -26,6 +28,12 @@ namespace CoreAI.Infrastructure.Llm
         /// <summary>OpenAI-compatible API base URL.</summary>
         string ApiBaseUrl { get; }
 
+        /// <summary>Whether the endpoint emits inline reasoning without an opening tag. Null infers the dialect.</summary>
+        bool? AllowOrphanThinkClose => null;
+
+        /// <summary>Whether Chat Completions requires reasoning alongside tool calls. Null uses provider defaults.</summary>
+        bool? ReplayToolReasoning => null;
+
         /// <summary>API key used for hosted LLM providers.</summary>
         string ApiKey { get; }
 
@@ -41,6 +49,16 @@ namespace CoreAI.Infrastructure.Llm
         /// configuration error rather than substituting a default.
         /// </summary>
         string Model { get; }
+
+        /// <summary>Whether this endpoint and model are explicitly configured for image input.</summary>
+        bool SupportsVision => false;
+
+        /// <summary>Allow a proxy to identify the model serving an inherited host default during API fallback.</summary>
+        bool UseAdvisedModelOnSurfaceFallback => false;
+
+        /// <summary>Optional model discovery for inherited defaults when surface advice names no model.</summary>
+        Task<LlmModelListing> ListSurfaceFallbackModelsAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<LlmModelListing>(result: null);
 
         /// <summary>
         /// Product-facing execution mode of this HTTP profile. Defaults to
@@ -72,6 +90,18 @@ namespace CoreAI.Infrastructure.Llm
 
         /// <summary>Provider reasoning wire format; Auto selects from the endpoint URL.</summary>
         LlmReasoningDialect ReasoningDialect => LlmReasoningDialect.Auto;
+
+        /// <summary>
+        /// The HTTP API requests use (see <see cref="LlmApiSurface"/>).
+        /// Read on every request, so a mutable implementation applies a change from the next request.
+        /// </summary>
+        LlmApiSurface ApiSurface => LlmApiSurface.Auto;
+
+        /// <summary>Provider-declared route for Auto.</summary>
+        LlmApiSurface DeclaredApiSurface => LlmApiSurface.Auto;
+
+        /// <summary>Anthropic Messages prefix caching policy.</summary>
+        AnthropicPromptCache AnthropicPromptCache => AnthropicPromptCache.FiveMinutes;
 
         /// <summary>
         /// Optional raw JSON object merged into OpenAI-compatible request bodies.

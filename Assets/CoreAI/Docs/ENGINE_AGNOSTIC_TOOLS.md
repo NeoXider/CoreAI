@@ -1,20 +1,24 @@
 # 🏗️ Tool architecture: engine-agnostic pattern
 
-> 💡 **SkillSet:** Tools can be grouped into named **skills** with per-skill prompt instructions. See [AGENT_BUILDER.md — Skills](AGENT_BUILDER.md#skills) for the higher-level orchestration pattern built on top of this tool architecture.
+> 💡 **SkillSet:** Tools can be grouped into named **skills** with per-skill prompt instructions.
+> See [AGENT_BUILDER.md — Skills](AGENT_BUILDER.md#skills) for the higher-level orchestration pattern built on top of
+> this
+> tool architecture.
 
 ## 📋 Overview
 
 CoreAI keeps tool **logic** away from engine APIs wherever it can, and puts the engine-bound part behind a
 narrow interface:
 
-| Tool type | Where the contract lives | Where the implementation lives | Example |
-|----------------|----------------|----------------|--------|
-| **Engine-agnostic** | `com.neoxider.coreai` | `com.neoxider.coreai` | Memory, Inventory, GameConfig |
-| **Engine-agnostic VM, Unity package** | `com.neoxider.coreaimods` | `com.neoxider.coreaimods` | Lua (`execute_lua`) |
-| **Engine-specific** | `com.neoxider.coreaiunity` | `com.neoxider.coreaiunity` | WorldCommand, Scene, Camera |
+| Tool type                             | Where the contract lives   | Where the implementation lives | Example                       |
+|---------------------------------------|----------------------------|--------------------------------|-------------------------------|
+| **Engine-agnostic**                   | `com.neoxider.coreai`      | `com.neoxider.coreai`          | Memory, Inventory, GameConfig |
+| **Engine-agnostic VM, Unity package** | `com.neoxider.coreaimods`  | `com.neoxider.coreaimods`      | Lua (`execute_lua`)           |
+| **Engine-specific**                   | `com.neoxider.coreaiunity` | `com.neoxider.coreaiunity`     | WorldCommand, Scene, Camera   |
 
 **Engine-agnostic tools** do not depend on the engine; they live in the portable core and build into the
 `netstandard2.1` DLL:
+
 - ✅ `MemoryTool` / `MemoryLlmTool` — stores text in `IAgentMemoryStore`; works on any host
 - ✅ `InventoryTool` / `InventoryLlmTool` — reads an `InventoryTool.IInventoryProvider`
 - ✅ `GameConfigTool` / `GameConfigLlmTool` — reads and writes per-role config slots
@@ -23,12 +27,14 @@ narrow interface:
 the Mods package together with the mod runtime and its Unity bindings.
 
 **Engine-specific tools** depend on Unity and live in CoreAiUnity:
+
 - ✅ `WorldLlmTool` (`world_command`) — over `ICoreAiWorldCommandExecutor` / `CoreAiWorldCommandExecutor`
   (`GameObject`, `SceneManager`)
 - ✅ `SceneLlmTool` (`scene_tool`) and `CoreAI.Vision.CameraLlmTool` (`camera`) — multi-function tools
 - ⏳ Audio, UI and physics tools — not shipped; the pattern below shows how to add one
 
 This pattern enables:
+
 - ✅ **Engine-independent core** — the core library works in any .NET host
 - ✅ **Easier porting** — another engine implements the engine-side interfaces
 - ✅ **Unified API** — the LLM invokes tools the same way on all platforms
@@ -288,20 +294,21 @@ public:
 
 ## 📋 Existing tools
 
-| Tool | Type | Contract | Implementation |
-|------------|-----|---------------------|------------|
-| **Memory** (`memory`) | Engine-agnostic | `MemoryLlmTool` (`com.neoxider.coreai`) | `MemoryTool` (`com.neoxider.coreai`) ✅ |
-| **Inventory** (`get_inventory`) | Engine-agnostic | `InventoryLlmTool`, `InventoryTool.IInventoryProvider` (`com.neoxider.coreai`) | `InventoryTool` (`com.neoxider.coreai`) ✅ |
-| **GameConfig** (`game_config`) | Engine-agnostic | `GameConfigLlmTool` (`com.neoxider.coreai`) | `GameConfigTool` (`com.neoxider.coreai`) ✅ |
-| **Lua** (`execute_lua`) | Engine-agnostic VM | `LuaLlmTool`, `LuaTool.ILuaExecutor` (`com.neoxider.coreaimods`) | `LuaTool` (`com.neoxider.coreaimods`) ✅ |
-| **WorldCommand** (`world_command`) | Engine-specific | `ICoreAiWorldCommandExecutor` (`com.neoxider.coreaiunity`) | `WorldLlmTool`, `CoreAiWorldCommandExecutor` (`com.neoxider.coreaiunity`) ✅ |
-| **Audio** | Engine-specific | ⏳ not shipped | ⏳ your own (see above) |
-| **UI** | Engine-specific | ⏳ not shipped | ⏳ your own |
-| **Physics** | Engine-specific | ⏳ not shipped | ⏳ your own |
+| Tool                               | Type               | Contract                                                                       | Implementation                                                               |
+|------------------------------------|--------------------|--------------------------------------------------------------------------------|------------------------------------------------------------------------------|
+| **Memory** (`memory`)              | Engine-agnostic    | `MemoryLlmTool` (`com.neoxider.coreai`)                                        | `MemoryTool` (`com.neoxider.coreai`) ✅                                      |
+| **Inventory** (`get_inventory`)    | Engine-agnostic    | `InventoryLlmTool`, `InventoryTool.IInventoryProvider` (`com.neoxider.coreai`) | `InventoryTool` (`com.neoxider.coreai`) ✅                                   |
+| **GameConfig** (`game_config`)     | Engine-agnostic    | `GameConfigLlmTool` (`com.neoxider.coreai`)                                    | `GameConfigTool` (`com.neoxider.coreai`) ✅                                  |
+| **Lua** (`execute_lua`)            | Engine-agnostic VM | `LuaLlmTool`, `LuaTool.ILuaExecutor` (`com.neoxider.coreaimods`)               | `LuaTool` (`com.neoxider.coreaimods`) ✅                                     |
+| **WorldCommand** (`world_command`) | Engine-specific    | `ICoreAiWorldCommandExecutor` (`com.neoxider.coreaiunity`)                     | `WorldLlmTool`, `CoreAiWorldCommandExecutor` (`com.neoxider.coreaiunity`) ✅ |
+| **Audio**                          | Engine-specific    | ⏳ not shipped                                                                 | ⏳ your own (see above)                                                      |
+| **UI**                             | Engine-specific    | ⏳ not shipped                                                                 | ⏳ your own                                                                  |
+| **Physics**                        | Engine-specific    | ⏳ not shipped                                                                 | ⏳ your own                                                                  |
 
 ### Why do Memory, Inventory and GameConfig live in CoreAI?
 
 **MemoryTool** stores text in `IAgentMemoryStore`. That means:
+
 - ✅ No dependency on `UnityEngine`
 - ✅ Works on any host (simple key-value store)
 - ✅ Same logic on all platforms
@@ -309,19 +316,21 @@ public:
 ### Why does Lua live in the Mods package?
 
 **LuaTool** uses the Lua-CSharp interpreter:
+
 - ✅ The VM is pure .NET, no `UnityEngine`
 - ✅ Same binding model wherever Lua-CSharp is supported
 - ➖ It ships with the mod runtime and its Unity bindings, so it is part of `com.neoxider.coreaimods`,
   not of the engine-free core
 
 Lua-CSharp is a managed, AOT-safe VM and runs in WebGL player builds.
-`CoreAISettingsAsset.EnableLuaOnWebGl` exists, but no Lua runtime reads it yet, so turning it off does not
-stop Lua on WebGL. See [`LUA_SANDBOX_SECURITY.md`](LUA_SANDBOX_SECURITY.md) for platform support
+There is no WebGL Lua switch (`EnableLuaOnWebGl` is obsolete): a build without Lua leaves the mods scope
+out. See [`LUA_SANDBOX_SECURITY.md`](LUA_SANDBOX_SECURITY.md) for platform support
 details and IL2CPP/WebGL stripping requirements.
 
 ### Why does WorldCommand live in CoreAiUnity?
 
 **`ICoreAiWorldCommandExecutor`** and **`WorldLlmTool`** are both in CoreAiUnity:
+
 - ❌ `WorldLlmTool` works with Unity-specific types (`CoreAiWorldCommandEnvelope`, `Vector3`)
 - ✅ The command itself travels as the portable `ApplyAiGameCommand` message from the core, so another
   engine can implement its own executor for the same payload

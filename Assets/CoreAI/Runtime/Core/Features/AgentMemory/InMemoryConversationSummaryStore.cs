@@ -6,32 +6,38 @@ using System.Threading.Tasks;
 namespace CoreAI.Ai
 {
     /// <summary>
-    /// Process-wide summary store for <see cref="DeterministicConversationContextManager"/>.
+    /// Process-wide summary store for <see cref="CheckpointConversationContextManager"/> (it keeps each checkpoint).
     /// Keeps accumulated <c>## Conversation Summary</c> text per role in memory until cleared or the process exits.
     /// </summary>
     public sealed class InMemoryConversationSummaryStore : IConversationSummaryStore, IAsyncConversationSummaryStore,
         ITransactionalConversationSummaryStore
     {
         private readonly object _lock = new();
+
         private readonly SharedPathStateRegistry<RevisionState> _revisions = new(
             keyNormalizer: key => key, keyComparer: StringComparer.Ordinal);
-        private sealed class RevisionState { public RevisionState() { } internal long Revision; }
+
+        private sealed class RevisionState
+        {
+            public RevisionState()
+            {
+            }
+
+            internal long Revision;
+        }
 
         private readonly Dictionary<string, string> _byRole =
-            new(StringComparer.Ordinal);
+            new(comparer: StringComparer.Ordinal);
 
         /// <inheritdoc />
         public string LoadSummary(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return "";
 
             string key = roleId.Trim();
             lock (_lock)
             {
-                return _byRole.TryGetValue(key, out string s) ? s : "";
+                return _byRole.TryGetValue(key: key, value: out string s) ? s : "";
             }
         }
 
@@ -39,30 +45,23 @@ namespace CoreAI.Ai
         public Task<string> LoadSummaryAsync(string roleId, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(LoadSummary(roleId));
+            return Task.FromResult(result: LoadSummary(roleId: roleId));
         }
 
         /// <inheritdoc />
         public void SaveSummary(string roleId, string summary)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             string key = roleId.Trim();
             lock (_lock)
             {
-                using SharedPathStateRegistry<RevisionState>.Lease revision = _revisions.Acquire(key);
+                using SharedPathStateRegistry<RevisionState>.Lease revision = _revisions.Acquire(path: key);
                 revision.State.Revision++;
-                if (string.IsNullOrWhiteSpace(summary))
-                {
-                    _byRole.Remove(key);
-                }
+                if (string.IsNullOrWhiteSpace(value: summary))
+                    _byRole.Remove(key: key);
                 else
-                {
-                    _byRole[key] = summary;
-                }
+                    _byRole[key: key] = summary;
             }
         }
 
@@ -70,24 +69,21 @@ namespace CoreAI.Ai
         public Task SaveSummaryAsync(string roleId, string summary, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            SaveSummary(roleId, summary);
+            SaveSummary(roleId: roleId, summary: summary);
             return Task.CompletedTask;
         }
 
         /// <inheritdoc />
         public void ClearSummary(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return;
 
             string key = roleId.Trim();
             lock (_lock)
             {
-                using SharedPathStateRegistry<RevisionState>.Lease revision = _revisions.Acquire(key);
+                using SharedPathStateRegistry<RevisionState>.Lease revision = _revisions.Acquire(path: key);
                 revision.State.Revision++;
-                _byRole.Remove(key);
+                _byRole.Remove(key: key);
             }
         }
 
@@ -97,40 +93,49 @@ namespace CoreAI.Ai
             string key = roleId?.Trim() ?? "";
             lock (_lock)
             {
-                SharedPathStateRegistry<RevisionState>.Lease lease = _revisions.Acquire(key);
+                SharedPathStateRegistry<RevisionState>.Lease lease = _revisions.Acquire(path: key);
                 long baseline = lease.State.Revision;
-                string summary = _byRole.TryGetValue(key, out string current) ? current : "";
+                string summary = _byRole.TryGetValue(key: key, value: out string current) ? current : "";
+
                 bool Commit(string value)
                 {
                     lock (_lock)
                     {
                         if (lease.State.Revision != baseline) return false;
                         lease.State.Revision++;
-                        if (string.IsNullOrWhiteSpace(value)) _byRole.Remove(key);
-                        else _byRole[key] = value;
+                        if (string.IsNullOrWhiteSpace(value: value)) _byRole.Remove(key: key);
+                        else _byRole[key: key] = value;
                         return true;
                     }
                 }
-                return new ConversationSummaryTransaction(summary, Commit, (value, token) =>
+                // WHY: The turn guard is checked inside the commit action so revocation cannot race the compare-and-save.
+                Task<bool> CommitAsync(string value, CancellationToken token, IAiTurnCommitGuard guard)
                 {
                     token.ThrowIfCancellationRequested();
-                    return Task.FromResult(Commit(value));
-                }, lease);
+                    bool stored = false;
+                    AiTurnCommit.Try(guard: guard, commit: () => stored = Commit(value: value));
+                    return Task.FromResult(result: stored);
+                }
+
+                return new ConversationSummaryTransaction(summary: summary, commit: Commit,
+                    commitAsync: (value, token) => CommitAsync(value, token, null), lease: lease,
+                    guardedCommitAsync: CommitAsync);
             }
         }
 
         /// <inheritdoc />
-        public Task<ConversationSummaryTransaction> OpenSummaryTransactionAsync(string roleId, CancellationToken cancellationToken = default)
+        public Task<ConversationSummaryTransaction> OpenSummaryTransactionAsync(string roleId,
+            CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return Task.FromResult(OpenSummaryTransaction(roleId));
+            return Task.FromResult(result: OpenSummaryTransaction(roleId: roleId));
         }
 
         /// <inheritdoc />
         public Task ClearSummaryAsync(string roleId, CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ClearSummary(roleId);
+            ClearSummary(roleId: roleId);
             return Task.CompletedTask;
         }
     }

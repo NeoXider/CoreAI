@@ -49,7 +49,7 @@ namespace CoreAI.Editor
 
         /// <summary>Constructor used by Unity's build pipeline.</summary>
         public CoreAIWebGlPersistentDataSyncBuildGuard()
-            : this(ReadWebGlDefineSymbols, CoreAIEditorLog.LogWarning)
+            : this(readWebGlDefineSymbols: ReadWebGlDefineSymbols, logWarning: CoreAIEditorLog.LogWarning)
         {
         }
 
@@ -73,15 +73,12 @@ namespace CoreAI.Editor
         /// <inheritdoc />
         public void OnPreprocessBuild(BuildReport report)
         {
-            if (report != null && report.summary.platform != BuildTarget.WebGL)
-            {
-                return;
-            }
+            if (report != null && report.summary.platform != BuildTarget.WebGL) return;
 
             VerifySelectedTemplate(
-                PlayerSettings.WebGL.template ?? "",
-                _readWebGlDefineSymbols() ?? "",
-                _logWarning);
+                template: PlayerSettings.WebGL.template ?? "",
+                webGlDefineSymbols: _readWebGlDefineSymbols() ?? "",
+                logWarning: _logWarning);
         }
 
         /// <summary>
@@ -97,24 +94,22 @@ namespace CoreAI.Editor
             string webGlDefineSymbols,
             Action<string> logWarning)
         {
-            string indexPath = ResolveTemplateIndexPath(template);
-            bool readable = !string.IsNullOrEmpty(indexPath) && File.Exists(indexPath);
-            bool armed = readable && TemplateEnablesAutoSync(File.ReadAllText(indexPath));
+            string indexPath = ResolveTemplateIndexPath(template: template);
+            bool readable = !string.IsNullOrEmpty(value: indexPath) && File.Exists(path: indexPath);
+            bool armed = readable && TemplateEnablesAutoSync(indexHtml: File.ReadAllText(path: indexPath));
 
-            if (IsOptedOut(webGlDefineSymbols))
+            if (IsOptedOut(defineSymbols: webGlDefineSymbols))
             {
-                (logWarning ?? CoreAIEditorLog.LogWarning)(DescribeOptOut(template, armed));
+                (logWarning ?? CoreAIEditorLog.LogWarning)(obj: DescribeOptOut(template: template,
+                    templateArmsStorage: armed));
                 return;
             }
 
-            if (armed)
-            {
-                return;
-            }
+            if (armed) return;
 
-            throw new BuildFailedException(readable
-                ? DescribeMissingFlag(template, indexPath)
-                : DescribeUnreadableTemplate(template, indexPath));
+            throw new BuildFailedException(message: readable
+                ? DescribeMissingFlag(template: template, indexPath: indexPath)
+                : DescribeUnreadableTemplate(template: template, indexPath: indexPath));
         }
 
         /// <summary>
@@ -124,20 +119,13 @@ namespace CoreAI.Editor
         /// <param name="defineSymbols">Raw scripting define symbols of the Web platform.</param>
         public static bool IsOptedOut(string defineSymbols)
         {
-            if (string.IsNullOrWhiteSpace(defineSymbols))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: defineSymbols)) return false;
 
             foreach (string symbol in defineSymbols.Split(
-                         new[] { ';', ',', ' ', '\t', '\n', '\r' },
-                         StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (string.Equals(symbol.Trim(), OptOutDefineSymbol, StringComparison.Ordinal))
-                {
+                         separator: new[] { ';', ',', ' ', '\t', '\n', '\r' },
+                         options: StringSplitOptions.RemoveEmptyEntries))
+                if (string.Equals(a: symbol.Trim(), b: OptOutDefineSymbol, comparisonType: StringComparison.Ordinal))
                     return true;
-                }
-            }
 
             return false;
         }
@@ -150,43 +138,27 @@ namespace CoreAI.Editor
         /// <param name="indexHtml">Full text of a web template's <c>index.html</c>.</param>
         public static bool TemplateEnablesAutoSync(string indexHtml)
         {
-            if (string.IsNullOrEmpty(indexHtml))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: indexHtml)) return false;
 
-            foreach (string rawLine in StripBlockComments(indexHtml)
-                         .Split(new[] { '\n', '\r' }, StringSplitOptions.RemoveEmptyEntries))
+            foreach (string rawLine in StripBlockComments(source: indexHtml)
+                         .Split(separator: new[] { '\n', '\r' }, options: StringSplitOptions.RemoveEmptyEntries))
             {
                 string line = rawLine.Trim();
-                if (line.StartsWith("//", StringComparison.Ordinal))
-                {
-                    continue;
-                }
+                if (line.StartsWith(value: "//", comparisonType: StringComparison.Ordinal)) continue;
 
-                int flag = line.IndexOf("autoSyncPersistentDataPath", StringComparison.Ordinal);
-                if (flag < 0)
-                {
-                    continue;
-                }
+                int flag = line.IndexOf(value: "autoSyncPersistentDataPath", comparisonType: StringComparison.Ordinal);
+                if (flag < 0) continue;
 
-                int comment = line.IndexOf("//", StringComparison.Ordinal);
-                if (comment >= 0 && comment < flag)
-                {
-                    continue;
-                }
+                int comment = line.IndexOf(value: "//", comparisonType: StringComparison.Ordinal);
+                if (comment >= 0 && comment < flag) continue;
 
-                string tail = line.Substring(flag + "autoSyncPersistentDataPath".Length);
-                int assignment = tail.IndexOfAny(new[] { '=', ':' });
-                if (assignment < 0)
-                {
-                    continue;
-                }
+                string tail = line.Substring(startIndex: flag + "autoSyncPersistentDataPath".Length);
+                int assignment = tail.IndexOfAny(anyOf: new[] { '=', ':' });
+                if (assignment < 0) continue;
 
-                if (tail.Substring(assignment + 1).TrimStart().StartsWith("true", StringComparison.Ordinal))
-                {
+                if (tail.Substring(startIndex: assignment + 1).TrimStart()
+                    .StartsWith(value: "true", comparisonType: StringComparison.Ordinal))
                     return true;
-                }
             }
 
             return false;
@@ -200,33 +172,27 @@ namespace CoreAI.Editor
         /// <param name="template">Raw <c>PlayerSettings.WebGL.template</c> value.</param>
         public static string ResolveTemplateIndexPath(string template)
         {
-            if (string.IsNullOrWhiteSpace(template))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: template)) return "";
 
-            int separator = template.IndexOf(':');
-            string kind = separator < 0 ? "PROJECT" : template.Substring(0, separator);
-            string name = separator < 0 ? template : template.Substring(separator + 1);
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                return "";
-            }
+            int separator = template.IndexOf(value: ':');
+            string kind = separator < 0 ? "PROJECT" : template.Substring(startIndex: 0, length: separator);
+            string name = separator < 0 ? template : template.Substring(startIndex: separator + 1);
+            if (string.IsNullOrWhiteSpace(value: name)) return "";
 
-            if (string.Equals(kind, "PROJECT", StringComparison.OrdinalIgnoreCase))
-            {
-                return Path.Combine("Assets", "WebGLTemplates", name, "index.html")
-                    .Replace('\\', '/');
-            }
+            if (string.Equals(a: kind, b: "PROJECT", comparisonType: StringComparison.OrdinalIgnoreCase))
+                return Path.Combine(path1: "Assets", path2: "WebGLTemplates", path3: name, path4: "index.html")
+                    .Replace(oldChar: '\\', newChar: '/');
 
             string buildTools = Path.Combine(
                 EditorApplication.applicationContentsPath,
                 "PlaybackEngines", "WebGLSupport", "BuildTools", "WebGLTemplates");
 
             // WHY: Unity 6.x nests the shipped templates under a "Base" folder; older layouts do not.
-            string nested = Path.Combine(buildTools, "Base", name, "index.html");
-            return (File.Exists(nested) ? nested : Path.Combine(buildTools, name, "index.html"))
-                .Replace('\\', '/');
+            string nested = Path.Combine(path1: buildTools, path2: "Base", path3: name, path4: "index.html");
+            return (File.Exists(path: nested)
+                    ? nested
+                    : Path.Combine(path1: buildTools, path2: name, path3: "index.html"))
+                .Replace(oldChar: '\\', newChar: '/');
         }
 
         /// <summary>Message for a template that is readable but never arms browser storage.</summary>
@@ -241,7 +207,7 @@ namespace CoreAI.Editor
                 "it agent memory, skills, Lua mods, Lua version history and world packages are written " +
                 "to the tab's in-memory filesystem and are gone on reload - silently, because every " +
                 "write reports success. Unity's stock templates ship the line COMMENTED OUT." +
-                DescribeRemedies(template);
+                DescribeRemedies(template: template);
         }
 
         /// <summary>Message for a template whose <c>index.html</c> cannot be read at all.</summary>
@@ -249,7 +215,7 @@ namespace CoreAI.Editor
         /// <param name="indexPath">Resolved path of the template's <c>index.html</c>, possibly empty.</param>
         internal static string DescribeUnreadableTemplate(string template, string indexPath)
         {
-            string where = string.IsNullOrEmpty(indexPath)
+            string where = string.IsNullOrEmpty(value: indexPath)
                 ? "its name does not resolve to a template folder"
                 : $"'{indexPath}' does not exist";
             return
@@ -258,7 +224,7 @@ namespace CoreAI.Editor
                 "unverifiable template is not an armed one, and a player that ships with storage " +
                 "disarmed loses agent memory, skills, Lua mods, Lua version history and world packages " +
                 "on every reload." +
-                DescribeRemedies(template);
+                DescribeRemedies(template: template);
         }
 
         /// <summary>Warning text for a build that explicitly refused the gate.</summary>
@@ -297,33 +263,27 @@ namespace CoreAI.Editor
 
         private static string ReadWebGlDefineSymbols()
         {
-            return PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.WebGL);
+            return PlayerSettings.GetScriptingDefineSymbols(buildTarget: NamedBuildTarget.WebGL);
         }
 
         private static string StripBlockComments(string source)
         {
-            int open = source.IndexOf("/*", StringComparison.Ordinal);
-            if (open < 0)
-            {
-                return source;
-            }
+            int open = source.IndexOf(value: "/*", comparisonType: StringComparison.Ordinal);
+            if (open < 0) return source;
 
-            StringBuilder builder = new(source.Length);
+            StringBuilder builder = new(capacity: source.Length);
             int cursor = 0;
             while (open >= 0)
             {
-                builder.Append(source, cursor, open - cursor);
-                int close = source.IndexOf("*/", open + 2, StringComparison.Ordinal);
-                if (close < 0)
-                {
-                    return builder.ToString();
-                }
+                builder.Append(value: source, startIndex: cursor, count: open - cursor);
+                int close = source.IndexOf(value: "*/", startIndex: open + 2, comparisonType: StringComparison.Ordinal);
+                if (close < 0) return builder.ToString();
 
                 cursor = close + 2;
-                open = source.IndexOf("/*", cursor, StringComparison.Ordinal);
+                open = source.IndexOf(value: "/*", startIndex: cursor, comparisonType: StringComparison.Ordinal);
             }
 
-            builder.Append(source, cursor, source.Length - cursor);
+            builder.Append(value: source, startIndex: cursor, count: source.Length - cursor);
             return builder.ToString();
         }
     }

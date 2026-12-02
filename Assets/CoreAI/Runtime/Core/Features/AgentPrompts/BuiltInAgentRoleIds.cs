@@ -3,55 +3,44 @@ using System.Collections.Generic;
 namespace CoreAI.Ai
 {
     /// <summary>
-    /// Defines built-in agent role identifiers used by CoreAI.
+    /// Defines built-in agent role identifiers used by CoreAI. <see cref="Agent"/> is the one universal agent: it
+    /// talks and changes the game through Lua and its tools, in the main chat and as each sub-agent. <see cref="AiNpc"/>
+    /// is the character agent kind; <see cref="SmartChat"/>, <see cref="PlainChat"/> and <see cref="Analyzer"/> remain
+    /// for hosts without world tools. Any other role is defined by the game (<see cref="AgentBuilder"/>,
+    /// <see cref="AgentMemoryPolicy.ApplyRoleDefinition"/>, <see cref="ExampleAgentRoles"/> for an example).
     /// </summary>
     public static class BuiltInAgentRoleIds
     {
-        /// <summary>Creator.</summary>
-        public const string Creator = "Creator";
+        /// <summary>The universal agent: talks and changes the game through Lua and the Roblox-shaped API.</summary>
+        public const string Agent = "Agent";
 
-        /// <summary>3D scene builder: places every object itself with explicit coordinates.</summary>
-        public const string Builder = "Builder";
-
-        /// <summary>Analyzer.</summary>
+        /// <summary>Observer that reports from telemetry; the Agent in <see cref="AgentToolMode.ReadOnly"/> covers it.</summary>
         public const string Analyzer = "Analyzer";
 
-        /// <summary>Programmer.</summary>
-        public const string Programmer = "Programmer";
-
-        /// <summary>Ai npc.</summary>
+        /// <summary>In-world NPC character agent.</summary>
         public const string AiNpc = "AINpc";
 
-        /// <summary>Role id for the core gameplay mechanics agent.</summary>
-        public const string CoreMechanic = "CoreMechanicAI";
-
-        /// <summary>Plain chat.</summary>
+        /// <summary>Talker without tools; the Agent in <see cref="AgentToolMode.NoTools"/> covers it.</summary>
         public const string PlainChat = "PlainChat";
 
-        /// <summary>Smart chat.</summary>
+        /// <summary>Player-facing chat with persistent history and memory, for a host without world tools.</summary>
         public const string SmartChat = "SmartChat";
 
-        /// <summary>Merchant.</summary>
-        public const string Merchant = "Merchant";
-
         /// <summary>
-        /// Auxiliary routing-only id for transcript compaction completions (never a playable agent).
-        /// Host routing may steer this toward a lighter model profile.
+        /// Reserved id, never a playable agent. Earlier versions routed the compaction request under it; a compaction
+        /// now runs on the role's own route (so it reads the conversation's prompt cache) or on
+        /// <see cref="ICoreAISettings.ConversationCompactionRoutingProfileId"/>.
         /// </summary>
         public const string ContextCompactionAux = "__CoreAI_ContextCompaction";
 
-        /// <summary>All built in roles.</summary>
+        /// <summary>The built-in roles a fresh <see cref="AgentMemoryPolicy"/> holds.</summary>
         public static readonly IReadOnlyList<string> AllBuiltInRoles = new[]
         {
-            Creator,
-            Builder,
+            Agent,
             Analyzer,
-            Programmer,
             AiNpc,
-            CoreMechanic,
             PlainChat,
-            SmartChat,
-            Merchant
+            SmartChat
         };
 
         /// <summary>
@@ -62,18 +51,12 @@ namespace CoreAI.Ai
         /// </summary>
         public static bool IsBuiltIn(string roleId)
         {
-            if (string.IsNullOrEmpty(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrEmpty(value: roleId)) return false;
 
             for (int i = 0; i < AllBuiltInRoles.Count; i++)
-            {
-                if (string.Equals(AllBuiltInRoles[i], roleId, System.StringComparison.Ordinal))
-                {
+                if (string.Equals(a: AllBuiltInRoles[index: i], b: roleId,
+                        comparisonType: System.StringComparison.Ordinal))
                     return true;
-                }
-            }
 
             return false;
         }

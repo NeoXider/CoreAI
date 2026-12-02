@@ -10,7 +10,7 @@ namespace CoreAI.Chat
 
         /// <summary>
         /// When true, the chat panel shows an agent/role dropdown so the user can switch the responding
-        /// agent (e.g. Programmer, SmartChat, AINpc) at runtime. Default false.
+        /// agent (e.g. Agent, SmartChat, AINpc) at runtime. Default false.
         /// </summary>
         bool AllowAgentSwitching { get; }
 
@@ -36,6 +36,7 @@ namespace CoreAI.Chat
         /// (<c>SubmitMessageFromExternal*</c>) are never cut by this limit.
         /// </summary>
         int MaxMessageLength { get; }
+
         bool EnableOpenChatKeyboardShortcut { get; }
         bool EnableEscapeChatShortcuts { get; }
 
@@ -159,10 +160,7 @@ namespace CoreAI.Chat
 
         public static CoreAiChatOptions From(ICoreAiChatOptions source)
         {
-            if (source == null)
-            {
-                return CreateDefault();
-            }
+            if (source == null) return CreateDefault();
 
             ICoreAiChatTextOptions text = source as ICoreAiChatTextOptions;
 

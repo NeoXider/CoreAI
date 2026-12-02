@@ -28,35 +28,30 @@ namespace CoreAI.Tests.EditMode
         [SetUp]
         public void SetUp()
         {
-            _tempDir = Path.Combine(Path.GetTempPath(), "CoreAiBenchmarkLauncherTests_" + Path.GetRandomFileName());
-            Directory.CreateDirectory(_tempDir);
+            _tempDir = Path.Combine(path1: Path.GetTempPath(),
+                path2: "CoreAiBenchmarkLauncherTests_" + Path.GetRandomFileName());
+            Directory.CreateDirectory(path: _tempDir);
             foreach (string pref in _groupPrefs)
             {
-                if (EditorPrefs.HasKey(pref))
+                if (EditorPrefs.HasKey(key: pref))
                 {
-                    _existingPrefs.Add(pref);
-                    _savedValues[pref] = EditorPrefs.GetBool(pref);
+                    _existingPrefs.Add(item: pref);
+                    _savedValues[key: pref] = EditorPrefs.GetBool(key: pref);
                 }
 
-                EditorPrefs.DeleteKey(pref);
+                EditorPrefs.DeleteKey(key: pref);
             }
         }
 
         [TearDown]
         public void TearDown()
         {
-            if (Directory.Exists(_tempDir))
-            {
-                Directory.Delete(_tempDir, true);
-            }
+            if (Directory.Exists(path: _tempDir)) Directory.Delete(path: _tempDir, recursive: true);
 
             foreach (string pref in _groupPrefs)
             {
-                EditorPrefs.DeleteKey(pref);
-                if (_existingPrefs.Contains(pref))
-                {
-                    EditorPrefs.SetBool(pref, _savedValues[pref]);
-                }
+                EditorPrefs.DeleteKey(key: pref);
+                if (_existingPrefs.Contains(item: pref)) EditorPrefs.SetBool(key: pref, value: _savedValues[key: pref]);
             }
 
             _existingPrefs.Clear();
@@ -67,26 +62,23 @@ namespace CoreAI.Tests.EditMode
         public void DeleteRun_RemovesCompanionArtifacts_NotJustJsonAndMd()
         {
             const string stem = "BENCHMARK_20260701_162831_qwen3.5-4b-mtp";
-            string jsonPath = Path.Combine(_tempDir, stem + ".json");
-            string mdPath = Path.Combine(_tempDir, stem + ".md");
-            string svgPath = Path.Combine(_tempDir, stem + ".svg");
-            string heroPath = Path.Combine(_tempDir, stem + "_g6_free_build_hero.png");
-            string cardPath = Path.Combine(_tempDir, stem + "_modelcard.png");
-            string scenarioPngPath = Path.Combine(_tempDir, stem + "_g1_spawn_arena.png");
+            string jsonPath = Path.Combine(path1: _tempDir, path2: stem + ".json");
+            string mdPath = Path.Combine(path1: _tempDir, path2: stem + ".md");
+            string svgPath = Path.Combine(path1: _tempDir, path2: stem + ".svg");
+            string heroPath = Path.Combine(path1: _tempDir, path2: stem + "_g6_free_build_hero.png");
+            string cardPath = Path.Combine(path1: _tempDir, path2: stem + "_modelcard.png");
+            string scenarioPngPath = Path.Combine(path1: _tempDir, path2: stem + "_g1_spawn_arena.png");
 
             foreach (string path in new[] { jsonPath, mdPath, svgPath, heroPath, cardPath, scenarioPngPath })
-            {
-                File.WriteAllText(path, "x");
-            }
+                File.WriteAllText(path: path, contents: "x");
 
             bool deleted = GameCreationBenchmarkLauncher.DeleteRun(
-                new GameCreationBenchmarkLauncher.RunEntry { JsonPath = jsonPath, MdPath = mdPath });
+                entry: new GameCreationBenchmarkLauncher.RunEntry { JsonPath = jsonPath, MdPath = mdPath });
 
-            Assert.IsTrue(deleted);
+            Assert.IsTrue(condition: deleted);
             foreach (string path in new[] { jsonPath, mdPath, svgPath, heroPath, cardPath, scenarioPngPath })
-            {
-                Assert.IsFalse(File.Exists(path), $"Expected '{path}' to be deleted alongside the run.");
-            }
+                Assert.IsFalse(condition: File.Exists(path: path),
+                    message: $"Expected '{path}' to be deleted alongside the run.");
         }
 
         [Test]
@@ -96,84 +88,83 @@ namespace CoreAI.Tests.EditMode
             // A distinct run whose stem starts with the same characters plus a suffix - must survive.
             const string stemB = "BENCHMARK_20260701_162831_qwen3.5-4b-mtp-v2";
 
-            string jsonA = Path.Combine(_tempDir, stemA + ".json");
-            string mdA = Path.Combine(_tempDir, stemA + ".md");
-            string jsonB = Path.Combine(_tempDir, stemB + ".json");
-            string mdB = Path.Combine(_tempDir, stemB + ".md");
+            string jsonA = Path.Combine(path1: _tempDir, path2: stemA + ".json");
+            string mdA = Path.Combine(path1: _tempDir, path2: stemA + ".md");
+            string jsonB = Path.Combine(path1: _tempDir, path2: stemB + ".json");
+            string mdB = Path.Combine(path1: _tempDir, path2: stemB + ".md");
 
-            foreach (string path in new[] { jsonA, mdA, jsonB, mdB })
-            {
-                File.WriteAllText(path, "x");
-            }
+            foreach (string path in new[] { jsonA, mdA, jsonB, mdB }) File.WriteAllText(path: path, contents: "x");
 
             GameCreationBenchmarkLauncher.DeleteRun(
-                new GameCreationBenchmarkLauncher.RunEntry { JsonPath = jsonA, MdPath = mdA });
+                entry: new GameCreationBenchmarkLauncher.RunEntry { JsonPath = jsonA, MdPath = mdA });
 
-            Assert.IsFalse(File.Exists(jsonA));
-            Assert.IsFalse(File.Exists(mdA));
-            Assert.IsTrue(File.Exists(jsonB), "An unrelated run with a similar stem must not be deleted.");
-            Assert.IsTrue(File.Exists(mdB), "An unrelated run with a similar stem must not be deleted.");
+            Assert.IsFalse(condition: File.Exists(path: jsonA));
+            Assert.IsFalse(condition: File.Exists(path: mdA));
+            Assert.IsTrue(condition: File.Exists(path: jsonB),
+                message: "An unrelated run with a similar stem must not be deleted.");
+            Assert.IsTrue(condition: File.Exists(path: mdB),
+                message: "An unrelated run with a similar stem must not be deleted.");
         }
 
         [Test]
         public void DeleteRun_NullEntry_ReturnsFalse()
         {
-            Assert.IsFalse(GameCreationBenchmarkLauncher.DeleteRun(null));
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.DeleteRun(entry: null));
         }
 
         [Test]
         public void GroupsCsv_AllEightGroupsOn_ReturnsEmptyMeaningAllGroups()
         {
-            Assert.AreEqual("", GameCreationBenchmarkLauncher.GroupsCsv(
-                true, true, true, true, true, true, true, true));
+            Assert.AreEqual(expected: "", actual: GameCreationBenchmarkLauncher.GroupsCsv(
+                g1: true, g2: true, g3: true, g4: true, g5: true, g6: true, g7: true, g8: true));
         }
 
         [Test]
         public void GroupsCsv_NoGroupsOn_ReturnsEmptyMeaningAllGroups()
         {
-            Assert.AreEqual("", GameCreationBenchmarkLauncher.GroupsCsv(
-                false, false, false, false, false, false, false, false));
+            Assert.AreEqual(expected: "", actual: GameCreationBenchmarkLauncher.GroupsCsv(
+                g1: false, g2: false, g3: false, g4: false, g5: false, g6: false, g7: false, g8: false));
         }
 
         [Test]
         public void GroupsCsv_SubsetKeepsG8WhenSelected()
         {
             string csv = GameCreationBenchmarkLauncher.GroupsCsv(
-                true, false, false, false, false, false, false, true);
+                g1: true, g2: false, g3: false, g4: false, g5: false, g6: false, g7: false, g8: true);
 
-            StringAssert.Contains("G1", csv);
-            StringAssert.Contains("G8", csv,
-                "Unchecking another group must not silently drop G8 from a subset run.");
-            StringAssert.DoesNotContain("G2", csv);
+            StringAssert.Contains(expected: "G1", actual: csv);
+            StringAssert.Contains(expected: "G8", actual: csv,
+                message: "Unchecking another group must not silently drop G8 from a subset run.");
+            StringAssert.DoesNotContain(expected: "G2", actual: csv);
         }
 
         [Test]
         public void GroupsCsv_SubsetWithoutG8_ExcludesItExplicitly()
         {
             string csv = GameCreationBenchmarkLauncher.GroupsCsv(
-                true, true, false, false, false, false, false, false);
+                g1: true, g2: true, g3: false, g4: false, g5: false, g6: false, g7: false, g8: false);
 
-            StringAssert.Contains("G1", csv);
-            StringAssert.Contains("G2", csv);
-            StringAssert.DoesNotContain("G8", csv);
+            StringAssert.Contains(expected: "G1", actual: csv);
+            StringAssert.Contains(expected: "G2", actual: csv);
+            StringAssert.DoesNotContain(expected: "G8", actual: csv);
         }
 
         [Test]
         public void GroupsCsv_OnlyG8_ReturnsJustG8()
         {
-            Assert.AreEqual("G8", GameCreationBenchmarkLauncher.GroupsCsv(
-                false, false, false, false, false, false, false, true));
+            Assert.AreEqual(expected: "G8", actual: GameCreationBenchmarkLauncher.GroupsCsv(
+                g1: false, g2: false, g3: false, g4: false, g5: false, g6: false, g7: false, g8: true));
         }
 
         [Test]
         public void GroupsCsv_AllOnExceptG8_IsNoLongerTreatedAsAllGroups()
         {
             string csv = GameCreationBenchmarkLauncher.GroupsCsv(
-                true, true, true, true, true, true, true, false);
+                g1: true, g2: true, g3: true, g4: true, g5: true, g6: true, g7: true, g8: false);
 
-            Assert.AreNotEqual("", csv,
-                "Seven groups on with G8 off is a real subset, not the 'all groups' empty CSV.");
-            StringAssert.DoesNotContain("G8", csv);
+            Assert.AreNotEqual(expected: "", actual: csv,
+                message: "Seven groups on with G8 off is a real subset, not the 'all groups' empty CSV.");
+            StringAssert.DoesNotContain(expected: "G8", actual: csv);
         }
 
         [Test]
@@ -182,40 +173,33 @@ namespace CoreAI.Tests.EditMode
             // WHY: A fresh config effectively runs G1-G5 (G6/G7 consumer defaults are off) - the
             // pre-toggle launcher emitted a non-empty CSV for it, so G8 never ran and must not
             // appear after migration.
-            Assert.IsFalse(GameCreationBenchmarkLauncher.LoadSavedG8Preference());
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.LoadSavedG8Preference());
         }
 
         [Test]
         public void LoadSavedG8Preference_UnsetWithAllSevenEnabled_IncludesG8()
         {
             foreach (string pref in _groupPrefs)
-            {
                 if (pref != GameCreationBenchmarkLauncher.PrefG8)
-                {
-                    EditorPrefs.SetBool(pref, true);
-                }
-            }
+                    EditorPrefs.SetBool(key: pref, value: true);
 
-            Assert.IsTrue(GameCreationBenchmarkLauncher.LoadSavedG8Preference());
+            Assert.IsTrue(condition: GameCreationBenchmarkLauncher.LoadSavedG8Preference());
         }
 
         [Test]
         public void LoadSavedG8Preference_UnsetWithSubset_ExcludesG8()
         {
-            for (int i = 0; i < 7; i++)
-            {
-                EditorPrefs.SetBool(_groupPrefs[i], i < 5);
-            }
+            for (int i = 0; i < 7; i++) EditorPrefs.SetBool(key: _groupPrefs[i], value: i < 5);
 
-            Assert.IsFalse(GameCreationBenchmarkLauncher.LoadSavedG8Preference());
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.LoadSavedG8Preference());
         }
 
         [Test]
         public void LoadSavedG8Preference_UnsetWithOnlyG6Disabled_ExcludesG8()
         {
-            EditorPrefs.SetBool(GameCreationBenchmarkLauncher.PrefG6, false);
+            EditorPrefs.SetBool(key: GameCreationBenchmarkLauncher.PrefG6, value: false);
 
-            Assert.IsFalse(GameCreationBenchmarkLauncher.LoadSavedG8Preference());
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.LoadSavedG8Preference());
         }
 
         [Test]
@@ -223,29 +207,29 @@ namespace CoreAI.Tests.EditMode
         {
             // WHY: G1-G5 default on; explicitly enabling G6+G7 makes all seven effectively on -
             // the pre-toggle empty-CSV full run that implicitly included G8.
-            EditorPrefs.SetBool(GameCreationBenchmarkLauncher.PrefG6, true);
-            EditorPrefs.SetBool(GameCreationBenchmarkLauncher.PrefG7, true);
+            EditorPrefs.SetBool(key: GameCreationBenchmarkLauncher.PrefG6, value: true);
+            EditorPrefs.SetBool(key: GameCreationBenchmarkLauncher.PrefG7, value: true);
 
-            Assert.IsTrue(GameCreationBenchmarkLauncher.LoadSavedG8Preference());
+            Assert.IsTrue(condition: GameCreationBenchmarkLauncher.LoadSavedG8Preference());
         }
 
         [Test]
         public void LoadSavedG8Preference_UnsetWithOnlyG6Enabled_ExcludesG8()
         {
             // WHY: G7 stays effectively off (consumer default) - still a subset, no G8.
-            EditorPrefs.SetBool(GameCreationBenchmarkLauncher.PrefG6, true);
+            EditorPrefs.SetBool(key: GameCreationBenchmarkLauncher.PrefG6, value: true);
 
-            Assert.IsFalse(GameCreationBenchmarkLauncher.LoadSavedG8Preference());
+            Assert.IsFalse(condition: GameCreationBenchmarkLauncher.LoadSavedG8Preference());
         }
 
-        [TestCase(true)]
-        [TestCase(false)]
+        [TestCase(arg: true)]
+        [TestCase(arg: false)]
         public void LoadSavedG8Preference_ExplicitValueAlwaysWins(bool expected)
         {
-            EditorPrefs.SetBool(GameCreationBenchmarkLauncher.PrefG1, !expected);
-            EditorPrefs.SetBool(GameCreationBenchmarkLauncher.PrefG8, expected);
+            EditorPrefs.SetBool(key: GameCreationBenchmarkLauncher.PrefG1, value: !expected);
+            EditorPrefs.SetBool(key: GameCreationBenchmarkLauncher.PrefG8, value: expected);
 
-            Assert.AreEqual(expected, GameCreationBenchmarkLauncher.LoadSavedG8Preference());
+            Assert.AreEqual(expected: expected, actual: GameCreationBenchmarkLauncher.LoadSavedG8Preference());
         }
     }
 }

@@ -90,7 +90,7 @@ namespace CoreAI.Tests.PlayMode
             // C) AGENT (Creator) — full orchestrator pipeline with the tool-configured game-master role.
             ThroughputProbe agentHeavy = new();
             yield return WarmThenMeasure(
-                ct => _setup.Orchestrator.RunStreamingAsync(Turn(BuiltInAgentRoleIds.Creator, userText), ct),
+                ct => _setup.Orchestrator.RunStreamingAsync(Turn(ExampleAgentRoleIds.Creator, userText), ct),
                 timeout, "agent-creator", agentHeavy);
 
             Debug.Log(

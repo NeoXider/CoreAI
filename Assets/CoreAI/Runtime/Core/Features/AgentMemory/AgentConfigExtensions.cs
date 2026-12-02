@@ -30,7 +30,8 @@ namespace CoreAI.Ai
             int priority = 0,
             CancellationToken cancellationToken = default)
         {
-            return AskAsync(config, CoreAIAgent.Orchestrator, message, priority, cancellationToken);
+            return AskAsync(config: config, orchestrator: CoreAIAgent.Orchestrator, message: message,
+                priority: priority, cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -45,30 +46,27 @@ namespace CoreAI.Ai
             int priority = 0,
             CancellationToken cancellationToken = default)
         {
-            AgentMemoryPolicy policy = ResolvePolicyForAsk(config);
-            if (policy.HasRole(config.RoleId))
-            {
-                return RunAskAsync(config, orchestrator, message, priority, cancellationToken);
-            }
+            AgentMemoryPolicy policy = ResolvePolicyForAsk(config: config);
+            if (policy.HasRole(roleId: config.RoleId))
+                return RunAskAsync(config: config, orchestrator: orchestrator, message: message, priority: priority,
+                    cancellationToken: cancellationToken, policy: policy);
 
-            return EnsureRegisteredAndAskAsync(config, orchestrator, message, priority,
-                cancellationToken, policy);
+            return EnsureRegisteredAndAskAsync(config: config, orchestrator: orchestrator, message: message,
+                priority: priority,
+                cancellationToken: cancellationToken, policy: policy);
         }
 
         private static AgentMemoryPolicy ResolvePolicyForAsk(AgentConfig config)
         {
-            if (string.IsNullOrWhiteSpace(config?.RoleId))
-            {
-                throw new InvalidOperationException("Role id is missing. Provide RoleId in AgentBuilder.");
-            }
+            if (string.IsNullOrWhiteSpace(value: config?.RoleId))
+                throw new InvalidOperationException(message: "Role id is missing. Provide RoleId in AgentBuilder.");
 
             AgentMemoryPolicy policy = CoreAIAgent.Policy;
             if (policy == null)
-            {
                 throw new InvalidOperationException(
+                    message:
                     $"Cannot run agent '{config.RoleId}': CoreAIAgent.Policy is null. Initialize CoreAI first " +
                     "(add CoreAILifetimeScope to the scene / run CoreAI setup) before asking an agent.");
-            }
 
             return policy;
         }
@@ -78,32 +76,43 @@ namespace CoreAI.Ai
             IAiOrchestrationService orchestrator,
             string message,
             int priority,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            AgentMemoryPolicy policy = null)
         {
             if (orchestrator == null)
-            {
                 throw new InvalidOperationException(
+                    message:
                     "Orchestrator is null. Make sure CoreAILifetimeScope is initialized or pass orchestrator explicitly.");
-            }
 
             IActorIdentityProvider actorIdentityProvider = CoreAIAgent.ActorIdentityProvider;
             if (actorIdentityProvider == null)
-            {
                 throw new InvalidOperationException(
-                    "Actor identity provider is null. Initialize CoreAI before asking an agent.");
-            }
+                    message: "Actor identity provider is null. Initialize CoreAI before asking an agent.");
 
-            ActorContext actorContext = actorIdentityProvider.GetActorContext(config.RoleId);
+            ActorContext actorContext = actorIdentityProvider.GetActorContext(roleId: config.RoleId);
 
-            return orchestrator.RunTaskAsync(new AiTaskRequest
+            return orchestrator.RunTaskAsync(task: new AiTaskRequest
             {
                 RoleId = config.RoleId,
-                RoutingProfileId = config.LlmProfileId ?? "",
+                RoutingProfileId = ResolveRoutingProfileId(config: config, policy: policy),
                 Hint = message,
                 Priority = priority,
                 ActorContext = actorContext,
                 CancellationScope = actorContext.SessionId
-            }, cancellationToken);
+            }, cancellationToken: cancellationToken);
+        }
+
+        /// <summary>
+        /// The agent's own routing profile, else the one its role definition prefers, else none.
+        /// </summary>
+        private static string ResolveRoutingProfileId(AgentConfig config, AgentMemoryPolicy policy)
+        {
+            if (!string.IsNullOrWhiteSpace(value: config.LlmProfileId)) return config.LlmProfileId;
+
+            return policy != null &&
+                   policy.TryGetRoutingProfile(roleId: config.RoleId, routingProfileId: out string routingProfileId)
+                ? routingProfileId
+                : "";
         }
 
         private static async Task<string> EnsureRegisteredAndAskAsync(
@@ -117,8 +126,10 @@ namespace CoreAI.Ai
             // WHY: The first ask for a role registers the built config, so `Build()` + `Ask*()` just
             // works without an explicit `ApplyToPolicy(CoreAIAgent.Policy)` call. Registration hydrates
             // asynchronously before dispatch; concurrent first asks share one registration.
-            await AgentRoleRegistration.EnsureReadyAsync(policy, config, cancellationToken);
-            return await RunAskAsync(config, orchestrator, message, priority, cancellationToken);
+            await AgentRoleRegistration.EnsureReadyAsync(policy: policy, config: config,
+                cancellationToken: cancellationToken);
+            return await RunAskAsync(config: config, orchestrator: orchestrator, message: message, priority: priority,
+                cancellationToken: cancellationToken, policy: policy);
         }
 
         /// <summary>
@@ -134,7 +145,10 @@ namespace CoreAI.Ai
         /// </summary>
         /// <param name="config">Agent configuration produced by <see cref="AgentBuilder.Build"/>.</param>
         /// <param name="message">User or gameplay prompt to send to the agent.</param>
-        /// <param name="onDone">Optional callback invoked after a successful response.</param>
+        /// <param name="onDone">
+        /// Optional callback invoked after a successful response; a failed turn (no answer) is logged and does not call
+        /// it.
+        /// </param>
         /// <param name="priority">Queue priority forwarded to <see cref="AiTaskRequest.Priority"/>.</param>
         public static void AskWithCallback(
             this AgentConfig config,
@@ -142,22 +156,41 @@ namespace CoreAI.Ai
             Action<string> onDone = null,
             int priority = 0)
         {
+            AskWithCallback(config: config, message: message, onDone: onDone, cancellationToken: CancellationToken.None,
+                priority: priority);
+        }
+
+        /// <summary>
+        /// <see cref="AskWithCallback(AgentConfig,string,Action{string},int)"/> bound to the caller's lifetime: when
+        /// <paramref name="cancellationToken"/> is cancelled (for example a destroyed component's
+        /// <c>destroyCancellationToken</c>) the request is cancelled and <paramref name="onDone"/> is never called,
+        /// even when the answer arrives later. The token comes before the callback, so an existing positional call
+        /// such as <c>AskWithCallback("hi", done, default)</c> still binds to the priority overload.
+        /// </summary>
+        public static void AskWithCallback(
+            this AgentConfig config,
+            string message,
+            CancellationToken cancellationToken,
+            Action<string> onDone,
+            int priority = 0)
+        {
             // WHY: Capture the caller's synchronization context (Unity main thread when called from it)
-            // so onDone is safe to use with Unity APIs even when the awaited work resumed elsewhere.
-            // The awaits inside no longer detach from the context themselves — a detached continuation
-            // is not merely "on another thread" in a WebGL player, it is a continuation that never runs.
-            _ = RunAskFireAndForgetAsync(config, message, onDone, priority, SynchronizationContext.Current);
+            // WHY: so onDone is safe to use with Unity APIs even when the awaited work resumed elsewhere.
+            // WHY: The awaits inside no longer detach from the context themselves: a detached continuation
+            // WHY: is not merely "on another thread" in a WebGL player, it is a continuation that never runs.
+            _ = RunAskFireAndForgetAsync(config: config, message: message, onDone: onDone, priority: priority,
+                callbackContext: SynchronizationContext.Current, cancellationToken: cancellationToken);
         }
 
         /// <summary>Legacy alias of <see cref="AskWithCallback"/>.</summary>
-        [Obsolete("Use AskAsync (primary, awaitable) or AskWithCallback (fire-and-forget convenience).")]
+        [Obsolete(message: "Use AskAsync (primary, awaitable) or AskWithCallback (fire-and-forget convenience).")]
         public static void Ask(
             this AgentConfig config,
             string message,
             Action<string> onDone = null,
             int priority = 0)
         {
-            AskWithCallback(config, message, onDone, priority);
+            AskWithCallback(config: config, message: message, onDone: onDone, priority: priority);
         }
 
         private static async Task RunAskFireAndForgetAsync(
@@ -165,45 +198,81 @@ namespace CoreAI.Ai
             string message,
             Action<string> onDone,
             int priority,
-            SynchronizationContext callbackContext)
+            SynchronizationContext callbackContext,
+            CancellationToken cancellationToken)
         {
             try
             {
-                string result = await AskAsync(config, message, priority);
-                if (onDone == null)
+                string result = await AskAsync(config: config, message: message, priority: priority,
+                    cancellationToken: cancellationToken);
+                if (onDone == null || cancellationToken.IsCancellationRequested) return;
+
+                if (result == null)
                 {
+                    Log.Instance.Warn(message: $"AskWithCallback for agent '{config.RoleId}' got no answer; the " +
+                                               "callback is not called for a failed turn.", tag: LogTag.Llm);
                     return;
                 }
 
                 if (callbackContext != null)
-                {
-                    callbackContext.Post(state => onDone((string)state), result);
-                }
+                    callbackContext.Post(state =>
+                    {
+                        // WHY: the owner may be destroyed between the post and this run.
+                        if (!cancellationToken.IsCancellationRequested) onDone(obj: (string)state);
+                    }, state: result);
                 else
-                {
-                    onDone(result);
-                }
+                    onDone(obj: result);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                // WHY: the caller's lifetime ended; there is nobody left to tell.
             }
             catch (Exception ex)
             {
-                Log.Instance.Error($"AskWithCallback failed for agent '{config.RoleId}': {ex}", LogTag.Llm);
+                Log.Instance.Error(message: $"AskWithCallback failed for agent '{config.RoleId}': {ex}",
+                    tag: LogTag.Llm);
             }
         }
 
-        /// <summary>
-        /// Clears persisted chat history for this agent role when a memory store is registered.
-        /// </summary>
+        /// <summary>Clears the persisted chat history of this agent role.</summary>
+        public static void ClearChatHistory(this AgentConfig config)
+        {
+            if (CoreAIAgent.MemoryStore == null)
+            {
+                Log.Instance.Warn(message: "Cannot clear memory: CoreAIAgent.MemoryStore is not initialized.",
+                    tag: LogTag.Memory);
+                return;
+            }
+
+            CoreAIAgent.MemoryStore.ClearChatHistory(roleId: config.RoleId);
+        }
+
+        /// <summary>Clears the long-term memory of this agent role.</summary>
+        public static void ClearLongTermMemory(this AgentConfig config)
+        {
+            if (CoreAIAgent.MemoryStore == null)
+            {
+                Log.Instance.Warn(message: "Cannot clear memory: CoreAIAgent.MemoryStore is not initialized.",
+                    tag: LogTag.Memory);
+                return;
+            }
+
+            CoreAIAgent.MemoryStore.Clear(roleId: config.RoleId);
+        }
+
+        /// <summary>Clears either or both stores of this agent role when a memory store is registered.</summary>
+        public static void ClearContext(this AgentConfig config, bool clearChatHistory = true,
+            bool clearLongTermMemory = true)
+        {
+            if (clearChatHistory) config.ClearChatHistory();
+            if (clearLongTermMemory) config.ClearLongTermMemory();
+        }
+
+        /// <summary>Clears both stores; use <see cref="ClearContext"/> to name what should be cleared.</summary>
+        [Obsolete(message: "Use ClearContext, ClearChatHistory or ClearLongTermMemory.")]
         public static void ClearMemory(this AgentConfig config)
         {
-            if (CoreAIAgent.MemoryStore != null)
-            {
-                CoreAIAgent.MemoryStore.ClearChatHistory(config.RoleId);
-            }
-            else
-            {
-                Log.Instance.Warn("Cannot clear memory: CoreAIAgent.MemoryStore is not initialized.",
-                    LogTag.Memory);
-            }
+            config.ClearContext(clearChatHistory: true, clearLongTermMemory: true);
         }
     }
 
@@ -218,32 +287,119 @@ namespace CoreAI.Ai
         private sealed class PolicySlots
         {
             public readonly object Sync = new();
-            public readonly Dictionary<string, Task> Active = new(StringComparer.Ordinal);
+            public readonly Dictionary<string, Task> Active = new(comparer: StringComparer.Ordinal);
         }
 
         private static readonly ConditionalWeakTable<AgentMemoryPolicy, PolicySlots> Tables = new();
+
+        private static readonly object PendingSync = new();
+        private static readonly List<AgentConfig> PendingConfigs = new();
+
+        /// <summary>Number of configs built before CoreAI started and not applied yet.</summary>
+        internal static int PendingCount
+        {
+            get
+            {
+                lock (PendingSync)
+                {
+                    return PendingConfigs.Count;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Queues a config built while no global policy existed; a later config for the same role replaces it.
+        /// </summary>
+        internal static void QueuePending(AgentConfig config)
+        {
+            string roleId = config?.RoleId?.Trim();
+            if (string.IsNullOrEmpty(value: roleId)) return;
+
+            lock (PendingSync)
+            {
+                PendingConfigs.RemoveAll(queued =>
+                    string.Equals(a: queued.RoleId?.Trim(), b: roleId, comparisonType: StringComparison.Ordinal));
+                PendingConfigs.Add(item: config);
+            }
+        }
+
+        /// <summary>True when a config for <paramref name="roleId"/> is waiting for CoreAI to start.</summary>
+        internal static bool IsPending(string roleId)
+        {
+            string trimmed = roleId?.Trim();
+            if (string.IsNullOrEmpty(value: trimmed)) return false;
+
+            lock (PendingSync)
+            {
+                foreach (AgentConfig queued in PendingConfigs)
+                    if (string.Equals(a: queued.RoleId?.Trim(), b: trimmed, comparisonType: StringComparison.Ordinal))
+                        return true;
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// Applies and clears the queue in build order. A config that fails to apply is logged and skipped, so
+        /// one broken agent cannot stop CoreAI's initialisation or the agents queued after it.
+        /// </summary>
+        internal static int ApplyPending(AgentMemoryPolicy policy)
+        {
+            List<AgentConfig> batch;
+            lock (PendingSync)
+            {
+                if (PendingConfigs.Count == 0) return 0;
+
+                batch = new List<AgentConfig>(collection: PendingConfigs);
+                PendingConfigs.Clear();
+            }
+
+            int applied = 0;
+            foreach (AgentConfig config in batch)
+                try
+                {
+                    config.ApplyToPolicy(policy: policy);
+                    applied++;
+                }
+                catch (Exception ex)
+                {
+                    (Log.Instance ?? NullLog.Instance).Error(
+                        message: $"[AgentBuilder:{config.RoleId}] The agent built before CoreAI started could not be " +
+                                 $"registered: {ex.GetType().Name}: {ex.Message}",
+                        tag: LogTag.Core);
+                }
+
+            return applied;
+        }
+
+        /// <summary>Drops every queued config.</summary>
+        internal static void ClearPending()
+        {
+            lock (PendingSync)
+            {
+                PendingConfigs.Clear();
+            }
+        }
 
         public static Task EnsureReadyAsync(AgentMemoryPolicy policy, AgentConfig config,
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return policy.HasRole(config.RoleId)
+            return policy.HasRole(roleId: config.RoleId)
                 ? Task.CompletedTask
-                : EnsureReadySlowAsync(policy, config, cancellationToken);
+                : EnsureReadySlowAsync(policy: policy, config: config, cancellationToken: cancellationToken);
         }
 
         public static async Task ApplyReplacementAsync(AgentMemoryPolicy policy, AgentConfig config,
             CancellationToken cancellationToken)
         {
             string roleId = config.RoleId;
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                throw new InvalidOperationException("Role id is missing. Provide RoleId in AgentBuilder.");
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId))
+                throw new InvalidOperationException(message: "Role id is missing. Provide RoleId in AgentBuilder.");
 
             roleId = roleId.Trim();
             cancellationToken.ThrowIfCancellationRequested();
-            PolicySlots table = Tables.GetValue(policy, _ => new PolicySlots());
+            PolicySlots table = Tables.GetValue(key: policy, _ => new PolicySlots());
             while (true)
             {
                 TaskCompletionSource<bool> owned = null;
@@ -251,11 +407,11 @@ namespace CoreAI.Ai
                 lock (table.Sync)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (!table.Active.TryGetValue(roleId, out prior))
+                    if (!table.Active.TryGetValue(key: roleId, value: out prior))
                     {
                         owned = new TaskCompletionSource<bool>(
-                            TaskCreationOptions.RunContinuationsAsynchronously);
-                        table.Active.Add(roleId, owned.Task);
+                            creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+                        table.Active.Add(key: roleId, value: owned.Task);
                     }
                 }
 
@@ -263,14 +419,15 @@ namespace CoreAI.Ai
                 {
                     // WHY: Once ownership is published, all exits must settle and remove it,
                     // including cancellation between acquisition and preparation.
-                    await PublishOwnedAsync(table, roleId, owned, config, policy, cancellationToken);
+                    await PublishOwnedAsync(table: table, roleId: roleId, owned: owned, config: config, policy: policy,
+                        cancellationToken: cancellationToken);
                     await owned.Task;
                     return;
                 }
 
                 try
                 {
-                    await AwaitSharedAsync(prior, cancellationToken);
+                    await AwaitSharedAsync(shared: prior, cancellationToken: cancellationToken);
                 }
                 catch (Exception)
                 {
@@ -284,34 +441,30 @@ namespace CoreAI.Ai
             CancellationToken cancellationToken)
         {
             string roleId = config.RoleId.Trim();
-            PolicySlots table = Tables.GetValue(policy, _ => new PolicySlots());
+            PolicySlots table = Tables.GetValue(key: policy, _ => new PolicySlots());
             TaskCompletionSource<bool> owned = null;
             Task shared;
             lock (table.Sync)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (policy.HasRole(roleId))
-                {
-                    return Task.CompletedTask;
-                }
+                if (policy.HasRole(roleId: roleId)) return Task.CompletedTask;
 
-                if (!table.Active.TryGetValue(roleId, out shared))
+                if (!table.Active.TryGetValue(key: roleId, value: out shared))
                 {
                     owned = new TaskCompletionSource<bool>(
-                        TaskCreationOptions.RunContinuationsAsynchronously);
+                        creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
                     shared = owned.Task;
-                    table.Active.Add(roleId, shared);
+                    table.Active.Add(key: roleId, value: shared);
                 }
             }
 
             if (owned != null)
-            {
                 // WHY: Shared hydration outlives any individual waiter, including its initiator.
                 // This runner catches all failures; the shared completion exposes them to waiters.
-                _ = PublishOwnedAsync(table, roleId, owned, config, policy, CancellationToken.None);
-            }
+                _ = PublishOwnedAsync(table: table, roleId: roleId, owned: owned, config: config, policy: policy,
+                    cancellationToken: CancellationToken.None);
 
-            return AwaitSharedAsync(shared, cancellationToken);
+            return AwaitSharedAsync(shared: shared, cancellationToken: cancellationToken);
         }
 
         private static async Task PublishOwnedAsync(PolicySlots table, string roleId,
@@ -322,7 +475,7 @@ namespace CoreAI.Ai
             try
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                await config.PublishPreparedAsync(policy, cancellationToken);
+                await config.PublishPreparedAsync(policy: policy, cancellationToken: cancellationToken);
             }
             catch (Exception ex)
             {
@@ -334,26 +487,24 @@ namespace CoreAI.Ai
                 {
                     // WHY: Remove and settle in one critical section. No waiter can acquire a
                     // detached slot, and completed role ids consume no registration-table entries.
-                    if (table.Active.TryGetValue(roleId, out Task current) &&
-                        ReferenceEquals(current, owned.Task))
-                    {
-                        table.Active.Remove(roleId);
-                    }
+                    if (table.Active.TryGetValue(key: roleId, value: out Task current) &&
+                        ReferenceEquals(objA: current, objB: owned.Task))
+                        table.Active.Remove(key: roleId);
 
                     if (failure is OperationCanceledException canceled)
                     {
-                        owned.TrySetCanceled(canceled.CancellationToken);
+                        owned.TrySetCanceled(cancellationToken: canceled.CancellationToken);
                     }
                     else if (failure != null)
                     {
-                        owned.TrySetException(failure);
+                        owned.TrySetException(exception: failure);
                         // WHY: All waiters may have canceled; observe without consuming the
                         // failure, which still propagates to every remaining shared waiter.
                         _ = owned.Task.Exception;
                     }
                     else
                     {
-                        owned.TrySetResult(true);
+                        owned.TrySetResult(result: true);
                     }
                 }
             }
@@ -381,11 +532,13 @@ namespace CoreAI.Ai
                 : TaskScheduler.Default;
             TaskCompletionSource<bool> settled = new();
             using (cancellationToken.Register(
-                state => ((TaskCompletionSource<bool>)state).TrySetResult(true), settled, false))
+                       state => ((TaskCompletionSource<bool>)state).TrySetResult(result: true), state: settled,
+                       useSynchronizationContext: false))
             {
                 _ = shared.ContinueWith(
-                    (_, state) => ((TaskCompletionSource<bool>)state).TrySetResult(true),
-                    settled, CancellationToken.None, TaskContinuationOptions.None, continuationScheduler);
+                    (_, state) => ((TaskCompletionSource<bool>)state).TrySetResult(result: true),
+                    state: settled, cancellationToken: CancellationToken.None,
+                    continuationOptions: TaskContinuationOptions.None, scheduler: continuationScheduler);
                 await settled.Task;
                 cancellationToken.ThrowIfCancellationRequested();
                 await shared;

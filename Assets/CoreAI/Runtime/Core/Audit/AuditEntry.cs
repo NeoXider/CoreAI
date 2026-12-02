@@ -94,10 +94,10 @@ namespace CoreAI.Audit
         [JsonIgnore]
         public string Hash { get; }
 
-        [JsonProperty("prevHash")]
+        [JsonProperty(propertyName: "prevHash")]
         private string PrevHashForSerialization => PrevHash;
 
-        [JsonProperty("hash")]
+        [JsonProperty(propertyName: "hash")]
         private string HashForSerialization => Hash;
 
         /// <summary>
@@ -108,25 +108,25 @@ namespace CoreAI.Audit
         public AuditEntry WithHash(string hash)
         {
             return new AuditEntry(
-                Seq,
-                Kind,
-                TraceId,
-                Actor,
-                Model,
-                PromptHash,
-                ToolName,
-                Args,
-                PolicyDecision,
-                Result,
-                ResultDetail,
-                DurationMs,
-                WorldDiff,
-                RollbackHandle,
-                PrevHash,
-                hash,
-                SourceTag,
-                Ts,
-                Role);
+                seq: Seq,
+                kind: Kind,
+                traceId: TraceId,
+                actor: Actor,
+                model: Model,
+                promptHash: PromptHash,
+                toolName: ToolName,
+                args: Args,
+                policyDecision: PolicyDecision,
+                result: Result,
+                resultDetail: ResultDetail,
+                durationMs: DurationMs,
+                worldDiff: WorldDiff,
+                rollbackHandle: RollbackHandle,
+                prevHash: PrevHash,
+                hash: hash,
+                sourceTag: SourceTag,
+                ts: Ts,
+                role: Role);
         }
 
         public static AuditEntry ForToolCall(
@@ -144,18 +144,18 @@ namespace CoreAI.Audit
             string role = "")
         {
             return new AuditEntry(
-                seq,
-                AuditEntryKind.ToolCall,
-                traceId,
-                actor,
-                model,
-                promptHash,
-                toolName,
-                args,
-                policyDecision,
-                result,
-                resultDetail,
-                durationMs,
+                seq: seq,
+                kind: AuditEntryKind.ToolCall,
+                traceId: traceId,
+                actor: actor,
+                model: model,
+                promptHash: promptHash,
+                toolName: toolName,
+                args: args,
+                policyDecision: policyDecision,
+                result: result,
+                resultDetail: resultDetail,
+                durationMs: durationMs,
                 role: role);
         }
 
@@ -172,10 +172,10 @@ namespace CoreAI.Audit
             string role = "")
         {
             return new AuditEntry(
-                seq,
-                AuditEntryKind.WorldMutation,
-                traceId,
-                actor,
+                seq: seq,
+                kind: AuditEntryKind.WorldMutation,
+                traceId: traceId,
+                actor: actor,
                 toolName: commandTypeId,
                 args: jsonPayload,
                 policyDecision: success ? "allowed" : "failed",
@@ -197,12 +197,12 @@ namespace CoreAI.Audit
             string role = "")
         {
             return new AuditEntry(
-                seq,
-                AuditEntryKind.LlmRequest,
-                traceId,
-                actor,
-                model,
-                promptHash,
+                seq: seq,
+                kind: AuditEntryKind.LlmRequest,
+                traceId: traceId,
+                actor: actor,
+                model: model,
+                promptHash: promptHash,
                 args: $"{{\"routingProfile\":\"{routingProfileId}\",\"streaming\":{streaming}}}",
                 policyDecision: "started",
                 result: "pending",
@@ -220,12 +220,12 @@ namespace CoreAI.Audit
             string role = "")
         {
             return new AuditEntry(
-                seq,
-                AuditEntryKind.LlmResponse,
-                traceId,
-                actor,
-                model,
-                promptHash,
+                seq: seq,
+                kind: AuditEntryKind.LlmResponse,
+                traceId: traceId,
+                actor: actor,
+                model: model,
+                promptHash: promptHash,
                 policyDecision: success ? "completed" : "failed",
                 result: success ? "ok" : "error",
                 resultDetail: error,
@@ -240,10 +240,10 @@ namespace CoreAI.Audit
         public static AuditEntry ForChainReset(long seq, string actor, string reason)
         {
             return new AuditEntry(
-                seq,
-                AuditEntryKind.ChainReset,
-                "",
-                actor,
+                seq: seq,
+                kind: AuditEntryKind.ChainReset,
+                traceId: "",
+                actor: actor,
                 policyDecision: "reset",
                 result: "error",
                 resultDetail: reason ?? "");
@@ -257,10 +257,10 @@ namespace CoreAI.Audit
         public static AuditEntry ForRotationMarker(long seq, string actor, string prevHash)
         {
             return new AuditEntry(
-                seq,
-                AuditEntryKind.RotationMarker,
-                "",
-                actor,
+                seq: seq,
+                kind: AuditEntryKind.RotationMarker,
+                traceId: "",
+                actor: actor,
                 policyDecision: "rotated",
                 result: "ok",
                 prevHash: prevHash);
@@ -275,12 +275,12 @@ namespace CoreAI.Audit
             string previousFileHash)
         {
             return new AuditEntry(
-                seq,
-                AuditEntryKind.RotationAnchor,
-                "",
-                actor,
+                seq: seq,
+                kind: AuditEntryKind.RotationAnchor,
+                traceId: "",
+                actor: actor,
                 toolName: previousFileName ?? "",
-                args: JsonConvert.SerializeObject(new
+                args: JsonConvert.SerializeObject(value: new
                     { previousFile = previousFileName ?? "", previousHash = previousFileHash ?? "" }),
                 policyDecision: "anchored",
                 result: "ok",
@@ -294,10 +294,10 @@ namespace CoreAI.Audit
         public static AuditEntry ForQueueDropped(long seq, string actor, long droppedCount)
         {
             return new AuditEntry(
-                seq,
-                AuditEntryKind.QueueDropped,
-                "",
-                actor,
+                seq: seq,
+                kind: AuditEntryKind.QueueDropped,
+                traceId: "",
+                actor: actor,
                 policyDecision: "backpressure",
                 result: "dropped",
                 resultDetail: $"entries dropped: {droppedCount}");

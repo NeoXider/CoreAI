@@ -22,74 +22,69 @@ namespace CoreAI.Tests.PlayMode
         {
             yield return null;
 
-            string id = Guid.NewGuid().ToString("N");
+            string id = Guid.NewGuid().ToString(format: "N");
             string parentName = $"ParentSpace_{id}";
             string localChildName = $"LocalChild_{id}";
             string worldChildName = $"WorldChild_{id}";
             string secondParentName = $"SecondParentSpace_{id}";
-            GameObject parent = new(parentName);
-            parent.transform.position = new Vector3(10f, 0f, 0f);
-            parent.transform.rotation = Quaternion.Euler(0f, 90f, 0f);
-            GameObject secondParent = new(secondParentName);
-            secondParent.transform.position = new Vector3(-5f, 3f, 7f);
-            secondParent.transform.rotation = Quaternion.Euler(0f, 120f, 0f);
+            GameObject parent = new(name: parentName);
+            parent.transform.position = new Vector3(x: 10f, y: 0f, z: 0f);
+            parent.transform.rotation = Quaternion.Euler(x: 0f, y: 90f, z: 0f);
+            GameObject secondParent = new(name: secondParentName);
+            secondParent.transform.position = new Vector3(x: -5f, y: 3f, z: 7f);
+            secondParent.transform.rotation = Quaternion.Euler(x: 0f, y: 120f, z: 0f);
 
             CoreAiWorldCommandExecutor executor =
-                new(GameLoggerUnscopedFallback.Instance, null, allowPrimitives: true);
+                new(logger: GameLoggerUnscopedFallback.Instance, prefabRegistry: null, allowPrimitives: true);
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            WorldLlmTool tool = new(executor, settings, GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor, settings: settings,
+                logger: GameLoggerUnscopedFallback.Instance);
             GameObject localChild = null;
             GameObject worldChild = null;
 
             try
             {
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("spawn", prefabKey: "cube",
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "spawn", prefabKey: "cube",
                     targetName: localChildName, x: 1f, y: 2f, z: 3f, stringValue: parentName));
-                localChild = GameObject.Find(localChildName);
-                Assert.IsNotNull(localChild);
-                Assert.AreSame(parent.transform, localChild.transform.parent);
-                AssertVector3(new Vector3(1f, 2f, 3f), localChild.transform.localPosition,
-                    "default parent-local spawn position");
+                localChild = GameObject.Find(name: localChildName);
+                Assert.IsNotNull(anObject: localChild);
+                Assert.AreSame(expected: parent.transform, actual: localChild.transform.parent);
+                AssertVector3(expected: new Vector3(x: 1f, y: 2f, z: 3f), actual: localChild.transform.localPosition,
+                    label: "default parent-local spawn position");
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("spawn", prefabKey: "cube",
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "spawn", prefabKey: "cube",
                     targetName: worldChildName, x: 1f, y: 2f, z: 3f, fy: 15f, stringValue: parentName,
                     worldPositionStays: true));
-                worldChild = GameObject.Find(worldChildName);
-                Assert.IsNotNull(worldChild);
-                Assert.AreSame(parent.transform, worldChild.transform.parent);
-                AssertVector3(new Vector3(1f, 2f, 3f), worldChild.transform.position,
-                    "world-preserving spawn position");
-                Assert.AreEqual(15f, worldChild.transform.eulerAngles.y, 0.01f);
+                worldChild = GameObject.Find(name: worldChildName);
+                Assert.IsNotNull(anObject: worldChild);
+                Assert.AreSame(expected: parent.transform, actual: worldChild.transform.parent);
+                AssertVector3(expected: new Vector3(x: 1f, y: 2f, z: 3f), actual: worldChild.transform.position,
+                    label: "world-preserving spawn position");
+                Assert.AreEqual(expected: 15f, actual: worldChild.transform.eulerAngles.y, delta: 0.01f);
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("change", targetName: localChildName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "change", targetName: localChildName,
                     x: 2f, y: 0.5f, z: -1f, fy: 30f, stringValue: parentName));
-                AssertVector3(new Vector3(2f, 0.5f, -1f), localChild.transform.localPosition,
-                    "default parent-local change position");
-                Assert.AreEqual(30f, localChild.transform.localEulerAngles.y, 0.01f);
+                AssertVector3(expected: new Vector3(x: 2f, y: 0.5f, z: -1f), actual: localChild.transform.localPosition,
+                    label: "default parent-local change position");
+                Assert.AreEqual(expected: 30f, actual: localChild.transform.localEulerAngles.y, delta: 0.01f);
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("change", targetName: worldChildName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "change", targetName: worldChildName,
                     x: -2f, y: 4f, z: 6f, fy: 25f, stringValue: secondParentName,
                     worldPositionStays: true));
-                Assert.AreSame(secondParent.transform, worldChild.transform.parent);
-                AssertVector3(new Vector3(-2f, 4f, 6f), worldChild.transform.position,
-                    "world-preserving change position");
-                Assert.AreEqual(25f, worldChild.transform.eulerAngles.y, 0.01f);
+                Assert.AreSame(expected: secondParent.transform, actual: worldChild.transform.parent);
+                AssertVector3(expected: new Vector3(x: -2f, y: 4f, z: 6f), actual: worldChild.transform.position,
+                    label: "world-preserving change position");
+                Assert.AreEqual(expected: 25f, actual: worldChild.transform.eulerAngles.y, delta: 0.01f);
             }
             finally
             {
-                if (localChild != null)
-                {
-                    UnityEngine.Object.Destroy(localChild);
-                }
+                if (localChild != null) UnityEngine.Object.Destroy(obj: localChild);
 
-                if (worldChild != null)
-                {
-                    UnityEngine.Object.Destroy(worldChild);
-                }
+                if (worldChild != null) UnityEngine.Object.Destroy(obj: worldChild);
 
-                UnityEngine.Object.Destroy(parent);
-                UnityEngine.Object.Destroy(secondParent);
-                UnityEngine.Object.Destroy(settings);
+                UnityEngine.Object.Destroy(obj: parent);
+                UnityEngine.Object.Destroy(obj: secondParent);
+                UnityEngine.Object.Destroy(obj: settings);
             }
         }
 
@@ -98,7 +93,7 @@ namespace CoreAI.Tests.PlayMode
         {
             yield return null;
 
-            string id = Guid.NewGuid().ToString("N");
+            string id = Guid.NewGuid().ToString(format: "N");
             string childName = $"CoreAiWorldCommandChild_{id}";
             string parentName = $"CoreAiWorldCommandParent_{id}";
             string secondParentName = $"CoreAiWorldCommandSecondParent_{id}";
@@ -107,137 +102,169 @@ namespace CoreAI.Tests.PlayMode
             string searchPattern = $"CoreAiWorldCommand";
 
             CoreAiWorldCommandExecutor executor =
-                new(GameLoggerUnscopedFallback.Instance, null, allowPrimitives: true);
-            GameObject parent = new(parentName);
-            GameObject secondParent = new(secondParentName);
-            GameObject textObject = new(textName);
+                new(logger: GameLoggerUnscopedFallback.Instance, prefabRegistry: null, allowPrimitives: true);
+            GameObject parent = new(name: parentName);
+            GameObject secondParent = new(name: secondParentName);
+            GameObject textObject = new(name: textName);
             TextMesh textMesh = textObject.AddComponent<TextMesh>();
-            GameObject soundObject = new(soundName);
+            GameObject soundObject = new(name: soundName);
             AudioSource audioSource = soundObject.AddComponent<AudioSource>();
-            audioSource.clip = AudioClip.Create("ding", 64, 1, 8000, false);
+            audioSource.clip = AudioClip.Create(name: "ding", lengthSamples: 64, channels: 1, frequency: 8000,
+                stream: false);
             GameObject child = null;
 
             try
             {
                 CoreAiWorldCommandEnvelope spawn = CoreAiWorldCommandEnvelope.Spawn(
-                    "cube",
-                    childName,
-                    new Vector3(2.5f, 1.25f, -3.75f),
-                    new Vector3(10f, 45f, 15f),
-                    1f,
-                    new Vector3(1.25f, 2.5f, 0.75f));
+                    prefabKeyOrName: "cube",
+                    targetName: childName,
+                    pos: new Vector3(x: 2.5f, y: 1.25f, z: -3.75f),
+                    eulerAngles: new Vector3(x: 10f, y: 45f, z: 15f),
+                    uniformScale: 1f,
+                    nonUniformScale: new Vector3(x: 1.25f, y: 2.5f, z: 0.75f));
 
-                AssertExecute(executor, spawn, "spawn");
+                AssertExecute(executor: executor, envelope: spawn, label: "spawn");
                 yield return null;
 
-                child = GameObject.Find(childName);
-                Assert.IsNotNull(child);
-                Assert.IsNotNull(child.GetComponent<Renderer>());
-                AssertVector3(new Vector3(2.5f, 1.25f, -3.75f), child.transform.position, "spawn position");
+                child = GameObject.Find(name: childName);
+                Assert.IsNotNull(anObject: child);
+                Assert.IsNotNull(anObject: child.GetComponent<Renderer>());
+                AssertVector3(expected: new Vector3(x: 2.5f, y: 1.25f, z: -3.75f), actual: child.transform.position,
+                    label: "spawn position");
                 Assert.LessOrEqual(
-                    Quaternion.Angle(Quaternion.Euler(10f, 45f, 15f), child.transform.rotation),
-                    0.01f,
-                    "spawn rotation");
-                AssertVector3(new Vector3(1.25f, 2.5f, 0.75f), child.transform.localScale, "spawn scale");
+                    arg1: Quaternion.Angle(a: Quaternion.Euler(x: 10f, y: 45f, z: 15f), b: child.transform.rotation),
+                    arg2: 0.01f,
+                    message: "spawn rotation");
+                AssertVector3(expected: new Vector3(x: 1.25f, y: 2.5f, z: 0.75f), actual: child.transform.localScale,
+                    label: "spawn scale");
 
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.SetColor(childName, "#3366ff"), "set_color");
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.SetColor(targetName: childName, htmlColor: "#3366ff"),
+                    label: "set_color");
 
                 Rigidbody rigidbody = child.AddComponent<Rigidbody>();
                 rigidbody.useGravity = false;
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.ApplyForce(childName, new Vector3(0f, 2f, 0f)),
-                    "apply_force");
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.SetVelocity(childName, new Vector3(1f, 2f, 3f)),
-                    "set_velocity");
-                AssertVector3(new Vector3(1f, 2f, 3f), rigidbody.linearVelocity, "set_velocity velocity");
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.ApplyForce(targetName: childName,
+                        force: new Vector3(x: 0f, y: 2f, z: 0f)),
+                    label: "apply_force");
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.SetVelocity(targetName: childName,
+                        velocity: new Vector3(x: 1f, y: 2f, z: 3f)),
+                    label: "set_velocity");
+                AssertVector3(expected: new Vector3(x: 1f, y: 2f, z: 3f), actual: rigidbody.linearVelocity,
+                    label: "set_velocity velocity");
 
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.ShowText(textName, "Ready"), "show_text");
-                Assert.AreEqual("Ready", textMesh.text);
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.HidePanel(textName), "hide_panel");
-                Assert.IsFalse(textObject.activeSelf);
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.SetActive(textName, true), "set_active");
-                Assert.IsTrue(textObject.activeSelf);
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.ShowText(targetName: textName, text: "Ready"),
+                    label: "show_text");
+                Assert.AreEqual(expected: "Ready", actual: textMesh.text);
+                AssertExecute(executor: executor, envelope: CoreAiWorldCommandEnvelope.HidePanel(targetName: textName),
+                    label: "hide_panel");
+                Assert.IsFalse(condition: textObject.activeSelf);
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.SetActive(targetName: textName, active: true),
+                    label: "set_active");
+                Assert.IsTrue(condition: textObject.activeSelf);
 
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.PlaySound(soundName, "ding", 0.4f), "play_sound");
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.SetVolume(soundName, 0.25f), "set_volume");
-                Assert.AreEqual(0.25f, audioSource.volume, 0.001f);
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.PlaySound(targetName: soundName, clipName: "ding",
+                        volume: 0.4f), label: "play_sound");
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.SetVolume(targetName: soundName, volume: 0.25f),
+                    label: "set_volume");
+                Assert.AreEqual(expected: 0.25f, actual: audioSource.volume, delta: 0.001f);
 
                 Animation legacyAnimation = child.AddComponent<Animation>();
                 AnimationClip clip = new() { name = "Idle" };
                 clip.legacy = true;
-                legacyAnimation.AddClip(clip, "Idle");
+                legacyAnimation.AddClip(clip: clip, newName: "Idle");
                 legacyAnimation.clip = clip;
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.ListAnimations(childName), "list_animations");
-                Assert.That(executor.LastListedAnimations, Does.Contain("Idle"));
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.PlayAnimation(childName, "Idle"), "play_animation");
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.StopAnimation(childName), "stop_animation");
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.ListAnimations(targetName: childName),
+                    label: "list_animations");
+                Assert.That(actual: executor.LastListedAnimations, expression: Does.Contain(expected: "Idle"));
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.PlayAnimation(targetName: childName, animationName: "Idle"),
+                    label: "play_animation");
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.StopAnimation(targetName: childName), label: "stop_animation");
 
                 AssertExecute(
-                    executor,
-                    CoreAiWorldCommandEnvelope.SetScale(childName, 1f, new Vector3(0.5f, 3f, 1.5f)),
-                    "set_scale");
-                AssertVector3(new Vector3(0.5f, 3f, 1.5f), child.transform.localScale, "set_scale scale");
+                    executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.SetScale(targetName: childName, uniformScale: 1f,
+                        nonUniformScale: new Vector3(x: 0.5f, y: 3f, z: 1.5f)),
+                    label: "set_scale");
+                AssertVector3(expected: new Vector3(x: 0.5f, y: 3f, z: 1.5f), actual: child.transform.localScale,
+                    label: "set_scale scale");
 
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.Parent(childName, parentName), "parent");
-                Assert.AreSame(parent.transform, child.transform.parent);
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.Parent(childName: childName, parentName: parentName),
+                    label: "parent");
+                Assert.AreSame(expected: parent.transform, actual: child.transform.parent);
 
                 AssertExecute(
-                    executor,
-                    CoreAiWorldCommandEnvelope.Change(
-                        childName,
-                        new Vector3(0f, 8f, 0f),
-                        true,
-                        true,
-                        true,
-                        false,
-                        new Vector3(0f, 90f, 0f),
-                        true,
-                        false,
-                        true,
-                        false,
-                        0f,
-                        new Vector3(2f, 0f, 0f),
-                        true,
-                        secondParentName),
-                    "change");
-                Assert.AreEqual(0f, child.transform.position.x, 0.001f);
-                Assert.AreEqual(8f, child.transform.position.y, 0.001f);
-                Assert.AreEqual(-3.75f, child.transform.position.z, 0.001f);
-                Assert.AreEqual(90f, child.transform.eulerAngles.y, 0.01f);
-                Assert.AreEqual(2f, child.transform.localScale.x, 0.001f);
-                Assert.AreEqual(3f, child.transform.localScale.y, 0.001f);
-                Assert.AreSame(secondParent.transform, child.transform.parent);
+                    executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.Change(
+                        targetName: childName,
+                        pos: new Vector3(x: 0f, y: 8f, z: 0f),
+                        hasPosition: true,
+                        hasX: true,
+                        hasY: true,
+                        hasZ: false,
+                        eulerAngles: new Vector3(x: 0f, y: 90f, z: 0f),
+                        hasRotation: true,
+                        hasFx: false,
+                        hasFy: true,
+                        hasFz: false,
+                        uniformScale: 0f,
+                        nonUniformScale: new Vector3(x: 2f, y: 0f, z: 0f),
+                        hasScale: true,
+                        parentName: secondParentName),
+                    label: "change");
+                Assert.AreEqual(expected: 0f, actual: child.transform.position.x, delta: 0.001f);
+                Assert.AreEqual(expected: 8f, actual: child.transform.position.y, delta: 0.001f);
+                Assert.AreEqual(expected: -3.75f, actual: child.transform.position.z, delta: 0.001f);
+                Assert.AreEqual(expected: 90f, actual: child.transform.eulerAngles.y, delta: 0.01f);
+                Assert.AreEqual(expected: 2f, actual: child.transform.localScale.x, delta: 0.001f);
+                Assert.AreEqual(expected: 3f, actual: child.transform.localScale.y, delta: 0.001f);
+                Assert.AreSame(expected: secondParent.transform, actual: child.transform.parent);
 
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.ListObjects(searchPattern), "list_objects");
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.ListObjects(searchPattern: searchPattern),
+                    label: "list_objects");
                 List<Dictionary<string, object>> listed = executor.LastListedObjects;
-                Assert.That(listed.Select(o => o["name"] as string), Does.Contain(parentName));
-                Assert.That(listed.Select(o => o["name"] as string), Does.Contain(childName));
+                Assert.That(actual: listed.Select(o => o[key: "name"] as string),
+                    expression: Does.Contain(expected: parentName));
+                Assert.That(actual: listed.Select(o => o[key: "name"] as string),
+                    expression: Does.Contain(expected: childName));
 
-                Dictionary<string, object> listedParent = listed.Single(o => (string)o["name"] == parentName);
+                Dictionary<string, object> listedParent = listed.Single(o => (string)o[key: "name"] == parentName);
                 Dictionary<string, object> listedSecondParent =
-                    listed.Single(o => (string)o["name"] == secondParentName);
-                Assert.AreEqual(0, (int)listedParent["childCount"]);
-                Assert.AreEqual(1, (int)listedSecondParent["childCount"]);
+                    listed.Single(o => (string)o[key: "name"] == secondParentName);
+                Assert.AreEqual(expected: 0, actual: (int)listedParent[key: "childCount"]);
+                Assert.AreEqual(expected: 1, actual: (int)listedSecondParent[key: "childCount"]);
 
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.Parent(childName, "none"), "unparent");
-                Assert.IsNull(child.transform.parent);
+                AssertExecute(executor: executor,
+                    envelope: CoreAiWorldCommandEnvelope.Parent(childName: childName, parentName: "none"),
+                    label: "unparent");
+                Assert.IsNull(anObject: child.transform.parent);
 
-                AssertExecute(executor, CoreAiWorldCommandEnvelope.Destroy(childName), "destroy");
+                AssertExecute(executor: executor, envelope: CoreAiWorldCommandEnvelope.Destroy(targetName: childName),
+                    label: "destroy");
                 yield return null;
 
-                Assert.IsNull(GameObject.Find(childName));
+                Assert.IsNull(anObject: GameObject.Find(name: childName));
                 child = null;
             }
             finally
             {
-                if (child != null)
-                {
-                    UnityEngine.Object.Destroy(child);
-                }
+                if (child != null) UnityEngine.Object.Destroy(obj: child);
 
-                UnityEngine.Object.Destroy(parent);
-                UnityEngine.Object.Destroy(secondParent);
-                UnityEngine.Object.Destroy(textObject);
-                UnityEngine.Object.Destroy(soundObject);
+                UnityEngine.Object.Destroy(obj: parent);
+                UnityEngine.Object.Destroy(obj: secondParent);
+                UnityEngine.Object.Destroy(obj: textObject);
+                UnityEngine.Object.Destroy(obj: soundObject);
             }
         }
 
@@ -246,28 +273,30 @@ namespace CoreAI.Tests.PlayMode
         {
             yield return null;
 
-            string id = Guid.NewGuid().ToString("N");
+            string id = Guid.NewGuid().ToString(format: "N");
             string parentName = $"WorldToolParent_{id}";
             string blockName = $"WorldToolBlock_{id}";
             string textName = $"WorldToolText_{id}";
             string soundName = $"WorldToolSound_{id}";
 
             CoreAiWorldCommandExecutor executor =
-                new(GameLoggerUnscopedFallback.Instance, null, allowPrimitives: true);
+                new(logger: GameLoggerUnscopedFallback.Instance, prefabRegistry: null, allowPrimitives: true);
             CoreAISettingsAsset settings = ScriptableObject.CreateInstance<CoreAISettingsAsset>();
-            WorldLlmTool tool = new(executor, settings, GameLoggerUnscopedFallback.Instance);
-            GameObject parent = new(parentName);
-            GameObject textObject = new(textName);
+            WorldLlmTool tool = new(executor: executor, settings: settings,
+                logger: GameLoggerUnscopedFallback.Instance);
+            GameObject parent = new(name: parentName);
+            GameObject textObject = new(name: textName);
             textObject.AddComponent<TextMesh>();
-            GameObject soundObject = new(soundName);
+            GameObject soundObject = new(name: soundName);
             AudioSource audioSource = soundObject.AddComponent<AudioSource>();
-            audioSource.clip = AudioClip.Create("ping", 64, 1, 8000, false);
+            audioSource.clip = AudioClip.Create(name: "ping", lengthSamples: 64, channels: 1, frequency: 8000,
+                stream: false);
             GameObject block = null;
 
             try
             {
-                yield return ExecuteToolSuccess(tool.ExecuteAsync(
-                    "spawn",
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(
+                    action: "spawn",
                     targetName: blockName,
                     prefabKey: "cube",
                     x: 1f,
@@ -279,53 +308,59 @@ namespace CoreAI.Tests.PlayMode
                     scaleZ: 0.5f,
                     stringValue: parentName));
 
-                block = GameObject.Find(blockName);
-                Assert.IsNotNull(block);
-                Assert.AreSame(parent.transform, block.transform.parent);
-                AssertVector3(new Vector3(1f, 2f, 3f), block.transform.position, "tool spawn position");
-                AssertVector3(new Vector3(2f, 3f, 0.5f), block.transform.localScale, "tool spawn scale");
-                Assert.LessOrEqual(Quaternion.Angle(Quaternion.Euler(0f, 45f, 0f), block.transform.rotation), 0.01f);
+                block = GameObject.Find(name: blockName);
+                Assert.IsNotNull(anObject: block);
+                Assert.AreSame(expected: parent.transform, actual: block.transform.parent);
+                AssertVector3(expected: new Vector3(x: 1f, y: 2f, z: 3f), actual: block.transform.position,
+                    label: "tool spawn position");
+                AssertVector3(expected: new Vector3(x: 2f, y: 3f, z: 0.5f), actual: block.transform.localScale,
+                    label: "tool spawn scale");
+                Assert.LessOrEqual(
+                    arg1: Quaternion.Angle(a: Quaternion.Euler(x: 0f, y: 45f, z: 0f), b: block.transform.rotation),
+                    arg2: 0.01f);
 
                 Rigidbody rigidbody = block.AddComponent<Rigidbody>();
                 rigidbody.useGravity = false;
                 Animation legacyAnimation = block.AddComponent<Animation>();
                 AnimationClip clip = new() { name = "Idle" };
                 clip.legacy = true;
-                legacyAnimation.AddClip(clip, "Idle");
+                legacyAnimation.AddClip(clip: clip, newName: "Idle");
                 legacyAnimation.clip = clip;
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync(
-                    "change",
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(
+                    action: "change",
                     targetName: blockName,
                     x: 0f,
                     scaleY: 4f));
-                Assert.AreEqual(0f, block.transform.position.x, 0.001f);
-                Assert.AreEqual(2f, block.transform.position.y, 0.001f);
-                Assert.AreEqual(4f, block.transform.localScale.y, 0.001f);
+                Assert.AreEqual(expected: 0f, actual: block.transform.position.x, delta: 0.001f);
+                Assert.AreEqual(expected: 2f, actual: block.transform.position.y, delta: 0.001f);
+                Assert.AreEqual(expected: 4f, actual: block.transform.localScale.y, delta: 0.001f);
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("set_color", targetName: blockName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "set_color", targetName: blockName,
                     stringValue: "#44aa88"));
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("show_text", targetName: textName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "show_text", targetName: textName,
                     textToDisplay: "Complex world tool task"));
-                Assert.AreEqual("Complex world tool task", textObject.GetComponent<TextMesh>().text);
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("hide_panel", targetName: textName));
-                Assert.IsFalse(textObject.activeSelf);
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("set_active", targetName: textName));
-                Assert.IsTrue(textObject.activeSelf);
+                Assert.AreEqual(expected: "Complex world tool task", actual: textObject.GetComponent<TextMesh>().text);
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "hide_panel", targetName: textName));
+                Assert.IsFalse(condition: textObject.activeSelf);
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "set_active", targetName: textName));
+                Assert.IsTrue(condition: textObject.activeSelf);
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("play_sound", targetName: soundName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "play_sound", targetName: soundName,
                     stringValue: "ping", volume: 0.4f));
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("set_volume", targetName: soundName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "set_volume", targetName: soundName,
                     volume: 0.25f));
-                Assert.AreEqual(0.25f, audioSource.volume, 0.001f);
+                Assert.AreEqual(expected: 0.25f, actual: audioSource.volume, delta: 0.001f);
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("list_animations", targetName: blockName));
-                Assert.That(executor.LastListedAnimations, Does.Contain("Idle"));
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("play_animation", targetName: blockName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "list_animations",
+                    targetName: blockName));
+                Assert.That(actual: executor.LastListedAnimations, expression: Does.Contain(expected: "Idle"));
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "play_animation", targetName: blockName,
                     animationName: "Idle"));
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("stop_animation", targetName: blockName));
+                yield return ExecuteToolSuccess(
+                    task: tool.ExecuteAsync(action: "stop_animation", targetName: blockName));
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("apply_force", targetName: blockName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "apply_force", targetName: blockName,
                     fx: 0f, fy: 2f, fz: 0f));
                 // Rigidbody.AddForce(Impulse) queues into the physics engine's force accumulator and only
                 // lands in linearVelocity on the next FixedUpdate - unlike TrySetVelocity's direct
@@ -334,29 +369,29 @@ namespace CoreAI.Tests.PlayMode
                 // already lets a physics step slip in, so wait one out explicitly: otherwise the queued
                 // impulse can land AFTER set_velocity's assignment and silently add on top of it.
                 yield return new WaitForFixedUpdate();
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("set_velocity", targetName: blockName,
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "set_velocity", targetName: blockName,
                     fx: 1f, fy: 2f, fz: 3f));
-                AssertVector3(new Vector3(1f, 2f, 3f), rigidbody.linearVelocity, "tool set_velocity velocity");
+                AssertVector3(expected: new Vector3(x: 1f, y: 2f, z: 3f), actual: rigidbody.linearVelocity,
+                    label: "tool set_velocity velocity");
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("list_objects", stringValue: "WorldTool"));
-                Assert.That(executor.LastListedObjects.Select(o => o["name"] as string), Does.Contain(blockName));
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "list_objects",
+                    stringValue: "WorldTool"));
+                Assert.That(actual: executor.LastListedObjects.Select(o => o[key: "name"] as string),
+                    expression: Does.Contain(expected: blockName));
 
-                yield return ExecuteToolSuccess(tool.ExecuteAsync("destroy", targetName: blockName));
+                yield return ExecuteToolSuccess(task: tool.ExecuteAsync(action: "destroy", targetName: blockName));
                 yield return null;
-                Assert.IsNull(GameObject.Find(blockName));
+                Assert.IsNull(anObject: GameObject.Find(name: blockName));
                 block = null;
             }
             finally
             {
-                if (block != null)
-                {
-                    UnityEngine.Object.Destroy(block);
-                }
+                if (block != null) UnityEngine.Object.Destroy(obj: block);
 
-                UnityEngine.Object.Destroy(parent);
-                UnityEngine.Object.Destroy(textObject);
-                UnityEngine.Object.Destroy(soundObject);
-                UnityEngine.Object.Destroy(settings);
+                UnityEngine.Object.Destroy(obj: parent);
+                UnityEngine.Object.Destroy(obj: textObject);
+                UnityEngine.Object.Destroy(obj: soundObject);
+                UnityEngine.Object.Destroy(obj: settings);
             }
         }
 
@@ -365,40 +400,34 @@ namespace CoreAI.Tests.PlayMode
             CoreAiWorldCommandEnvelope envelope,
             string label)
         {
-            string json = JsonUtility.ToJson(envelope, false);
-            bool executed = executor.TryExecute(new ApplyAiGameCommand
+            string json = JsonUtility.ToJson(obj: envelope, prettyPrint: false);
+            bool executed = executor.TryExecute(cmd: new ApplyAiGameCommand
             {
                 CommandTypeId = AiGameCommandTypeIds.WorldCommand,
                 JsonPayload = json,
                 SourceTaskHint = $"playmode_{label}"
             });
 
-            Assert.IsTrue(executed, $"Expected world command '{label}' to execute. Json: {json}");
+            Assert.IsTrue(condition: executed, message: $"Expected world command '{label}' to execute. Json: {json}");
         }
 
         private static IEnumerator ExecuteToolSuccess(Task<string> task)
         {
-            while (!task.IsCompleted)
-            {
-                yield return null;
-            }
+            while (!task.IsCompleted) yield return null;
 
-            if (task.IsFaulted)
-            {
-                Assert.Fail(task.Exception?.GetBaseException().Message);
-            }
+            if (task.IsFaulted) Assert.Fail(message: task.Exception?.GetBaseException().Message);
 
             WorldLlmTool.WorldResult result =
-                JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(task.Result);
-            Assert.IsNotNull(result);
-            Assert.IsTrue(result.Success, result.Message);
+                JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: task.Result);
+            Assert.IsNotNull(anObject: result);
+            Assert.IsTrue(condition: result.Success, message: result.Message);
         }
 
         private static void AssertVector3(Vector3 expected, Vector3 actual, string label)
         {
-            Assert.AreEqual(expected.x, actual.x, 0.001f, $"{label}.x");
-            Assert.AreEqual(expected.y, actual.y, 0.001f, $"{label}.y");
-            Assert.AreEqual(expected.z, actual.z, 0.001f, $"{label}.z");
+            Assert.AreEqual(expected: expected.x, actual: actual.x, delta: 0.001f, message: $"{label}.x");
+            Assert.AreEqual(expected: expected.y, actual: actual.y, delta: 0.001f, message: $"{label}.y");
+            Assert.AreEqual(expected: expected.z, actual: actual.z, delta: 0.001f, message: $"{label}.z");
         }
     }
 }

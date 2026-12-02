@@ -25,8 +25,8 @@ namespace CoreAI.Ai
     /// </para>
     /// <para>
     /// The projection deliberately runs at prompt-build time rather than at write time: it then also
-    /// covers history persisted by older versions, and the on-disk encoding (which
-    /// <see cref="ConversationHistoryPruner"/> parses) keeps working unchanged.
+    /// covers history persisted by older versions, and the on-disk encoding keeps working unchanged. It is a pure
+    /// function of the stored text, so a message renders to the same bytes in every request.
     /// </para>
     /// <para>
     /// The transport role stays <c>user</c>. A real <c>tool</c> role is not an option here: on
@@ -53,8 +53,8 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string ForPrompt(string role, string content)
         {
-            return string.Equals(role, ToolHistoryRole, StringComparison.Ordinal)
-                ? ProjectBlock(content)
+            return string.Equals(a: role, b: ToolHistoryRole, comparisonType: StringComparison.Ordinal)
+                ? ProjectBlock(content: content)
                 : content;
         }
 
@@ -65,40 +65,35 @@ namespace CoreAI.Ai
         /// </summary>
         internal static string ProjectBlock(string content)
         {
-            if (string.IsNullOrWhiteSpace(content))
-            {
-                return content;
-            }
+            if (string.IsNullOrWhiteSpace(value: content)) return content;
 
-            string normalized = content.Replace("\r\n", "\n").Replace('\r', '\n');
-            string[] lines = normalized.Split('\n');
-            StringBuilder projected = new(normalized.Length + 32);
+            string normalized = content.Replace(oldValue: "\r\n", newValue: "\n").Replace(oldChar: '\r', newChar: '\n');
+            string[] lines = normalized.Split(separator: '\n');
+            StringBuilder projected = new(capacity: normalized.Length + 32);
             bool sawHeader = false;
             bool sawEntry = false;
             bool first = true;
             for (int i = 0; i < lines.Length; i++)
             {
                 string line = lines[i];
-                if (!sawHeader && string.Equals(line.Trim(), LegacyHeader, StringComparison.Ordinal))
+                if (!sawHeader && string.Equals(a: line.Trim(), b: LegacyHeader,
+                        comparisonType: StringComparison.Ordinal))
                 {
                     sawHeader = true;
                     continue;
                 }
 
-                if (!first)
-                {
-                    projected.Append('\n');
-                }
+                if (!first) projected.Append(value: '\n');
 
                 first = false;
-                if (TryProjectEntry(line, out string entry))
+                if (TryProjectEntry(line: line, entry: out string entry))
                 {
                     sawEntry = true;
-                    projected.Append(entry);
+                    projected.Append(value: entry);
                     continue;
                 }
 
-                projected.Append(line);
+                projected.Append(value: line);
             }
 
             return sawHeader || sawEntry ? projected.ToString() : content;
@@ -107,8 +102,7 @@ namespace CoreAI.Ai
         /// <summary>
         /// Recognizes one durable entry bullet and rewrites it as a key=value record.
         /// <para>
-        /// The recognition rules are the ones <see cref="ConversationHistoryPruner"/> already relies on,
-        /// and for the same reason: under the <c>Full</c> policy an entry is followed by INDENTED tool
+        /// The recognition rules exist for one reason: under the <c>Full</c> policy an entry is followed by INDENTED tool
         /// output that may itself contain lines like <c>  - foo: bar</c>. An entry is therefore a bullet
         /// at column 0 whose value starts with a known status token; anything else is payload.
         /// </para>
@@ -116,40 +110,26 @@ namespace CoreAI.Ai
         private static bool TryProjectEntry(string line, out string entry)
         {
             entry = null;
-            if (line.Length < 2 || line[0] != '-' || line[1] != ' ')
-            {
-                return false;
-            }
+            if (line.Length < 2 || line[index: 0] != '-' || line[index: 1] != ' ') return false;
 
             const int start = 2;
-            int colon = line.IndexOf(':', start);
-            if (colon <= start)
-            {
-                return false;
-            }
+            int colon = line.IndexOf(value: ':', startIndex: start);
+            if (colon <= start) return false;
 
-            string status = ReadStatus(line, colon + 1, out int statusEnd);
-            if (status == null)
-            {
-                return false;
-            }
+            string status = ReadStatus(line: line, index: colon + 1, statusEnd: out int statusEnd);
+            if (status == null) return false;
 
-            string name = line.Substring(start, colon - start).Trim();
-            if (name.Length == 0)
-            {
-                return false;
-            }
+            string name = line.Substring(startIndex: start, length: colon - start).Trim();
+            if (name.Length == 0) return false;
 
-            string detail = line.Substring(statusEnd).Trim();
-            StringBuilder sb = new(line.Length + 32);
-            sb.Append(EntryPrefix).Append("name=").Append(name);
-            sb.Append(" status=").Append(string.Equals(status, OkStatus, StringComparison.Ordinal)
-                ? OkStatus
-                : "failed");
-            if (detail.Length > 0)
-            {
-                sb.Append(" result=").Append(detail);
-            }
+            string detail = line.Substring(startIndex: statusEnd).Trim();
+            StringBuilder sb = new(capacity: line.Length + 32);
+            sb.Append(value: EntryPrefix).Append(value: "name=").Append(value: name);
+            sb.Append(value: " status=").Append(
+                value: string.Equals(a: status, b: OkStatus, comparisonType: StringComparison.Ordinal)
+                    ? OkStatus
+                    : "failed");
+            if (detail.Length > 0) sb.Append(value: " result=").Append(value: detail);
 
             entry = sb.ToString();
             return true;
@@ -161,18 +141,15 @@ namespace CoreAI.Ai
         /// </summary>
         private static string ReadStatus(string line, int index, out int statusEnd)
         {
-            while (index < line.Length && line[index] == ' ')
-            {
-                index++;
-            }
+            while (index < line.Length && line[index: index] == ' ') index++;
 
-            if (MatchesStatus(line, index, OkStatus))
+            if (MatchesStatus(line: line, index: index, token: OkStatus))
             {
                 statusEnd = index + OkStatus.Length;
                 return OkStatus;
             }
 
-            if (MatchesStatus(line, index, FailedStatus))
+            if (MatchesStatus(line: line, index: index, token: FailedStatus))
             {
                 statusEnd = index + FailedStatus.Length;
                 return FailedStatus;
@@ -185,13 +162,11 @@ namespace CoreAI.Ai
         private static bool MatchesStatus(string line, int index, string token)
         {
             if (index + token.Length > line.Length ||
-                string.CompareOrdinal(line, index, token, 0, token.Length) != 0)
-            {
+                string.CompareOrdinal(strA: line, indexA: index, strB: token, indexB: 0, length: token.Length) != 0)
                 return false;
-            }
 
             int after = index + token.Length;
-            return after == line.Length || line[after] == ' ';
+            return after == line.Length || line[index: after] == ' ';
         }
     }
 }

@@ -2,7 +2,6 @@ using System.Text;
 
 namespace CoreAI.CodeEditing
 {
-
     public static class VsCodePalette
     {
         public const string Comment = "#6A9955";
@@ -20,13 +19,16 @@ namespace CoreAI.CodeEditing
     {
         public static void AppendColored(StringBuilder builder, string text, string color)
         {
-            builder.Append("<color=");
-            builder.Append(color);
-            builder.Append('>');
-            builder.Append(Escape(text));
-            builder.Append("</color>");
+            builder.Append(value: "<color=");
+            builder.Append(value: color);
+            builder.Append(value: '>');
+            builder.Append(value: Escape(text: text));
+            builder.Append(value: "</color>");
         }
 
-        public static string Escape(string text) => text.Replace("&", "&​").Replace("<", "<​");
+        public static string Escape(string text)
+        {
+            return text.Replace(oldValue: "&", newValue: "&​").Replace(oldValue: "<", newValue: "<​");
+        }
     }
 }

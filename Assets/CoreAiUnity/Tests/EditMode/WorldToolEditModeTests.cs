@@ -25,254 +25,280 @@ namespace CoreAI.Tests.EditMode
         public void WorldLlmTool_CreateAIFunction_Basic()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
             AIFunction function = tool.CreateAIFunction();
 
-            Assert.IsNotNull(function);
-            Assert.AreEqual("world_command", function.Name);
+            Assert.IsNotNull(anObject: function);
+            Assert.AreEqual(expected: "world_command", actual: function.Name);
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_Spawn_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("spawn", prefabKey: "Enemy", targetName: "Enemy_1",
+            string resultJson = await tool.ExecuteAsync(action: "spawn", prefabKey: "Enemy", targetName: "Enemy_1",
                 x: 1f, y: 2f, z: 3f, scaleX: 2f, scaleY: 3f, scaleZ: 4f, stringValue: "Root");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
             CoreAiWorldCommandEnvelope envelope =
-                JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(executor.LastCommandJson);
+                JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(value: executor.LastCommandJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("spawn", result.Action);
-            Assert.AreEqual("spawn", envelope.action);
-            Assert.AreEqual("Enemy", envelope.prefabKeyOrName);
-            Assert.AreEqual("Enemy_1", envelope.targetName);
-            Assert.AreEqual(2f, envelope.scaleX);
-            Assert.AreEqual(3f, envelope.scaleY);
-            Assert.AreEqual(4f, envelope.scaleZ);
-            Assert.AreEqual("Root", envelope.stringValue);
-            Assert.IsFalse(envelope.worldPositionStays,
-                "Parented spawns should use local coordinates by default.");
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "spawn", actual: result.Action);
+            Assert.AreEqual(expected: "spawn", actual: envelope.action);
+            Assert.AreEqual(expected: "Enemy", actual: envelope.prefabKeyOrName);
+            Assert.AreEqual(expected: "Enemy_1", actual: envelope.targetName);
+            Assert.AreEqual(expected: 2f, actual: envelope.scaleX);
+            Assert.AreEqual(expected: 3f, actual: envelope.scaleY);
+            Assert.AreEqual(expected: 4f, actual: envelope.scaleZ);
+            Assert.AreEqual(expected: "Root", actual: envelope.stringValue);
+            Assert.IsFalse(condition: envelope.worldPositionStays,
+                message: "Parented spawns should use local coordinates by default.");
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_Change_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("change", targetName: "obj1", x: 0f, fy: 45f,
+            string resultJson = await tool.ExecuteAsync(action: "change", targetName: "obj1", x: 0f, fy: 45f,
                 scaleY: 2.5f, stringValue: "Root");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
             CoreAiWorldCommandEnvelope envelope =
-                JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(executor.LastCommandJson);
+                JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(value: executor.LastCommandJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("change", result.Action);
-            Assert.AreEqual("change", envelope.action);
-            Assert.AreEqual("obj1", envelope.targetName);
-            Assert.IsTrue(envelope.hasX);
-            Assert.IsFalse(envelope.hasY);
-            Assert.AreEqual(0f, envelope.x);
-            Assert.IsTrue(envelope.hasFy);
-            Assert.AreEqual(45f, envelope.fy);
-            Assert.AreEqual(2.5f, envelope.scaleY);
-            Assert.AreEqual("Root", envelope.stringValue);
-            Assert.IsFalse(envelope.worldPositionStays);
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "change", actual: result.Action);
+            Assert.AreEqual(expected: "change", actual: envelope.action);
+            Assert.AreEqual(expected: "obj1", actual: envelope.targetName);
+            Assert.IsTrue(condition: envelope.hasX);
+            Assert.IsFalse(condition: envelope.hasY);
+            Assert.AreEqual(expected: 0f, actual: envelope.x);
+            Assert.IsTrue(condition: envelope.hasFy);
+            Assert.AreEqual(expected: 45f, actual: envelope.fy);
+            Assert.AreEqual(expected: 2.5f, actual: envelope.scaleY);
+            Assert.AreEqual(expected: "Root", actual: envelope.stringValue);
+            Assert.IsFalse(condition: envelope.worldPositionStays);
 
-            await tool.ExecuteAsync("change", targetName: "obj1", stringValue: "OtherRoot",
+            await tool.ExecuteAsync(action: "change", targetName: "obj1", stringValue: "OtherRoot",
                 worldPositionStays: true);
-            envelope = JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(executor.LastCommandJson);
-            Assert.IsTrue(envelope.worldPositionStays,
-                "The model must be able to request world-space-preserving parenting explicitly.");
+            envelope = JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(value: executor.LastCommandJson);
+            Assert.IsTrue(condition: envelope.worldPositionStays,
+                message: "The model must be able to request world-space-preserving parenting explicitly.");
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_Destroy_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("destroy", targetName: "obj1");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "destroy", targetName: "obj1");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("destroy", result.Action);
-            Assert.IsTrue(executor.LastCommandJson.Contains("destroy"));
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "destroy", actual: result.Action);
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "destroy"));
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_SpawnWithoutPrefab_ReturnsError()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("spawn", targetName: "obj1", x: 0f, y: 0f, z: 0f);
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "spawn", targetName: "obj1", x: 0f, y: 0f, z: 0f);
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsFalse(result.Success);
-            Assert.IsTrue(result.Message.Contains("required") || result.Message.Contains("Missing"));
+            Assert.IsFalse(condition: result.Success);
+            Assert.IsTrue(condition: result.Message.Contains(value: "required") ||
+                                     result.Message.Contains(value: "Missing"));
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_UnknownAction_ReturnsError()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                new Infrastructure.Logging.NullGameLogger());
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: new Infrastructure.Logging.NullGameLogger());
 
-            string resultJson = await tool.ExecuteAsync("invalid_action");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "invalid_action");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsFalse(result.Success);
-            Assert.IsTrue(result.Message.Contains("Unknown action"));
+            Assert.IsFalse(condition: result.Success);
+            Assert.IsTrue(condition: result.Message.Contains(value: "Unknown action"));
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_PlayAnimation_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("play_animation", targetName: "enemy1", stringValue: "attack");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson =
+                await tool.ExecuteAsync(action: "play_animation", targetName: "enemy1", stringValue: "attack");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("play_animation", result.Action);
-            Assert.IsTrue(executor.LastCommandJson.Contains("play_animation"));
-            Assert.IsTrue(executor.LastCommandJson.Contains("attack"));
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "play_animation", actual: result.Action);
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "play_animation"));
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "attack"));
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_PlaySound_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("play_sound", targetName: "speaker1",
+            string resultJson = await tool.ExecuteAsync(action: "play_sound", targetName: "speaker1",
                 stringValue: "bell", volume: 0.35f);
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
             CoreAiWorldCommandEnvelope envelope =
-                JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(executor.LastCommandJson);
+                JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(value: executor.LastCommandJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("play_sound", result.Action);
-            Assert.AreEqual("play_sound", envelope.action);
-            Assert.AreEqual("speaker1", envelope.targetName);
-            Assert.AreEqual("bell", envelope.stringValue);
-            Assert.AreEqual(0.35f, envelope.floatValue, 0.0001f);
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "play_sound", actual: result.Action);
+            Assert.AreEqual(expected: "play_sound", actual: envelope.action);
+            Assert.AreEqual(expected: "speaker1", actual: envelope.targetName);
+            Assert.AreEqual(expected: "bell", actual: envelope.stringValue);
+            Assert.AreEqual(expected: 0.35f, actual: envelope.floatValue, delta: 0.0001f);
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_PlaySoundWithoutClip_ReturnsHelpfulError()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("play_sound", targetName: "speaker1");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "play_sound", targetName: "speaker1");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsFalse(result.Success);
-            Assert.AreEqual("play_sound", result.Action);
-            StringAssert.Contains("targetName", result.Message);
-            StringAssert.Contains("stringValue", result.Message);
-            Assert.IsNull(executor.LastCommandJson,
-                "Executor should not run when required audio-command args are missing.");
+            Assert.IsFalse(condition: result.Success);
+            Assert.AreEqual(expected: "play_sound", actual: result.Action);
+            StringAssert.Contains(expected: "targetName", actual: result.Message);
+            StringAssert.Contains(expected: "stringValue", actual: result.Message);
+            Assert.IsNull(anObject: executor.LastCommandJson,
+                message: "Executor should not run when required audio-command args are missing.");
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_SetVolume_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("set_volume", targetName: "speaker1", volume: 0.25f);
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "set_volume", targetName: "speaker1", volume: 0.25f);
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
             CoreAiWorldCommandEnvelope envelope =
-                JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(executor.LastCommandJson);
+                JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(value: executor.LastCommandJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("set_volume", result.Action);
-            Assert.AreEqual("set_volume", envelope.action);
-            Assert.AreEqual("speaker1", envelope.targetName);
-            Assert.AreEqual(0.25f, envelope.floatValue, 0.0001f);
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "set_volume", actual: result.Action);
+            Assert.AreEqual(expected: "set_volume", actual: envelope.action);
+            Assert.AreEqual(expected: "speaker1", actual: envelope.targetName);
+            Assert.AreEqual(expected: 0.25f, actual: envelope.floatValue, delta: 0.0001f);
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_LoadScene_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("load_scene", stringValue: "Level2");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "load_scene", stringValue: "Level2");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("load_scene", result.Action);
-            Assert.IsTrue(executor.LastCommandJson.Contains("load_scene"));
-            Assert.IsTrue(executor.LastCommandJson.Contains("Level2"));
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "load_scene", actual: result.Action);
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "load_scene"));
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "Level2"));
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_PublicActionSurface_ProducesCommands()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
             (string action, Func<Task<string>> execute)[] cases =
             {
-                ("spawn", () => tool.ExecuteAsync("spawn", prefabKey: "cube", targetName: "Block",
+                ("spawn", () => tool.ExecuteAsync(action: "spawn", prefabKey: "cube", targetName: "Block",
                     x: 1f, y: 2f, z: 3f, fx: 0f, fy: 45f, fz: 0f, scaleX: 2f, scaleY: 1f,
                     scaleZ: 0.5f, stringValue: "Root")),
-                ("change", () => tool.ExecuteAsync("change", targetName: "Block", x: 0f, fy: 90f,
+                ("change", () => tool.ExecuteAsync(action: "change", targetName: "Block", x: 0f, fy: 90f,
                     scaleY: 3f, stringValue: "Root2")),
-                ("set_color", () => tool.ExecuteAsync("set_color", targetName: "Block", stringValue: "#3366ff")),
-                ("destroy", () => tool.ExecuteAsync("destroy", targetName: "Block")),
-                ("load_scene", () => tool.ExecuteAsync("load_scene", stringValue: "Level2")),
-                ("reload_scene", () => tool.ExecuteAsync("reload_scene")),
-                ("set_active", () => tool.ExecuteAsync("set_active", targetName: "Block")),
-                ("play_animation", () => tool.ExecuteAsync("play_animation", targetName: "Block",
+                ("set_color",
+                    () => tool.ExecuteAsync(action: "set_color", targetName: "Block", stringValue: "#3366ff")),
+                ("destroy", () => tool.ExecuteAsync(action: "destroy", targetName: "Block")),
+                ("load_scene", () => tool.ExecuteAsync(action: "load_scene", stringValue: "Level2")),
+                ("reload_scene", () => tool.ExecuteAsync(action: "reload_scene")),
+                ("set_active", () => tool.ExecuteAsync(action: "set_active", targetName: "Block")),
+                ("play_animation", () => tool.ExecuteAsync(action: "play_animation", targetName: "Block",
                     animationName: "Idle")),
-                ("stop_animation", () => tool.ExecuteAsync("stop_animation", targetName: "Block")),
-                ("list_animations", () => tool.ExecuteAsync("list_animations", targetName: "Block")),
-                ("play_sound", () => tool.ExecuteAsync("play_sound", targetName: "Speaker", stringValue: "ping",
+                ("stop_animation", () => tool.ExecuteAsync(action: "stop_animation", targetName: "Block")),
+                ("list_animations", () => tool.ExecuteAsync(action: "list_animations", targetName: "Block")),
+                ("play_sound", () => tool.ExecuteAsync(action: "play_sound", targetName: "Speaker", stringValue: "ping",
                     volume: 0.4f)),
-                ("set_volume", () => tool.ExecuteAsync("set_volume", targetName: "Speaker", volume: 0.25f)),
-                ("show_text", () => tool.ExecuteAsync("show_text", targetName: "Panel", textToDisplay: "Ready")),
-                ("hide_panel", () => tool.ExecuteAsync("hide_panel", targetName: "Panel")),
-                ("apply_force", () => tool.ExecuteAsync("apply_force", targetName: "Block", fx: 1f, fy: 2f,
+                ("set_volume", () => tool.ExecuteAsync(action: "set_volume", targetName: "Speaker", volume: 0.25f)),
+                ("show_text",
+                    () => tool.ExecuteAsync(action: "show_text", targetName: "Panel", textToDisplay: "Ready")),
+                ("hide_panel", () => tool.ExecuteAsync(action: "hide_panel", targetName: "Panel")),
+                ("apply_force", () => tool.ExecuteAsync(action: "apply_force", targetName: "Block", fx: 1f, fy: 2f,
                     fz: 3f)),
-                ("set_velocity", () => tool.ExecuteAsync("set_velocity", targetName: "Block", fx: 4f, fy: 5f,
+                ("set_velocity", () => tool.ExecuteAsync(action: "set_velocity", targetName: "Block", fx: 4f, fy: 5f,
                     fz: 6f)),
-                ("list_objects", () => tool.ExecuteAsync("list_objects", stringValue: "Block"))
+                ("list_objects", () => tool.ExecuteAsync(action: "list_objects", stringValue: "Block"))
             };
 
             foreach ((string action, Func<Task<string>> execute) in cases)
             {
                 string resultJson = await execute();
                 WorldLlmTool.WorldResult result =
-                    JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+                    JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
                 CoreAiWorldCommandEnvelope envelope =
-                    JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(executor.LastCommandJson);
+                    JsonConvert.DeserializeObject<CoreAiWorldCommandEnvelope>(value: executor.LastCommandJson);
 
-                Assert.IsTrue(result.Success, $"{action}: {result.Message}");
-                Assert.AreEqual(action, result.Action);
-                Assert.IsNotNull(envelope, action);
-                Assert.AreEqual(action, envelope.action, action);
+                Assert.IsTrue(condition: result.Success, message: $"{action}: {result.Message}");
+                Assert.AreEqual(expected: action, actual: result.Action);
+                Assert.IsNotNull(anObject: envelope, message: action);
+                Assert.AreEqual(expected: action, actual: envelope.action, message: action);
             }
         }
 
@@ -280,63 +306,72 @@ namespace CoreAI.Tests.EditMode
         public async Task WorldLlmTool_ExecuteAsync_ListObjects_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("list_objects");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "list_objects");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("list_objects", result.Action);
-            Assert.IsTrue(executor.LastCommandJson.Contains("list_objects"));
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "list_objects", actual: result.Action);
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "list_objects"));
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_ListAnimations_ReturnsSuccess()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("list_animations", targetName: "enemy1");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "list_animations", targetName: "enemy1");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("list_animations", result.Action);
-            Assert.IsTrue(executor.LastCommandJson.Contains("list_animations"));
-            Assert.IsTrue(executor.LastCommandJson.Contains("enemy1"));
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "list_animations", actual: result.Action);
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "list_animations"));
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "enemy1"));
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_ListAnimationsWithoutTarget_ReturnsHelpfulError()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("list_animations");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "list_animations");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsFalse(result.Success);
-            Assert.AreEqual("list_animations", result.Action);
-            StringAssert.Contains("targetName", result.Message);
-            Assert.IsNull(executor.LastCommandJson,
-                "Executor should not run when required world-command args are missing.");
+            Assert.IsFalse(condition: result.Success);
+            Assert.AreEqual(expected: "list_animations", actual: result.Action);
+            StringAssert.Contains(expected: "targetName", actual: result.Message);
+            Assert.IsNull(anObject: executor.LastCommandJson,
+                message: "Executor should not run when required world-command args are missing.");
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_DoesNotForceThreadPoolExecution()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
             int callerThreadId = Thread.CurrentThread.ManagedThreadId;
 
-            string resultJson = await tool.ExecuteAsync("list_objects");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "list_objects");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual(callerThreadId, executor.LastThreadId,
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: callerThreadId, actual: executor.LastThreadId,
+                message:
                 "WorldLlmTool should not force ICoreAiWorldCommandExecutor.TryExecute onto ThreadPool; Unity world executors require the caller/main thread.");
         }
 
@@ -344,31 +379,35 @@ namespace CoreAI.Tests.EditMode
         public async Task WorldLlmTool_ExecuteAsync_LegacyMove_ReturnsUnknownAction()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                new Infrastructure.Logging.NullGameLogger());
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: new Infrastructure.Logging.NullGameLogger());
 
-            string resultJson = await tool.ExecuteAsync("move", targetName: "Player", x: 10f, y: 20f, z: 30f);
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "move", targetName: "Player", x: 10f, y: 20f, z: 30f);
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsFalse(result.Success);
-            StringAssert.Contains("Unknown action", result.Message);
-            Assert.IsNull(executor.LastCommandJson);
+            Assert.IsFalse(condition: result.Success);
+            StringAssert.Contains(expected: "Unknown action", actual: result.Message);
+            Assert.IsNull(anObject: executor.LastCommandJson);
         }
 
         [Test]
         public async Task WorldLlmTool_ExecuteAsync_DestroyWithTargetName_IncludesTargetName()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            string resultJson = await tool.ExecuteAsync("destroy", targetName: "Enemy");
-            WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+            string resultJson = await tool.ExecuteAsync(action: "destroy", targetName: "Enemy");
+            WorldLlmTool.WorldResult
+                result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-            Assert.IsTrue(result.Success);
-            Assert.AreEqual("destroy", result.Action);
-            Assert.IsTrue(executor.LastCommandJson.Contains("destroy"));
-            Assert.IsTrue(executor.LastCommandJson.Contains("Enemy"));
+            Assert.IsTrue(condition: result.Success);
+            Assert.AreEqual(expected: "destroy", actual: result.Action);
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "destroy"));
+            Assert.IsTrue(condition: executor.LastCommandJson.Contains(value: "Enemy"));
         }
 
         #endregion
@@ -379,36 +418,38 @@ namespace CoreAI.Tests.EditMode
         public void WorldLlmTool_CreateAIFunction_ReturnsNonNull()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
             AIFunction function = tool.CreateAIFunction();
 
-            Assert.IsNotNull(function);
-            Assert.AreEqual("world_command", function.Name);
-            StringAssert.Contains("world", function.Description.ToLowerInvariant());
+            Assert.IsNotNull(anObject: function);
+            Assert.AreEqual(expected: "world_command", actual: function.Name);
+            StringAssert.Contains(expected: "world", actual: function.Description.ToLowerInvariant());
         }
 
         [Test]
         public void WorldLlmTool_Properties_AreValid()
         {
             TestWorldExecutor executor = new();
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-            Assert.AreEqual("world_command", tool.Name);
-            StringAssert.Contains("spawn", tool.Description);
-            StringAssert.Contains("change", tool.Description);
-            StringAssert.Contains("set_color", tool.Description);
-            StringAssert.Contains("destroy", tool.Description);
-            StringAssert.Contains("worldPositionStays", tool.Description);
-            StringAssert.Contains("empty root", tool.Description);
-            StringAssert.Contains("meaningful hierarchy", tool.Description);
-            StringAssert.Contains("action", tool.ParametersSchema);
-            StringAssert.Contains("worldPositionStays", tool.ParametersSchema);
-            Assert.IsFalse(tool.ParametersSchema.Contains("move"));
-            Assert.IsFalse(tool.ParametersSchema.Contains("update_score"));
-            Assert.IsFalse(tool.ParametersSchema.Contains("spawn_particles"));
+            Assert.AreEqual(expected: "world_command", actual: tool.Name);
+            StringAssert.Contains(expected: "spawn", actual: tool.Description);
+            StringAssert.Contains(expected: "change", actual: tool.Description);
+            StringAssert.Contains(expected: "set_color", actual: tool.Description);
+            StringAssert.Contains(expected: "destroy", actual: tool.Description);
+            StringAssert.Contains(expected: "worldPositionStays", actual: tool.Description);
+            StringAssert.Contains(expected: "empty root", actual: tool.Description);
+            StringAssert.Contains(expected: "meaningful hierarchy", actual: tool.Description);
+            StringAssert.Contains(expected: "action", actual: tool.ParametersSchema);
+            StringAssert.Contains(expected: "worldPositionStays", actual: tool.ParametersSchema);
+            Assert.IsFalse(condition: tool.ParametersSchema.Contains(value: "move"));
+            Assert.IsFalse(condition: tool.ParametersSchema.Contains(value: "update_score"));
+            Assert.IsFalse(condition: tool.ParametersSchema.Contains(value: "spawn_particles"));
         }
 
         #endregion
@@ -418,16 +459,18 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public async Task WorldLlmTool_SpawnBatch_SpawnsAllItemsWithParentAndColor_ReturnsCompactResult()
         {
-            CoreAiWorldCommandExecutor executor = new(Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
-            string id = Guid.NewGuid().ToString("N");
-            GameObject parent = new($"BatchParent_{id}");
-            parent.transform.position = new Vector3(10f, 0f, 0f);
+            CoreAiWorldCommandExecutor executor =
+                new(logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            string id = Guid.NewGuid().ToString(format: "N");
+            GameObject parent = new(name: $"BatchParent_{id}");
+            parent.transform.position = new Vector3(x: 10f, y: 0f, z: 0f);
 
             try
             {
-                string itemsJson = JsonConvert.SerializeObject(new object[]
+                string itemsJson = JsonConvert.SerializeObject(value: new object[]
                 {
                     new { name = $"Coin_{id}_1", x = 1f, y = 0f, z = 0f, color = "#ff0000" },
                     new
@@ -438,76 +481,80 @@ namespace CoreAI.Tests.EditMode
                     new { name = $"Coin_{id}_3", x = 3f, y = 0f, z = 0f }
                 });
 
-                string resultJson = await tool.ExecuteAsync("spawn_batch", prefabKey: "cube",
+                string resultJson = await tool.ExecuteAsync(action: "spawn_batch", prefabKey: "cube",
                     stringValue: parent.name, itemsJson: itemsJson);
-                WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+                WorldLlmTool.WorldResult result =
+                    JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-                Assert.IsTrue(result.Success, result.Message);
-                Assert.AreEqual("spawn_batch", result.Action);
+                Assert.IsTrue(condition: result.Success, message: result.Message);
+                Assert.AreEqual(expected: "spawn_batch", actual: result.Action);
 
-                SpawnBatchResultDto batch = JsonConvert.DeserializeObject<SpawnBatchResultDto>(result.Message);
-                Assert.IsTrue(batch.Ok);
-                Assert.AreEqual(3, batch.Spawned);
-                Assert.AreEqual(0, batch.Failed);
-                Assert.AreEqual(3, batch.Names.Count);
-                StringAssert.DoesNotContain("\"x\":", result.Message,
-                    "spawn_batch result must be a compact summary, not an echo of every item.");
+                SpawnBatchResultDto batch = JsonConvert.DeserializeObject<SpawnBatchResultDto>(value: result.Message);
+                Assert.IsTrue(condition: batch.Ok);
+                Assert.AreEqual(expected: 3, actual: batch.Spawned);
+                Assert.AreEqual(expected: 0, actual: batch.Failed);
+                Assert.AreEqual(expected: 3, actual: batch.Names.Count);
+                StringAssert.DoesNotContain(expected: "\"x\":", actual: result.Message,
+                    message: "spawn_batch result must be a compact summary, not an echo of every item.");
 
-                GameObject first = GameObject.Find($"Coin_{id}_1");
-                Assert.IsNotNull(first);
-                Assert.AreEqual(parent.transform, first.transform.parent);
-                Assert.AreEqual(1f, first.transform.localPosition.x, 0.001f,
-                    "Batch items should use parent-local coordinates by default.");
-                Assert.IsTrue(first.GetComponent<Renderer>().HasPropertyBlock(),
-                    "Per-item color should apply a MaterialPropertyBlock.");
+                GameObject first = GameObject.Find(name: $"Coin_{id}_1");
+                Assert.IsNotNull(anObject: first);
+                Assert.AreEqual(expected: parent.transform, actual: first.transform.parent);
+                Assert.AreEqual(expected: 1f, actual: first.transform.localPosition.x, delta: 0.001f,
+                    message: "Batch items should use parent-local coordinates by default.");
+                Assert.IsTrue(condition: first.GetComponent<Renderer>().HasPropertyBlock(),
+                    message: "Per-item color should apply a MaterialPropertyBlock.");
 
-                GameObject second = GameObject.Find($"Coin_{id}_2");
-                Assert.IsNotNull(second);
-                Assert.AreEqual(2f, second.transform.position.x, 0.001f,
-                    "A per-item worldPositionStays=true override should preserve world coordinates.");
+                GameObject second = GameObject.Find(name: $"Coin_{id}_2");
+                Assert.IsNotNull(anObject: second);
+                Assert.AreEqual(expected: 2f, actual: second.transform.position.x, delta: 0.001f,
+                    message: "A per-item worldPositionStays=true override should preserve world coordinates.");
 
-                GameObject third = GameObject.Find($"Coin_{id}_3");
-                Assert.IsNotNull(third);
-                Assert.AreEqual(parent.transform, third.transform.parent);
+                GameObject third = GameObject.Find(name: $"Coin_{id}_3");
+                Assert.IsNotNull(anObject: third);
+                Assert.AreEqual(expected: parent.transform, actual: third.transform.parent);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(parent);
+                UnityEngine.Object.DestroyImmediate(obj: parent);
             }
         }
 
         [Test]
         public async Task WorldLlmTool_SpawnBatch_PartialUnknownPrefabKey_CountsFailuresWithoutAborting()
         {
-            CoreAiWorldCommandExecutor executor = new(Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
-            WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
-            string id = Guid.NewGuid().ToString("N");
+            CoreAiWorldCommandExecutor executor =
+                new(logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            WorldLlmTool tool = new(executor: executor,
+                settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+            string id = Guid.NewGuid().ToString(format: "N");
 
             try
             {
-                string itemsJson = JsonConvert.SerializeObject(new object[]
+                string itemsJson = JsonConvert.SerializeObject(value: new object[]
                 {
                     new { name = $"Good_{id}_1", x = 0f, y = 0f, z = 0f, prefabKey = "cube" },
                     new { name = $"Bad_{id}", x = 1f, y = 0f, z = 0f, prefabKey = "no_such_prefab_key" },
                     new { name = $"Good_{id}_2", x = 2f, y = 0f, z = 0f, prefabKey = "sphere" }
                 });
 
-                string resultJson = await tool.ExecuteAsync("spawn_batch", itemsJson: itemsJson);
-                WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
-                SpawnBatchResultDto batch = JsonConvert.DeserializeObject<SpawnBatchResultDto>(result.Message);
+                string resultJson = await tool.ExecuteAsync(action: "spawn_batch", itemsJson: itemsJson);
+                WorldLlmTool.WorldResult result =
+                    JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
+                SpawnBatchResultDto batch = JsonConvert.DeserializeObject<SpawnBatchResultDto>(value: result.Message);
 
-                Assert.IsTrue(result.Success);
-                Assert.AreEqual(2, batch.Spawned);
-                Assert.AreEqual(1, batch.Failed);
-                Assert.IsNotNull(GameObject.Find($"Good_{id}_1"));
-                Assert.IsNotNull(GameObject.Find($"Good_{id}_2"));
-                Assert.IsNull(GameObject.Find($"Bad_{id}"));
+                Assert.IsTrue(condition: result.Success);
+                Assert.AreEqual(expected: 2, actual: batch.Spawned);
+                Assert.AreEqual(expected: 1, actual: batch.Failed);
+                Assert.IsNotNull(anObject: GameObject.Find(name: $"Good_{id}_1"));
+                Assert.IsNotNull(anObject: GameObject.Find(name: $"Good_{id}_2"));
+                Assert.IsNull(anObject: GameObject.Find(name: $"Bad_{id}"));
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(GameObject.Find($"Good_{id}_1"));
-                UnityEngine.Object.DestroyImmediate(GameObject.Find($"Good_{id}_2"));
+                UnityEngine.Object.DestroyImmediate(obj: GameObject.Find(name: $"Good_{id}_1"));
+                UnityEngine.Object.DestroyImmediate(obj: GameObject.Find(name: $"Good_{id}_2"));
             }
         }
 
@@ -515,34 +562,36 @@ namespace CoreAI.Tests.EditMode
         public async Task WorldLlmTool_Spawn_UnknownPrefabKey_ListsAvailableKeysForSelfCorrection()
         {
             StubPrefabRegistry registry = new();
-            GameObject heroSource = new("HeroSource");
-            GameObject treeSource = new("TreeSource");
+            GameObject heroSource = new(name: "HeroSource");
+            GameObject treeSource = new(name: "TreeSource");
 
             try
             {
-                registry.Add("Hero", heroSource);
-                registry.Add("Tree", treeSource);
+                registry.Add(key: "Hero", prefab: heroSource);
+                registry.Add(key: "Tree", prefab: treeSource);
 
                 CoreAiWorldCommandExecutor executor =
-                    new(Infrastructure.Logging.GameLoggerUnscopedFallback.Instance, registry);
-                WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                    Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+                    new(logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance, prefabRegistry: registry);
+                WorldLlmTool tool = new(executor: executor,
+                    settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                    logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-                string resultJson = await tool.ExecuteAsync("spawn", prefabKey: "totally_unknown_key",
+                string resultJson = await tool.ExecuteAsync(action: "spawn", prefabKey: "totally_unknown_key",
                     targetName: "X", x: 0f, y: 0f, z: 0f);
-                WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+                WorldLlmTool.WorldResult result =
+                    JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-                Assert.IsFalse(result.Success);
-                StringAssert.Contains("Unknown prefabKey", result.Message);
-                StringAssert.Contains("totally_unknown_key", result.Message);
-                StringAssert.Contains("Hero", result.Message);
-                StringAssert.Contains("Tree", result.Message);
-                StringAssert.Contains("cube", result.Message);
+                Assert.IsFalse(condition: result.Success);
+                StringAssert.Contains(expected: "Unknown prefabKey", actual: result.Message);
+                StringAssert.Contains(expected: "totally_unknown_key", actual: result.Message);
+                StringAssert.Contains(expected: "Hero", actual: result.Message);
+                StringAssert.Contains(expected: "Tree", actual: result.Message);
+                StringAssert.Contains(expected: "cube", actual: result.Message);
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(heroSource);
-                UnityEngine.Object.DestroyImmediate(treeSource);
+                UnityEngine.Object.DestroyImmediate(obj: heroSource);
+                UnityEngine.Object.DestroyImmediate(obj: treeSource);
             }
         }
 
@@ -556,29 +605,28 @@ namespace CoreAI.Tests.EditMode
             {
                 for (int i = 0; i < 25; i++)
                 {
-                    GameObject source = new($"Prefab_{i}");
-                    sources.Add(source);
-                    registry.Add($"Prefab_{i}", source);
+                    GameObject source = new(name: $"Prefab_{i}");
+                    sources.Add(item: source);
+                    registry.Add(key: $"Prefab_{i}", prefab: source);
                 }
 
                 CoreAiWorldCommandExecutor executor =
-                    new(Infrastructure.Logging.GameLoggerUnscopedFallback.Instance, registry);
-                WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                    Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+                    new(logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance, prefabRegistry: registry);
+                WorldLlmTool tool = new(executor: executor,
+                    settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                    logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-                string resultJson = await tool.ExecuteAsync("spawn", prefabKey: "nope", targetName: "X",
+                string resultJson = await tool.ExecuteAsync(action: "spawn", prefabKey: "nope", targetName: "X",
                     x: 0f, y: 0f, z: 0f);
-                WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+                WorldLlmTool.WorldResult result =
+                    JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-                Assert.IsFalse(result.Success);
-                StringAssert.Contains("+5 more", result.Message);
+                Assert.IsFalse(condition: result.Success);
+                StringAssert.Contains(expected: "+5 more", actual: result.Message);
             }
             finally
             {
-                foreach (GameObject source in sources)
-                {
-                    UnityEngine.Object.DestroyImmediate(source);
-                }
+                foreach (GameObject source in sources) UnityEngine.Object.DestroyImmediate(obj: source);
             }
         }
 
@@ -586,31 +634,34 @@ namespace CoreAI.Tests.EditMode
         public async Task WorldLlmTool_ListPrefabs_ReturnsRegistryKeysAndPrimitives()
         {
             StubPrefabRegistry registry = new();
-            GameObject heroSource = new("HeroSource2");
+            GameObject heroSource = new(name: "HeroSource2");
 
             try
             {
-                registry.Add("Hero", heroSource);
+                registry.Add(key: "Hero", prefab: heroSource);
 
                 CoreAiWorldCommandExecutor executor =
-                    new(Infrastructure.Logging.GameLoggerUnscopedFallback.Instance, registry);
-                WorldLlmTool tool = new(executor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
-                    Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
+                    new(logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance, prefabRegistry: registry);
+                WorldLlmTool tool = new(executor: executor,
+                    settings: ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
+                    logger: Infrastructure.Logging.GameLoggerUnscopedFallback.Instance);
 
-                string resultJson = await tool.ExecuteAsync("list_prefabs");
-                WorldLlmTool.WorldResult result = JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(resultJson);
+                string resultJson = await tool.ExecuteAsync(action: "list_prefabs");
+                WorldLlmTool.WorldResult result =
+                    JsonConvert.DeserializeObject<WorldLlmTool.WorldResult>(value: resultJson);
 
-                Assert.IsTrue(result.Success);
-                Assert.AreEqual("list_prefabs", result.Action);
+                Assert.IsTrue(condition: result.Success);
+                Assert.AreEqual(expected: "list_prefabs", actual: result.Action);
 
-                ListPrefabsResultDto listed = JsonConvert.DeserializeObject<ListPrefabsResultDto>(result.Message);
-                CollectionAssert.Contains(listed.Prefabs, "Hero");
-                CollectionAssert.Contains(listed.Primitives, "cube");
-                CollectionAssert.Contains(listed.Primitives, "sphere");
+                ListPrefabsResultDto listed =
+                    JsonConvert.DeserializeObject<ListPrefabsResultDto>(value: result.Message);
+                CollectionAssert.Contains(collection: listed.Prefabs, actual: "Hero");
+                CollectionAssert.Contains(collection: listed.Primitives, actual: "cube");
+                CollectionAssert.Contains(collection: listed.Primitives, actual: "sphere");
             }
             finally
             {
-                UnityEngine.Object.DestroyImmediate(heroSource);
+                UnityEngine.Object.DestroyImmediate(obj: heroSource);
             }
         }
 
@@ -641,17 +692,17 @@ namespace CoreAI.Tests.EditMode
 
             public void Add(string key, GameObject prefab)
             {
-                _prefabs[key] = prefab;
+                _prefabs[key: key] = prefab;
             }
 
             public bool TryResolve(string keyOrName, out GameObject prefab)
             {
-                return _prefabs.TryGetValue(keyOrName, out prefab);
+                return _prefabs.TryGetValue(key: keyOrName, value: out prefab);
             }
 
             public IReadOnlyList<string> ListPrefabKeys()
             {
-                return new List<string>(_prefabs.Keys);
+                return new List<string>(collection: _prefabs.Keys);
             }
         }
 

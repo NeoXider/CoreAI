@@ -1,10 +1,38 @@
+using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.AI;
+using Newtonsoft.Json;
 
 namespace CoreAI.Ai
 {
+    /// <summary>A native function that validates its original JSON values before invoking its handler.</summary>
+    internal interface IStrictNativeToolArguments { }
+
+    internal interface IToolLoopDraftFactProvider
+    {
+        IReadOnlyList<ToolLoopDraftFact> GetDraftFacts(string result);
+    }
+
+    internal sealed class ToolLoopDraftFact
+    {
+        internal const string MetadataKey = "coreai.compaction.draft_facts";
+
+        internal ToolLoopDraftFact(string scope, string id, string line, Func<bool> isCurrent)
+        {
+            Scope = scope;
+            Id = id;
+            Line = line;
+            IsCurrent = isCurrent;
+        }
+
+        internal string Scope { get; }
+        internal string Id { get; }
+        internal string Line { get; }
+        internal Func<bool> IsCurrent { get; }
+    }
+
     /// <summary>
     /// Defines the contract for llm tool implementations.
     /// </summary>
@@ -95,10 +123,11 @@ namespace CoreAI.Ai
         /// keeps the guarantee without any edits.
         /// </para>
         /// <para>
-        /// The flag has NOTHING to do with echo suppression: a repeated call is suppressed by its own
+        /// The flag does not switch echo suppression on or off: a repeated call is suppressed by its own
         /// per-call signature for any tool with <see cref="AllowDuplicates"/> = <c>false</c>, mutating or
-        /// not. It is resolved BY NAME from the role's tool list, just like
-        /// <see cref="ToolTimeoutMsOverride"/>.
+        /// not. Its one effect there: unless the tool answers per call through <see cref="ILlmToolCallEffects"/>,
+        /// a successful call of a mutating tool counts as a state change, after which earlier reads run again.
+        /// It is resolved BY NAME from the role's tool list, just like <see cref="ToolTimeoutMsOverride"/>.
         /// </para>
         /// </summary>
         bool IsMutating => false;
@@ -137,6 +166,39 @@ namespace CoreAI.Ai
     {
         /// <summary>Creates the MEAI function bindings for this tool.</summary>
         IEnumerable<AIFunction> CreateAIFunctions();
+    }
+
+    /// <summary>
+    /// A tool that can give advice when a result is large or was cut during delivery.
+    /// The advice can accompany either a size advisory or a cut.
+    /// </summary>
+    public interface ILlmToolResultCutAdvice
+    {
+        /// <summary>
+        /// How to request a smaller result from <paramref name="functionName"/> with <paramref name="arguments"/>,
+        /// or null when the tool has no advice.
+        /// </summary>
+        string AdviseOnCut(string functionName, IDictionary<string, object> arguments);
+
+        /// <summary>Provides advice for a partial delivery or an informational size advisory.</summary>
+        string AdviseOnCut(string functionName, IDictionary<string, object> arguments, bool isPartial)
+        {
+            return AdviseOnCut(functionName: functionName, arguments: arguments);
+        }
+    }
+
+    /// <summary>A bounded alternate result to preserve a recovery instruction if final delivery must cut the original.</summary>
+    public interface ILlmToolResultCutFallback
+    {
+        /// <summary>Returns a smaller, self-contained result, or null to use the normal cut path.</summary>
+        string GetResultCutFallback(string result);
+    }
+
+    /// <summary>A tool that can identify a result whose meaning requires it to survive the host hard cap.</summary>
+    public interface ILlmToolResultHardCapExemption
+    {
+        /// <summary>Whether this result should use only the context-window safety net.</summary>
+        bool IsResultExemptFromHardCap(string result);
     }
 
     /// <summary>
@@ -187,15 +249,17 @@ namespace CoreAI.Ai
             List<string> requiredProps = new();
             foreach ((string name, string type, bool required, string desc) in p)
             {
-                props.Add($"\"{name}\":{{\"type\":\"{type}\",\"description\":\"{desc}\"}}");
-                if (required)
-                {
-                    requiredProps.Add($"\"{name}\"");
-                }
+                string quotedName = JsonConvert.ToString(value: name ?? "");
+                props.Add(item: quotedName + ":{\"type\":" + JsonConvert.ToString(value: type ?? "") +
+                                ",\"description\":" + JsonConvert.ToString(value: desc ?? "") + "}");
+                if (required) requiredProps.Add(item: quotedName);
             }
 
-            string requiredPart = requiredProps.Count > 0 ? $",\"required\":[{string.Join(",", requiredProps)}]" : "";
-            return $"{{\"type\":\"object\",\"properties\":{{{string.Join(",", props)}}}{requiredPart}}}";
+            string requiredPart = requiredProps.Count > 0
+                ? $",\"required\":[{string.Join(separator: ",", values: requiredProps)}]"
+                : "";
+            return
+                $"{{\"type\":\"object\",\"properties\":{{{string.Join(separator: ",", values: props)}}}{requiredPart}}}";
         }
     }
 }

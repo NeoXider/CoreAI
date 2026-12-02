@@ -14,51 +14,46 @@ namespace CoreAI.Infrastructure.Prompts
         public sealed class Entry
         {
             /// <summary>Role id.</summary>
-            [Tooltip("Role id, for example Creator, Programmer, PlainChat, SmartChat, or a game-specific role.")]
+            [Tooltip(
+                tooltip: "Role id, for example Creator, Agent, PlainChat, SmartChat, or a game-specific role.")]
             public string roleId;
 
             /// <summary>System prompt.</summary>
-            [Tooltip("System prompt text for the model.")]
+            [Tooltip(tooltip: "System prompt text for the model.")]
             public TextAsset systemPrompt;
 
             /// <summary>User prompt template.</summary>
             [Tooltip(
+                tooltip:
                 "User prompt template for the orchestrator. Supported placeholders: {wave}, {mode}, {party}, {hint}.")]
             public TextAsset userPromptTemplate;
 
             /// <summary>
             /// Whether this role should ignore the global universal system prompt prefix.
             /// </summary>
-            [Tooltip("Disable universalSystemPromptPrefix for this role when the prompt must be fully custom.")]
+            [Tooltip(
+                tooltip: "Disable universalSystemPromptPrefix for this role when the prompt must be fully custom.")]
             public bool overrideUniversalPrefix;
         }
 
         /// <summary>Role overrides.</summary>
-        [Header("Built-in Role Overrides")]
+        [Header(header: "Built-in Role Overrides")]
         public List<Entry> roleOverrides = new();
 
         /// <summary>Custom agents.</summary>
-        [Header("Custom Agents")]
+        [Header(header: "Custom Agents")]
         public List<Entry> customAgents = new();
 
         /// <summary>Enumerates all prompt manifest entries configured in this asset.</summary>
         public IEnumerable<Entry> EnumerateEntries()
         {
             if (roleOverrides != null)
-            {
                 foreach (Entry e in roleOverrides)
-                {
                     yield return e;
-                }
-            }
 
             if (customAgents != null)
-            {
                 foreach (Entry e in customAgents)
-                {
                     yield return e;
-                }
-            }
         }
 
         /// <summary>
@@ -67,8 +62,8 @@ namespace CoreAI.Infrastructure.Prompts
         public AgentPromptsDefinition ToDefinition()
         {
             AgentPromptsDefinition definition = new();
-            AddEntries(roleOverrides, definition.RoleOverrides);
-            AddEntries(customAgents, definition.CustomAgents);
+            AddEntries(source: roleOverrides, destination: definition.RoleOverrides);
+            AddEntries(source: customAgents, destination: definition.CustomAgents);
             return definition;
         }
 
@@ -76,19 +71,13 @@ namespace CoreAI.Infrastructure.Prompts
             IEnumerable<Entry> source,
             ICollection<AgentPromptEntryDefinition> destination)
         {
-            if (source == null)
-            {
-                return;
-            }
+            if (source == null) return;
 
             foreach (Entry entry in source)
             {
-                if (entry == null)
-                {
-                    continue;
-                }
+                if (entry == null) continue;
 
-                destination.Add(new AgentPromptEntryDefinition
+                destination.Add(item: new AgentPromptEntryDefinition
                 {
                     RoleId = entry.roleId ?? "",
                     SystemPrompt = entry.systemPrompt != null ? entry.systemPrompt.text : "",

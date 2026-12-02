@@ -38,9 +38,10 @@ namespace CoreAI.Tests.EditMode
         private string _originalTemplate;
         private List<string> _warnings;
 
-        private static string FixtureDirectory => Path.Combine("Assets", "WebGLTemplates", FixtureTemplateName);
+        private static string FixtureDirectory =>
+            Path.Combine(path1: "Assets", path2: "WebGLTemplates", path3: FixtureTemplateName);
 
-        private static string FixtureIndexPath => Path.Combine(FixtureDirectory, "index.html");
+        private static string FixtureIndexPath => Path.Combine(path1: FixtureDirectory, path2: "index.html");
 
         [SetUp]
         public void SetUp()
@@ -53,19 +54,17 @@ namespace CoreAI.Tests.EditMode
         public void TearDown()
         {
             PlayerSettings.WebGL.template = _originalTemplate;
-            if (Directory.Exists(FixtureDirectory))
-            {
-                Directory.Delete(FixtureDirectory, true);
-            }
+            if (Directory.Exists(path: FixtureDirectory)) Directory.Delete(path: FixtureDirectory, recursive: true);
         }
 
         [Test]
         public void Guard_IsRegisteredWithTheBuildPipeline()
         {
             Assert.IsTrue(
-                typeof(IPreprocessBuildWithReport).IsAssignableFrom(typeof(CoreAIWebGlPersistentDataSyncBuildGuard)),
-                "The interface IS the registration: drop it and Unity never calls the gate, so a player " +
-                "ships again with browser storage disarmed and nothing red anywhere.");
+                condition: typeof(IPreprocessBuildWithReport).IsAssignableFrom(
+                    c: typeof(CoreAIWebGlPersistentDataSyncBuildGuard)),
+                message: "The interface IS the registration: drop it and Unity never calls the gate, so a player " +
+                         "ships again with browser storage disarmed and nothing red anywhere.");
         }
 
         /// <summary>
@@ -76,13 +75,13 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void OnPreprocessBuild_StockUnityTemplate_AbortsTheBuild()
         {
-            SelectFixtureTemplate(StockDefaultTemplate);
+            SelectFixtureTemplate(indexHtml: StockDefaultTemplate);
 
             BuildFailedException failure = Assert.Throws<BuildFailedException>(
-                () => NewGuard("").OnPreprocessBuild(null),
-                "A commented-out flag persists nothing; the build must stop instead of shipping it.");
+                () => NewGuard(webGlDefineSymbols: "").OnPreprocessBuild(report: null),
+                message: "A commented-out flag persists nothing; the build must stop instead of shipping it.");
 
-            StringAssert.Contains("autoSyncPersistentDataPath", failure.Message);
+            StringAssert.Contains(expected: "autoSyncPersistentDataPath", actual: failure.Message);
         }
 
         [Test]
@@ -91,19 +90,20 @@ namespace CoreAI.Tests.EditMode
             PlayerSettings.WebGL.template = "PROJECT:" + FixtureTemplateName;
 
             Assert.Throws<BuildFailedException>(
-                () => NewGuard("").OnPreprocessBuild(null),
-                "An unverifiable template is not an armed one: unreadable must fail closed.");
+                () => NewGuard(webGlDefineSymbols: "").OnPreprocessBuild(report: null),
+                message: "An unverifiable template is not an armed one: unreadable must fail closed.");
         }
 
         [Test]
         public void OnPreprocessBuild_TemplateThatArmsStorage_LetsTheBuildThrough()
         {
-            SelectFixtureTemplate("      config.autoSyncPersistentDataPath = true;\n");
+            SelectFixtureTemplate(indexHtml: "      config.autoSyncPersistentDataPath = true;\n");
 
             Assert.DoesNotThrow(
-                () => NewGuard("").OnPreprocessBuild(null),
-                "The gate must block only the defect; blocking a correct template would be its own bug.");
-            CollectionAssert.IsEmpty(_warnings, "A correct template is not something to warn about.");
+                () => NewGuard(webGlDefineSymbols: "").OnPreprocessBuild(report: null),
+                message: "The gate must block only the defect; blocking a correct template would be its own bug.");
+            CollectionAssert.IsEmpty(collection: _warnings,
+                message: "A correct template is not something to warn about.");
         }
 
         /// <summary>
@@ -114,81 +114,85 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void OnPreprocessBuild_ConstructedTheWayUnityConstructsIt_ReadsThisProjectsDefineSymbols()
         {
-            SelectFixtureTemplate(StockDefaultTemplate);
+            SelectFixtureTemplate(indexHtml: StockDefaultTemplate);
 
             if (CoreAIWebGlPersistentDataSyncBuildGuard.IsOptedOut(
-                    PlayerSettings.GetScriptingDefineSymbols(NamedBuildTarget.WebGL)))
+                    defineSymbols: PlayerSettings.GetScriptingDefineSymbols(buildTarget: NamedBuildTarget.WebGL)))
             {
                 Assert.DoesNotThrow(
-                    () => new CoreAIWebGlPersistentDataSyncBuildGuard().OnPreprocessBuild(null),
-                    $"This project defines '{CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol}' " +
-                    "for the Web platform, so the gate must stand down instead of failing the build.");
+                    () => new CoreAIWebGlPersistentDataSyncBuildGuard().OnPreprocessBuild(report: null),
+                    message: $"This project defines '{CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol}' " +
+                             "for the Web platform, so the gate must stand down instead of failing the build.");
                 return;
             }
 
             Assert.Throws<BuildFailedException>(
-                () => new CoreAIWebGlPersistentDataSyncBuildGuard().OnPreprocessBuild(null),
-                "Without the opt-out symbol the parameterless guard must still refuse a template that " +
-                "disarms browser storage.");
+                () => new CoreAIWebGlPersistentDataSyncBuildGuard().OnPreprocessBuild(report: null),
+                message: "Without the opt-out symbol the parameterless guard must still refuse a template that " +
+                         "disarms browser storage.");
         }
 
         [Test]
         public void OnPreprocessBuild_ProjectsOwnWebGlTemplate_PassesItsOwnGate()
         {
             Assert.DoesNotThrow(
-                () => new CoreAIWebGlPersistentDataSyncBuildGuard().OnPreprocessBuild(null),
-                $"The selected WebGL template '{PlayerSettings.WebGL.template}' cannot pass CoreAI's own " +
-                "build gate, so a WebGL build of this project would abort. Either the template does not " +
-                $"set {CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine}, or its folder is " +
-                "missing from the working tree - Assets/WebGLTemplates/** belongs in the repository, " +
-                $".meta files included. Menu '{CoreAIWebGlTemplateInstaller.MenuPath}' reinstalls it.");
+                () => new CoreAIWebGlPersistentDataSyncBuildGuard().OnPreprocessBuild(report: null),
+                message: $"The selected WebGL template '{PlayerSettings.WebGL.template}' cannot pass CoreAI's own " +
+                         "build gate, so a WebGL build of this project would abort. Either the template does not " +
+                         $"set {CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine}, or its folder is " +
+                         "missing from the working tree - Assets/WebGLTemplates/** belongs in the repository, " +
+                         $".meta files included. Menu '{CoreAIWebGlTemplateInstaller.MenuPath}' reinstalls it.");
         }
 
         [Test]
         public void OnPreprocessBuild_OptOutDefineSymbol_LetsTheBuildThrough()
         {
-            SelectFixtureTemplate(StockDefaultTemplate);
+            SelectFixtureTemplate(indexHtml: StockDefaultTemplate);
 
             Assert.DoesNotThrow(
-                () => NewGuard("SOME_OTHER_SYMBOL;" +
-                               CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol)
-                    .OnPreprocessBuild(null),
-                "A developer who states that this player ships without CoreAI's storage must not be " +
-                "handed an unopenable build failure.");
+                () => NewGuard(webGlDefineSymbols: "SOME_OTHER_SYMBOL;" +
+                                                   CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol)
+                    .OnPreprocessBuild(report: null),
+                message: "A developer who states that this player ships without CoreAI's storage must not be " +
+                         "handed an unopenable build failure.");
         }
 
         [Test]
         public void OnPreprocessBuild_OptOutDefineSymbol_IsLoggedAndNamesWhatIsLost()
         {
-            SelectFixtureTemplate(StockDefaultTemplate);
+            SelectFixtureTemplate(indexHtml: StockDefaultTemplate);
 
-            NewGuard(CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol).OnPreprocessBuild(null);
+            NewGuard(webGlDefineSymbols: CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol)
+                .OnPreprocessBuild(report: null);
 
-            Assert.AreEqual(1, _warnings.Count, "A silent opt-out is the defect this escape hatch must not become.");
-            StringAssert.Contains(CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol, _warnings[0]);
-            StringAssert.Contains("reload", _warnings[0]);
+            Assert.AreEqual(expected: 1, actual: _warnings.Count,
+                message: "A silent opt-out is the defect this escape hatch must not become.");
+            StringAssert.Contains(expected: CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol,
+                actual: _warnings[index: 0]);
+            StringAssert.Contains(expected: "reload", actual: _warnings[index: 0]);
         }
 
         [Test]
         public void OnPreprocessBuild_OptOutDefineSymbol_OnAnArmedTemplate_SaysTheSymbolIsRedundant()
         {
-            SelectFixtureTemplate("      config.autoSyncPersistentDataPath = true;\n");
+            SelectFixtureTemplate(indexHtml: "      config.autoSyncPersistentDataPath = true;\n");
 
-            NewGuard(CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol).OnPreprocessBuild(null);
+            NewGuard(webGlDefineSymbols: CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol)
+                .OnPreprocessBuild(report: null);
 
-            Assert.AreEqual(1, _warnings.Count);
-            StringAssert.Contains("can be removed", _warnings[0],
-                "An opt-out kept after the template was fixed hides the next regression forever.");
+            Assert.AreEqual(expected: 1, actual: _warnings.Count);
+            StringAssert.Contains(expected: "can be removed", actual: _warnings[index: 0],
+                message: "An opt-out kept after the template was fixed hides the next regression forever.");
         }
 
         [Test]
         public void IsOptedOut_MatchesWholeSymbolsOnly()
         {
-            Assert.IsTrue(CoreAIWebGlPersistentDataSyncBuildGuard.IsOptedOut(
-                "A;" + CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol + ";B"));
-            Assert.IsFalse(CoreAIWebGlPersistentDataSyncBuildGuard.IsOptedOut(
-                CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol + "_EXTRA"));
-            Assert.IsFalse(CoreAIWebGlPersistentDataSyncBuildGuard.IsOptedOut(""));
+            Assert.IsTrue(condition: CoreAIWebGlPersistentDataSyncBuildGuard.IsOptedOut(
+                defineSymbols: "A;" + CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol + ";B"));
+            Assert.IsFalse(condition: CoreAIWebGlPersistentDataSyncBuildGuard.IsOptedOut(
+                defineSymbols: CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol + "_EXTRA"));
+            Assert.IsFalse(condition: CoreAIWebGlPersistentDataSyncBuildGuard.IsOptedOut(defineSymbols: ""));
         }
 
         /// <summary>
@@ -199,101 +203,106 @@ namespace CoreAI.Tests.EditMode
         public void FailureMessage_NamesTheExactLine_TheProjectLocalInstaller_AndTheOptOut()
         {
             string message = CoreAIWebGlPersistentDataSyncBuildGuard.DescribeMissingFlag(
-                "PROJECT:MyOwnTemplate",
-                "Assets/WebGLTemplates/MyOwnTemplate/index.html");
+                template: "PROJECT:MyOwnTemplate",
+                indexPath: "Assets/WebGLTemplates/MyOwnTemplate/index.html");
 
-            StringAssert.Contains(CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine, message);
-            StringAssert.Contains(CoreAIWebGlTemplateInstaller.MenuPath, message);
-            StringAssert.Contains(CoreAIWebGlTemplateInstaller.InstalledTemplateFolder, message);
-            StringAssert.Contains(CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol, message);
-            StringAssert.Contains("PROJECT:MyOwnTemplate", message);
+            StringAssert.Contains(expected: CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine,
+                actual: message);
+            StringAssert.Contains(expected: CoreAIWebGlTemplateInstaller.MenuPath, actual: message);
+            StringAssert.Contains(expected: CoreAIWebGlTemplateInstaller.InstalledTemplateFolder, actual: message);
+            StringAssert.Contains(expected: CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol,
+                actual: message);
+            StringAssert.Contains(expected: "PROJECT:MyOwnTemplate", actual: message);
         }
 
         [Test]
         public void UnreadableTemplateMessage_AlsoNamesTheRemedies()
         {
             string message = CoreAIWebGlPersistentDataSyncBuildGuard.DescribeUnreadableTemplate(
-                "PROJECT:Missing",
-                "Assets/WebGLTemplates/Missing/index.html");
+                template: "PROJECT:Missing",
+                indexPath: "Assets/WebGLTemplates/Missing/index.html");
 
-            StringAssert.Contains(CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine, message);
-            StringAssert.Contains(CoreAIWebGlTemplateInstaller.MenuPath, message);
-            StringAssert.Contains(CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol, message);
+            StringAssert.Contains(expected: CoreAIWebGlPersistentDataSyncBuildGuard.RequiredTemplateLine,
+                actual: message);
+            StringAssert.Contains(expected: CoreAIWebGlTemplateInstaller.MenuPath, actual: message);
+            StringAssert.Contains(expected: CoreAIWebGlPersistentDataSyncBuildGuard.OptOutDefineSymbol,
+                actual: message);
         }
 
         [Test]
         public void StockUnityTemplate_LeavesTheFlagCommentedOut_AndIsRejected()
         {
             Assert.IsFalse(
-                CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(StockDefaultTemplate),
-                "A commented-out line persists nothing; treating it as enabled is the exact defect.");
+                condition: CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
+                    indexHtml: StockDefaultTemplate),
+                message: "A commented-out line persists nothing; treating it as enabled is the exact defect.");
         }
 
         [Test]
         public void PlainAssignment_IsAccepted()
         {
-            Assert.IsTrue(CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
-                "      config.autoSyncPersistentDataPath = true;\n"));
+            Assert.IsTrue(condition: CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
+                indexHtml: "      config.autoSyncPersistentDataPath = true;\n"));
         }
 
         [Test]
         public void ObjectLiteralEntry_IsAccepted()
         {
-            Assert.IsTrue(CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
-                "      createUnityInstance(canvas, {\n" +
-                "        autoSyncPersistentDataPath: true,\n" +
-                "      });\n"));
+            Assert.IsTrue(condition: CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
+                indexHtml: "      createUnityInstance(canvas, {\n" +
+                           "        autoSyncPersistentDataPath: true,\n" +
+                           "      });\n"));
         }
 
         [Test]
         public void ExplicitlyDisabled_IsRejected()
         {
-            Assert.IsFalse(CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
-                "      config.autoSyncPersistentDataPath = false;\n"));
+            Assert.IsFalse(condition: CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
+                indexHtml: "      config.autoSyncPersistentDataPath = false;\n"));
         }
 
         [Test]
         public void BlockCommentedAssignment_IsRejected()
         {
-            Assert.IsFalse(CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
-                "      /* config.autoSyncPersistentDataPath = true; */\n"));
+            Assert.IsFalse(condition: CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
+                indexHtml: "      /* config.autoSyncPersistentDataPath = true; */\n"));
         }
 
         [Test]
         public void TrailingCommentAfterTheAssignment_IsStillAccepted()
         {
-            Assert.IsTrue(CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
-                "      config.autoSyncPersistentDataPath = true; // required by CoreAI\n"));
+            Assert.IsTrue(condition: CoreAIWebGlPersistentDataSyncBuildGuard.TemplateEnablesAutoSync(
+                indexHtml: "      config.autoSyncPersistentDataPath = true; // required by CoreAI\n"));
         }
 
         [Test]
         public void ResolveTemplateIndexPath_ProjectTemplate_ResolvesUnderTheProjectsTemplateFolder()
         {
             Assert.AreEqual(
-                "Assets/WebGLTemplates/CoreAI/index.html",
-                CoreAIWebGlPersistentDataSyncBuildGuard.ResolveTemplateIndexPath("PROJECT:CoreAI"),
-                "PROJECT: templates live in the project, not in the editor installation.");
+                expected: "Assets/WebGLTemplates/CoreAI/index.html",
+                actual: CoreAIWebGlPersistentDataSyncBuildGuard.ResolveTemplateIndexPath(template: "PROJECT:CoreAI"),
+                message: "PROJECT: templates live in the project, not in the editor installation.");
         }
 
         [Test]
         public void ResolveTemplateIndexPath_UnnamedTemplate_ResolvesToNothingRatherThanAGuess()
         {
             Assert.IsEmpty(
-                CoreAIWebGlPersistentDataSyncBuildGuard.ResolveTemplateIndexPath("PROJECT:"),
-                "An unresolvable name must reach the gate as unverifiable, not as some other template.");
+                aString: CoreAIWebGlPersistentDataSyncBuildGuard.ResolveTemplateIndexPath(template: "PROJECT:"),
+                message: "An unresolvable name must reach the gate as unverifiable, not as some other template.");
         }
 
         private CoreAIWebGlPersistentDataSyncBuildGuard NewGuard(string webGlDefineSymbols)
         {
             return new CoreAIWebGlPersistentDataSyncBuildGuard(
                 () => webGlDefineSymbols,
-                warning => _warnings.Add(warning));
+                warning => _warnings.Add(item: warning));
         }
 
         private static void SelectFixtureTemplate(string indexHtml)
         {
-            Directory.CreateDirectory(FixtureDirectory);
-            File.WriteAllText(FixtureIndexPath, indexHtml);
+            Directory.CreateDirectory(path: FixtureDirectory);
+            File.WriteAllText(path: FixtureIndexPath, contents: indexHtml);
             PlayerSettings.WebGL.template = "PROJECT:" + FixtureTemplateName;
         }
     }

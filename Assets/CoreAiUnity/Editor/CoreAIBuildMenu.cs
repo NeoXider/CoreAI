@@ -33,91 +33,91 @@ namespace CoreAI.Editor
         private const string LlmRoutingPath = SettingsRoot + "/LlmRoutingManifest.asset";
 
         /// <summary>Moves the packaged `_mainCoreAI` scene to the first build-settings slot.</summary>
-        [MenuItem("CoreAI/Development/Set _mainCoreAI as first build scene")]
+        [MenuItem(itemName: "CoreAI/Development/Set _mainCoreAI as first build scene")]
         public static void SetMainCoreAiFirstInBuild()
         {
-            MoveSceneFirstInBuild(MainCoreAiScene, "_mainCoreAI");
+            MoveSceneFirstInBuild(path: MainCoreAiScene, labelForLog: "_mainCoreAI");
         }
 
         /// <summary>Opens the packaged `_mainCoreAI` scene in the editor.</summary>
-        [MenuItem("CoreAI/Development/Open _mainCoreAI scene")]
+        [MenuItem(itemName: "CoreAI/Development/Open _mainCoreAI scene")]
         public static void OpenMainCoreAiScene()
         {
-            EditorSceneManager.OpenScene(MainCoreAiScene);
+            EditorSceneManager.OpenScene(scenePath: MainCoreAiScene);
         }
 
         /// <summary>Opens the RogueliteArena example scene in the editor.</summary>
-        [MenuItem("CoreAI/Development/Example Game/Open RogueliteArena scene")]
+        [MenuItem(itemName: "CoreAI/Development/Example Game/Open RogueliteArena scene")]
         public static void OpenRogueliteArenaScene()
         {
-            EditorSceneManager.OpenScene(RogueliteArenaScene);
+            EditorSceneManager.OpenScene(scenePath: RogueliteArenaScene);
         }
 
         /// <summary>Moves the RogueliteArena example scene to the first build-settings slot.</summary>
-        [MenuItem("CoreAI/Development/Example Game/Set RogueliteArena as first build scene")]
+        [MenuItem(itemName: "CoreAI/Development/Example Game/Set RogueliteArena as first build scene")]
         public static void SetRogueliteArenaFirstInBuild()
         {
-            MoveSceneFirstInBuild(RogueliteArenaScene, "RogueliteArena");
+            MoveSceneFirstInBuild(path: RogueliteArenaScene, labelForLog: "RogueliteArena");
         }
 
         /// <summary>
         /// Deletes all CoreAI files under <see cref="CoreAiStorageRoot.CoreAiDirectory"/> after user confirmation.
         /// </summary>
-        [MenuItem("CoreAI/Delete All Persistent Saves...", false, 60)]
+        [MenuItem(itemName: "CoreAI/Delete All Persistent Saves...", isValidateFunction: false, priority: 60)]
         public static void DeleteAllPersistentSaves()
         {
             if (EditorApplication.isPlaying)
             {
                 EditorUtility.DisplayDialog(
-                    "CoreAI",
-                    "Stored data cannot be deleted while Play Mode is running. Stop playback and try again.",
-                    "OK");
+                    title: "CoreAI",
+                    message: "Stored data cannot be deleted while Play Mode is running. Stop playback and try again.",
+                    ok: "OK");
                 return;
             }
 
             string root = CoreAiStorageRoot.CoreAiDirectory;
             if (!EditorUtility.DisplayDialog(
-                    "CoreAI - Delete Persistent Saves",
-                    "Delete all CoreAI files in the CoreAI storage root?\n\n" +
-                    "The entire CoreAI directory and every file and subdirectory inside it will be deleted, " +
-                    "including agent memory, chat history, conversation summaries, Lua and data overlay versions, " +
-                    "llm-endpoints.json, mods, skills, and audit logs.\n\n" +
-                    root,
-                    "Delete",
-                    "Cancel"))
-            {
+                    title: "CoreAI - Delete Persistent Saves",
+                    message: "Delete all CoreAI files in the CoreAI storage root?\n\n" +
+                             "The entire CoreAI directory and every file and subdirectory inside it will be deleted, " +
+                             "including agent memory, chat history, conversation summaries, Lua and data overlay versions, " +
+                             "llm-endpoints.json, mods, skills, and audit logs.\n\n" +
+                             root,
+                    ok: "Delete",
+                    cancel: "Cancel"))
                 return;
-            }
 
             try
             {
-                if (Directory.Exists(root))
+                if (Directory.Exists(path: root))
                 {
-                    Directory.Delete(root, true);
-                    CoreAIEditorLog.Log($"Persistent saves deleted: {root}");
-                    EditorUtility.DisplayDialog("CoreAI", "Folder deleted:\n" + root, "OK");
+                    Directory.Delete(path: root, recursive: true);
+                    CoreAIEditorLog.Log(message: $"Persistent saves deleted: {root}");
+                    EditorUtility.DisplayDialog(title: "CoreAI", message: "Folder deleted:\n" + root, ok: "OK");
                 }
                 else
                 {
-                    CoreAIEditorLog.Log($"CoreAI persistent folder not found (nothing to delete): {root}");
-                    EditorUtility.DisplayDialog("CoreAI", "Folder not found; nothing to delete:\n" + root, "OK");
+                    CoreAIEditorLog.Log(message: $"CoreAI persistent folder not found (nothing to delete): {root}");
+                    EditorUtility.DisplayDialog(title: "CoreAI",
+                        message: "Folder not found; nothing to delete:\n" + root, ok: "OK");
                 }
             }
             catch (Exception ex)
             {
-                CoreAIEditorLog.LogError($"Failed to delete persistent saves: {ex.Message}");
-                EditorUtility.DisplayDialog("CoreAI", "Failed to delete folder:\n" + ex.Message, "OK");
+                CoreAIEditorLog.LogError(message: $"Failed to delete persistent saves: {ex.Message}");
+                EditorUtility.DisplayDialog(title: "CoreAI", message: "Failed to delete folder:\n" + ex.Message,
+                    ok: "OK");
             }
         }
 
         /// <summary>Opens or creates the project-level CoreAI settings asset.</summary>
-        [MenuItem("CoreAI/Settings", priority = 1)]
+        [MenuItem(itemName: "CoreAI/Settings", priority = 1)]
         public static void OpenSettings()
         {
-            EnsureFolder("Assets/Resources");
-            CoreAISettingsAsset settings = EnsureAsset<CoreAISettingsAsset>(CoreAiSettingsPath);
+            EnsureFolder(folderPath: "Assets/Resources");
+            CoreAISettingsAsset settings = EnsureAsset<CoreAISettingsAsset>(assetPath: CoreAiSettingsPath);
             Selection.activeObject = settings;
-            EditorGUIUtility.PingObject(settings);
+            EditorGUIUtility.PingObject(obj: settings);
         }
 
         /// <summary>
@@ -125,78 +125,74 @@ namespace CoreAI.Editor
         /// Explicit by design: importing the package must never write into the consumer's <c>Assets/</c>,
         /// least of all a <c>Resources/CoreAISettings.asset</c> that then ships inside their player.
         /// </summary>
-        [MenuItem("CoreAI/Setup/Create Default Assets", priority = 2)]
+        [MenuItem(itemName: "CoreAI/Setup/Create Default Assets", priority = 2)]
         public static void CreateDefaultAssets()
         {
-            EnsureFolder(SettingsRoot);
-            EnsureFolder("Assets/Resources");
+            EnsureFolder(folderPath: SettingsRoot);
+            EnsureFolder(folderPath: "Assets/Resources");
 
-            GameLogSettingsAsset logSettings = EnsureAsset<GameLogSettingsAsset>(LogSettingsPath);
+            GameLogSettingsAsset logSettings = EnsureAsset<GameLogSettingsAsset>(assetPath: LogSettingsPath);
 
-            CoreAISettingsAsset coreAiSettings = Resources.Load<CoreAISettingsAsset>("CoreAISettings");
+            CoreAISettingsAsset coreAiSettings = Resources.Load<CoreAISettingsAsset>(path: "CoreAISettings");
             if (coreAiSettings == null)
-            {
-                coreAiSettings = EnsureAsset<CoreAISettingsAsset>(CoreAiSettingsPath);
-            }
+                coreAiSettings = EnsureAsset<CoreAISettingsAsset>(assetPath: CoreAiSettingsPath);
 
-            AgentPromptsManifest prompts = EnsureAsset<AgentPromptsManifest>(PromptsManifestPath);
-            CoreAiPrefabRegistryAsset prefabs = EnsureAsset<CoreAiPrefabRegistryAsset>(PrefabRegistryPath);
-            AiPermissionsAsset permissions = EnsureAsset<AiPermissionsAsset>(AiPermissionsPath);
-            LlmRoutingManifest routing = EnsureAsset<LlmRoutingManifest>(LlmRoutingPath);
+            AgentPromptsManifest prompts = EnsureAsset<AgentPromptsManifest>(assetPath: PromptsManifestPath);
+            CoreAiPrefabRegistryAsset prefabs = EnsureAsset<CoreAiPrefabRegistryAsset>(assetPath: PrefabRegistryPath);
+            AiPermissionsAsset permissions = EnsureAsset<AiPermissionsAsset>(assetPath: AiPermissionsPath);
+            LlmRoutingManifest routing = EnsureAsset<LlmRoutingManifest>(assetPath: LlmRoutingPath);
 
-            TryAssignToScope(logSettings, coreAiSettings, prompts, prefabs);
+            TryAssignToScope(logSettings: logSettings, coreAiSettings: coreAiSettings, prompts: prompts,
+                prefabs: prefabs);
 
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
-            CoreAIEditorLog.Log("Default CoreAI assets auto-generated and configured.");
+            CoreAIEditorLog.Log(message: "Default CoreAI assets auto-generated and configured.");
         }
 
         /// <summary>Validates the active scene for the minimum CoreAI runtime setup.</summary>
-        [MenuItem("CoreAI/Setup/Validate Scene", priority = 3)]
+        [MenuItem(itemName: "CoreAI/Setup/Validate Scene", priority = 3)]
         public static void ValidateScene()
         {
             CoreAILifetimeScope scope = UnityEngine.Object.FindFirstObjectByType<CoreAILifetimeScope>();
             if (scope == null)
             {
-                CoreAIEditorLog.LogError("Validate Scene: CoreAILifetimeScope is missing in scene.");
+                CoreAIEditorLog.LogError(message: "Validate Scene: CoreAILifetimeScope is missing in scene.");
                 return;
             }
 
-            SerializedObject so = new(scope);
+            SerializedObject so = new(obj: scope);
             int issues = 0;
 
-            SerializedProperty log = so.FindProperty("gameLogSettings");
+            SerializedProperty log = so.FindProperty(propertyPath: "gameLogSettings");
             if (log == null || log.objectReferenceValue == null)
             {
                 issues++;
-                CoreAIEditorLog.LogWarning("Validate Scene: Game Log Settings not assigned.");
+                CoreAIEditorLog.LogWarning(message: "Validate Scene: Game Log Settings not assigned.");
             }
 
             CoreAiLuaWorldModule luaWorldModule = scope.LuaWorldModule;
-            SerializedProperty world = so.FindProperty("worldPrefabRegistry");
+            SerializedProperty world = so.FindProperty(propertyPath: "worldPrefabRegistry");
             if ((luaWorldModule == null || luaWorldModule.WorldPrefabRegistry == null) &&
                 (world == null || world.objectReferenceValue == null))
             {
                 issues++;
-                CoreAIEditorLog.LogWarning("Validate Scene: World Prefab Registry not assigned.");
+                CoreAIEditorLog.LogWarning(message: "Validate Scene: World Prefab Registry not assigned.");
             }
 
-            if (!HasLlmSettings(scope))
+            if (!HasLlmSettings(scope: scope))
             {
                 issues++;
                 CoreAIEditorLog.LogWarning(
+                    message:
                     "Validate Scene: CoreAI settings are missing. Assign the scope settings or add Resources/CoreAISettings.");
             }
 
             if (issues == 0)
-            {
-                CoreAIEditorLog.Log("Validate Scene: OK. CoreAILifetimeScope configuration looks good.");
-            }
+                CoreAIEditorLog.Log(message: "Validate Scene: OK. CoreAILifetimeScope configuration looks good.");
             else
-            {
                 CoreAIEditorLog.LogWarning(
-                    $"Validate Scene: found {issues} issue(s). Use CoreAI/Setup/Create Default Assets.");
-            }
+                    message: $"Validate Scene: found {issues} issue(s). Use CoreAI/Setup/Create Default Assets.");
         }
 
         /// <summary>Checks the same assigned-or-Resources settings source used by the runtime scope.</summary>
@@ -206,64 +202,59 @@ namespace CoreAI.Editor
         }
 
         /// <summary>Creates a minimal CoreAI lifetime-scope scene setup without the demo chat UI.</summary>
-        [MenuItem("CoreAI/Setup/Create Bare Scene (advanced)", priority = 8)]
+        [MenuItem(itemName: "CoreAI/Setup/Create Bare Scene (advanced)", priority = 8)]
         public static void CreateSceneSetup()
         {
             CoreAILifetimeScope existingScope = UnityEngine.Object.FindFirstObjectByType<CoreAILifetimeScope>();
             if (existingScope != null)
             {
                 if (!EditorUtility.DisplayDialog(
-                        "CoreAI - Bare Scene Setup",
-                        "CoreAILifetimeScope already exists in this scene.\nSelect it in the Inspector?",
-                        "Select", "Cancel"))
-                {
+                        title: "CoreAI - Bare Scene Setup",
+                        message: "CoreAILifetimeScope already exists in this scene.\nSelect it in the Inspector?",
+                        ok: "Select", cancel: "Cancel"))
                     return;
-                }
 
                 Selection.activeGameObject = existingScope.gameObject;
-                EditorGUIUtility.PingObject(existingScope);
+                EditorGUIUtility.PingObject(obj: existingScope);
                 return;
             }
 
             CreateDefaultAssets();
 
-            GameObject scopeGo = new("CoreAILifetimeScope");
-            Undo.RegisterCreatedObjectUndo(scopeGo, "Create CoreAI Bare Scene Setup");
+            GameObject scopeGo = new(name: "CoreAILifetimeScope");
+            Undo.RegisterCreatedObjectUndo(objectToUndo: scopeGo, name: "Create CoreAI Bare Scene Setup");
             CoreAILifetimeScope scope = scopeGo.AddComponent<CoreAILifetimeScope>();
 
             GameLogSettingsAsset logSettings =
-                AssetDatabase.LoadAssetAtPath<GameLogSettingsAsset>(LogSettingsPath);
+                AssetDatabase.LoadAssetAtPath<GameLogSettingsAsset>(assetPath: LogSettingsPath);
             CoreAISettingsAsset coreAiSettings =
-                AssetDatabase.LoadAssetAtPath<CoreAISettingsAsset>(CoreAiSettingsPath);
+                AssetDatabase.LoadAssetAtPath<CoreAISettingsAsset>(assetPath: CoreAiSettingsPath);
             AgentPromptsManifest prompts =
-                AssetDatabase.LoadAssetAtPath<AgentPromptsManifest>(PromptsManifestPath);
+                AssetDatabase.LoadAssetAtPath<AgentPromptsManifest>(assetPath: PromptsManifestPath);
             CoreAiPrefabRegistryAsset prefabs =
-                AssetDatabase.LoadAssetAtPath<CoreAiPrefabRegistryAsset>(PrefabRegistryPath);
+                AssetDatabase.LoadAssetAtPath<CoreAiPrefabRegistryAsset>(assetPath: PrefabRegistryPath);
             LlmRoutingManifest routing =
-                AssetDatabase.LoadAssetAtPath<LlmRoutingManifest>(LlmRoutingPath);
+                AssetDatabase.LoadAssetAtPath<LlmRoutingManifest>(assetPath: LlmRoutingPath);
 
-            SerializedObject so = new(scope);
-            SetPropertyIfExists(so, "gameLogSettings", logSettings);
-            SetPropertyIfExists(so, "coreAiSettings", coreAiSettings);
-            SetPropertyIfExists(so, "agentPromptsManifest", prompts);
-            SetPropertyIfExists(so, "llmRoutingManifest", routing);
+            SerializedObject so = new(obj: scope);
+            SetPropertyIfExists(so: so, propertyName: "gameLogSettings", value: logSettings);
+            SetPropertyIfExists(so: so, propertyName: "coreAiSettings", value: coreAiSettings);
+            SetPropertyIfExists(so: so, propertyName: "agentPromptsManifest", value: prompts);
+            SetPropertyIfExists(so: so, propertyName: "llmRoutingManifest", value: routing);
             so.ApplyModifiedPropertiesWithoutUndo();
-            EnsureLuaWorldModule(scope, prefabs);
+            EnsureLuaWorldModule(scope: scope, prefabs: prefabs);
 
-            bool needsLlmUnity = NeedsLlmUnity(coreAiSettings);
-            if (needsLlmUnity)
-            {
-                TryCreateLlmUnityObjects(scopeGo);
-            }
+            bool needsLlmUnity = NeedsLlmUnity(settings: coreAiSettings);
+            if (needsLlmUnity) TryCreateLlmUnityObjects(parentScope: scopeGo);
 
-            EditorUtility.SetDirty(scope);
-            EditorSceneManager.MarkSceneDirty(scopeGo.scene);
+            EditorUtility.SetDirty(target: scope);
+            EditorSceneManager.MarkSceneDirty(scene: scopeGo.scene);
             Selection.activeGameObject = scopeGo;
-            EditorGUIUtility.PingObject(scopeGo);
+            EditorGUIUtility.PingObject(obj: scopeGo);
 
             CoreAIEditorLog.Log(
-                "Bare scene: CoreAILifetimeScope created" +
-                (needsLlmUnity ? " + LLM + LLMAgent." : "."));
+                message: "Bare scene: CoreAILifetimeScope created" +
+                         (needsLlmUnity ? " + LLM + LLMAgent." : "."));
         }
 
         /// <summary>
@@ -272,26 +263,26 @@ namespace CoreAI.Editor
         /// currently say. Use this when you want a local LLMUnity host without recreating the whole scene
         /// (e.g. after switching an existing scene's backend to LLMUnity by hand).
         /// </summary>
-        [MenuItem("CoreAI/Setup/Create LLMUnity Objects (LLM + LLMAgent)", priority = 9)]
+        [MenuItem(itemName: "CoreAI/Setup/Create LLMUnity Objects (LLM + LLMAgent)", priority = 9)]
         public static void CreateLlmUnityObjectsMenuItem()
         {
-            if (TryFindMonoBehaviourByTypeName("LLM") != null)
+            if (TryFindMonoBehaviourByTypeName(typeName: "LLM") != null)
             {
                 EditorUtility.DisplayDialog(
-                    "CoreAI - LLMUnity Setup",
-                    "LLM already exists in this scene.",
-                    "OK");
+                    title: "CoreAI - LLMUnity Setup",
+                    message: "LLM already exists in this scene.",
+                    ok: "OK");
                 return;
             }
 
             CoreAILifetimeScope existingScope = UnityEngine.Object.FindFirstObjectByType<CoreAILifetimeScope>();
-            TryCreateLlmUnityObjects(existingScope != null ? existingScope.gameObject : null);
+            TryCreateLlmUnityObjects(parentScope: existingScope != null ? existingScope.gameObject : null);
 
-            MonoBehaviour created = TryFindMonoBehaviourByTypeName("LLM");
+            MonoBehaviour created = TryFindMonoBehaviourByTypeName(typeName: "LLM");
             if (created != null)
             {
                 Selection.activeGameObject = created.gameObject;
-                EditorGUIUtility.PingObject(created.gameObject);
+                EditorGUIUtility.PingObject(obj: created.gameObject);
             }
         }
 
@@ -303,10 +294,7 @@ namespace CoreAI.Editor
         /// </summary>
         internal static bool NeedsLlmUnity(CoreAISettingsAsset settings)
         {
-            if (settings == null)
-            {
-                return false;
-            }
+            if (settings == null) return false;
 
             LlmExecutionMode mode = settings.ExecutionMode;
             return mode == LlmExecutionMode.LocalModel
@@ -315,11 +303,8 @@ namespace CoreAI.Editor
 
         private static void SetPropertyIfExists(SerializedObject so, string propertyName, UnityEngine.Object value)
         {
-            SerializedProperty prop = so.FindProperty(propertyName);
-            if (prop != null)
-            {
-                prop.objectReferenceValue = value;
-            }
+            SerializedProperty prop = so.FindProperty(propertyPath: propertyName);
+            if (prop != null) prop.objectReferenceValue = value;
         }
 
         /// <summary>
@@ -378,6 +363,7 @@ namespace CoreAI.Editor
             }
 #else
             CoreAIEditorLog.LogWarning(
+                message:
                 "Scene Setup: LLMUnity is unavailable (package not installed or UNITY_WEBGL). LLM and LLMAgent were not created.");
 #endif
         }
@@ -388,15 +374,12 @@ namespace CoreAI.Editor
             bool found = false;
             for (int i = 0; i < scenes.Length; i++)
             {
-                if (scenes[i].path != path)
-                {
-                    continue;
-                }
+                if (scenes[i].path != path) continue;
 
                 found = true;
                 if (i == 0)
                 {
-                    CoreAIEditorLog.Log($"{labelForLog} is already first in Build Settings.");
+                    CoreAIEditorLog.Log(message: $"{labelForLog} is already first in Build Settings.");
                     return;
                 }
 
@@ -409,35 +392,27 @@ namespace CoreAI.Editor
             if (!found)
             {
                 EditorBuildSettingsScene[] list = new EditorBuildSettingsScene[scenes.Length + 1];
-                list[0] = new EditorBuildSettingsScene(path, true);
-                for (int i = 0; i < scenes.Length; i++)
-                {
-                    list[i + 1] = scenes[i];
-                }
+                list[0] = new EditorBuildSettingsScene(path: path, enabled: true);
+                for (int i = 0; i < scenes.Length; i++) list[i + 1] = scenes[i];
 
                 scenes = list;
             }
 
             EditorBuildSettings.scenes = scenes;
-            CoreAIEditorLog.Log($"Build Settings: first scene is {labelForLog}.");
+            CoreAIEditorLog.Log(message: $"Build Settings: first scene is {labelForLog}.");
         }
 
         private static void EnsureFolder(string folderPath)
         {
-            if (AssetDatabase.IsValidFolder(folderPath))
-            {
-                return;
-            }
+            if (AssetDatabase.IsValidFolder(path: folderPath)) return;
 
-            string[] parts = folderPath.Split('/');
+            string[] parts = folderPath.Split(separator: '/');
             string current = parts[0];
             for (int i = 1; i < parts.Length; i++)
             {
                 string next = current + "/" + parts[i];
-                if (!AssetDatabase.IsValidFolder(next))
-                {
-                    AssetDatabase.CreateFolder(current, parts[i]);
-                }
+                if (!AssetDatabase.IsValidFolder(path: next))
+                    AssetDatabase.CreateFolder(parentFolder: current, newFolderName: parts[i]);
 
                 current = next;
             }
@@ -449,38 +424,26 @@ namespace CoreAI.Editor
         /// </summary>
         private static void ApplyCoreAiSettingsStreamingDefaultsIfApplicable(ScriptableObject created)
         {
-            if (created is not CoreAISettingsAsset)
-            {
-                return;
-            }
+            if (created is not CoreAISettingsAsset) return;
 
-            SerializedObject so = new(created);
-            SerializedProperty enable = so.FindProperty("enableStreaming");
-            if (enable != null && enable.propertyType == SerializedPropertyType.Boolean)
-            {
-                enable.boolValue = true;
-            }
+            SerializedObject so = new(obj: created);
+            SerializedProperty enable = so.FindProperty(propertyPath: "enableStreaming");
+            if (enable != null && enable.propertyType == SerializedPropertyType.Boolean) enable.boolValue = true;
 
-            SerializedProperty webGl = so.FindProperty("webGlNativeStreaming");
-            if (webGl != null && webGl.propertyType == SerializedPropertyType.Boolean)
-            {
-                webGl.boolValue = true;
-            }
+            SerializedProperty webGl = so.FindProperty(propertyPath: "webGlNativeStreaming");
+            if (webGl != null && webGl.propertyType == SerializedPropertyType.Boolean) webGl.boolValue = true;
 
             so.ApplyModifiedPropertiesWithoutUndo();
         }
 
         private static T EnsureAsset<T>(string assetPath) where T : ScriptableObject
         {
-            T existing = AssetDatabase.LoadAssetAtPath<T>(assetPath);
-            if (existing != null)
-            {
-                return existing;
-            }
+            T existing = AssetDatabase.LoadAssetAtPath<T>(assetPath: assetPath);
+            if (existing != null) return existing;
 
             T created = ScriptableObject.CreateInstance<T>();
-            ApplyCoreAiSettingsStreamingDefaultsIfApplicable(created);
-            AssetDatabase.CreateAsset(created, assetPath);
+            ApplyCoreAiSettingsStreamingDefaultsIfApplicable(created: created);
+            AssetDatabase.CreateAsset(asset: created, path: assetPath);
             return created;
         }
 
@@ -488,14 +451,10 @@ namespace CoreAI.Editor
         private static MonoBehaviour TryFindMonoBehaviourByTypeName(string typeName)
         {
             foreach (MonoBehaviour mb in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(
-                         FindObjectsInactive.Include,
-                         FindObjectsSortMode.None))
-            {
+                         findObjectsInactive: FindObjectsInactive.Include,
+                         sortMode: FindObjectsSortMode.None))
                 if (mb != null && mb.GetType().Name == typeName)
-                {
                     return mb;
-                }
-            }
 
             return null;
         }
@@ -507,29 +466,20 @@ namespace CoreAI.Editor
             CoreAiPrefabRegistryAsset prefabs)
         {
             CoreAILifetimeScope scope = UnityEngine.Object.FindFirstObjectByType<CoreAILifetimeScope>();
-            if (scope == null)
-            {
-                return;
-            }
+            if (scope == null) return;
 
-            SerializedObject so = new(scope);
-            so.FindProperty("gameLogSettings").objectReferenceValue = logSettings;
+            SerializedObject so = new(obj: scope);
+            so.FindProperty(propertyPath: "gameLogSettings").objectReferenceValue = logSettings;
 
             // WHY: Older settings assets may still expose the retired HTTP settings reference.
-            SerializedProperty legacyOpenAiProp = so.FindProperty("openAiHttpLlmSettings");
-            if (legacyOpenAiProp != null)
-            {
-                legacyOpenAiProp.objectReferenceValue = null;
-            }
+            SerializedProperty legacyOpenAiProp = so.FindProperty(propertyPath: "openAiHttpLlmSettings");
+            if (legacyOpenAiProp != null) legacyOpenAiProp.objectReferenceValue = null;
 
-            so.FindProperty("agentPromptsManifest").objectReferenceValue = prompts;
+            so.FindProperty(propertyPath: "agentPromptsManifest").objectReferenceValue = prompts;
             so.ApplyModifiedPropertiesWithoutUndo();
-            EnsureLuaWorldModule(scope, prefabs);
-            EditorUtility.SetDirty(scope);
-            if (scope.gameObject.scene.IsValid())
-            {
-                EditorSceneManager.MarkSceneDirty(scope.gameObject.scene);
-            }
+            EnsureLuaWorldModule(scope: scope, prefabs: prefabs);
+            EditorUtility.SetDirty(target: scope);
+            if (scope.gameObject.scene.IsValid()) EditorSceneManager.MarkSceneDirty(scene: scope.gameObject.scene);
         }
 
         private static CoreAiLuaWorldModule EnsureLuaWorldModule(
@@ -539,18 +489,18 @@ namespace CoreAI.Editor
             CoreAiLuaWorldModule module = scope.LuaWorldModule;
             if (module == null)
             {
-                GameObject child = new("Lua and World Commands");
-                Undo.RegisterCreatedObjectUndo(child, "Add CoreAI Lua module");
-                child.transform.SetParent(scope.transform, false);
-                module = Undo.AddComponent<CoreAiLuaWorldModule>(child);
-                scope.CopyLegacyLuaWorldConfigurationTo(module);
+                GameObject child = new(name: "Lua and World Commands");
+                Undo.RegisterCreatedObjectUndo(objectToUndo: child, name: "Add CoreAI Lua module");
+                child.transform.SetParent(parent: scope.transform, worldPositionStays: false);
+                module = Undo.AddComponent<CoreAiLuaWorldModule>(gameObject: child);
+                scope.CopyLegacyLuaWorldConfigurationTo(module: module);
             }
 
-            SerializedObject moduleSo = new(module);
-            moduleSo.FindProperty("worldPrefabRegistry").objectReferenceValue = prefabs;
+            SerializedObject moduleSo = new(obj: module);
+            moduleSo.FindProperty(propertyPath: "worldPrefabRegistry").objectReferenceValue = prefabs;
             moduleSo.ApplyModifiedPropertiesWithoutUndo();
-            scope.SetLuaWorldModuleForMigration(module);
-            EditorUtility.SetDirty(module);
+            scope.SetLuaWorldModuleForMigration(module: module);
+            EditorUtility.SetDirty(target: module);
             return module;
         }
     }
@@ -570,6 +520,7 @@ namespace CoreAI.Editor
 
         private static readonly string[] FrozenScenePaths =
         {
+            "Assets/CoreAI.Demos/BlockWorld/BlockWorld.unity",
             "Assets/CoreAI.Demos/FullAccess/FullAccessDemo.unity",
             "Assets/CoreAI.Demos/GameplayServices/GameplayServicesDemo.unity",
             "Assets/CoreAI.Demos/Hub/CoreAiHubDemo.unity",
@@ -590,46 +541,56 @@ namespace CoreAI.Editor
         };
 
         /// <summary>
-        /// Builds the frozen 17-scene G11 demo set into <c>artifacts/G11-WebGL</c> without prompts.
+        /// Builds the frozen 18-scene G11 demo set into <c>artifacts/G11-WebGL</c> without prompts.
         /// Launch Unity with <c>-buildTarget WebGL</c> because batch mode cannot switch targets while
         /// an execute method is running.
         /// </summary>
         public static void Build()
         {
             if (EditorUserBuildSettings.activeBuildTarget != BuildTarget.WebGL)
-            {
                 throw new BuildFailedException(
+                    message:
                     "G11 WebGL build requires an active WebGL target. Relaunch Unity with '-buildTarget WebGL'.");
-            }
 
-            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
-            string outputPath = GetOutputPath(projectRoot);
-            ValidateScenes(projectRoot);
-            PrepareOutputDirectory(projectRoot, outputPath);
+            string projectRoot = Path.GetFullPath(path: Path.Combine(path1: Application.dataPath, path2: ".."));
+            string outputPath = GetOutputPath(projectRoot: projectRoot);
+            ValidateScenes(projectRoot: projectRoot);
+            PrepareOutputDirectory(projectRoot: projectRoot, outputPath: outputPath);
 
-            BuildPlayerOptions options = CreateBuildPlayerOptions(outputPath);
+            BuildPlayerOptions options = CreateBuildPlayerOptions(outputPath: outputPath);
             // WHY: a project with an optional package that breaks one demo scene at build time (e.g. Mirror's
             // scene-id check) can still build the rest for a targeted browser check; the full gate stays the default.
-            options.scenes = ExcludeScenes(options.scenes, Environment.GetEnvironmentVariable(ExcludeScenesVariable));
+            options.scenes = ExcludeScenes(scenes: options.scenes,
+                exclusionSpec: Environment.GetEnvironmentVariable(variable: ExcludeScenesVariable));
             if (options.scenes.Length != FrozenScenePaths.Length)
-            {
                 CoreAIEditorLog.Log(
+                    message:
                     $"G11 WebGL build: {ExcludeScenesVariable} left out {FrozenScenePaths.Length - options.scenes.Length} " +
                     "scene(s); this player is NOT a full G11 gate build.");
-            }
 
+            options.scenes = CoreAIWebGlBuildProfiles.WithStartupShaderWarmup(scenes: options.scenes);
             CoreAIEditorLog.Log(
-                $"G11 WebGL build started: {options.scenes.Length} scenes -> {outputPath}");
-            BuildReport report = BuildPipeline.BuildPlayer(options);
-            if (report.summary.result != BuildResult.Succeeded)
+                message: $"G11 WebGL build started: {options.scenes.Length} scenes -> {outputPath}");
+            BuildReport report;
+            try
             {
-                throw new BuildFailedException(
-                    $"G11 WebGL build failed with result '{report.summary.result}', " +
-                    $"{report.summary.totalErrors} error(s), and {report.summary.totalWarnings} warning(s).");
+                report = BuildPipeline.BuildPlayer(buildPlayerOptions: options);
+            }
+            finally
+            {
+                // WHY: a batch run quits right after this method, before the guard's delayed restore would run.
+                CoreAIPlayerBuildFolderExclusionGuard.RestoreExcludedFolders();
             }
 
-            CoreAIEditorLog.Log(
-                $"G11 WebGL build succeeded: {report.summary.totalSize} bytes in {report.summary.totalTime}.");
+            if (report.summary.result != BuildResult.Succeeded)
+                throw new BuildFailedException(
+                    message: $"G11 WebGL build failed with result '{report.summary.result}', " +
+                             $"{report.summary.totalErrors} error(s), and {report.summary.totalWarnings} warning(s).");
+
+            CoreAIPlayerBuildFolderExclusionGuard.ThrowIfExcludedAssetsShipped(report: report);
+            CoreAIEditorLog.Log(message: "G11 WebGL build succeeded: " +
+                                         CoreAIWebGlBuildProfiles.DescribeOutputSize(outputPath: outputPath,
+                                             report: report) + $" in {report.summary.totalTime}.");
         }
 
         /// <summary>Returns an isolated copy of the frozen G11 scene list.</summary>
@@ -658,28 +619,22 @@ namespace CoreAI.Editor
         /// </summary>
         internal static string[] ExcludeScenes(string[] scenes, string exclusionSpec)
         {
-            if (string.IsNullOrWhiteSpace(exclusionSpec))
-            {
-                return scenes;
-            }
+            if (string.IsNullOrWhiteSpace(value: exclusionSpec)) return scenes;
 
-            System.Collections.Generic.List<string> kept = new(scenes);
-            foreach (string rawName in exclusionSpec.Split(new[] { ';', ',' }, StringSplitOptions.RemoveEmptyEntries))
+            System.Collections.Generic.List<string> kept = new(collection: scenes);
+            foreach (string rawName in exclusionSpec.Split(separator: new[] { ';', ',' },
+                         options: StringSplitOptions.RemoveEmptyEntries))
             {
                 string name = rawName.Trim();
-                if (name.Length == 0)
-                {
-                    continue;
-                }
+                if (name.Length == 0) continue;
 
                 int removed = kept.RemoveAll(scene =>
-                    string.Equals(scene, name, StringComparison.OrdinalIgnoreCase) ||
-                    string.Equals(Path.GetFileNameWithoutExtension(scene), name, StringComparison.OrdinalIgnoreCase));
+                    string.Equals(a: scene, b: name, comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(a: Path.GetFileNameWithoutExtension(path: scene), b: name,
+                        comparisonType: StringComparison.OrdinalIgnoreCase));
                 if (removed == 0)
-                {
                     throw new BuildFailedException(
-                        $"{ExcludeScenesVariable} names '{name}', which is not a frozen G11 scene.");
-                }
+                        message: $"{ExcludeScenesVariable} names '{name}', which is not a frozen G11 scene.");
             }
 
             return kept.ToArray();
@@ -688,39 +643,34 @@ namespace CoreAI.Editor
         /// <summary>Returns the fixed G11 output directory for a project root.</summary>
         internal static string GetOutputPath(string projectRoot)
         {
-            return Path.GetFullPath(Path.Combine(projectRoot, RelativeOutputPath));
+            return Path.GetFullPath(path: Path.Combine(path1: projectRoot, path2: RelativeOutputPath));
         }
 
         /// <summary>Removes stale G11 output and recreates the exact fixed directory.</summary>
         internal static void PrepareOutputDirectory(string projectRoot, string outputPath)
         {
-            string expectedOutputPath = GetOutputPath(projectRoot);
+            string expectedOutputPath = GetOutputPath(projectRoot: projectRoot);
             StringComparison comparison = Path.DirectorySeparatorChar == '\\'
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;
-            if (!string.Equals(Path.GetFullPath(outputPath), expectedOutputPath, comparison))
-            {
+            if (!string.Equals(a: Path.GetFullPath(path: outputPath), b: expectedOutputPath,
+                    comparisonType: comparison))
                 throw new BuildFailedException(
+                    message:
                     $"Refusing to clean unexpected G11 output path '{outputPath}'. Expected '{expectedOutputPath}'.");
-            }
 
-            if (Directory.Exists(expectedOutputPath))
-            {
-                Directory.Delete(expectedOutputPath, true);
-            }
+            if (Directory.Exists(path: expectedOutputPath)) Directory.Delete(path: expectedOutputPath, recursive: true);
 
-            Directory.CreateDirectory(expectedOutputPath);
+            Directory.CreateDirectory(path: expectedOutputPath);
         }
 
         private static void ValidateScenes(string projectRoot)
         {
             foreach (string scenePath in FrozenScenePaths)
             {
-                string absoluteScenePath = Path.GetFullPath(Path.Combine(projectRoot, scenePath));
-                if (!File.Exists(absoluteScenePath))
-                {
-                    throw new BuildFailedException($"G11 WebGL scene is missing: '{scenePath}'.");
-                }
+                string absoluteScenePath = Path.GetFullPath(path: Path.Combine(path1: projectRoot, path2: scenePath));
+                if (!File.Exists(path: absoluteScenePath))
+                    throw new BuildFailedException(message: $"G11 WebGL scene is missing: '{scenePath}'.");
             }
         }
     }

@@ -25,27 +25,27 @@ namespace CoreAI.Tests.EditMode.Audit
         {
             GlobalMessagePipeMinimalBootstrap.EnsureInitializedForLlmDiagnostics();
             RecordingAuditLog auditLog = new();
-            ContainerBuilder builder = new ContainerBuilder();
+            ContainerBuilder builder = new();
             builder.RegisterAuditLog();
-            builder.RegisterInstance<IActorIdentityProvider>(new LocalActorIdentityProvider(
-                "actor-b",
-                "session-b",
-                "",
-                ActorGrantSet.None,
-                AgentMemoryScope.Empty));
-            builder.RegisterInstance<IAuditLog>(auditLog);
+            builder.RegisterInstance<IActorIdentityProvider>(instance: new LocalActorIdentityProvider(
+                actorId: "actor-b",
+                sessionId: "session-b",
+                worldId: "",
+                grants: ActorGrantSet.None,
+                memoryScope: AgentMemoryScope.Empty));
+            builder.RegisterInstance<IAuditLog>(instance: auditLog);
 
             using (IObjectResolver container = builder.Build())
             {
-                MeaiLlmClient client = new(new ToolThenTextChatClient(),
-                    GameLoggerUnscopedFallback.Instance,
-                    new CoreAISettingsOptions(),
+                MeaiLlmClient client = new(innerClient: new ToolThenTextChatClient(),
+                    logger: GameLoggerUnscopedFallback.Instance,
+                    settings: new CoreAISettingsOptions(),
                     supportsNativeToolCalling: true);
                 DelegateLlmTool tool = new(
-                    "spawn",
-                    "Fails for audit coverage.",
-                    (Func<string>)(() => "{\"Success\":false,\"Error\":\"quota exhausted\"}"));
-                await client.CompleteAsync(new LlmCompletionRequest
+                    name: "spawn",
+                    description: "Fails for audit coverage.",
+                    action: (Func<string>)(() => "{\"Success\":false,\"Error\":\"quota exhausted\"}"));
+                await client.CompleteAsync(request: new LlmCompletionRequest
                 {
                     ActorId = "actor-a",
                     AgentRoleId = "builder",
@@ -53,15 +53,15 @@ namespace CoreAI.Tests.EditMode.Audit
                     SystemPrompt = "system",
                     UserPayload = "spawn",
                     Tools = new[] { tool }
-                }, CancellationToken.None);
+                }, cancellationToken: CancellationToken.None);
             }
 
-            Assert.AreEqual(1, auditLog.Entries.Count);
-            Assert.AreEqual("actor-a", auditLog.Entries[0].Actor);
-            Assert.AreEqual("builder", auditLog.Entries[0].Role);
-            Assert.AreNotEqual("actor-b", auditLog.Entries[0].Actor);
-            Assert.AreNotEqual("builder", auditLog.Entries[0].Actor);
-            Assert.AreEqual("denied", auditLog.Entries[0].PolicyDecision);
+            Assert.AreEqual(expected: 1, actual: auditLog.Entries.Count);
+            Assert.AreEqual(expected: "actor-a", actual: auditLog.Entries[index: 0].Actor);
+            Assert.AreEqual(expected: "builder", actual: auditLog.Entries[index: 0].Role);
+            Assert.AreNotEqual(expected: "actor-b", actual: auditLog.Entries[index: 0].Actor);
+            Assert.AreNotEqual(expected: "builder", actual: auditLog.Entries[index: 0].Actor);
+            Assert.AreEqual(expected: "denied", actual: auditLog.Entries[index: 0].PolicyDecision);
         }
 
         private sealed class ToolThenTextChatClient : MEAI.IChatClient
@@ -77,17 +77,17 @@ namespace CoreAI.Tests.EditMode.Audit
                 if (_callCount == 1)
                 {
                     MEAI.FunctionCallContent call = new(
-                        "call-a",
-                        "spawn",
-                        new Dictionary<string, object?>());
+                        callId: "call-a",
+                        name: "spawn",
+                        arguments: new Dictionary<string, object?>());
                     MEAI.ChatMessage message = new(
-                        MEAI.ChatRole.Assistant,
-                        new List<MEAI.AIContent> { call });
-                    return Task.FromResult(new MEAI.ChatResponse(message));
+                        role: MEAI.ChatRole.Assistant,
+                        contents: new List<MEAI.AIContent> { call });
+                    return Task.FromResult(result: new MEAI.ChatResponse(message: message));
                 }
 
-                return Task.FromResult(new MEAI.ChatResponse(
-                    new MEAI.ChatMessage(MEAI.ChatRole.Assistant, "done")));
+                return Task.FromResult(result: new MEAI.ChatResponse(
+                    message: new MEAI.ChatMessage(role: MEAI.ChatRole.Assistant, content: "done")));
             }
 
             public IAsyncEnumerable<MEAI.ChatResponseUpdate> GetStreamingResponseAsync(
@@ -114,7 +114,7 @@ namespace CoreAI.Tests.EditMode.Audit
 
             public void Record(AuditEntry entry)
             {
-                Entries.Add(entry);
+                Entries.Add(item: entry);
             }
         }
     }

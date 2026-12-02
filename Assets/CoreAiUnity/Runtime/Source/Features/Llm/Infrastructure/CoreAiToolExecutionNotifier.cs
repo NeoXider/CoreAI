@@ -18,7 +18,7 @@ namespace CoreAI.Infrastructure.Llm
             IDictionary<string, object> arguments,
             object result)
         {
-            CoreAi.NotifyToolExecuted(roleId, toolName, arguments, result);
+            CoreAi.NotifyToolExecuted(roleId: roleId, toolName: toolName, arguments: arguments, result: result);
         }
     }
 }

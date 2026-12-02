@@ -14,8 +14,8 @@ model — the same panel every other demo embeds.
   UI Toolkit host `CoreAiChatUI` carrying `UIDocument` + `CoreAiChatPanel`.
 - **Config:** `CoreAiChatConfig_Demo.asset` in this folder — role `SmartChat`, fullscreen chat,
   streaming on, persisted session restored on startup.
-- **Controls:** press **C** to open the chat (`_enableOpenChatKeyboardShortcut`, `_openChatHotkey`);
-  **Esc** closes it (`_enableEscapeChatShortcuts`). **Enter** sends.
+- **Controls:** press **C** to open the chat (`_enableOpenChatKeyboardShortcut`, `_openChatHotkey`); **Esc** closes it
+  (`_enableEscapeChatShortcuts`). **Enter** sends.
 - **Requires:** a configured LLM backend in `Assets/Resources/CoreAISettings.asset` (LLMUnity model or any
   OpenAI-compatible HTTP endpoint such as LM Studio). The panel itself loads and renders without one — you
   simply get an error message instead of a reply.

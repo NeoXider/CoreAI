@@ -6,8 +6,13 @@ namespace CoreAI.Ai
     /// <summary>Options that control AI orchestration queue concurrency, ordering, and backpressure.</summary>
     public sealed class AiOrchestrationQueueOptions
     {
-        /// <summary>Maximum number of AI tasks that may run concurrently.</summary>
-        public int MaxConcurrent { get; set; } = 2;
+        /// <summary>
+        /// An optional cap on AI tasks that run at the same time; <c>0</c>, the default, is no cap. WHY no default cap: a
+        /// cloud endpoint answers many requests at once, and a default of two made the chat, its sub-agents and NPCs
+        /// take turns. A host whose endpoint answers one request at a time (a one-slot local server) sets <c>1</c>.
+        /// Read whenever a queued task could start, so a change applies at once.
+        /// </summary>
+        public int MaxConcurrent { get; set; }
 
         /// <summary>
         /// Maximum number of task + streaming requests allowed to wait in the pending queue at once.
@@ -58,7 +63,7 @@ namespace CoreAI.Ai
             return new AiOrchestrationQueueOptions
             {
                 MaxPending = actors * 2 < 64 ? 64 : actors * 2,
-                MaxConcurrent = Math.Max(2, Math.Min(16, (actors + 15) / 16))
+                MaxConcurrent = Math.Max(val1: 2, val2: Math.Min(val1: 16, val2: (actors + 15) / 16))
             };
         }
     }
@@ -71,17 +76,17 @@ namespace CoreAI.Ai
     {
         /// <summary>Creates the exception carrying the configured pending-queue capacity that was hit.</summary>
         public AiOrchestrationQueueFullException(int maxPending)
-            : this(LocalActorIdentityProvider.DefaultActorId, maxPending)
+            : this(actorId: LocalActorIdentityProvider.DefaultActorId, maxPending: maxPending)
         {
         }
 
         /// <summary>Creates an actor-specific rejection for the configured pending-queue capacity.</summary>
         public AiOrchestrationQueueFullException(string actorId, int maxPending)
             : base(
-                $"AI orchestration request for actor '{NormalizeActorId(actorId)}' rejected: " +
-                $"pending capacity is exhausted (MaxPending={maxPending}).")
+                message: $"AI orchestration request for actor '{NormalizeActorId(actorId: actorId)}' rejected: " +
+                         $"pending capacity is exhausted (MaxPending={maxPending}).")
         {
-            ActorId = NormalizeActorId(actorId);
+            ActorId = NormalizeActorId(actorId: actorId);
             MaxPending = maxPending;
         }
 
@@ -93,7 +98,7 @@ namespace CoreAI.Ai
 
         private static string NormalizeActorId(string actorId)
         {
-            return string.IsNullOrWhiteSpace(actorId)
+            return string.IsNullOrWhiteSpace(value: actorId)
                 ? LocalActorIdentityProvider.DefaultActorId
                 : actorId.Trim();
         }

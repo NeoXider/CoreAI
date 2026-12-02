@@ -21,35 +21,38 @@ namespace CoreAI.Infrastructure.Llm.Gateway
             ILog? log = null, ILlmAsyncMarshaler? asyncMarshaler = null,
             bool supportsNativeToolCalling = true, CancellationToken hostLifetime = default)
         {
-            if (settings == null) throw new ArgumentNullException(nameof(settings));
-            if (completionTransport == null) throw new ArgumentNullException(nameof(completionTransport));
+            if (settings == null) throw new ArgumentNullException(paramName: nameof(settings));
+            if (completionTransport == null) throw new ArgumentNullException(paramName: nameof(completionTransport));
             GatewayClientOptions snapshot = (options ?? new GatewayClientOptions()).Snapshot();
-            GatewayClientOptions.ValidateEndpoint(settings.ApiBaseUrl, snapshot.AllowInsecureHttp);
-            GatewayAuthorizationSettings scoped = new GatewayAuthorizationSettings(
-                settings, authContextProvider, headerProvider);
+            GatewayClientOptions.ValidateEndpoint(endpoint: settings.ApiBaseUrl,
+                allowInsecureHttp: snapshot.AllowInsecureHttp);
+            GatewayAuthorizationSettings scoped = new(
+                inner: settings, authContextProvider: authContextProvider, headerProvider: headerProvider);
             IDisposable? ownedService = null;
             bool needsService = (snapshot.EnableClientPreflight && entitlementPolicy == null) ||
                                 (snapshot.ReportUsageToGateway && usageSink == null);
             if (needsService)
             {
-                if (string.IsNullOrWhiteSpace(snapshot.GatewayBaseUrl))
+                if (string.IsNullOrWhiteSpace(value: snapshot.GatewayBaseUrl))
                     snapshot.GatewayBaseUrl = settings.ApiBaseUrl;
                 if (serviceTransport == null)
                 {
 #if UNITY_WEBGL && !UNITY_EDITOR
                     throw new InvalidOperationException("WebGL gateway services require a host transport.");
 #else
-                    HttpClientGatewayTransport transport = new HttpClientGatewayTransport();
+                    HttpClientGatewayTransport transport = new();
                     serviceTransport = transport;
                     ownedService = transport;
 #endif
                 }
+
                 try
                 {
-                    GatewayServiceClient services = new GatewayServiceClient(snapshot, serviceTransport,
+                    GatewayServiceClient services = new(options: snapshot, transport: serviceTransport,
                         () => scoped.AuthorizationHeader);
-                    entitlementPolicy ??= new GatewayEntitlementPolicy(services, snapshot.PreflightUnavailablePolicy);
-                    usageSink ??= new GatewayUsageSink(services);
+                    entitlementPolicy ??= new GatewayEntitlementPolicy(service: services,
+                        unavailable: snapshot.PreflightUnavailablePolicy);
+                    usageSink ??= new GatewayUsageSink(service: services);
                 }
                 catch
                 {
@@ -58,10 +61,13 @@ namespace CoreAI.Infrastructure.Llm.Gateway
                 }
             }
 
-            MEAI.IChatClient raw = new MeaiOpenAiChatClient(scoped, completionTransport,
-                supportsNativeToolCalling, log ?? NullLog.Instance, asyncMarshaler);
-            return new GatewayChatClient(raw, scoped, snapshot, entitlementPolicy, usageSink,
-                authRefresher, contextFactory, log, asyncMarshaler, ownedService, hostLifetime);
+            MEAI.IChatClient raw = new MeaiOpenAiChatClient(settings: scoped, transport: completionTransport,
+                supportsNativeToolCalling: supportsNativeToolCalling, log: log ?? NullLog.Instance,
+                asyncMarshaler: asyncMarshaler);
+            return new GatewayChatClient(inner: raw, settings: scoped, options: snapshot,
+                entitlementPolicy: entitlementPolicy, usageSink: usageSink,
+                authRefresher: authRefresher, contextFactory: contextFactory, log: log, asyncMarshaler: asyncMarshaler,
+                ownedService: ownedService, hostLifetime: hostLifetime);
         }
     }
 }

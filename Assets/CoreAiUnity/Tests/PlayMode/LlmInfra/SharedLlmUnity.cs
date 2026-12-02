@@ -12,10 +12,9 @@ using UnityEngine.TestTools;
 namespace CoreAI.Tests.PlayMode
 {
     /// <summary>
-    ///   LLM + LLMAgent    PlayMode .
-    ///        <see cref="EnsureInitialized"/>,
-    ///   DontDestroyOnLoad     <see cref="Cleanup"/>
-    /// (  <see cref="LlmUnityGlobalSetup.OneTimeTearDown"/>).
+    /// Shares one LLM + LLMAgent across PlayMode tests. <see cref="EnsureInitialized"/> creates it once,
+    /// DontDestroyOnLoad keeps it across scene loads, and <see cref="Cleanup"/> releases it (also called by
+    /// <see cref="LlmUnityGlobalSetup.OneTimeTearDown"/>).
     /// </summary>
     public static class SharedLlmUnity
     {
@@ -36,8 +35,8 @@ namespace CoreAI.Tests.PlayMode
 
 #if COREAI_LLM
         /// <summary>
-        ///  <see cref="ILlmClient"/>   <see cref="IAgentMemoryStore"/>.
-        ///         LLMAgent.
+        /// Creates an <see cref="ILlmClient"/> backed by <paramref name="store"/> from the shared LLMAgent.
+        /// Returns null until <see cref="EnsureInitialized"/> has finished.
         /// </summary>
         public static ILlmClient CreateClientWithMemoryStore(IAgentMemoryStore store)
         {
@@ -57,13 +56,13 @@ namespace CoreAI.Tests.PlayMode
 #endif
 
         /// <summary>
-        ///   .    no-op (yield break).
+        /// Initializes the shared LLM once; later calls are no-ops (yield break).
         /// </summary>
         public static IEnumerator EnsureInitialized()
         {
-            //  Unity   DontDestroyOnLoad    PlayMode,
-            //      (   Domain Reload).
-            //   "" LLM.
+            // WHY: DontDestroyOnLoad objects survive PlayMode scene loads, so a stale LLM must be recreated.
+            // WHY: Domain Reload can clear a live LLM while the static flag still says it is ready.
+            // WHY: only one test at a time may create the shared LLM.
             if (_initialized && (_llm == null || !_llm.started))
             {
                 _initialized = false;
@@ -76,7 +75,7 @@ namespace CoreAI.Tests.PlayMode
 
             if (_initializing)
             {
-                //
+                // WHY: another test is already initializing; wait for it instead of creating a second LLM.
                 float waitStarted = Time.realtimeSinceStartup;
                 while (_initializing)
                 {
@@ -110,16 +109,16 @@ namespace CoreAI.Tests.PlayMode
 
             if (_rootGo == null || _agent == null || _llm == null)
             {
-                _error = "   LLM+LLMAgent   GGUF.";
+                _error = "Could not create the shared LLM+LLMAgent from the configured GGUF model.";
                 Debug.LogError("[SharedLlmUnity] " + _error);
                 _initializing = false;
                 yield break;
             }
 
-            // DontDestroyOnLoad:     
+            // WHY: keep the shared root alive across the scene loads between PlayMode tests.
             Object.DontDestroyOnLoad(_rootGo);
 
-            //    tool calling
+            // WHY: tool-calling tests need the operator's temperature override on the shared agent.
             if (settings != null && settings.OverrideTemperature)
             {
                 _agent.temperature = settings.Temperature;
@@ -172,8 +171,8 @@ namespace CoreAI.Tests.PlayMode
         }
 
         /// <summary>
-        ///  :  llama.cpp   GameObject.
-        ///     <see cref="LlmUnityGlobalSetup.OneTimeTearDown"/>.
+        /// Releases the shared llama.cpp agent, LLM and their GameObject.
+        /// <see cref="LlmUnityGlobalSetup.OneTimeTearDown"/> also calls this.
         /// </summary>
         public static void Cleanup()
         {

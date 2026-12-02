@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.Ai;
+using CoreAI.Infrastructure.Llm;
 using NUnit.Framework;
 
 namespace CoreAI.Tests.EditMode
@@ -17,7 +18,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 LastTask = task;
-                return Task.FromResult("ok");
+                return Task.FromResult(result: "ok");
             }
 
             public void CancelTasks(string cancellationScope)
@@ -57,6 +58,27 @@ namespace CoreAI.Tests.EditMode
         }
 
         [Test]
+        public void LongEndpointName_LeavesRoomForTheRefusalAndRecoveryInChat()
+        {
+            LlmEndpointDescriptor endpoint = new()
+            {
+                DisplayName = "Named endpoint " + new string(c: 'x', count: 1800),
+                BaseUrl = "https://example.test/v1"
+            };
+            string subject = "The endpoint " + endpoint.DescribeForChatFailure();
+            string error = LlmErrorPresentation.DescribeAuthorizationRefusal(subject: subject, status: 401, keySent: true);
+            string visible = LlmErrorPresentation.ForChatTurn(code: LlmErrorCode.RoutingError, detail: error);
+
+            Assert.AreEqual(expected: error, actual: visible);
+            StringAssert.Contains(expected: "Named endpoint", actual: visible);
+            StringAssert.Contains(expected: endpoint.BaseUrl, actual: visible);
+            StringAssert.Contains(expected: "refused the request", actual: visible);
+            StringAssert.Contains(expected: "The key was sent.", actual: visible);
+            StringAssert.Contains(expected: LlmErrorPresentation.ApiKeyRequiredMessage, actual: visible);
+            StringAssert.Contains(expected: endpoint.DisplayName, actual: endpoint.DescribeForPlayer());
+        }
+
+        [Test]
         public void HttpDescriptor_ValidatesPortableFields()
         {
             LlmEndpointDescriptor invalid = new()
@@ -68,7 +90,7 @@ namespace CoreAI.Tests.EditMode
                 ParallelSlots = 0
             };
 
-            Assert.That(invalid.Validate(), Has.Count.EqualTo(5));
+            Assert.That(actual: invalid.Validate(), expression: Has.Count.EqualTo(expected: 5));
 
             LlmEndpointDescriptor valid = new()
             {
@@ -80,12 +102,12 @@ namespace CoreAI.Tests.EditMode
                 ParallelSlots = 2
             };
 
-            Assert.That(valid.Validate(), Is.Empty);
+            Assert.That(actual: valid.Validate(), expression: Is.Empty);
         }
 
-        [TestCase(null)]
-        [TestCase("")]
-        [TestCase(" \t ")]
+        [TestCase(arguments: null)]
+        [TestCase(arg: "")]
+        [TestCase(arg: " \t ")]
         public void HttpDescriptor_RejectsMissingModel(string model)
         {
             LlmEndpointDescriptor descriptor = new()
@@ -94,9 +116,10 @@ namespace CoreAI.Tests.EditMode
                 BaseUrl = "https://example.test/v1",
                 Model = model
             };
-            Assert.That(descriptor.Validate(), Is.EqualTo(new[] { "HTTP endpoint model is required." }));
+            Assert.That(actual: descriptor.Validate(),
+                expression: Is.EqualTo(expected: new[] { "HTTP endpoint model is required." }));
             descriptor.Kind = LlmEndpointKind.LlmUnity;
-            Assert.That(descriptor.Validate(), Is.Empty);
+            Assert.That(actual: descriptor.Validate(), expression: Is.Empty);
         }
 
         [Test]
@@ -109,9 +132,10 @@ namespace CoreAI.Tests.EditMode
                 Model = "model",
                 ResponseWaitTimeoutSeconds = -1
             };
-            Assert.That(descriptor.Validate(), Is.EqualTo(new[] { "The response-wait timeout must not be negative." }));
+            Assert.That(actual: descriptor.Validate(),
+                expression: Is.EqualTo(expected: new[] { "The response-wait timeout must not be negative." }));
             descriptor.ResponseWaitTimeoutSeconds = 0;
-            Assert.That(descriptor.Validate(), Is.Empty);
+            Assert.That(actual: descriptor.Validate(), expression: Is.Empty);
         }
 
         [Test]
@@ -126,7 +150,7 @@ namespace CoreAI.Tests.EditMode
 
             IReadOnlyList<string> errors = profile.Validate();
 
-            Assert.That(errors, Has.Count.EqualTo(3));
+            Assert.That(actual: errors, expression: Has.Count.EqualTo(expected: 3));
         }
 
         [Test]
@@ -136,29 +160,31 @@ namespace CoreAI.Tests.EditMode
             ILlmClientRegistry portable = registry;
 
             Assert.AreSame(
-                registry.ResolveClientForRole("npc"),
-                portable.ResolveClientForRole("npc", "explicit"));
-            Assert.AreEqual(4096, portable.ResolveContextWindowForRole("npc", "explicit"));
-            Assert.AreEqual(LlmExecutionMode.Offline,
-                portable.ResolveExecutionModeForRole("npc", "explicit"));
-            Assert.AreEqual("legacy", portable.ResolveProfileIdForRole("npc", "explicit"));
+                expected: registry.ResolveClientForRole(roleId: "npc"),
+                actual: portable.ResolveClientForRole(roleId: "npc", explicitProfileId: "explicit"));
+            Assert.AreEqual(expected: 4096,
+                actual: portable.ResolveContextWindowForRole(roleId: "npc", explicitProfileId: "explicit"));
+            Assert.AreEqual(expected: LlmExecutionMode.Offline,
+                actual: portable.ResolveExecutionModeForRole(roleId: "npc", explicitProfileId: "explicit"));
+            Assert.AreEqual(expected: "legacy",
+                actual: portable.ResolveProfileIdForRole(roleId: "npc", explicitProfileId: "explicit"));
         }
 
         [Test]
         public async Task AgentAskAsync_PropagatesConfiguredProfile()
         {
             CapturingOrchestrator orchestrator = new();
-            CoreAIAgent.Initialize(orchestrator, new AgentMemoryPolicy(), null);
-            AgentConfig agent = new AgentBuilder("Magic")
-                .WithMode(AgentMode.ChatOnly)
-                .WithSystemPrompt("Route this test agent.")
-                .WithLlmProfile("local-magic")
+            CoreAIAgent.Initialize(orchestrator: orchestrator, policy: new AgentMemoryPolicy(), memoryStore: null);
+            AgentConfig agent = new AgentBuilder(roleId: "Magic")
+                .WithMode(mode: AgentMode.ChatOnly)
+                .WithSystemPrompt(prompt: "Route this test agent.")
+                .WithLlmProfile(profileId: "local-magic")
                 .BuildDetached();
 
-            await agent.AskAsync(orchestrator, "cast");
+            await agent.AskAsync(orchestrator: orchestrator, message: "cast");
 
-            Assert.IsNotNull(orchestrator.LastTask);
-            Assert.AreEqual("local-magic", orchestrator.LastTask.RoutingProfileId);
+            Assert.IsNotNull(anObject: orchestrator.LastTask);
+            Assert.AreEqual(expected: "local-magic", actual: orchestrator.LastTask.RoutingProfileId);
         }
     }
 }

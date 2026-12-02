@@ -13,7 +13,9 @@ namespace CoreAI.Messaging
             string argumentsJson,
             string resultJson,
             double durationMs)
-            : this(new LlmToolCallInfo(traceId, roleId, "", toolName, argumentsJson), resultJson, durationMs)
+            : this(
+                info: new LlmToolCallInfo(traceId: traceId, roleId: roleId, callId: "", toolName: toolName,
+                    argumentsJson: argumentsJson), resultJson: resultJson, durationMs: durationMs)
         {
         }
 

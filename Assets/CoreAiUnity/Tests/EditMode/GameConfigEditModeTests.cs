@@ -29,34 +29,35 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void Policy_ConfigureRole_CanReadWrite()
         {
-            _policy.ConfigureRole("Creator", new[] { "session" }, new[] { "session" });
-            _policy.SetKnownKeys(new[] { "session", "crafting" });
+            _policy.ConfigureRole(roleId: "Creator", readKeys: new[] { "session" }, writeKeys: new[] { "session" });
+            _policy.SetKnownKeys(keys: new[] { "session", "crafting" });
 
-            Assert.IsTrue(_policy.CanRead("Creator", "session"));
-            Assert.IsTrue(_policy.CanWrite("Creator", "session"));
-            Assert.IsFalse(_policy.CanRead("Creator", "crafting"));
+            Assert.IsTrue(condition: _policy.CanRead(roleId: "Creator", key: "session"));
+            Assert.IsTrue(condition: _policy.CanWrite(roleId: "Creator", key: "session"));
+            Assert.IsFalse(condition: _policy.CanRead(roleId: "Creator", key: "crafting"));
         }
 
         [Test]
         public void Policy_GrantFullAccess_CanReadWriteAll()
         {
-            _policy.GrantFullAccess("Creator");
-            _policy.SetKnownKeys(new[] { "session", "crafting" });
+            _policy.GrantFullAccess(roleId: "Creator");
+            _policy.SetKnownKeys(keys: new[] { "session", "crafting" });
 
-            Assert.IsTrue(_policy.CanRead("Creator", "session"));
-            Assert.IsTrue(_policy.CanWrite("Creator", "crafting"));
-            CollectionAssert.AreEquivalent(new[] { "session", "crafting" }, _policy.GetAllowedKeys("Creator"));
+            Assert.IsTrue(condition: _policy.CanRead(roleId: "Creator", key: "session"));
+            Assert.IsTrue(condition: _policy.CanWrite(roleId: "Creator", key: "crafting"));
+            CollectionAssert.AreEquivalent(expected: new[] { "session", "crafting" },
+                actual: _policy.GetAllowedKeys(roleId: "Creator"));
         }
 
         [Test]
         public void Policy_RevokeAccess_CannotReadWrite()
         {
-            _policy.GrantFullAccess("Creator");
-            _policy.RevokeAccess("Creator");
+            _policy.GrantFullAccess(roleId: "Creator");
+            _policy.RevokeAccess(roleId: "Creator");
 
-            Assert.IsFalse(_policy.CanRead("Creator", "session"));
-            Assert.IsFalse(_policy.CanWrite("Creator", "session"));
-            Assert.IsEmpty(_policy.GetAllowedKeys("Creator"));
+            Assert.IsFalse(condition: _policy.CanRead(roleId: "Creator", key: "session"));
+            Assert.IsFalse(condition: _policy.CanWrite(roleId: "Creator", key: "session"));
+            Assert.IsEmpty(collection: _policy.GetAllowedKeys(roleId: "Creator"));
         }
 
         #endregion
@@ -66,90 +67,93 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void ConfigTool_ReadOnlyRole_ReadsGrantedKeysAndCannotUpdate()
         {
-            _store.TrySave("session", "{\"difficulty\":2}");
-            _store.TrySave("private", "{\"secret\":true}");
-            _policy.ConfigureRole("Reader", new[] { "session" }, System.Array.Empty<string>());
-            GameConfigTool tool = new(_store, _policy, "Reader");
+            _store.TrySave(key: "session", json: "{\"difficulty\":2}");
+            _store.TrySave(key: "private", json: "{\"secret\":true}");
+            _policy.ConfigureRole(roleId: "Reader", readKeys: new[] { "session" },
+                writeKeys: System.Array.Empty<string>());
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Reader");
 
             GameConfigTool.GameConfigResult read = JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(
-                tool.ExecuteAsync("read").Result);
+                value: tool.ExecuteAsync(action: "read").Result);
             GameConfigTool.GameConfigResult update = JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(
-                tool.ExecuteAsync("update", "{\"difficulty\":9}").Result);
+                value: tool.ExecuteAsync(action: "update", content: "{\"difficulty\":9}").Result);
 
-            Assert.IsTrue(read.Success);
-            StringAssert.Contains("session", read.ConfigJson);
-            StringAssert.DoesNotContain("private", read.ConfigJson);
-            Assert.IsFalse(update.Success);
-            Assert.IsTrue(_store.TryLoad("session", out string unchanged));
-            Assert.AreEqual("{\"difficulty\":2}", unchanged);
+            Assert.IsTrue(condition: read.Success);
+            StringAssert.Contains(expected: "session", actual: read.ConfigJson);
+            StringAssert.DoesNotContain(expected: "private", actual: read.ConfigJson);
+            Assert.IsFalse(condition: update.Success);
+            Assert.IsTrue(condition: _store.TryLoad(key: "session", json: out string unchanged));
+            Assert.AreEqual(expected: "{\"difficulty\":2}", actual: unchanged);
         }
 
         [Test]
         public void ConfigTool_ReadAllRole_ReadsKnownKeysWithoutWriteAccess()
         {
-            _store.TrySave("session", "{}");
-            _store.TrySave("crafting", "{}");
-            _policy.SetKnownKeys(new[] { "session", "crafting" });
-            _policy.ConfigureRole("Reader", null, System.Array.Empty<string>());
-            GameConfigTool tool = new(_store, _policy, "Reader");
+            _store.TrySave(key: "session", json: "{}");
+            _store.TrySave(key: "crafting", json: "{}");
+            _policy.SetKnownKeys(keys: new[] { "session", "crafting" });
+            _policy.ConfigureRole(roleId: "Reader", readKeys: null, writeKeys: System.Array.Empty<string>());
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Reader");
 
             GameConfigTool.GameConfigResult read = JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(
-                tool.ExecuteAsync("read").Result);
+                value: tool.ExecuteAsync(action: "read").Result);
 
-            Assert.IsTrue(read.Success);
-            StringAssert.Contains("session", read.ConfigJson);
-            StringAssert.Contains("crafting", read.ConfigJson);
+            Assert.IsTrue(condition: read.Success);
+            StringAssert.Contains(expected: "session", actual: read.ConfigJson);
+            StringAssert.Contains(expected: "crafting", actual: read.ConfigJson);
         }
 
         [Test]
         public void ConfigTool_SeparateReadWriteKeys_ReadsOnlyReadKeysAndUpdatesOnlyWriteKeys()
         {
-            _store.TrySave("public", "{\"visible\":true}");
-            _store.TrySave("private", "{\"secret\":true}");
-            _policy.ConfigureRole("Writer", new[] { "public" }, new[] { "private" });
-            GameConfigTool tool = new(_store, _policy, "Writer");
+            _store.TrySave(key: "public", json: "{\"visible\":true}");
+            _store.TrySave(key: "private", json: "{\"secret\":true}");
+            _policy.ConfigureRole(roleId: "Writer", readKeys: new[] { "public" }, writeKeys: new[] { "private" });
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Writer");
 
             GameConfigTool.GameConfigResult read = JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(
-                tool.ExecuteAsync("read").Result);
+                value: tool.ExecuteAsync(action: "read").Result);
             GameConfigTool.GameConfigResult update = JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(
-                tool.ExecuteAsync("update", "{\"replacement\":true}").Result);
+                value: tool.ExecuteAsync(action: "update", content: "{\"replacement\":true}").Result);
 
-            Assert.IsTrue(read.Success);
-            StringAssert.Contains("public", read.ConfigJson);
-            StringAssert.DoesNotContain("private", read.ConfigJson);
-            Assert.IsTrue(update.Success);
-            Assert.IsTrue(_store.TryLoad("private", out string updated));
-            Assert.AreEqual("{\"replacement\":true}", updated);
-            Assert.IsTrue(_store.TryLoad("public", out string unchanged));
-            Assert.AreEqual("{\"visible\":true}", unchanged);
+            Assert.IsTrue(condition: read.Success);
+            StringAssert.Contains(expected: "public", actual: read.ConfigJson);
+            StringAssert.DoesNotContain(expected: "private", actual: read.ConfigJson);
+            Assert.IsTrue(condition: update.Success);
+            Assert.IsTrue(condition: _store.TryLoad(key: "private", json: out string updated));
+            Assert.AreEqual(expected: "{\"replacement\":true}", actual: updated);
+            Assert.IsTrue(condition: _store.TryLoad(key: "public", json: out string unchanged));
+            Assert.AreEqual(expected: "{\"visible\":true}", actual: unchanged);
         }
 
         [Test]
         public void ConfigTool_Read_ReturnsConfigJson()
         {
-            _store.TrySave("session", "{\"difficulty\":2,\"enemy_hp_mult\":1.5}");
-            _policy.ConfigureRole("Creator", new[] { "session" }, new[] { "session" });
+            _store.TrySave(key: "session", json: "{\"difficulty\":2,\"enemy_hp_mult\":1.5}");
+            _policy.ConfigureRole(roleId: "Creator", readKeys: new[] { "session" }, writeKeys: new[] { "session" });
 
-            GameConfigTool tool = new(_store, _policy, "Creator");
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Creator");
             GameConfigTool.GameConfigResult result =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("read").Result);
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool.ExecuteAsync(action: "read")
+                    .Result);
 
-            Assert.IsTrue(result.Success);
-            StringAssert.Contains("difficulty", result.ConfigJson);
-            StringAssert.Contains("2", result.ConfigJson);
-            StringAssert.Contains("enemy_hp_mult", result.ConfigJson);
+            Assert.IsTrue(condition: result.Success);
+            StringAssert.Contains(expected: "difficulty", actual: result.ConfigJson);
+            StringAssert.Contains(expected: "2", actual: result.ConfigJson);
+            StringAssert.Contains(expected: "enemy_hp_mult", actual: result.ConfigJson);
         }
 
         [Test]
         public void ConfigTool_ReadUnknownRole_ReturnsError()
         {
-            _policy.SetKnownKeys(new[] { "session" });
-            GameConfigTool tool = new(_store, _policy, "UnknownRole");
+            _policy.SetKnownKeys(keys: new[] { "session" });
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "UnknownRole");
             GameConfigTool.GameConfigResult result =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("read").Result);
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool.ExecuteAsync(action: "read")
+                    .Result);
 
-            Assert.IsFalse(result.Success);
-            StringAssert.Contains("no allowed config", result.Error);
+            Assert.IsFalse(condition: result.Success);
+            StringAssert.Contains(expected: "no allowed config", actual: result.Error);
         }
 
         #endregion
@@ -159,56 +163,60 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void ConfigTool_Update_SavesNewJson()
         {
-            _store.TrySave("session", "{\"difficulty\":1,\"enemy_hp_mult\":1.0}");
-            _policy.ConfigureRole("Creator", new[] { "session" }, new[] { "session" });
+            _store.TrySave(key: "session", json: "{\"difficulty\":1,\"enemy_hp_mult\":1.0}");
+            _policy.ConfigureRole(roleId: "Creator", readKeys: new[] { "session" }, writeKeys: new[] { "session" });
 
-            GameConfigTool tool = new(_store, _policy, "Creator");
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Creator");
             string newConfig = "{\"difficulty\":3,\"enemy_hp_mult\":2.5}";
             GameConfigTool.GameConfigResult result =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("update", newConfig)
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool
+                    .ExecuteAsync(action: "update", content: newConfig)
                     .Result);
 
-            Assert.IsTrue(result.Success);
-            _store.TryLoad("session", out string savedJson);
-            StringAssert.Contains("difficulty", savedJson);
-            StringAssert.Contains("3", savedJson);
-            StringAssert.Contains("2.5", savedJson);
+            Assert.IsTrue(condition: result.Success);
+            _store.TryLoad(key: "session", json: out string savedJson);
+            StringAssert.Contains(expected: "difficulty", actual: savedJson);
+            StringAssert.Contains(expected: "3", actual: savedJson);
+            StringAssert.Contains(expected: "2.5", actual: savedJson);
         }
 
         [Test]
         public void ConfigTool_UpdateWithoutContent_ReturnsError()
         {
-            _policy.GrantFullAccess("Creator");
-            GameConfigTool tool = new(_store, _policy, "Creator");
+            _policy.GrantFullAccess(roleId: "Creator");
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Creator");
             GameConfigTool.GameConfigResult result =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("update").Result);
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(
+                    value: tool.ExecuteAsync(action: "update").Result);
 
-            Assert.IsFalse(result.Success);
-            StringAssert.Contains("Content", result.Error);
+            Assert.IsFalse(condition: result.Success);
+            StringAssert.Contains(expected: "Content", actual: result.Error);
         }
 
         [Test]
         public void ConfigTool_UpdateInvalidJson_ReturnsError()
         {
-            _policy.GrantFullAccess("Creator");
-            GameConfigTool tool = new(_store, _policy, "Creator");
+            _policy.GrantFullAccess(roleId: "Creator");
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Creator");
             GameConfigTool.GameConfigResult result =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("update", "not json")
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool
+                    .ExecuteAsync(action: "update", content: "not json")
                     .Result);
 
-            Assert.IsFalse(result.Success);
-            StringAssert.Contains("JSON", result.Error);
+            Assert.IsFalse(condition: result.Success);
+            StringAssert.Contains(expected: "JSON", actual: result.Error);
         }
 
         [Test]
         public void ConfigTool_UnknownAction_ReturnsError()
         {
-            GameConfigTool tool = new(_store, _policy, "Creator");
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Creator");
             GameConfigTool.GameConfigResult result =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("delete").Result);
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(
+                    value: tool.ExecuteAsync(action: "delete").Result);
 
-            Assert.IsFalse(result.Success);
-            StringAssert.Contains("Unknown action", result.Error);
+            Assert.IsFalse(condition: result.Success);
+            StringAssert.Contains(expected: "Unknown action", actual: result.Error);
         }
 
         #endregion
@@ -219,33 +227,35 @@ namespace CoreAI.Tests.EditMode
         public void ConfigTool_ReadModifyWrite_RoundTrip()
         {
             // Initial config
-            _store.TrySave("session", "{\"difficulty\":1,\"enemy_hp_mult\":1.0,\"max_enemies\":50}");
-            _policy.GrantFullAccess("Creator");
-            _policy.SetKnownKeys(new[] { "session" });
+            _store.TrySave(key: "session", json: "{\"difficulty\":1,\"enemy_hp_mult\":1.0,\"max_enemies\":50}");
+            _policy.GrantFullAccess(roleId: "Creator");
+            _policy.SetKnownKeys(keys: new[] { "session" });
 
-            GameConfigTool tool = new(_store, _policy, "Creator");
+            GameConfigTool tool = new(store: _store, policy: _policy, roleId: "Creator");
 
             // Step 1: read
             GameConfigTool.GameConfigResult readResult =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("read").Result);
-            Assert.IsTrue(readResult.Success);
-            StringAssert.Contains("difficulty", readResult.ConfigJson);
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool.ExecuteAsync(action: "read")
+                    .Result);
+            Assert.IsTrue(condition: readResult.Success);
+            StringAssert.Contains(expected: "difficulty", actual: readResult.ConfigJson);
 
             // Step 2: modify (simulating the AI editing the JSON)
             string modifiedJson = "{\"difficulty\":2,\"enemy_hp_mult\":1.5,\"max_enemies\":80}";
 
             // Step 3: save
             GameConfigTool.GameConfigResult writeResult =
-                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(tool.ExecuteAsync("update", modifiedJson)
+                JsonConvert.DeserializeObject<GameConfigTool.GameConfigResult>(value: tool
+                    .ExecuteAsync(action: "update", content: modifiedJson)
                     .Result);
-            Assert.IsTrue(writeResult.Success);
+            Assert.IsTrue(condition: writeResult.Success);
 
             // Step 4: check what was persisted
-            _store.TryLoad("session", out string finalJson);
-            StringAssert.Contains("difficulty", finalJson);
-            StringAssert.Contains("2", finalJson);
-            StringAssert.Contains("1.5", finalJson);
-            StringAssert.Contains("80", finalJson);
+            _store.TryLoad(key: "session", json: out string finalJson);
+            StringAssert.Contains(expected: "difficulty", actual: finalJson);
+            StringAssert.Contains(expected: "2", actual: finalJson);
+            StringAssert.Contains(expected: "1.5", actual: finalJson);
+            StringAssert.Contains(expected: "80", actual: finalJson);
         }
 
         #endregion
@@ -258,12 +268,12 @@ namespace CoreAI.Tests.EditMode
 
             public bool TryLoad(string key, out string json)
             {
-                return _configs.TryGetValue(key, out json);
+                return _configs.TryGetValue(key: key, value: out json);
             }
 
             public bool TrySave(string key, string json)
             {
-                _configs[key] = json;
+                _configs[key: key] = json;
                 return true;
             }
 

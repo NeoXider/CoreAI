@@ -22,7 +22,8 @@ namespace CoreAI.Ai
         /// <summary>
         /// True when one automatic retry after shrinking the history budget is allowed.
         /// </summary>
-        [System.Obsolete("Use ShouldRetryAfterContextOverflow(failure, passesAlreadyApplied, maxPasses) instead.")]
+        [System.Obsolete(
+            message: "Use ShouldRetryAfterContextOverflow(failure, passesAlreadyApplied, maxPasses) instead.")]
         bool ShouldRetryOnceAfterContextOverflow(LlmCompletionResult failure, bool compactionAlreadyApplied);
     }
 }

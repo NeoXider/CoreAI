@@ -16,7 +16,7 @@ namespace CoreAI.Ai
     public sealed class MemoryLuaScriptVersionStore : ILuaScriptVersionStore, IAsyncLuaScriptVersionStore
     {
         private readonly object _lock = new();
-        private readonly Dictionary<string, Slot> _slots = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Slot> _slots = new(comparer: StringComparer.Ordinal);
         private readonly int _maxIntermediateRevisions;
         private readonly long _maxTotalBytes;
 
@@ -40,47 +40,61 @@ namespace CoreAI.Ai
 
         /// <inheritdoc />
         public Task<LuaScriptVersionRecord> GetSnapshotAsync(string key, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult(TryGetSnapshot(key, out LuaScriptVersionRecord snapshot) ? snapshot : null); }
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(result: TryGetSnapshot(scriptKey: key, snapshot: out LuaScriptVersionRecord snapshot)
+                ? snapshot
+                : null);
+        }
+
         /// <inheritdoc />
         public Task<IReadOnlyList<string>> GetKnownKeysAsync(CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); return Task.FromResult(GetKnownKeys()); }
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return Task.FromResult(result: GetKnownKeys());
+        }
+
         /// <inheritdoc />
-        public Task SeedOriginalAsync(string key, string source, bool overwriteExistingOriginal = false, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); SeedOriginal(key, source, overwriteExistingOriginal); return Task.CompletedTask; }
+        public Task SeedOriginalAsync(string key, string source, bool overwriteExistingOriginal = false,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            SeedOriginal(scriptKey: key, originalLuaSource: source,
+                overwriteExistingOriginal: overwriteExistingOriginal);
+            return Task.CompletedTask;
+        }
+
         /// <inheritdoc />
-        public Task RecordSuccessfulExecutionAsync(string key, string source, CancellationToken cancellationToken = default)
-        { cancellationToken.ThrowIfCancellationRequested(); RecordSuccessfulExecution(key, source); return Task.CompletedTask; }
+        public Task RecordSuccessfulExecutionAsync(string key, string source,
+            CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            RecordSuccessfulExecution(scriptKey: key, executedLuaSource: source);
+            return Task.CompletedTask;
+        }
 
         public bool TryGetSnapshot(string scriptKey, out LuaScriptVersionRecord snapshot)
         {
             snapshot = null;
-            if (string.IsNullOrWhiteSpace(scriptKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: scriptKey)) return false;
 
             string key = scriptKey.Trim();
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot) || slot.History.Count == 0)
-                {
-                    return false;
-                }
+                if (!_slots.TryGetValue(key: key, value: out Slot slot) || slot.History.Count == 0) return false;
 
-                List<LuaScriptRevision> copy = new(slot.History.Count);
-                for (int i = 0; i < slot.History.Count; i++)
-                {
-                    copy.Add(slot.History[i]);
-                }
+                List<LuaScriptRevision> copy = new(capacity: slot.History.Count);
+                for (int i = 0; i < slot.History.Count; i++) copy.Add(item: slot.History[index: i]);
 
-                snapshot = new LuaScriptVersionRecord(key, slot.OriginalLua, slot.CurrentLua, copy);
+                snapshot = new LuaScriptVersionRecord(scriptKey: key, originalLua: slot.OriginalLua,
+                    currentLua: slot.CurrentLua, history: copy);
                 return true;
             }
         }
 
         public void RecordSuccessfulExecution(string scriptKey, string executedLuaSource)
         {
-            RecordSuccessfulExecutionChanged(scriptKey, executedLuaSource);
+            RecordSuccessfulExecutionChanged(scriptKey: scriptKey, executedLuaSource: executedLuaSource);
         }
 
         /// <summary>
@@ -89,76 +103,69 @@ namespace CoreAI.Ai
         /// </summary>
         public bool RecordSuccessfulExecutionChanged(string scriptKey, string executedLuaSource)
         {
-            if (string.IsNullOrWhiteSpace(scriptKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: scriptKey)) return false;
 
             string key = scriptKey.Trim();
             string lua = executedLuaSource ?? "";
             long now = DateTime.UtcNow.Ticks;
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot))
+                if (!_slots.TryGetValue(key: key, value: out Slot slot))
                 {
                     slot = new Slot();
-                    _slots[key] = slot;
+                    _slots[key: key] = slot;
                     slot.OriginalLua = lua;
                     slot.CurrentLua = lua;
-                    slot.History.Add(new LuaScriptRevision(0, lua, now));
+                    slot.History.Add(item: new LuaScriptRevision(index: 0, source: lua, utcTicks: now));
                     slot.NextIndex = 1;
                     return true;
                 }
 
-                if (string.Equals(slot.CurrentLua, lua, StringComparison.Ordinal))
-                {
-                    return false;
-                }
+                if (string.Equals(a: slot.CurrentLua, b: lua, comparisonType: StringComparison.Ordinal)) return false;
 
                 int next = slot.NextIndex++;
-                slot.History.Add(new LuaScriptRevision(next, lua, now));
+                slot.History.Add(item: new LuaScriptRevision(index: next, source: lua, utcTicks: now));
                 slot.CurrentLua = lua;
-                VersionRetentionPolicy.Enforce(slot.History, _maxIntermediateRevisions, _maxTotalBytes);
+                VersionRetentionPolicy.Enforce(history: slot.History,
+                    maxIntermediateRevisions: _maxIntermediateRevisions, maxTotalBytes: _maxTotalBytes);
                 return true;
             }
         }
 
         public void SeedOriginal(string scriptKey, string originalLuaSource, bool overwriteExistingOriginal = false)
         {
-            SeedOriginalChanged(scriptKey, originalLuaSource, overwriteExistingOriginal);
+            SeedOriginalChanged(scriptKey: scriptKey, originalLuaSource: originalLuaSource,
+                overwriteExistingOriginal: overwriteExistingOriginal);
         }
 
         /// <summary>Same as <see cref="SeedOriginal"/> but reports whether the store was actually mutated.</summary>
         public bool SeedOriginalChanged(string scriptKey, string originalLuaSource,
             bool overwriteExistingOriginal = false)
         {
-            if (string.IsNullOrWhiteSpace(scriptKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: scriptKey)) return false;
 
             string key = scriptKey.Trim();
             string seed = originalLuaSource ?? "";
             long now = DateTime.UtcNow.Ticks;
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot))
+                if (!_slots.TryGetValue(key: key, value: out Slot slot))
                 {
                     slot = new Slot();
-                    _slots[key] = slot;
+                    _slots[key: key] = slot;
                     slot.OriginalLua = seed;
                     slot.CurrentLua = seed;
-                    slot.History.Add(new LuaScriptRevision(0, seed, now));
+                    slot.History.Add(item: new LuaScriptRevision(index: 0, source: seed, utcTicks: now));
                     slot.NextIndex = 1;
                     return true;
                 }
 
-                if (overwriteExistingOriginal || string.IsNullOrEmpty(slot.OriginalLua))
+                if (overwriteExistingOriginal || string.IsNullOrEmpty(value: slot.OriginalLua))
                 {
                     slot.OriginalLua = seed;
                     slot.CurrentLua = seed;
                     slot.History.Clear();
-                    slot.History.Add(new LuaScriptRevision(0, seed, now));
+                    slot.History.Add(item: new LuaScriptRevision(index: 0, source: seed, utcTicks: now));
                     slot.NextIndex = 1;
                     return true;
                 }
@@ -169,30 +176,25 @@ namespace CoreAI.Ai
 
         public void ResetToOriginal(string scriptKey)
         {
-            ResetToOriginalChanged(scriptKey);
+            ResetToOriginalChanged(scriptKey: scriptKey);
         }
 
         /// <summary>Same as <see cref="ResetToOriginal"/> but reports whether the store was actually mutated.</summary>
         public bool ResetToOriginalChanged(string scriptKey)
         {
-            if (string.IsNullOrWhiteSpace(scriptKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: scriptKey)) return false;
 
             string key = scriptKey.Trim();
             long now = DateTime.UtcNow.Ticks;
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot) || string.IsNullOrEmpty(slot.OriginalLua))
-                {
-                    return false;
-                }
+                if (!_slots.TryGetValue(key: key, value: out Slot slot) ||
+                    string.IsNullOrEmpty(value: slot.OriginalLua)) return false;
 
                 string o = slot.OriginalLua;
                 slot.CurrentLua = o;
                 slot.History.Clear();
-                slot.History.Add(new LuaScriptRevision(0, o, now));
+                slot.History.Add(item: new LuaScriptRevision(index: 0, source: o, utcTicks: now));
                 slot.NextIndex = 1;
                 return true;
             }
@@ -200,53 +202,37 @@ namespace CoreAI.Ai
 
         public void ResetToRevision(string scriptKey, int revisionIndex)
         {
-            ResetToRevisionChanged(scriptKey, revisionIndex);
+            ResetToRevisionChanged(scriptKey: scriptKey, revisionIndex: revisionIndex);
         }
 
         /// <summary>Same as <see cref="ResetToRevision"/> but reports whether the store was actually mutated.</summary>
         public bool ResetToRevisionChanged(string scriptKey, int revisionIndex)
         {
-            if (string.IsNullOrWhiteSpace(scriptKey))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: scriptKey)) return false;
 
-            if (revisionIndex < 0)
-            {
-                return false;
-            }
+            if (revisionIndex < 0) return false;
 
             string key = scriptKey.Trim();
             lock (_lock)
             {
-                if (!_slots.TryGetValue(key, out Slot slot) || slot.History.Count == 0)
-                {
-                    return false;
-                }
+                if (!_slots.TryGetValue(key: key, value: out Slot slot) || slot.History.Count == 0) return false;
 
                 // Revision indices are stable sequence numbers, not positions: after retention eviction the
                 // requested index may no longer sit at slot.History[revisionIndex], so it must be searched.
                 int pos = -1;
                 for (int i = 0; i < slot.History.Count; i++)
-                {
-                    if (slot.History[i].Index == revisionIndex)
+                    if (slot.History[index: i].Index == revisionIndex)
                     {
                         pos = i;
                         break;
                     }
-                }
 
-                if (pos < 0)
-                {
-                    return false;
-                }
+                if (pos < 0) return false;
 
-                LuaScriptRevision rev = slot.History[pos];
+                LuaScriptRevision rev = slot.History[index: pos];
                 slot.CurrentLua = rev.Source ?? "";
                 if (slot.History.Count > pos + 1)
-                {
-                    slot.History.RemoveRange(pos + 1, slot.History.Count - pos - 1);
-                }
+                    slot.History.RemoveRange(index: pos + 1, count: slot.History.Count - pos - 1);
 
                 slot.NextIndex = revisionIndex + 1;
                 return true;
@@ -258,51 +244,35 @@ namespace CoreAI.Ai
             List<string> keys;
             lock (_lock)
             {
-                keys = new List<string>(_slots.Count);
-                foreach (KeyValuePair<string, Slot> kv in _slots)
-                {
-                    keys.Add(kv.Key);
-                }
+                keys = new List<string>(capacity: _slots.Count);
+                foreach (KeyValuePair<string, Slot> kv in _slots) keys.Add(item: kv.Key);
             }
 
-            for (int i = 0; i < keys.Count; i++)
-            {
-                ResetToOriginal(keys[i]);
-            }
+            for (int i = 0; i < keys.Count; i++) ResetToOriginal(scriptKey: keys[index: i]);
         }
 
         public IReadOnlyList<string> GetKnownKeys()
         {
             lock (_lock)
             {
-                List<string> list = new(_slots.Count);
+                List<string> list = new(capacity: _slots.Count);
                 foreach (KeyValuePair<string, Slot> kv in _slots)
-                {
                     if (kv.Value.History.Count > 0)
-                    {
-                        list.Add(kv.Key);
-                    }
-                }
+                        list.Add(item: kv.Key);
 
-                list.Sort(StringComparer.Ordinal);
+                list.Sort(comparer: StringComparer.Ordinal);
                 return list;
             }
         }
 
-        public string BuildProgrammerPromptSection(string scriptKey)
+        public string BuildAgentPromptSection(string scriptKey)
         {
-            if (string.IsNullOrWhiteSpace(scriptKey))
-            {
-                return "";
-            }
+            if (string.IsNullOrWhiteSpace(value: scriptKey)) return "";
 
             LuaScriptVersionRecord snap = null;
-            if (TryGetSnapshot(scriptKey, out LuaScriptVersionRecord s))
-            {
-                snap = s;
-            }
+            if (TryGetSnapshot(scriptKey: scriptKey, snapshot: out LuaScriptVersionRecord s)) snap = s;
 
-            return LuaScriptVersionPromptFormatter.Format(scriptKey, snap);
+            return LuaScriptVersionPromptFormatter.Format(scriptKey: scriptKey, snapshot: snap);
         }
 
         /// <summary>Removes all stored Lua script version records.</summary>
@@ -317,20 +287,14 @@ namespace CoreAI.Ai
         /// <summary>Imports Lua script version records into the in-memory store.</summary>
         public void ImportFromRecords(IEnumerable<LuaScriptVersionRecord> records)
         {
-            if (records == null)
-            {
-                return;
-            }
+            if (records == null) return;
 
             lock (_lock)
             {
                 _slots.Clear();
                 foreach (LuaScriptVersionRecord r in records)
                 {
-                    if (r == null || string.IsNullOrWhiteSpace(r.ScriptKey))
-                    {
-                        continue;
-                    }
+                    if (r == null || string.IsNullOrWhiteSpace(value: r.ScriptKey)) continue;
 
                     string key = r.ScriptKey.Trim();
                     Slot slot = new()
@@ -339,31 +303,23 @@ namespace CoreAI.Ai
                         CurrentLua = r.CurrentLua ?? ""
                     };
                     if (r.History != null && r.History.Count > 0)
-                    {
                         for (int i = 0; i < r.History.Count; i++)
-                        {
-                            slot.History.Add(r.History[i]);
-                        }
-                    }
-                    else if (!string.IsNullOrEmpty(slot.CurrentLua))
-                    {
-                        slot.History.Add(new LuaScriptRevision(0, slot.CurrentLua, DateTime.UtcNow.Ticks));
-                    }
+                            slot.History.Add(item: r.History[index: i]);
+                    else if (!string.IsNullOrEmpty(value: slot.CurrentLua))
+                        slot.History.Add(item: new LuaScriptRevision(index: 0, source: slot.CurrentLua,
+                            utcTicks: DateTime.UtcNow.Ticks));
 
                     if (slot.History.Count > 0)
                     {
                         int maxIndex = 0;
                         for (int i = 0; i < slot.History.Count; i++)
-                        {
-                            if (slot.History[i].Index > maxIndex)
-                            {
-                                maxIndex = slot.History[i].Index;
-                            }
-                        }
+                            if (slot.History[index: i].Index > maxIndex)
+                                maxIndex = slot.History[index: i].Index;
 
                         slot.NextIndex = maxIndex + 1;
-                        VersionRetentionPolicy.Enforce(slot.History, _maxIntermediateRevisions, _maxTotalBytes);
-                        _slots[key] = slot;
+                        VersionRetentionPolicy.Enforce(history: slot.History,
+                            maxIntermediateRevisions: _maxIntermediateRevisions, maxTotalBytes: _maxTotalBytes);
+                        _slots[key: key] = slot;
                     }
                 }
             }
@@ -374,22 +330,17 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                List<LuaScriptVersionRecord> list = new(_slots.Count);
+                List<LuaScriptVersionRecord> list = new(capacity: _slots.Count);
                 foreach (KeyValuePair<string, Slot> kv in _slots)
                 {
                     Slot slot = kv.Value;
-                    if (slot.History.Count == 0)
-                    {
-                        continue;
-                    }
+                    if (slot.History.Count == 0) continue;
 
-                    List<LuaScriptRevision> copy = new(slot.History.Count);
-                    for (int i = 0; i < slot.History.Count; i++)
-                    {
-                        copy.Add(slot.History[i]);
-                    }
+                    List<LuaScriptRevision> copy = new(capacity: slot.History.Count);
+                    for (int i = 0; i < slot.History.Count; i++) copy.Add(item: slot.History[index: i]);
 
-                    list.Add(new LuaScriptVersionRecord(kv.Key, slot.OriginalLua, slot.CurrentLua, copy));
+                    list.Add(item: new LuaScriptVersionRecord(scriptKey: kv.Key, originalLua: slot.OriginalLua,
+                        currentLua: slot.CurrentLua, history: copy));
                 }
 
                 return list;

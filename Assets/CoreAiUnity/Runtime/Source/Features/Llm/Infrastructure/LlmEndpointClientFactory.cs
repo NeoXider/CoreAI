@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using CoreAI.Ai;
+using Cysharp.Threading.Tasks;
 using CoreAI.Infrastructure.Logging;
 #if COREAI_HAS_LLMUNITY && !UNITY_WEBGL && COREAI_LLM
 using LLMUnity;
@@ -34,6 +35,23 @@ namespace CoreAI.Infrastructure.Llm
             LlmEndpointDescriptor descriptor,
             string sessionApiKey,
             CancellationToken cancellationToken);
+
+        /// <summary>Recreates a previously saved client. Hosts can avoid startup network checks.</summary>
+        Task<LlmEndpointClientActivation> RestoreAsync(LlmEndpointDescriptor descriptor, string sessionApiKey,
+            CancellationToken cancellationToken) => ActivateAsync(descriptor: descriptor, sessionApiKey: sessionApiKey,
+                cancellationToken: cancellationToken);
+    }
+
+    internal sealed class LlmEndpointReadinessException : InvalidOperationException
+    {
+        internal LlmEndpointReadinessException(string message, int statusCode) : base(message: message)
+        {
+            StatusCode = statusCode;
+            IsTransient = statusCode == 0 || statusCode is 408 or 429 || statusCode >= 500;
+        }
+
+        internal int StatusCode { get; }
+        internal bool IsTransient { get; }
     }
 
     /// <summary>Default runtime endpoint factory for HTTP, Offline, and LLMUnity backends.</summary>
@@ -54,7 +72,8 @@ namespace CoreAI.Infrastructure.Llm
             IAgentMemoryStore memoryStore = null,
             ILlmEndpointReadinessProbe readinessProbe = null)
 #if COREAI_LLM
-            : this(settings, logger, memoryStore, readinessProbe, null)
+            : this(settings: settings, logger: logger, memoryStore: memoryStore, readinessProbe: readinessProbe,
+                toolChannelProbe: null)
         {
         }
 
@@ -71,9 +90,9 @@ namespace CoreAI.Infrastructure.Llm
             ILlmToolChannelProbe toolChannelProbe)
 #endif
         {
-            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+            _settings = settings ?? throw new ArgumentNullException(paramName: nameof(settings));
             _unitySettings = settings as CoreAISettingsAsset;
-            _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _logger = logger ?? throw new ArgumentNullException(paramName: nameof(logger));
             _memoryStore = memoryStore;
 #if !COREAI_LLM
             // WHY: without COREAI_LLM the probe implementations are absent; HTTP/LLMUnity activation throws
@@ -91,10 +110,8 @@ namespace CoreAI.Infrastructure.Llm
             CancellationToken cancellationToken)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (descriptor.Kind == LlmEndpointKind.HttpOpenAi && string.IsNullOrWhiteSpace(descriptor.Model))
-            {
-                throw new ArgumentException("HTTP endpoint model is required.", nameof(descriptor));
-            }
+            if (descriptor.Kind == LlmEndpointKind.HttpOpenAi && string.IsNullOrWhiteSpace(value: descriptor.Model))
+                throw new ArgumentException(message: "HTTP endpoint model is required.", paramName: nameof(descriptor));
 
             switch (descriptor.Kind)
             {
@@ -103,59 +120,76 @@ namespace CoreAI.Infrastructure.Llm
                     throw new PlatformNotSupportedException(
                         "HTTP LLM endpoints are unavailable: enable the COREAI_LLM module.");
 #else
-                    await EnsureReadyAsync(
-                        descriptor.BaseUrl,
-                        sessionApiKey,
-                        LlmEndpointReadinessMode.ModelsThenCompletions,
-                        cancellationToken);
-                    return await BuildHttpAsync(descriptor, sessionApiKey, cancellationToken);
+                    LlmApiSurface surface = ResolveReadinessSurface(descriptor: descriptor);
+                    LlmEndpointReadinessResult readiness = await EnsureReadyAsync(
+                        baseUrl: LlmReasoningDialectResolver.NormalizeBaseUrl(apiBaseUrl: descriptor.BaseUrl),
+                        apiKey: sessionApiKey,
+                        mode: OpenAiHttpSurface.For(surface: surface).ProbeMode(
+                            requested: LlmEndpointReadinessMode.ModelsOnly, model: descriptor.Model),
+                        cancellationToken: cancellationToken,
+                        model: descriptor.Model,
+                        apiSurface: surface);
+                    if (readiness.ModelVerified)
+                        descriptor.RequestCompatibility?.VerifyModel(surface: surface, source: "readiness check",
+                            atUtc: DateTimeOffset.UtcNow, notify: false);
+                    return await BuildHttpAsync(descriptor: descriptor, sessionApiKey: sessionApiKey,
+                        cancellationToken: cancellationToken, restored: false);
 #endif
                 case LlmEndpointKind.Offline:
                     return new LlmEndpointClientActivation
                     {
                         Client = _unitySettings != null
-                            ? new OfflineLlmClient(_unitySettings)
+                            ? new OfflineLlmClient(settings: _unitySettings)
                             : new StubLlmClient(),
                         Mode = LlmExecutionMode.Offline
                     };
                 case LlmEndpointKind.LlmUnity:
-                    return await ActivateLlmUnityAsync(descriptor, sessionApiKey, cancellationToken);
+                    return await ActivateLlmUnityAsync(descriptor: descriptor, sessionApiKey: sessionApiKey,
+                        cancellationToken: cancellationToken);
                 default:
-                    throw new ArgumentOutOfRangeException(nameof(descriptor.Kind));
+                    throw new ArgumentOutOfRangeException(paramName: nameof(descriptor.Kind));
             }
+        }
+
+        public Task<LlmEndpointClientActivation> RestoreAsync(LlmEndpointDescriptor descriptor, string sessionApiKey,
+            CancellationToken cancellationToken)
+        {
+#if COREAI_LLM
+            if (descriptor.Kind == LlmEndpointKind.HttpOpenAi)
+                return BuildHttpAsync(descriptor: descriptor, sessionApiKey: sessionApiKey,
+                    cancellationToken: cancellationToken, restored: true);
+#endif
+            return ActivateAsync(descriptor: descriptor, sessionApiKey: sessionApiKey, cancellationToken: cancellationToken);
         }
 
 #if COREAI_LLM
         private async Task<LlmEndpointClientActivation> BuildHttpAsync(
-            LlmEndpointDescriptor descriptor, string sessionApiKey, CancellationToken cancellationToken)
+            LlmEndpointDescriptor descriptor, string sessionApiKey, CancellationToken cancellationToken, bool restored)
         {
-            OpenAiHttpOptions options = BuildHttpOptions(descriptor, sessionApiKey, _settings);
+            OpenAiHttpOptions options =
+                BuildHttpOptions(descriptor: descriptor, sessionApiKey: sessionApiKey, settings: _settings);
+            LlmApiSurface surface = OpenAiApiSurfaceResolver.ResolveToolSurface(settings: options,
+                isGpt62: LlmReasoningDialectResolver.IsGpt62ReasoningModel(model: options.Model));
             LlmToolChannelDecision toolChannel = await DecideToolChannelAsync(
-                descriptor.ToolChannel, _toolChannelProbe,
-                new LlmToolChannelProbeRequest
+                setting: descriptor.ToolChannel, probe: restored ? null : _toolChannelProbe,
+                request: new LlmToolChannelProbeRequest
                 {
                     BaseUrl = options.ApiBaseUrl,
                     ApiKey = sessionApiKey ?? "",
-                    Model = options.Model
-                }, cancellationToken);
-            string diagnostic = LlmToolChannelLog.Format(descriptor.EndpointId, descriptor.DisplayName, toolChannel);
+                    Model = options.Model,
+                    ApiSurface = surface
+                }, cancellationToken: cancellationToken, compatibility: options.RequestCompatibility);
+            string diagnostic = LlmToolChannelLog.Format(endpointId: descriptor.EndpointId,
+                displayName: descriptor.DisplayName, decision: toolChannel);
             if (toolChannel.Source == LlmToolChannelDecisionSource.ProbeInconclusive)
-            {
-                _logger.LogWarning(GameLogFeature.Llm, diagnostic);
-            }
+                _logger.LogWarning(feature: GameLogFeature.Llm, message: diagnostic);
             else
-            {
-                _logger.LogInfo(GameLogFeature.Llm, diagnostic);
-            }
-            return new LlmEndpointClientActivation
-            {
-                Client = new OpenAiChatLlmClient(options,
-                    _settings,
-                    _logger,
-                    supportsNativeToolCalling: toolChannel.Native,
-                    memoryStore: _memoryStore),
-                Mode = LlmExecutionMode.ClientOwnedApi
-            };
+                _logger.LogInfo(feature: GameLogFeature.Llm, message: diagnostic);
+            OpenAiChatLlmClient client = new(settings: options, coreSettings: _settings, logger: _logger,
+                supportsNativeToolCalling: toolChannel.Native, memoryStore: _memoryStore);
+            await DiscoverVisionWithIsolatedProbeAsync(descriptor: descriptor, options: options,
+                supportsNativeToolCalling: toolChannel.Native, cancellationToken: cancellationToken);
+            return new LlmEndpointClientActivation { Client = client, Mode = LlmExecutionMode.ClientOwnedApi };
         }
 
         /// <summary>
@@ -168,18 +202,24 @@ namespace CoreAI.Infrastructure.Llm
             LlmToolChannel setting,
             ILlmToolChannelProbe probe,
             LlmToolChannelProbeRequest request,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            OpenAiRequestCompatibility compatibility = null)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!LlmToolChannelResolution.RequiresProbe(setting))
-            {
-                return LlmToolChannelResolution.Resolve(setting, null);
-            }
+            if (!LlmToolChannelResolution.RequiresProbe(setting: setting))
+                return LlmToolChannelResolution.Resolve(setting: setting, probe: null);
+
+            string capability = OpenAiRequestCompatibility.ToolChannelKey(surface: request.ApiSurface);
+            if (compatibility?.TryGet(name: capability, value: out string remembered) == true &&
+                (remembered == "native" || remembered == "text"))
+                return new LlmToolChannelDecision(native: remembered == "native",
+                    source: LlmToolChannelDecisionSource.Known, reason: "restored a previous tool-channel probe");
+            if (probe == null) return LlmToolChannelResolution.Resolve(setting: setting, probe: null);
 
             LlmToolChannelProbeResult result;
             try
             {
-                result = await probe.ProbeAsync(request, cancellationToken);
+                result = await probe.ProbeAsync(request: request, cancellationToken: cancellationToken);
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -187,11 +227,60 @@ namespace CoreAI.Infrastructure.Llm
             }
             catch (Exception ex)
             {
-                result = LlmToolChannelProbePolicy.Classify(0, "", ex.GetType().Name + ": " + ex.Message);
+                result = LlmToolChannelProbePolicy.Classify(statusCode: 0, body: "",
+                    transportError: ex.GetType().Name + ": " + LlmErrorPresentation.ScrubProviderError(text: ex.Message,
+                        authorization: request.ApiKey));
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return LlmToolChannelResolution.Resolve(setting, result);
+            if (result != null)
+                result.Detail = LlmErrorPresentation.ScrubProviderError(text: result.Detail, authorization: request.ApiKey);
+            LlmToolChannelDecision decision = LlmToolChannelResolution.Resolve(setting: setting, probe: result);
+            // WHY: the registry saves after publishing activation, outside its mutation lock.
+            if (decision.Source == LlmToolChannelDecisionSource.Probe)
+                compatibility?.Remember(name: capability, value: decision.ChannelName, notify: false);
+            return decision;
+        }
+
+        private static async UniTask DiscoverVisionAsync(LlmEndpointDescriptor descriptor, ILlmClient client,
+            IOpenAiHttpSettings options, CancellationToken cancellationToken)
+        {
+            if (descriptor.ResolveVision().HasValue) return;
+            string identity = descriptor.GetVisionIdentity();
+            bool? metadata = await Vision.VisionSelfProbe.FetchMetadataAsync(http: CoreAiBackend.ConnectionHttp,
+                baseUrl: options.ApiBaseUrl, model: options.Model, key: options.ApiKey,
+                cancellationToken: cancellationToken);
+            bool? probe = metadata.HasValue ? null : await Vision.VisionSelfProbe.ProbeClientAsync(client: client,
+                timeoutSeconds: 8, cancellationToken: cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (metadata.HasValue || probe.HasValue)
+            {
+                descriptor.VisionEvidenceIdentity = identity;
+                descriptor.VisionMetadata = metadata;
+                descriptor.VisionProbeResult = probe;
+            }
+        }
+
+        private async UniTask DiscoverVisionWithIsolatedProbeAsync(
+            LlmEndpointDescriptor descriptor, OpenAiHttpOptions options, bool supportsNativeToolCalling,
+            CancellationToken cancellationToken)
+        {
+            // WHY: DiscoverVisionAsync sends a synthetic image chat through an ILlmClient, and
+            // MeaiOpenAiChatClient writes RecordSurfaceResult and VerifyModel(source:"chat") to the
+            // request compatibility of the settings it was built with. If that were the descriptor's
+            // compatibility, an internal diagnostic would claim the model works, pre-learn Responses
+            // and reasoning adjustments before the player's first turn, and survive a dirty draft edit.
+            // Give the probe a snapshot compatibility so it sees the same surface as user turns but
+            // none of its writes reach the persisted descriptor; the returned client keeps the real one.
+            if (descriptor.ResolveVision().HasValue) return;
+            OpenAiHttpOptions probeOptions = OpenAiHttpOptions.From(source: options);
+            probeOptions.RequestCompatibility =
+                options.RequestCompatibility?.Copy() ?? new OpenAiRequestCompatibility();
+            using MeaiLlmClient probeClient = MeaiLlmClient.CreateHttp(openAiSettings: probeOptions,
+                settings: _settings, logger: _logger, supportsNativeToolCalling: supportsNativeToolCalling,
+                memoryStore: null);
+            await DiscoverVisionAsync(descriptor: descriptor, client: probeClient, options: probeOptions,
+                cancellationToken: cancellationToken);
         }
 
         internal static OpenAiHttpOptions BuildHttpOptions(
@@ -199,16 +288,14 @@ namespace CoreAI.Infrastructure.Llm
             string sessionApiKey,
             ICoreAISettings settings)
         {
-            if (string.IsNullOrWhiteSpace(descriptor.Model))
-            {
-                throw new ArgumentException("HTTP endpoint model is required.", nameof(descriptor));
-            }
+            if (string.IsNullOrWhiteSpace(value: descriptor.Model))
+                throw new ArgumentException(message: "HTTP endpoint model is required.", paramName: nameof(descriptor));
 
             int httpTimeout = descriptor.RequestTimeoutSeconds ?? (settings is CoreAISettingsAsset unitySettings
                 ? unitySettings.EffectiveHttpRequestTimeoutSeconds
                 : settings.LlmRequestTimeoutSeconds <= 0f
                     ? 0
-                    : Math.Max(1, (int)Math.Ceiling(settings.LlmRequestTimeoutSeconds)));
+                    : Math.Max(val1: 1, val2: (int)Math.Ceiling(a: settings.LlmRequestTimeoutSeconds)));
 
             // WHY: descriptor-level behavior settings (max tokens, reasoning, extra body) must survive
             // a switch from the legacy backend to a runtime endpoint, otherwise the same model silently
@@ -217,23 +304,33 @@ namespace CoreAI.Infrastructure.Llm
             {
                 UseOpenAiCompatibleHttp = true,
                 ExecutionMode = LlmExecutionMode.ClientOwnedApi,
-                ApiBaseUrl = descriptor.BaseUrl.Trim(),
+                ApiBaseUrl = LlmReasoningDialectResolver.NormalizeBaseUrl(apiBaseUrl: descriptor.BaseUrl),
                 ApiKey = sessionApiKey ?? "",
                 Model = descriptor.Model.Trim(),
+                VisionSupportResolver = () => descriptor.ResolveVision() == true,
                 RequestTimeoutSeconds = httpTimeout,
                 ResponseWaitTimeoutSeconds = descriptor.ResponseWaitTimeoutSeconds ??
-                    Math.Max(0, (int)Math.Ceiling(settings.LlmResponseWaitTimeoutSeconds)),
+                                             Math.Max(val1: 0,
+                                                 val2: (int)Math.Ceiling(a: settings.LlmResponseWaitTimeoutSeconds)),
                 Temperature = descriptor.Temperature ?? settings.Temperature,
                 OverrideTemperature = descriptor.Temperature.HasValue,
-                MaxTokens = Math.Max(0, descriptor.MaxTokens),
+                MaxTokens = Math.Max(val1: 0, val2: descriptor.MaxTokens),
                 OverrideMaxTokens = descriptor.OverrideMaxTokens || descriptor.MaxTokens > 0,
-                ReasoningEffort = descriptor.ReasoningEffort,
+                ReasoningEffort = LlmReasoningDialectResolver.ResolveEffort(effort: descriptor.ReasoningEffort,
+                    legacyMode: descriptor.ReasoningMode, inherited: settings.ReasoningEffort),
                 ReasoningDialect = descriptor.Kind == LlmEndpointKind.LlmUnity &&
                                    descriptor.ReasoningDialect == LlmReasoningDialect.Auto
                     ? LlmReasoningDialect.QwenTemplate
                     : descriptor.ReasoningDialect,
                 ReasoningMode = descriptor.ReasoningMode,
-                ThinkingBudgetTokens = Math.Max(0, descriptor.ThinkingBudgetTokens),
+                ApiSurface = descriptor.ApiSurface,
+                RequestCompatibility = descriptor.RequestCompatibility,
+                ManagedToolChannel = descriptor.Kind == LlmEndpointKind.HttpOpenAi && descriptor.RequestCompatibility != null
+                    ? descriptor.ToolChannel : (LlmToolChannel?)null,
+
+                DeclaredApiSurface = descriptor.DeclaredApiSurface,
+                AnthropicPromptCache = descriptor.AnthropicPromptCache,
+                ThinkingBudgetTokens = Math.Max(val1: 0, val2: descriptor.ThinkingBudgetTokens),
                 ExtraBodyJson = descriptor.ExtraBodyJson ?? ""
             };
         }
@@ -246,10 +343,45 @@ namespace CoreAI.Infrastructure.Llm
             int port,
             string modelName)
         {
-            LlmEndpointDescriptor resolved = FileLlmEndpointRegistryStore.CloneDescriptor(descriptor);
+            LlmEndpointDescriptor resolved = FileLlmEndpointRegistryStore.CloneDescriptor(source: descriptor);
             resolved.BaseUrl = $"http://localhost:{port}/v1";
             resolved.Model = modelName;
-            return BuildHttpOptions(resolved, sessionApiKey, settings);
+            OpenAiHttpOptions options = BuildHttpOptions(descriptor: resolved, sessionApiKey: sessionApiKey,
+                settings: settings);
+            options.VisionSupportResolver = () => descriptor.ResolveVision() == true;
+            return options;
+        }
+#endif
+
+#if !UNITY_WEBGL || UNITY_EDITOR
+        internal static string FingerprintLocalModel(string path)
+        {
+            if (string.IsNullOrWhiteSpace(value: path)) return "";
+            try
+            {
+                FileInfo file = new(fileName: path);
+                if (!file.Exists) return path;
+                using FileStream stream = file.OpenRead();
+                using System.Security.Cryptography.SHA256 hash = System.Security.Cryptography.SHA256.Create();
+                const int sampleSize = 4096;
+                byte[] sample = new byte[sampleSize * 3];
+                long last = Math.Max(val1: 0, val2: stream.Length - sampleSize);
+                // WHY: the bounded read detects replaced weights without another full GGUF scan at startup.
+                for (int i = 0; i < 3; i++)
+                {
+                    stream.Position = i * (last / 2);
+                    stream.Read(sample, i * sampleSize, sampleSize);
+                }
+                return $"{file.FullName}|{file.Length}|{file.LastWriteTimeUtc.Ticks}|{Convert.ToBase64String(inArray: hash.ComputeHash(buffer: sample))}";
+            }
+            catch (IOException)
+            {
+                return path;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return path;
+            }
         }
 #endif
 
@@ -262,7 +394,7 @@ namespace CoreAI.Infrastructure.Llm
             await Task.Yield();
 #if UNITY_WEBGL
             throw new PlatformNotSupportedException(
-                LocalModelPlatformSupport.GetUnavailableMessage(UnityEngine.Application.platform));
+                message: LocalModelPlatformSupport.GetUnavailableMessage(platform: UnityEngine.Application.platform));
 #else
             throw new PlatformNotSupportedException(LocalModelPlatformSupport.IntegrationUnavailableMessage);
 #endif
@@ -396,6 +528,11 @@ namespace CoreAI.Infrastructure.Llm
                 string modelName = string.IsNullOrWhiteSpace(descriptor.Model)
                     ? Path.GetFileName(llm.model)
                     : descriptor.Model.Trim();
+                string loadedModelPath = llm.model;
+                await UniTask.SwitchToThreadPool();
+                string modelFingerprint = FingerprintLocalModel(path: loadedModelPath);
+                await UniTask.SwitchToMainThread(cancellationToken: cancellationToken);
+                descriptor.UpdateVisionLocalModelFingerprint(fingerprint: modelFingerprint);
                 IOpenAiHttpSettings http = BuildLlmUnityHttpOptions(
                     descriptor, sessionApiKey, _settings, port, modelName);
                 long readinessStart = LlmUnityActivationLog.StartTimer();
@@ -454,13 +591,13 @@ namespace CoreAI.Infrastructure.Llm
                     _logger.LogInfo(GameLogFeature.Llm, toolChannelLine);
                 }
 
+                OpenAiChatLlmClient client = new(settings: http, coreSettings: _settings, logger: _logger,
+                    supportsNativeToolCalling: toolChannel.Native, memoryStore: _memoryStore);
+                await DiscoverVisionWithIsolatedProbeAsync(descriptor: descriptor, options: http,
+                    supportsNativeToolCalling: toolChannel.Native, cancellationToken: cancellationToken);
                 return new LlmEndpointClientActivation
                 {
-                    Client = new OpenAiChatLlmClient(http,
-                        _settings,
-                        _logger,
-                        supportsNativeToolCalling: toolChannel.Native,
-                        memoryStore: _memoryStore),
+                    Client = client,
                     Mode = LlmExecutionMode.LocalModel,
                     ReleaseOwnedHostAsync = releaseOwnedHostAsync
                 };
@@ -566,29 +703,48 @@ namespace CoreAI.Infrastructure.Llm
         }
 #endif
 
+        internal static LlmApiSurface ResolveReadinessSurface(LlmEndpointDescriptor descriptor)
+        {
+            return OpenAiApiSurfaceResolver.ResolveEndpoint(setting: descriptor.ApiSurface,
+                declaredSurface: descriptor.DeclaredApiSurface,
+                compatibility: descriptor.RequestCompatibility);
+        }
+
 #if COREAI_LLM
-        private async Task EnsureReadyAsync(
+        /// <summary>Total timeout for the endpoint readiness check.</summary>
+        internal const int ReadinessTimeoutSeconds = 20;
+
+        private async Task<LlmEndpointReadinessResult> EnsureReadyAsync(
             string baseUrl,
             string apiKey,
             LlmEndpointReadinessMode mode,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            string model = "",
+            LlmApiSurface apiSurface = LlmApiSurface.ChatCompletions)
         {
             LlmEndpointReadinessResult result = await _readinessProbe.ProbeAsync(
-                new LlmEndpointReadinessRequest
+                request: new LlmEndpointReadinessRequest
                 {
-                    BaseUrl = baseUrl,
+                    BaseUrl = OpenAiHttpSurface.For(surface: apiSurface).NormalizeBaseUrl(baseUrl: baseUrl ?? ""),
                     ApiKey = apiKey ?? "",
-                    TimeoutSeconds = 5,
-                    Mode = mode
+                    // WHY 20 s and not 5: a slow or VPN'd connection to a cloud API, or a local model still loading,
+                    // took longer than 5 s and the endpoint failed before the player's first message.
+                    TimeoutSeconds = ReadinessTimeoutSeconds,
+                    Mode = mode,
+                    Model = model ?? "",
+                    ApiSurface = apiSurface
                 },
-                cancellationToken);
+                cancellationToken: cancellationToken);
             if (!result.IsReady)
-            {
-                throw new InvalidOperationException(
-                    string.IsNullOrWhiteSpace(result.Error)
-                        ? $"Endpoint readiness probe failed ({result.StatusCode})."
-                        : result.Error);
-            }
+                throw new LlmEndpointReadinessException(
+                    message: result.StatusCode is 401 or 403 && !LlmProviderTemplateCatalog.IsLocalAddress(baseUrl: baseUrl)
+                        ? LlmErrorPresentation.DescribeAuthorizationRefusal(subject: "The server", status: result.StatusCode,
+                            keySent: !string.IsNullOrWhiteSpace(value: apiKey))
+                        : string.IsNullOrWhiteSpace(value: result.Error)
+                            ? $"Endpoint readiness probe failed ({result.StatusCode})."
+                            : result.Error,
+                    statusCode: result.StatusCode);
+            return result;
         }
 #endif
     }
@@ -740,17 +896,18 @@ namespace CoreAI.Infrastructure.Llm
         public static long ElapsedMilliseconds(long startTimestamp)
         {
             double ticks = Stopwatch.GetTimestamp() - startTimestamp;
-            return Math.Max(0L, (long)Math.Round(ticks * 1000d / Stopwatch.Frequency));
+            return Math.Max(val1: 0L, val2: (long)Math.Round(a: ticks * 1000d / Stopwatch.Frequency));
         }
 
         public static string NativeStarted(LlmUnityActivationLogContext context)
         {
-            return Format("native_startup", "started", context, null, null);
+            return Format(phase: "native_startup", status: "started", context: context, durationMs: null, error: null);
         }
 
         public static string NativeSucceeded(LlmUnityActivationLogContext context, long durationMs)
         {
-            return Format("native_startup", "succeeded", context, durationMs, null);
+            return Format(phase: "native_startup", status: "succeeded", context: context, durationMs: durationMs,
+                error: null);
         }
 
         public static string NativeFailed(
@@ -758,17 +915,19 @@ namespace CoreAI.Infrastructure.Llm
             long durationMs,
             Exception error)
         {
-            return Format("native_startup", "failed", context, durationMs, error);
+            return Format(phase: "native_startup", status: "failed", context: context, durationMs: durationMs,
+                error: error);
         }
 
         public static string ReadinessStarted(LlmUnityActivationLogContext context)
         {
-            return Format("http_readiness", "started", context, null, null);
+            return Format(phase: "http_readiness", status: "started", context: context, durationMs: null, error: null);
         }
 
         public static string ReadinessSucceeded(LlmUnityActivationLogContext context, long durationMs)
         {
-            return Format("http_readiness", "succeeded", context, durationMs, null);
+            return Format(phase: "http_readiness", status: "succeeded", context: context, durationMs: durationMs,
+                error: null);
         }
 
         public static string ReadinessFailed(
@@ -776,15 +935,17 @@ namespace CoreAI.Infrastructure.Llm
             long durationMs,
             Exception error)
         {
-            return Format("http_readiness", "failed", context, durationMs, error);
+            return Format(phase: "http_readiness", status: "failed", context: context, durationMs: durationMs,
+                error: error);
         }
 
 #if COREAI_LLM
         /// <summary>The chosen tool channel and the reason for it - in the same line format as the other phases.</summary>
         public static string ToolChannel(LlmUnityActivationLogContext context, LlmToolChannelDecision decision)
         {
-            return Format("tool_channel", decision.ChannelName, context, null, null) +
-                   " reason=\"" + Safe(decision.Reason) + "\"";
+            return Format(phase: "tool_channel", status: decision.ChannelName, context: context, durationMs: null,
+                       error: null) +
+                   " reason=\"" + Safe(value: decision.Reason) + "\"";
         }
 #endif
 
@@ -798,41 +959,35 @@ namespace CoreAI.Infrastructure.Llm
             string message =
                 "[CoreAI.LLMUnity] phase=" + phase +
                 " status=" + status +
-                " endpointId=\"" + Safe(context.EndpointId) + "\"" +
-                " endpoint=\"" + Safe(context.DisplayName) + "\"" +
-                " model=\"" + SafeModel(context.Model) + "\"" +
-                " agent=\"" + Safe(context.AgentName) + "\"" +
-                " port=" + context.Port.ToString(CultureInfo.InvariantCulture);
+                " endpointId=\"" + Safe(value: context.EndpointId) + "\"" +
+                " endpoint=\"" + Safe(value: context.DisplayName) + "\"" +
+                " model=\"" + SafeModel(value: context.Model) + "\"" +
+                " agent=\"" + Safe(value: context.AgentName) + "\"" +
+                " port=" + context.Port.ToString(provider: CultureInfo.InvariantCulture);
             if (durationMs.HasValue)
-            {
-                message += " durationMs=" + durationMs.Value.ToString(CultureInfo.InvariantCulture);
-            }
+                message += " durationMs=" + durationMs.Value.ToString(provider: CultureInfo.InvariantCulture);
 
             if (error != null)
-            {
                 message +=
-                    " errorType=\"" + Safe(error.GetType().Name) + "\"" +
-                    " error=\"" + SafeError(error.Message, context.Model) + "\"";
-            }
+                    " errorType=\"" + Safe(value: error.GetType().Name) + "\"" +
+                    " error=\"" + SafeError(value: error.Message, model: context.Model) + "\"";
 
             return message;
         }
 
         private static string SafeModel(string value)
         {
-            string safe = Safe(value);
-            int separator = Math.Max(safe.LastIndexOf('/'), safe.LastIndexOf('\\'));
-            return separator >= 0 && separator + 1 < safe.Length ? safe.Substring(separator + 1) : safe;
+            string safe = Safe(value: value);
+            int separator = Math.Max(val1: safe.LastIndexOf(value: '/'), val2: safe.LastIndexOf(value: '\\'));
+            return separator >= 0 && separator + 1 < safe.Length ? safe.Substring(startIndex: separator + 1) : safe;
         }
 
         private static string SafeError(string value, string model)
         {
-            string safe = Safe(value);
-            string modelPath = Safe(model);
-            if (!string.IsNullOrWhiteSpace(modelPath))
-            {
-                safe = safe.Replace(modelPath, SafeModel(model));
-            }
+            string safe = Safe(value: value);
+            string modelPath = Safe(value: model);
+            if (!string.IsNullOrWhiteSpace(value: modelPath))
+                safe = safe.Replace(oldValue: modelPath, newValue: SafeModel(value: model));
 
             return safe;
         }
@@ -841,10 +996,10 @@ namespace CoreAI.Infrastructure.Llm
         {
             return (value ?? "")
                 .Trim()
-                .Replace('\r', ' ')
-                .Replace('\n', ' ')
-                .Replace('\t', ' ')
-                .Replace('"', '\'');
+                .Replace(oldChar: '\r', newChar: ' ')
+                .Replace(oldChar: '\n', newChar: ' ')
+                .Replace(oldChar: '\t', newChar: ' ')
+                .Replace(oldChar: '"', newChar: '\'');
         }
     }
 }

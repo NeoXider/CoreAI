@@ -20,7 +20,7 @@ namespace CoreAI.Crafting
 
         public CompatibilityLlmTool(CompatibilityChecker checker, ICoreAISettings settings = null)
         {
-            _checker = checker ?? throw new ArgumentNullException(nameof(checker));
+            _checker = checker ?? throw new ArgumentNullException(paramName: nameof(checker));
             _settings = settings;
         }
 
@@ -48,15 +48,16 @@ namespace CoreAI.Crafting
                 Name = Name,
                 Description = Description
             };
-            return AIFunctionFactory.Create(func, options);
+            return AIFunctionFactory.Create(method: func, options: options);
         }
 
         public Task<string> ExecuteAsync(
-            [Description("JSON array of ingredient names to check compatibility (e.g. ['IronOre', 'FireStone'])")]
+            [Description(
+                description: "JSON array of ingredient names to check compatibility (e.g. ['IronOre', 'FireStone'])")]
             string[] ingredients,
             CancellationToken cancellationToken = default)
         {
-            return ExecuteAsync((object)ingredients, cancellationToken);
+            return ExecuteAsync(ingredients: (object)ingredients, cancellationToken: cancellationToken);
         }
 
         /// <summary>
@@ -69,34 +70,26 @@ namespace CoreAI.Crafting
             if (ingredients != null)
             {
                 if (ingredients is string[] arr)
-                {
                     ingredientNames = arr;
-                }
                 else if (ingredients is Newtonsoft.Json.Linq.JArray jArr)
-                {
                     ingredientNames = jArr.ToObject<string[]>();
-                }
                 else if (ingredients is string str)
-                {
-                    ingredientNames = str.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
-                }
+                    ingredientNames = str.Split(separator: new[] { ',' },
+                        options: StringSplitOptions.RemoveEmptyEntries);
             }
 
             if (_settings?.LogToolCalls ?? CoreAISettings.LogToolCalls)
-            {
                 Log.Instance.Info(
-                    $"[Tool Call] check_compatibility: ingredients=[{string.Join(", ", ingredientNames ?? Array.Empty<string>())}]",
-                    LogTag.Llm);
-            }
+                    message:
+                    $"[Tool Call] check_compatibility: ingredients=[{string.Join(separator: ", ", value: ingredientNames ?? Array.Empty<string>())}]",
+                    tag: LogTag.Llm);
 
             if (ingredientNames == null || ingredientNames.Length == 0)
-            {
-                return Task.FromResult(JsonConvert.SerializeObject(new CompatibilityToolResult
+                return Task.FromResult(result: JsonConvert.SerializeObject(value: new CompatibilityToolResult
                 {
                     Success = false,
                     Error = "Ingredients parameter is required. Provide an array of names."
                 }));
-            }
 
             try
             {
@@ -104,31 +97,25 @@ namespace CoreAI.Crafting
                 foreach (string item in ingredientNames)
                 {
                     string t = item?.Trim();
-                    if (!string.IsNullOrEmpty(t))
-                    {
-                        trimmed.Add(t);
-                    }
+                    if (!string.IsNullOrEmpty(value: t)) trimmed.Add(item: t);
                 }
 
                 if (trimmed.Count < 2)
-                {
-                    return Task.FromResult(JsonConvert.SerializeObject(new CompatibilityToolResult
+                    return Task.FromResult(result: JsonConvert.SerializeObject(value: new CompatibilityToolResult
                     {
                         Success = false,
                         Error = "At least 2 ingredients are required for compatibility check."
                     }));
-                }
 
-                CompatibilityResult result = _checker.Check(trimmed);
+                CompatibilityResult result = _checker.Check(ingredients: trimmed);
 
                 if (_settings?.LogToolCallResults ?? CoreAISettings.LogToolCallResults)
-                {
                     Log.Instance.Info(
+                        message:
                         $"[Tool Call] check_compatibility: {(result.IsCompatible ? "COMPATIBLE" : "INCOMPATIBLE")} score={result.CompatibilityScore:F2}",
-                        LogTag.Llm);
-                }
+                        tag: LogTag.Llm);
 
-                return Task.FromResult(JsonConvert.SerializeObject(new CompatibilityToolResult
+                return Task.FromResult(result: JsonConvert.SerializeObject(value: new CompatibilityToolResult
                 {
                     Success = true,
                     IsCompatible = result.IsCompatible,
@@ -141,11 +128,10 @@ namespace CoreAI.Crafting
             catch (Exception ex)
             {
                 if (_settings?.LogToolCallResults ?? CoreAISettings.LogToolCallResults)
-                {
-                    Log.Instance.Error($"[Tool Call] check_compatibility: FAILED - {ex.Message}", LogTag.Llm);
-                }
+                    Log.Instance.Error(message: $"[Tool Call] check_compatibility: FAILED - {ex.Message}",
+                        tag: LogTag.Llm);
 
-                return Task.FromResult(JsonConvert.SerializeObject(new CompatibilityToolResult
+                return Task.FromResult(result: JsonConvert.SerializeObject(value: new CompatibilityToolResult
                 {
                     Success = false,
                     Error = $"Compatibility check failed: {ex.Message}"

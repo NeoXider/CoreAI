@@ -14,14 +14,14 @@ namespace CoreAI.Presentation
     /// </summary>
     public sealed class AiScheduledTaskTrigger : MonoBehaviour
     {
-        [Tooltip("Empty value resolves through GetComponentInParent or FindAnyObjectByType.")]
+        [Tooltip(tooltip: "Empty value resolves through GetComponentInParent or FindAnyObjectByType.")]
         [SerializeField]
         private CoreAILifetimeScope lifetimeScope;
 
         [SerializeField]
-        private string agentRoleId = BuiltInAgentRoleIds.Creator;
+        private string agentRoleId = BuiltInAgentRoleIds.Agent;
 
-        [TextArea(2, 8)]
+        [TextArea(minLines: 2, maxLines: 8)]
         [SerializeField]
         private string taskHint = "periodic_timer";
 
@@ -31,19 +31,19 @@ namespace CoreAI.Presentation
         [SerializeField]
         private string cancellationScope = "";
 
-        [Tooltip("Source tag for logs and dashboard entries, for example scheduled_timer:my_id.")]
+        [Tooltip(tooltip: "Source tag for logs and dashboard entries, for example scheduled_timer:my_id.")]
         [SerializeField]
         private string sourceTag = "scheduled_timer";
 
-        [Header("Timer")]
+        [Header(header: "Timer")]
         [SerializeField]
         private bool timerEnabled = true;
 
-        [Min(0.1f)]
+        [Min(min: 0.1f)]
         [SerializeField]
         private float intervalSeconds = 30f;
 
-        [Tooltip("When enabled, the timer starts counting from OnEnable.")]
+        [Tooltip(tooltip: "When enabled, the timer starts counting from OnEnable.")]
         [SerializeField]
         private bool startTimerOnEnable = true;
 
@@ -63,16 +63,10 @@ namespace CoreAI.Presentation
 
         private void Update()
         {
-            if (!timerEnabled || _timerStopped || _timerPaused)
-            {
-                return;
-            }
+            if (!timerEnabled || _timerStopped || _timerPaused) return;
 
             _accum += Time.deltaTime;
-            if (_accum < intervalSeconds)
-            {
-                return;
-            }
+            if (_accum < intervalSeconds) return;
 
             _accum = 0f;
             FireNowInternal();
@@ -88,55 +82,51 @@ namespace CoreAI.Presentation
         {
             CoreAILifetimeScope scope =
                 lifetimeScope != null ? lifetimeScope : GetComponentInParent<CoreAILifetimeScope>();
-            if (scope == null)
-            {
-                scope = FindAnyObjectByType<CoreAILifetimeScope>();
-            }
+            if (scope == null) scope = FindAnyObjectByType<CoreAILifetimeScope>();
 
             IGameLogger log = GameLoggerUnscopedFallback.Instance;
-            if (scope != null && scope.Container != null && scope.Container.TryResolve<IGameLogger>(out IGameLogger lg))
-            {
-                log = lg;
-            }
+            if (scope != null && scope.Container != null &&
+                scope.Container.TryResolve<IGameLogger>(resolved: out IGameLogger lg)) log = lg;
 
             if (scope == null)
             {
-                log.LogWarning(GameLogFeature.Composition,
-                    "AiScheduledTaskTrigger: IAiOrchestrationService is not registered.");
+                log.LogWarning(feature: GameLogFeature.Composition,
+                    message: "AiScheduledTaskTrigger: IAiOrchestrationService is not registered.");
                 return;
             }
 
-            if (!scope.Container.TryResolve<IAiOrchestrationService>(out IAiOrchestrationService orch))
+            if (!scope.Container.TryResolve<IAiOrchestrationService>(resolved: out IAiOrchestrationService orch))
             {
                 log.LogWarning(
-                    GameLogFeature.Composition,
-                    "AiScheduledTaskTrigger: IAiOrchestrationService is not registered.");
+                    feature: GameLogFeature.Composition,
+                    message: "AiScheduledTaskTrigger: IAiOrchestrationService is not registered.");
                 return;
             }
 
-            if (!scope.Container.TryResolve<IActorIdentityProvider>(out IActorIdentityProvider actorIdentityProvider))
+            if (!scope.Container.TryResolve<IActorIdentityProvider>(
+                    resolved: out IActorIdentityProvider actorIdentityProvider))
             {
                 log.LogWarning(
-                    GameLogFeature.Composition,
-                    "AiScheduledTaskTrigger: IActorIdentityProvider is not registered.");
+                    feature: GameLogFeature.Composition,
+                    message: "AiScheduledTaskTrigger: IActorIdentityProvider is not registered.");
                 return;
             }
 
-            string roleId = string.IsNullOrWhiteSpace(agentRoleId)
-                ? BuiltInAgentRoleIds.Creator
+            string roleId = string.IsNullOrWhiteSpace(value: agentRoleId)
+                ? BuiltInAgentRoleIds.Agent
                 : agentRoleId.Trim();
-            ActorContext actorContext = actorIdentityProvider.GetActorContext(roleId);
+            ActorContext actorContext = actorIdentityProvider.GetActorContext(roleId: roleId);
 
             AiTaskRequest request = new()
             {
                 RoleId = roleId,
                 Hint = taskHint ?? "",
                 Priority = priority,
-                SourceTag = string.IsNullOrWhiteSpace(sourceTag) ? "scheduled_timer" : sourceTag.Trim(),
+                SourceTag = string.IsNullOrWhiteSpace(value: sourceTag) ? "scheduled_timer" : sourceTag.Trim(),
                 ActorContext = actorContext,
-                CancellationScope = string.IsNullOrWhiteSpace(cancellationScope) ? "" : actorContext.SessionId
+                CancellationScope = string.IsNullOrWhiteSpace(value: cancellationScope) ? "" : actorContext.SessionId
             };
-            _ = RunObservedAsync(orch, request, log);
+            _ = RunObservedAsync(orchestrator: orch, request: request, log: log);
         }
 
         /// <summary>
@@ -157,16 +147,18 @@ namespace CoreAI.Presentation
         {
             try
             {
-                await orchestrator.RunTaskAsync(request);
+                await orchestrator.RunTaskAsync(task: request);
             }
             catch (OperationCanceledException)
             {
-                log.LogDebug(GameLogFeature.Composition,
+                log.LogDebug(feature: GameLogFeature.Composition,
+                    message:
                     $"AiScheduledTaskTrigger: scheduled task '{request.SourceTag}' for role '{request.RoleId}' was cancelled.");
             }
             catch (Exception ex)
             {
-                log.LogWarning(GameLogFeature.Composition,
+                log.LogWarning(feature: GameLogFeature.Composition,
+                    message:
                     $"AiScheduledTaskTrigger: scheduled task '{request.SourceTag}' for role '{request.RoleId}' failed: {ex.Message}");
             }
         }

@@ -15,67 +15,58 @@ namespace CoreAI.Infrastructure.Llm
 
         public void PublishStarted(LlmToolCallInfo info)
         {
-            LlmToolCallStarted evt = new(info);
-            CoreAi.NotifyToolCallStarted(evt);
+            LlmToolCallStarted evt = new(info: info);
+            CoreAi.NotifyToolCallStarted(evt: evt);
 
-            if (!GlobalMessagePipe.IsInitialized)
-            {
-                return;
-            }
+            if (!GlobalMessagePipe.IsInitialized) return;
 
             try
             {
                 GlobalMessagePipe.GetPublisher<LlmToolCallStarted>()
-                    .Publish(evt);
+                    .Publish(message: evt);
             }
             catch (Exception ex)
             {
-                GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.MessagePipe,
-                    $"[MessagePipeToolCallEventPublisher] PublishStarted failed: {ex}");
+                GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[MessagePipeToolCallEventPublisher] PublishStarted failed: {ex}");
             }
         }
 
         public void PublishCompleted(LlmToolCallInfo info, string resultJson, double durationMs)
         {
-            LlmToolCallCompleted evt = new(info, resultJson, durationMs);
-            CoreAi.NotifyToolCallCompleted(evt);
+            LlmToolCallCompleted evt = new(info: info, resultJson: resultJson, durationMs: durationMs);
+            CoreAi.NotifyToolCallCompleted(evt: evt);
 
-            if (!GlobalMessagePipe.IsInitialized)
-            {
-                return;
-            }
+            if (!GlobalMessagePipe.IsInitialized) return;
 
             try
             {
                 GlobalMessagePipe.GetPublisher<LlmToolCallCompleted>()
-                    .Publish(evt);
+                    .Publish(message: evt);
             }
             catch (Exception ex)
             {
-                GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.MessagePipe,
-                    $"[MessagePipeToolCallEventPublisher] PublishCompleted failed: {ex}");
+                GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[MessagePipeToolCallEventPublisher] PublishCompleted failed: {ex}");
             }
         }
 
         public void PublishFailed(LlmToolCallInfo info, string error, double durationMs)
         {
-            LlmToolCallFailed evt = new(info, error, durationMs);
-            CoreAi.NotifyToolCallFailed(evt);
+            LlmToolCallFailed evt = new(info: info, error: error, durationMs: durationMs);
+            CoreAi.NotifyToolCallFailed(evt: evt);
 
-            if (!GlobalMessagePipe.IsInitialized)
-            {
-                return;
-            }
+            if (!GlobalMessagePipe.IsInitialized) return;
 
             try
             {
                 GlobalMessagePipe.GetPublisher<LlmToolCallFailed>()
-                    .Publish(evt);
+                    .Publish(message: evt);
             }
             catch (Exception ex)
             {
-                GameLoggerUnscopedFallback.Instance.LogWarning(GameLogFeature.MessagePipe,
-                    $"[MessagePipeToolCallEventPublisher] PublishFailed failed: {ex}");
+                GameLoggerUnscopedFallback.Instance.LogWarning(feature: GameLogFeature.MessagePipe,
+                    message: $"[MessagePipeToolCallEventPublisher] PublishFailed failed: {ex}");
             }
         }
     }

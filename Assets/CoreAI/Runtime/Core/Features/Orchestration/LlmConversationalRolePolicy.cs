@@ -12,26 +12,23 @@ namespace CoreAI.Ai
         /// <summary>Returns true when replies for <paramref name="roleId"/> should be short user text, not structured stubs.</summary>
         public static bool IsConversationalUserFacingRole(string roleId)
         {
-            if (string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             string trimmed = roleId.Trim();
 
-            if (trimmed.Equals(BuiltInAgentRoleIds.PlainChat, StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Equals(BuiltInAgentRoleIds.SmartChat, StringComparison.OrdinalIgnoreCase) ||
-                trimmed.Equals(BuiltInAgentRoleIds.AiNpc, StringComparison.OrdinalIgnoreCase))
-            {
+            if (trimmed.Equals(value: BuiltInAgentRoleIds.PlainChat,
+                    comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals(value: BuiltInAgentRoleIds.SmartChat,
+                    comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                trimmed.Equals(value: BuiltInAgentRoleIds.AiNpc, comparisonType: StringComparison.OrdinalIgnoreCase))
                 return true;
-            }
 
             string r = trimmed.ToLowerInvariant();
-            return r.Contains("teacher") ||
-                   r.Contains("mentor") ||
-                   r.Contains("tutor") ||
-                   r.EndsWith("chat", StringComparison.Ordinal) ||
-                   (r.Contains("chat") && !r.Contains("merchant"));
+            return r.Contains(value: "teacher") ||
+                   r.Contains(value: "mentor") ||
+                   r.Contains(value: "tutor") ||
+                   r.EndsWith(value: "chat", comparisonType: StringComparison.Ordinal) ||
+                   (r.Contains(value: "chat") && !r.Contains(value: "merchant"));
         }
     }
 }

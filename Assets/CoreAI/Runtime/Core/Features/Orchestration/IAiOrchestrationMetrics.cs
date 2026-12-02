@@ -47,7 +47,7 @@ namespace CoreAI.Ai
 
         internal void MarkReplaced()
         {
-            Interlocked.Exchange(ref _outcome, (int)AiLlmCompletionOutcome.Replaced);
+            Interlocked.Exchange(location1: ref _outcome, value: (int)AiLlmCompletionOutcome.Replaced);
         }
 
         internal AiLlmCompletionOutcome Resolve(
@@ -55,16 +55,10 @@ namespace CoreAI.Ai
             CancellationToken deadlineCancellationToken)
         {
             AiLlmCompletionOutcome outcome =
-                (AiLlmCompletionOutcome)Volatile.Read(ref _outcome);
-            if (outcome == AiLlmCompletionOutcome.Replaced)
-            {
-                return outcome;
-            }
+                (AiLlmCompletionOutcome)Volatile.Read(location: ref _outcome);
+            if (outcome == AiLlmCompletionOutcome.Replaced) return outcome;
 
-            if (callerCancellationToken.IsCancellationRequested)
-            {
-                return AiLlmCompletionOutcome.Cancelled;
-            }
+            if (callerCancellationToken.IsCancellationRequested) return AiLlmCompletionOutcome.Cancelled;
 
             return deadlineCancellationToken.IsCancellationRequested
                 ? AiLlmCompletionOutcome.DeadlineCancellation
@@ -80,9 +74,9 @@ namespace CoreAI.Ai
         internal static IDisposable Push(AiCancellationAttribution attribution)
         {
             Frame previous = Current.Value;
-            Frame frame = new(attribution);
+            Frame frame = new(attribution: attribution);
             Current.Value = frame;
-            return new Lease(frame, previous);
+            return new Lease(owned: frame, previous: previous);
         }
 
         internal static AiLlmCompletionOutcome Resolve(
@@ -91,16 +85,11 @@ namespace CoreAI.Ai
         {
             Frame frame = Current.Value;
             if (frame != null)
-            {
                 return frame.Attribution.Resolve(
-                    callerCancellationToken,
-                    deadlineCancellationToken);
-            }
+                    callerCancellationToken: callerCancellationToken,
+                    deadlineCancellationToken: deadlineCancellationToken);
 
-            if (callerCancellationToken.IsCancellationRequested)
-            {
-                return AiLlmCompletionOutcome.Cancelled;
-            }
+            if (callerCancellationToken.IsCancellationRequested) return AiLlmCompletionOutcome.Cancelled;
 
             return deadlineCancellationToken.IsCancellationRequested
                 ? AiLlmCompletionOutcome.DeadlineCancellation
@@ -111,7 +100,7 @@ namespace CoreAI.Ai
         {
             internal Frame(AiCancellationAttribution attribution)
             {
-                Attribution = attribution ?? throw new ArgumentNullException(nameof(attribution));
+                Attribution = attribution ?? throw new ArgumentNullException(paramName: nameof(attribution));
             }
 
             internal AiCancellationAttribution Attribution { get; }
@@ -131,15 +120,9 @@ namespace CoreAI.Ai
 
             public void Dispose()
             {
-                if (Interlocked.Exchange(ref _disposed, 1) != 0)
-                {
-                    return;
-                }
+                if (Interlocked.Exchange(location1: ref _disposed, value: 1) != 0) return;
 
-                if (ReferenceEquals(Current.Value, _owned))
-                {
-                    Current.Value = _previous;
-                }
+                if (ReferenceEquals(objA: Current.Value, objB: _owned)) Current.Value = _previous;
             }
         }
     }

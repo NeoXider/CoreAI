@@ -11,14 +11,26 @@ namespace CoreAI.Ai
         /// <summary><see cref="AgentMode.ToolsAndChat"/> or <see cref="AgentMode.ToolsOnly"/> with zero registered tools.</summary>
         NoToolsForToolMode,
 
-        /// <summary><c>WithLlmContextCompaction(true)</c> was requested but the global gate is off.</summary>
+        /// <summary><c>WithLlmContextCompaction(true)</c> was requested but automatic compaction is off globally.</summary>
         CompactionGateDisabled,
 
-        /// <summary><c>WithChatHistory(...)</c> was enabled with a non-positive message cap.</summary>
+        /// <summary><c>WithChatHistory(...)</c> was enabled with a negative message limit.</summary>
         InvalidChatHistorySize,
 
         /// <summary><c>WithTemperature(...)</c> was configured outside the supported sampling range.</summary>
-        TemperatureOutOfRange
+        TemperatureOutOfRange,
+
+        /// <summary>
+        /// <see cref="AgentMode.ChatOnly"/> with tools, skills or tool profiles while the mode is not enforced:
+        /// the tools are still offered (enforcement becomes the default in the next release).
+        /// </summary>
+        ChatOnlyModeOffersTools,
+
+        /// <summary>
+        /// <see cref="AgentMode.ToolsOnly"/> with chat history left at its default while the mode is not enforced:
+        /// history is still sent (enforcement becomes the default in the next release).
+        /// </summary>
+        ToolsOnlyModeKeepsChatHistory
     }
 
     /// <summary>

@@ -153,13 +153,14 @@ namespace CoreAI.Benchmarking
 
         public CardShape Rect(double x, double y, double w, double h, CardInk ink, double radius = 0)
         {
-            return Add(new CardShape { Kind = CardShapeKind.Rect, X = x, Y = y, W = w, H = h, Ink = ink, Radius = radius });
+            return Add(shape: new CardShape
+                { Kind = CardShapeKind.Rect, X = x, Y = y, W = w, H = h, Ink = ink, Radius = radius });
         }
 
         /// <summary>A horizontal bar growing from <paramref name="x"/>: square at the baseline, 4px-rounded data end.</summary>
         public CardShape Bar(double x, double y, double w, double h, CardInk ink, double radius = 4)
         {
-            return Add(new CardShape
+            return Add(shape: new CardShape
             {
                 Kind = CardShapeKind.Rect, X = x, Y = y, W = w, H = h, Ink = ink, Radius = radius, RoundStart = false
             });
@@ -169,27 +170,25 @@ namespace CoreAI.Benchmarking
         public CardShape Circle(double cx, double cy, double r, CardInk ink, double ring = 0)
         {
             if (ring > 0)
-            {
-                Add(new CardShape { Kind = CardShapeKind.Circle, X = cx, Y = cy, W = r + ring, Ink = CardInk.Surface });
-            }
+                Add(shape: new CardShape
+                    { Kind = CardShapeKind.Circle, X = cx, Y = cy, W = r + ring, Ink = CardInk.Surface });
 
-            return Add(new CardShape { Kind = CardShapeKind.Circle, X = cx, Y = cy, W = r, Ink = ink });
+            return Add(shape: new CardShape { Kind = CardShapeKind.Circle, X = cx, Y = cy, W = r, Ink = ink });
         }
 
         /// <summary>A filled diamond (square rotated 45°) of half-diagonal <paramref name="r"/>, optionally ringed.</summary>
         public CardShape Diamond(double cx, double cy, double r, CardInk ink, double ring = 0)
         {
             if (ring > 0)
-            {
-                Add(new CardShape { Kind = CardShapeKind.Diamond, X = cx, Y = cy, W = r + ring * 1.41, Ink = CardInk.Surface });
-            }
+                Add(shape: new CardShape
+                    { Kind = CardShapeKind.Diamond, X = cx, Y = cy, W = r + ring * 1.41, Ink = CardInk.Surface });
 
-            return Add(new CardShape { Kind = CardShapeKind.Diamond, X = cx, Y = cy, W = r, Ink = ink });
+            return Add(shape: new CardShape { Kind = CardShapeKind.Diamond, X = cx, Y = cy, W = r, Ink = ink });
         }
 
         public CardShape Line(double x1, double y1, double x2, double y2, CardInk ink, double width = 1)
         {
-            return Add(new CardShape
+            return Add(shape: new CardShape
             {
                 Kind = CardShapeKind.Line, X = x1, Y = y1, W = x2, H = y2, Ink = ink, StrokeWidth = width
             });
@@ -202,8 +201,10 @@ namespace CoreAI.Benchmarking
         public CardShape Text(double x, double y, string text, double size, CardInk ink,
             CardAnchor anchor = CardAnchor.Start, bool bold = false, double maxWidth = 0)
         {
-            string value = maxWidth > 0 ? Fit(text, size, bold, maxWidth) : text ?? string.Empty;
-            return Add(new CardShape
+            string value = maxWidth > 0
+                ? Fit(text: text, size: size, bold: bold, maxWidth: maxWidth)
+                : text ?? string.Empty;
+            return Add(shape: new CardShape
             {
                 Kind = CardShapeKind.Text, X = x, Y = y, Text = value, Size = size, Ink = ink, Anchor = anchor,
                 Bold = bold, MaxWidth = maxWidth
@@ -223,16 +224,16 @@ namespace CoreAI.Benchmarking
             string tail = suffix ?? string.Empty;
             if (maxWidth > 0)
             {
-                double mainW = TextWidth(main, size, bold);
-                tail = Fit(tail, suffixSize, suffixBold, maxWidth - mainW - gap);
+                double mainW = TextWidth(text: main, size: size, bold: bold);
+                tail = Fit(text: tail, size: suffixSize, bold: suffixBold, maxWidth: maxWidth - mainW - gap);
                 if (tail == "…")
                 {
                     tail = string.Empty;
-                    main = Fit(main, size, bold, maxWidth);
+                    main = Fit(text: main, size: size, bold: bold, maxWidth: maxWidth);
                 }
             }
 
-            return Add(new CardShape
+            return Add(shape: new CardShape
             {
                 Kind = CardShapeKind.Text, X = x, Y = y, Text = main, Size = size, Ink = ink, Anchor = anchor,
                 Bold = bold, MaxWidth = maxWidth, Suffix = tail, SuffixSize = suffixSize, SuffixInk = suffixInk,
@@ -242,27 +243,18 @@ namespace CoreAI.Benchmarking
 
         private CardShape Add(CardShape shape)
         {
-            _shapes.Add(shape);
+            _shapes.Add(item: shape);
             return shape;
         }
 
         /// <summary>Ordinal heat bin 1..5 of a 0..100 score: &lt;50, 50–74.9, 75–89.9, 90–99.9, 100.</summary>
         public static int HeatBin(double score)
         {
-            if (!double.IsFinite(score) || score < 50)
-            {
-                return 1;
-            }
+            if (!double.IsFinite(d: score) || score < 50) return 1;
 
-            if (score < 75)
-            {
-                return 2;
-            }
+            if (score < 75) return 2;
 
-            if (score < 90)
-            {
-                return 3;
-            }
+            if (score < 90) return 3;
 
             return score < 99.95 ? 4 : 5;
         }
@@ -357,20 +349,13 @@ namespace CoreAI.Benchmarking
         /// <summary>Estimated rendered width of a single-line text, for truncation and collision checks.</summary>
         public static double TextWidth(string text, double size, bool bold = false)
         {
-            if (string.IsNullOrEmpty(text))
-            {
-                return 0;
-            }
+            if (string.IsNullOrEmpty(value: text)) return 0;
 
             double units = 0;
             foreach (char c in text)
-            {
                 if (c >= 32 && c <= 126)
-                {
                     units += AsciiWidths[c - 32];
-                }
                 else
-                {
                     units += c switch
                     {
                         '·' => 278,
@@ -381,8 +366,6 @@ namespace CoreAI.Benchmarking
                         '≥' => 584,
                         _ => 600
                     };
-                }
-            }
 
             // WHY: bold faces run ~8% wider; the extra 3% covers Segoe UI / system-ui metrics.
             return units / 1000.0 * size * (bold ? 1.08 : 1.0) * 1.03;
@@ -392,18 +375,12 @@ namespace CoreAI.Benchmarking
         public static string Fit(string text, double size, bool bold, double maxWidth)
         {
             string value = text ?? string.Empty;
-            if (maxWidth <= 0 || TextWidth(value, size, bold) <= maxWidth)
-            {
-                return value;
-            }
+            if (maxWidth <= 0 || TextWidth(text: value, size: size, bold: bold) <= maxWidth) return value;
 
             for (int len = value.Length - 1; len > 0; len--)
             {
-                string candidate = value.Substring(0, len).TrimEnd() + "…";
-                if (TextWidth(candidate, size, bold) <= maxWidth)
-                {
-                    return candidate;
-                }
+                string candidate = value.Substring(startIndex: 0, length: len).TrimEnd() + "…";
+                if (TextWidth(text: candidate, size: size, bold: bold) <= maxWidth) return candidate;
             }
 
             return "…";
@@ -416,58 +393,49 @@ namespace CoreAI.Benchmarking
         /// </summary>
         public string ToSvg(CardTheme theme = CardTheme.Auto, string classPrefix = "bc")
         {
-            string p = string.IsNullOrEmpty(classPrefix) ? "bc" : classPrefix;
+            string p = string.IsNullOrEmpty(value: classPrefix) ? "bc" : classPrefix;
             HashSet<CardInk> fills = new();
             HashSet<CardInk> strokes = new();
             foreach (CardShape s in _shapes)
             {
                 if (s.Kind == CardShapeKind.Line)
-                {
-                    strokes.Add(s.Ink);
-                }
+                    strokes.Add(item: s.Ink);
                 else
-                {
-                    fills.Add(s.Ink);
-                }
+                    fills.Add(item: s.Ink);
 
-                if (s.Kind == CardShapeKind.Text && !string.IsNullOrEmpty(s.Suffix))
-                {
-                    fills.Add(s.SuffixInk);
-                }
+                if (s.Kind == CardShapeKind.Text && !string.IsNullOrEmpty(value: s.Suffix))
+                    fills.Add(item: s.SuffixInk);
             }
 
-            fills.Add(CardInk.Surface);
+            fills.Add(item: CardInk.Surface);
             StringBuilder sb = new();
-            sb.Append("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"").Append(N(Width))
-                .Append("\" height=\"").Append(N(Height)).Append("\" viewBox=\"0 0 ").Append(N(Width)).Append(' ')
-                .Append(N(Height)).Append("\" font-family=\"").Append(Xml(FontFamily))
-                .Append("\" role=\"img\" aria-label=\"").Append(Xml(Title)).Append("\">");
-            sb.Append("<title>").Append(Xml(Title)).Append("</title>");
-            if (!string.IsNullOrEmpty(Description))
-            {
-                sb.Append("<desc>").Append(Xml(Description)).Append("</desc>");
-            }
+            sb.Append(value: "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"").Append(value: N(v: Width))
+                .Append(value: "\" height=\"").Append(value: N(v: Height)).Append(value: "\" viewBox=\"0 0 ")
+                .Append(value: N(v: Width)).Append(value: ' ')
+                .Append(value: N(v: Height)).Append(value: "\" font-family=\"").Append(value: Xml(s: FontFamily))
+                .Append(value: "\" role=\"img\" aria-label=\"").Append(value: Xml(s: Title)).Append(value: "\">");
+            sb.Append(value: "<title>").Append(value: Xml(s: Title)).Append(value: "</title>");
+            if (!string.IsNullOrEmpty(value: Description))
+                sb.Append(value: "<desc>").Append(value: Xml(s: Description)).Append(value: "</desc>");
 
-            sb.Append("<style>");
-            AppendRules(sb, p, fills, strokes, theme == CardTheme.Dark);
-            sb.Append('.').Append(p).Append("-tn{font-variant-numeric:tabular-nums}");
+            sb.Append(value: "<style>");
+            AppendRules(sb: sb, p: p, fills: fills, strokes: strokes, dark: theme == CardTheme.Dark);
+            sb.Append(value: '.').Append(value: p).Append(value: "-tn{font-variant-numeric:tabular-nums}");
             if (theme == CardTheme.Auto)
             {
-                sb.Append("@media (prefers-color-scheme: dark){");
-                AppendRules(sb, p, fills, strokes, true);
-                sb.Append('}');
+                sb.Append(value: "@media (prefers-color-scheme: dark){");
+                AppendRules(sb: sb, p: p, fills: fills, strokes: strokes, dark: true);
+                sb.Append(value: '}');
             }
 
-            sb.Append("</style>");
-            sb.Append("<rect width=\"100%\" height=\"100%\" rx=\"10\" class=\"").Append(p).Append("-f")
-                .Append((int)CardInk.Surface).Append("\"/>");
+            sb.Append(value: "</style>");
+            sb.Append(value: "<rect width=\"100%\" height=\"100%\" rx=\"10\" class=\"").Append(value: p)
+                .Append(value: "-f")
+                .Append(value: (int)CardInk.Surface).Append(value: "\"/>");
 
-            foreach (CardShape s in _shapes)
-            {
-                AppendShape(sb, s, p);
-            }
+            foreach (CardShape s in _shapes) AppendShape(sb: sb, s: s, p: p);
 
-            sb.Append("</svg>");
+            sb.Append(value: "</svg>");
             return sb.ToString();
         }
 
@@ -475,75 +443,77 @@ namespace CoreAI.Benchmarking
             bool dark)
         {
             foreach (CardInk ink in fills)
-            {
-                sb.Append('.').Append(p).Append("-f").Append((int)ink).Append("{fill:").Append(Hex(ink, dark))
-                    .Append('}');
-            }
+                sb.Append(value: '.').Append(value: p).Append(value: "-f").Append(value: (int)ink)
+                    .Append(value: "{fill:").Append(value: Hex(ink: ink, dark: dark))
+                    .Append(value: '}');
 
             foreach (CardInk ink in strokes)
-            {
-                sb.Append('.').Append(p).Append("-s").Append((int)ink).Append("{stroke:").Append(Hex(ink, dark))
-                    .Append('}');
-            }
+                sb.Append(value: '.').Append(value: p).Append(value: "-s").Append(value: (int)ink)
+                    .Append(value: "{stroke:").Append(value: Hex(ink: ink, dark: dark))
+                    .Append(value: '}');
         }
 
         private static void AppendShape(StringBuilder sb, CardShape s, string p)
         {
-            string tooltip = string.IsNullOrEmpty(s.Tooltip) ? null : "<title>" + Xml(s.Tooltip) + "</title>";
+            string tooltip = string.IsNullOrEmpty(value: s.Tooltip) ? null : "<title>" + Xml(s: s.Tooltip) + "</title>";
             switch (s.Kind)
             {
                 case CardShapeKind.Rect:
-                    AppendRect(sb, s, p, tooltip);
+                    AppendRect(sb: sb, s: s, p: p, tooltip: tooltip);
                     break;
                 case CardShapeKind.Circle:
-                    sb.Append("<circle cx=\"").Append(N(s.X)).Append("\" cy=\"").Append(N(s.Y)).Append("\" r=\"")
-                        .Append(N(s.W)).Append("\" class=\"").Append(p).Append("-f").Append((int)s.Ink).Append('"');
-                    Close(sb, "circle", tooltip);
+                    sb.Append(value: "<circle cx=\"").Append(value: N(v: s.X)).Append(value: "\" cy=\"")
+                        .Append(value: N(v: s.Y)).Append(value: "\" r=\"")
+                        .Append(value: N(v: s.W)).Append(value: "\" class=\"").Append(value: p).Append(value: "-f")
+                        .Append(value: (int)s.Ink).Append(value: '"');
+                    Close(sb: sb, element: "circle", tooltip: tooltip);
                     break;
                 case CardShapeKind.Diamond:
-                    sb.Append("<path d=\"M").Append(N(s.X)).Append(',').Append(N(s.Y - s.W)).Append(" L")
-                        .Append(N(s.X + s.W)).Append(',').Append(N(s.Y)).Append(" L").Append(N(s.X)).Append(',')
-                        .Append(N(s.Y + s.W)).Append(" L").Append(N(s.X - s.W)).Append(',').Append(N(s.Y))
-                        .Append(" Z\" class=\"").Append(p).Append("-f").Append((int)s.Ink).Append('"');
-                    Close(sb, "path", tooltip);
+                    sb.Append(value: "<path d=\"M").Append(value: N(v: s.X)).Append(value: ',')
+                        .Append(value: N(v: s.Y - s.W)).Append(value: " L")
+                        .Append(value: N(v: s.X + s.W)).Append(value: ',').Append(value: N(v: s.Y)).Append(value: " L")
+                        .Append(value: N(v: s.X)).Append(value: ',')
+                        .Append(value: N(v: s.Y + s.W)).Append(value: " L").Append(value: N(v: s.X - s.W))
+                        .Append(value: ',').Append(value: N(v: s.Y))
+                        .Append(value: " Z\" class=\"").Append(value: p).Append(value: "-f").Append(value: (int)s.Ink)
+                        .Append(value: '"');
+                    Close(sb: sb, element: "path", tooltip: tooltip);
                     break;
                 case CardShapeKind.Line:
-                    sb.Append("<line x1=\"").Append(N(s.X)).Append("\" y1=\"").Append(N(s.Y)).Append("\" x2=\"")
-                        .Append(N(s.W)).Append("\" y2=\"").Append(N(s.H)).Append("\" stroke-width=\"")
-                        .Append(N(s.StrokeWidth)).Append("\" class=\"").Append(p).Append("-s").Append((int)s.Ink)
-                        .Append('"');
-                    Close(sb, "line", tooltip);
+                    sb.Append(value: "<line x1=\"").Append(value: N(v: s.X)).Append(value: "\" y1=\"")
+                        .Append(value: N(v: s.Y)).Append(value: "\" x2=\"")
+                        .Append(value: N(v: s.W)).Append(value: "\" y2=\"").Append(value: N(v: s.H))
+                        .Append(value: "\" stroke-width=\"")
+                        .Append(value: N(v: s.StrokeWidth)).Append(value: "\" class=\"").Append(value: p)
+                        .Append(value: "-s").Append(value: (int)s.Ink)
+                        .Append(value: '"');
+                    Close(sb: sb, element: "line", tooltip: tooltip);
                     break;
                 case CardShapeKind.Text:
-                    sb.Append("<text x=\"").Append(N(s.X)).Append("\" y=\"").Append(N(s.Y)).Append("\" font-size=\"")
-                        .Append(N(s.Size)).Append('"');
-                    if (s.Bold)
-                    {
-                        sb.Append(" font-weight=\"600\"");
-                    }
+                    sb.Append(value: "<text x=\"").Append(value: N(v: s.X)).Append(value: "\" y=\"")
+                        .Append(value: N(v: s.Y)).Append(value: "\" font-size=\"")
+                        .Append(value: N(v: s.Size)).Append(value: '"');
+                    if (s.Bold) sb.Append(value: " font-weight=\"600\"");
 
                     if (s.Anchor != CardAnchor.Start)
-                    {
-                        sb.Append(" text-anchor=\"").Append(s.Anchor == CardAnchor.Middle ? "middle" : "end")
-                            .Append('"');
-                    }
+                        sb.Append(value: " text-anchor=\"")
+                            .Append(value: s.Anchor == CardAnchor.Middle ? "middle" : "end")
+                            .Append(value: '"');
 
-                    sb.Append(" class=\"").Append(p).Append("-f").Append((int)s.Ink);
-                    if (s.Tabular)
-                    {
-                        sb.Append(' ').Append(p).Append("-tn");
-                    }
+                    sb.Append(value: " class=\"").Append(value: p).Append(value: "-f").Append(value: (int)s.Ink);
+                    if (s.Tabular) sb.Append(value: ' ').Append(value: p).Append(value: "-tn");
 
-                    sb.Append("\">").Append(tooltip ?? string.Empty).Append(Xml(s.Text));
-                    if (!string.IsNullOrEmpty(s.Suffix))
-                    {
-                        sb.Append("<tspan dx=\"").Append(N(s.SuffixGap)).Append("\" font-size=\"")
-                            .Append(N(s.SuffixSize)).Append("\" font-weight=\"").Append(s.SuffixBold ? "600" : "400")
-                            .Append("\" class=\"").Append(p).Append("-f").Append((int)s.SuffixInk).Append("\">")
-                            .Append(Xml(s.Suffix)).Append("</tspan>");
-                    }
+                    sb.Append(value: "\">").Append(value: tooltip ?? string.Empty).Append(value: Xml(s: s.Text));
+                    if (!string.IsNullOrEmpty(value: s.Suffix))
+                        sb.Append(value: "<tspan dx=\"").Append(value: N(v: s.SuffixGap))
+                            .Append(value: "\" font-size=\"")
+                            .Append(value: N(v: s.SuffixSize)).Append(value: "\" font-weight=\"")
+                            .Append(value: s.SuffixBold ? "600" : "400")
+                            .Append(value: "\" class=\"").Append(value: p).Append(value: "-f")
+                            .Append(value: (int)s.SuffixInk).Append(value: "\">")
+                            .Append(value: Xml(s: s.Suffix)).Append(value: "</tspan>");
 
-                    sb.Append("</text>");
+                    sb.Append(value: "</text>");
                     break;
             }
         }
@@ -553,27 +523,20 @@ namespace CoreAI.Benchmarking
             double w = s.W < 0 ? 0 : s.W;
             double h = s.H < 0 ? 0 : s.H;
             double r = s.Radius;
-            if (r > h / 2)
-            {
-                r = h / 2;
-            }
+            if (r > h / 2) r = h / 2;
 
-            if (r > w)
-            {
-                r = w;
-            }
+            if (r > w) r = w;
 
             if (r <= 0 || (s.RoundStart && s.RoundEnd))
             {
-                sb.Append("<rect x=\"").Append(N(s.X)).Append("\" y=\"").Append(N(s.Y)).Append("\" width=\"")
-                    .Append(N(w)).Append("\" height=\"").Append(N(h)).Append('"');
-                if (r > 0)
-                {
-                    sb.Append(" rx=\"").Append(N(r)).Append('"');
-                }
+                sb.Append(value: "<rect x=\"").Append(value: N(v: s.X)).Append(value: "\" y=\"")
+                    .Append(value: N(v: s.Y)).Append(value: "\" width=\"")
+                    .Append(value: N(v: w)).Append(value: "\" height=\"").Append(value: N(v: h)).Append(value: '"');
+                if (r > 0) sb.Append(value: " rx=\"").Append(value: N(v: r)).Append(value: '"');
 
-                sb.Append(" class=\"").Append(p).Append("-f").Append((int)s.Ink).Append('"');
-                Close(sb, "rect", tooltip);
+                sb.Append(value: " class=\"").Append(value: p).Append(value: "-f").Append(value: (int)s.Ink)
+                    .Append(value: '"');
+                Close(sb: sb, element: "rect", tooltip: tooltip);
                 return;
             }
 
@@ -583,94 +546,81 @@ namespace CoreAI.Benchmarking
             double x1 = s.X + w;
             double y0 = s.Y;
             double y1 = s.Y + h;
-            sb.Append("<path d=\"M").Append(N(x0 + rl)).Append(',').Append(N(y0)).Append(" H").Append(N(x1 - rr));
+            sb.Append(value: "<path d=\"M").Append(value: N(v: x0 + rl)).Append(value: ',').Append(value: N(v: y0))
+                .Append(value: " H").Append(value: N(v: x1 - rr));
             if (rr > 0)
-            {
-                sb.Append(" A").Append(N(rr)).Append(',').Append(N(rr)).Append(" 0 0 1 ").Append(N(x1)).Append(',')
-                    .Append(N(y0 + rr));
-            }
+                sb.Append(value: " A").Append(value: N(v: rr)).Append(value: ',').Append(value: N(v: rr))
+                    .Append(value: " 0 0 1 ").Append(value: N(v: x1)).Append(value: ',')
+                    .Append(value: N(v: y0 + rr));
 
-            sb.Append(" V").Append(N(y1 - rr));
+            sb.Append(value: " V").Append(value: N(v: y1 - rr));
             if (rr > 0)
-            {
-                sb.Append(" A").Append(N(rr)).Append(',').Append(N(rr)).Append(" 0 0 1 ").Append(N(x1 - rr))
-                    .Append(',').Append(N(y1));
-            }
+                sb.Append(value: " A").Append(value: N(v: rr)).Append(value: ',').Append(value: N(v: rr))
+                    .Append(value: " 0 0 1 ").Append(value: N(v: x1 - rr))
+                    .Append(value: ',').Append(value: N(v: y1));
 
-            sb.Append(" H").Append(N(x0 + rl));
+            sb.Append(value: " H").Append(value: N(v: x0 + rl));
             if (rl > 0)
-            {
-                sb.Append(" A").Append(N(rl)).Append(',').Append(N(rl)).Append(" 0 0 1 ").Append(N(x0)).Append(',')
-                    .Append(N(y1 - rl));
-            }
+                sb.Append(value: " A").Append(value: N(v: rl)).Append(value: ',').Append(value: N(v: rl))
+                    .Append(value: " 0 0 1 ").Append(value: N(v: x0)).Append(value: ',')
+                    .Append(value: N(v: y1 - rl));
 
-            sb.Append(" V").Append(N(y0 + rl));
+            sb.Append(value: " V").Append(value: N(v: y0 + rl));
             if (rl > 0)
-            {
-                sb.Append(" A").Append(N(rl)).Append(',').Append(N(rl)).Append(" 0 0 1 ").Append(N(x0 + rl))
-                    .Append(',').Append(N(y0));
-            }
+                sb.Append(value: " A").Append(value: N(v: rl)).Append(value: ',').Append(value: N(v: rl))
+                    .Append(value: " 0 0 1 ").Append(value: N(v: x0 + rl))
+                    .Append(value: ',').Append(value: N(v: y0));
 
-            sb.Append(" Z\" class=\"").Append(p).Append("-f").Append((int)s.Ink).Append('"');
-            Close(sb, "path", tooltip);
+            sb.Append(value: " Z\" class=\"").Append(value: p).Append(value: "-f").Append(value: (int)s.Ink)
+                .Append(value: '"');
+            Close(sb: sb, element: "path", tooltip: tooltip);
         }
 
         private static void Close(StringBuilder sb, string element, string tooltip)
         {
             if (tooltip == null)
             {
-                sb.Append("/>");
+                sb.Append(value: "/>");
                 return;
             }
 
-            sb.Append('>').Append(tooltip).Append("</").Append(element).Append('>');
+            sb.Append(value: '>').Append(value: tooltip).Append(value: "</").Append(value: element).Append(value: '>');
         }
 
         /// <summary>Formats a coordinate with at most two decimals, invariant culture.</summary>
         public static string N(double v)
         {
-            if (!double.IsFinite(v))
-            {
-                v = 0;
-            }
+            if (!double.IsFinite(d: v)) v = 0;
 
-            return v.ToString("0.##", CultureInfo.InvariantCulture);
+            return v.ToString(format: "0.##", provider: CultureInfo.InvariantCulture);
         }
 
         /// <summary>Escapes text for XML content and attribute values; drops characters XML 1.0 forbids.</summary>
         public static string Xml(string s)
         {
-            if (string.IsNullOrEmpty(s))
-            {
-                return string.Empty;
-            }
+            if (string.IsNullOrEmpty(value: s)) return string.Empty;
 
-            StringBuilder sb = new(s.Length);
+            StringBuilder sb = new(capacity: s.Length);
             foreach (char c in s)
-            {
                 switch (c)
                 {
                     case '&':
-                        sb.Append("&amp;");
+                        sb.Append(value: "&amp;");
                         break;
                     case '<':
-                        sb.Append("&lt;");
+                        sb.Append(value: "&lt;");
                         break;
                     case '>':
-                        sb.Append("&gt;");
+                        sb.Append(value: "&gt;");
                         break;
                     case '"':
-                        sb.Append("&quot;");
+                        sb.Append(value: "&quot;");
                         break;
                     default:
-                        if (c >= 0x20 || c == '\t' || c == '\n' || c == '\r')
-                        {
-                            sb.Append(c);
-                        }
+                        if (c >= 0x20 || c == '\t' || c == '\n' || c == '\r') sb.Append(value: c);
 
                         break;
                 }
-            }
 
             return sb.ToString();
         }

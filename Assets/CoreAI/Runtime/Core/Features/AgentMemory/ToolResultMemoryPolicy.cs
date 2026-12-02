@@ -5,7 +5,7 @@ namespace CoreAI.Ai
     /// </summary>
     public enum ToolResultMemoryPolicy
     {
-        // CompactSummary is zero so default RoleMemoryConfig structs use the roadmap default.
+        // WHY: Preserve the numeric values of serialized role policies.
 
         /// <summary>Do not persist tool results into chat history.</summary>
         None = 1,
@@ -16,7 +16,7 @@ namespace CoreAI.Ai
         /// <summary>Persist one compact status line per tool result.</summary>
         CompactSummary = 0,
 
-        /// <summary>Persist each tool result with a larger head/tail-truncated detail payload.</summary>
+        /// <summary>Persist each tool result with its complete detail payload.</summary>
         Full = 3
     }
 }

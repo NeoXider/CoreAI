@@ -12,14 +12,11 @@ namespace CoreAI.Tests.EditMode
         [Test]
         public void BuiltInStatics_MatchBuiltInAgentRoleIds()
         {
-            Assert.AreEqual(BuiltInAgentRoleIds.Creator, RoleId.Creator.Value);
-            Assert.AreEqual(BuiltInAgentRoleIds.Analyzer, RoleId.Analyzer.Value);
-            Assert.AreEqual(BuiltInAgentRoleIds.Programmer, RoleId.Programmer.Value);
-            Assert.AreEqual(BuiltInAgentRoleIds.AiNpc, RoleId.AiNpc.Value);
-            Assert.AreEqual(BuiltInAgentRoleIds.CoreMechanic, RoleId.CoreMechanic.Value);
-            Assert.AreEqual(BuiltInAgentRoleIds.PlainChat, RoleId.PlainChat.Value);
-            Assert.AreEqual(BuiltInAgentRoleIds.SmartChat, RoleId.SmartChat.Value);
-            Assert.AreEqual(BuiltInAgentRoleIds.Merchant, RoleId.Merchant.Value);
+            Assert.AreEqual(expected: BuiltInAgentRoleIds.Analyzer, actual: RoleId.Analyzer.Value);
+            Assert.AreEqual(expected: BuiltInAgentRoleIds.Agent, actual: RoleId.Agent.Value);
+            Assert.AreEqual(expected: BuiltInAgentRoleIds.AiNpc, actual: RoleId.AiNpc.Value);
+            Assert.AreEqual(expected: BuiltInAgentRoleIds.PlainChat, actual: RoleId.PlainChat.Value);
+            Assert.AreEqual(expected: BuiltInAgentRoleIds.SmartChat, actual: RoleId.SmartChat.Value);
         }
 
         [Test]
@@ -28,18 +25,19 @@ namespace CoreAI.Tests.EditMode
             RoleId fromString = "Blacksmith";
             string backToString = fromString;
 
-            Assert.AreEqual("Blacksmith", backToString);
-            Assert.IsFalse(fromString.IsEmpty);
-            Assert.IsFalse(fromString.IsBuiltIn);
-            Assert.IsTrue(RoleId.SmartChat.IsBuiltIn);
+            Assert.AreEqual(expected: "Blacksmith", actual: backToString);
+            Assert.IsFalse(condition: fromString.IsEmpty);
+            Assert.IsFalse(condition: fromString.IsBuiltIn);
+            Assert.IsTrue(condition: RoleId.SmartChat.IsBuiltIn);
         }
 
         [Test]
         public void Equality_IsOrdinalOnValue()
         {
-            Assert.AreEqual(new RoleId("SmartChat"), RoleId.SmartChat);
-            Assert.IsTrue(new RoleId("A") != new RoleId("a"));
-            Assert.AreEqual(RoleId.Merchant.GetHashCode(), new RoleId("Merchant").GetHashCode());
+            Assert.AreEqual(expected: new RoleId(value: "SmartChat"), actual: RoleId.SmartChat);
+            Assert.IsTrue(condition: new RoleId(value: "A") != new RoleId(value: "a"));
+            Assert.AreEqual(expected: RoleId.AiNpc.GetHashCode(),
+                actual: new RoleId(value: "AINpc").GetHashCode());
         }
 
         [Test]
@@ -48,29 +46,29 @@ namespace CoreAI.Tests.EditMode
             RoleId fromNull = (string)null;
             RoleId fromBlank = "   ";
 
-            Assert.IsTrue(default(RoleId).IsEmpty);
-            Assert.IsTrue(fromNull.IsEmpty);
-            Assert.IsTrue(fromBlank.IsEmpty);
-            Assert.AreEqual(string.Empty, default(RoleId).Value);
-            Assert.AreEqual(string.Empty, default(RoleId).ToString());
+            Assert.IsTrue(condition: default(RoleId).IsEmpty);
+            Assert.IsTrue(condition: fromNull.IsEmpty);
+            Assert.IsTrue(condition: fromBlank.IsEmpty);
+            Assert.AreEqual(expected: string.Empty, actual: default(RoleId).Value);
+            Assert.AreEqual(expected: string.Empty, actual: default(RoleId).ToString());
         }
 
         [Test]
         public void Constructor_RejectsEmpty()
         {
-            Assert.Throws<ArgumentException>(() => _ = new RoleId(null));
-            Assert.Throws<ArgumentException>(() => _ = new RoleId("  "));
+            Assert.Throws<ArgumentException>(() => _ = new RoleId(value: null));
+            Assert.Throws<ArgumentException>(() => _ = new RoleId(value: "  "));
         }
 
         [Test]
         public void RoleId_FlowsIntoStringBasedApis()
         {
             // The whole point: existing string-based APIs accept RoleId without overloads.
-            AgentBuilder builder = new(RoleId.Merchant);
-            Assert.IsNotNull(builder);
+            AgentBuilder builder = new(roleId: RoleId.AiNpc);
+            Assert.IsNotNull(anObject: builder);
 
             AiTaskRequest request = new() { RoleId = RoleId.SmartChat };
-            Assert.AreEqual("SmartChat", request.RoleId);
+            Assert.AreEqual(expected: "SmartChat", actual: request.RoleId);
         }
     }
 }

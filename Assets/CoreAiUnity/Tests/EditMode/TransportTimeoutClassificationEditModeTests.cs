@@ -32,7 +32,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 PostCalls++;
-                throw new TaskCanceledException("response headers never arrived");
+                throw new TaskCanceledException(message: "response headers never arrived");
             }
 
             public Task<OpenAiHttpSseOpenResult> OpenSseResponseStreamAsync(
@@ -40,7 +40,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 OpenCalls++;
-                throw new TaskCanceledException("response headers never arrived");
+                throw new TaskCanceledException(message: "response headers never arrived");
             }
         }
 
@@ -59,120 +59,126 @@ namespace CoreAI.Tests.EditMode
             public IRequestHeaderProvider HeaderProvider => null;
         }
 
-        [TestCase(LlmTimeoutKind.ResponseWait, true)]
-        [TestCase(LlmTimeoutKind.Transport, true)]
-        [TestCase(LlmTimeoutKind.TotalDeadline, false)]
+        [TestCase(arg1: LlmTimeoutKind.ResponseWait, arg2: true)]
+        [TestCase(arg1: LlmTimeoutKind.Transport, arg2: true)]
+        [TestCase(arg1: LlmTimeoutKind.TotalDeadline, arg2: false)]
         public void TypedTimeout_TransportEvidenceExcludesOnlyTotalDeadline(LlmTimeoutKind kind, bool expected)
         {
-            LlmClientException failure = new("Opaque failure", LlmErrorCode.Timeout, timeoutKind: kind);
-            Assert.AreEqual(expected, LlmCancellation.IsTransportFailure(failure));
-            Assert.AreEqual(expected, LlmCancellation.IsTransportFailure(
-                new OperationCanceledException("Caller stopped", failure)));
+            LlmClientException failure = new(message: "Opaque failure", errorCode: LlmErrorCode.Timeout,
+                timeoutKind: kind);
+            Assert.AreEqual(expected: expected, actual: LlmCancellation.IsTransportFailure(exception: failure));
+            Assert.AreEqual(expected: expected, actual: LlmCancellation.IsTransportFailure(
+                exception: new OperationCanceledException(message: "Caller stopped", innerException: failure)));
         }
 
         [Test]
         public void ClientException_RetainsOriginalFiveParameterConstructorForPrecompiledCallers()
         {
-            System.Reflection.ConstructorInfo original = typeof(LlmClientException).GetConstructor(new[]
+            System.Reflection.ConstructorInfo original = typeof(LlmClientException).GetConstructor(types: new[]
             {
                 typeof(string), typeof(LlmErrorCode), typeof(int?), typeof(int?), typeof(string)
             });
-            Assert.IsNotNull(original);
-            LlmClientException failure = (LlmClientException)original.Invoke(new object[]
+            Assert.IsNotNull(anObject: original);
+            LlmClientException failure = (LlmClientException)original.Invoke(parameters: new object[]
             {
                 "Original binary signature", LlmErrorCode.Timeout, 504, 3, "Evidence"
             });
-            Assert.AreEqual(LlmTimeoutKind.None, failure.TimeoutKind);
-            Assert.AreEqual(504, failure.HttpStatus);
-            Assert.AreEqual(3, failure.RetryAfterSeconds);
-            Assert.AreEqual("Evidence", failure.ProviderErrorBody);
+            Assert.AreEqual(expected: LlmTimeoutKind.None, actual: failure.TimeoutKind);
+            Assert.AreEqual(expected: 504, actual: failure.HttpStatus);
+            Assert.AreEqual(expected: 3, actual: failure.RetryAfterSeconds);
+            Assert.AreEqual(expected: "Evidence", actual: failure.ProviderErrorBody);
         }
 
         private static List<MEAI.ChatMessage> Messages()
         {
             return new List<MEAI.ChatMessage>
             {
-                new(MEAI.ChatRole.User, "hi")
+                new(role: MEAI.ChatRole.User, content: "hi")
             };
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task NonStreaming_TransportTimeoutWithLiveCallerToken_SurfacesAsTypedTimeout()
         {
             CancellationThrowingTransport transport = new();
-            MeaiOpenAiChatClient client = new(new StubHttpSettings(), transport, NullLog.Instance);
+            MeaiOpenAiChatClient client = new(settings: new StubHttpSettings(), transport: transport,
+                log: NullLog.Instance);
 
             LlmClientException ex = null;
             try
             {
-                await client.GetResponseAsync(Messages());
+                await client.GetResponseAsync(chatMessages: Messages());
             }
             catch (LlmClientException caught)
             {
                 ex = caught;
             }
 
-            Assert.IsNotNull(ex, "An internal transport cancellation must surface as LlmClientException.");
-            Assert.AreEqual(LlmErrorCode.Timeout, ex.ErrorCode,
-                "An internal transport cancellation with a live caller token is a timeout");
-            Assert.AreEqual(1, transport.PostCalls);
+            Assert.IsNotNull(anObject: ex,
+                message: "An internal transport cancellation must surface as LlmClientException.");
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: ex.ErrorCode,
+                message: "An internal transport cancellation with a live caller token is a timeout");
+            Assert.AreEqual(expected: 1, actual: transport.PostCalls);
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task Streaming_HeaderTimeoutWithLiveCallerToken_SurfacesAsTypedTimeout()
         {
             CancellationThrowingTransport transport = new();
-            MeaiOpenAiChatClient client = new(new StubHttpSettings(), transport, NullLog.Instance);
+            MeaiOpenAiChatClient client = new(settings: new StubHttpSettings(), transport: transport,
+                log: NullLog.Instance);
 
             LlmClientException ex = null;
             try
             {
-                await foreach (MEAI.ChatResponseUpdate update in client.GetStreamingResponseAsync(Messages()))
-                {
+                await foreach (MEAI.ChatResponseUpdate update in client.GetStreamingResponseAsync(
+                                   chatMessages: Messages()))
                     _ = update;
-                }
             }
             catch (LlmClientException caught)
             {
                 ex = caught;
             }
 
-            Assert.IsNotNull(ex, "A header timeout must surface as LlmClientException.");
-            Assert.AreEqual(LlmErrorCode.Timeout, ex.ErrorCode,
-                "A headerless backend must fail as Timeout so the fallback decorator can try the secondary");
-            Assert.AreEqual(1, transport.OpenCalls);
+            Assert.IsNotNull(anObject: ex, message: "A header timeout must surface as LlmClientException.");
+            Assert.AreEqual(expected: LlmErrorCode.Timeout, actual: ex.ErrorCode,
+                message: "A headerless backend must fail as Timeout so the fallback decorator can try the secondary");
+            Assert.AreEqual(expected: 1, actual: transport.OpenCalls);
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task NonStreaming_CallerCancellation_StillPropagatesAsOperationCanceled()
         {
             CancellationThrowingTransport transport = new();
-            MeaiOpenAiChatClient client = new(new StubHttpSettings(), transport, NullLog.Instance);
+            MeaiOpenAiChatClient client = new(settings: new StubHttpSettings(), transport: transport,
+                log: NullLog.Instance);
             using CancellationTokenSource cts = new();
             cts.Cancel();
 
             OperationCanceledException exception = null;
             try
             {
-                await client.GetResponseAsync(Messages(), null, cts.Token);
+                await client.GetResponseAsync(chatMessages: Messages(), options: null, cancellationToken: cts.Token);
             }
             catch (OperationCanceledException caught)
             {
                 exception = caught;
             }
 
-            Assert.IsNotNull(exception, "Caller cancellation must remain an OperationCanceledException.");
+            Assert.IsNotNull(anObject: exception,
+                message: "Caller cancellation must remain an OperationCanceledException.");
         }
 
         [Test]
-        [Timeout(20_000)]
+        [Timeout(timeout: 20_000)]
         public async Task Streaming_CallerCancellation_StillPropagatesAsOperationCanceled()
         {
             CancellationThrowingTransport transport = new();
-            MeaiOpenAiChatClient client = new(new StubHttpSettings(), transport, NullLog.Instance);
+            MeaiOpenAiChatClient client = new(settings: new StubHttpSettings(), transport: transport,
+                log: NullLog.Instance);
             using CancellationTokenSource cts = new();
             cts.Cancel();
 
@@ -180,17 +186,16 @@ namespace CoreAI.Tests.EditMode
             try
             {
                 await foreach (MEAI.ChatResponseUpdate update in client.GetStreamingResponseAsync(
-                                   Messages(), null, cts.Token))
-                {
+                                   chatMessages: Messages(), options: null, cancellationToken: cts.Token))
                     _ = update;
-                }
             }
             catch (OperationCanceledException caught)
             {
                 exception = caught;
             }
 
-            Assert.IsNotNull(exception, "Caller cancellation must remain an OperationCanceledException.");
+            Assert.IsNotNull(anObject: exception,
+                message: "Caller cancellation must remain an OperationCanceledException.");
         }
     }
 }

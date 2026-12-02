@@ -13,258 +13,264 @@ namespace CoreAI.Tests.EditMode
     /// </summary>
     public sealed class AgentCameraServiceEditModeTests
     {
-        private const string Role = "Programmer";
+        private const string Role = "Agent";
         private readonly List<GameObject> _created = new();
 
         [TearDown]
         public void TearDown()
         {
             foreach (GameObject go in _created)
-            {
                 if (go != null)
-                {
-                    Object.DestroyImmediate(go);
-                }
-            }
+                    Object.DestroyImmediate(obj: go);
 
             _created.Clear();
         }
 
         private Camera NewCamera(string name)
         {
-            GameObject go = new(name);
-            _created.Add(go);
+            GameObject go = new(name: name);
+            _created.Add(item: go);
             return go.AddComponent<Camera>();
         }
 
         private GameObject NewGameObject(string name)
         {
-            GameObject go = new(name);
-            _created.Add(go);
+            GameObject go = new(name: name);
+            _created.Add(item: go);
             return go;
         }
 
         private static CoreAiAgentCamera Mark(Camera cam, string role, bool allowMove)
         {
             CoreAiAgentCamera marker = cam.gameObject.AddComponent<CoreAiAgentCamera>();
-            marker.SetConfigurationForTests(role, allowMove);
+            marker.SetConfigurationForTests(role: role, move: allowMove);
             return marker;
         }
 
         [Test]
         public void TryResolveMovableCamera_UnmarkedCamera_DeniedAsNotMarked()
         {
-            NewCamera("PlayerCam");
+            NewCamera(name: "PlayerCam");
             AgentCameraService service = new();
 
-            bool ok = service.TryResolveMovableCamera("PlayerCam", Role, out Camera cam, out CameraMoveDenial denial);
+            bool ok = service.TryResolveMovableCamera(cameraName: "PlayerCam", agentRoleId: Role,
+                camera: out Camera cam, denial: out CameraMoveDenial denial);
 
-            Assert.IsFalse(ok, "An unmarked camera must not be movable (player camera protection).");
-            Assert.IsNull(cam);
-            Assert.AreEqual(CameraMoveDenialReason.NotMarked, denial.Reason);
-            StringAssert.Contains("CoreAiAgentCamera", denial.Message);
+            Assert.IsFalse(condition: ok,
+                message: "An unmarked camera must not be movable (player camera protection).");
+            Assert.IsNull(anObject: cam);
+            Assert.AreEqual(expected: CameraMoveDenialReason.NotMarked, actual: denial.Reason);
+            StringAssert.Contains(expected: "CoreAiAgentCamera", actual: denial.Message);
         }
 
         [Test]
         public void TryResolveMovableCamera_MarkedAndAllowMove_Permitted()
         {
-            Camera drone = NewCamera("DroneCam");
-            Mark(drone, "", true);
+            Camera drone = NewCamera(name: "DroneCam");
+            Mark(cam: drone, role: "", allowMove: true);
             AgentCameraService service = new();
 
-            bool ok = service.TryResolveMovableCamera("DroneCam", Role, out Camera cam, out CameraMoveDenial denial);
+            bool ok = service.TryResolveMovableCamera(cameraName: "DroneCam", agentRoleId: Role, camera: out Camera cam,
+                denial: out CameraMoveDenial denial);
 
-            Assert.IsTrue(ok);
-            Assert.AreSame(drone, cam);
-            Assert.AreEqual(CameraMoveDenialReason.None, denial.Reason);
+            Assert.IsTrue(condition: ok);
+            Assert.AreSame(expected: drone, actual: cam);
+            Assert.AreEqual(expected: CameraMoveDenialReason.None, actual: denial.Reason);
         }
 
         [Test]
         public void TryResolveMovableCamera_AllowMoveFalse_DeniedAsMovementDisabled()
         {
-            Camera cam = NewCamera("CaptureOnlyCam");
-            Mark(cam, "", false);
+            Camera cam = NewCamera(name: "CaptureOnlyCam");
+            Mark(cam: cam, role: "", allowMove: false);
             AgentCameraService service = new();
 
-            bool ok = service.TryResolveMovableCamera("CaptureOnlyCam", Role, out _, out CameraMoveDenial denial);
+            bool ok = service.TryResolveMovableCamera(cameraName: "CaptureOnlyCam", agentRoleId: Role, camera: out _,
+                denial: out CameraMoveDenial denial);
 
-            Assert.IsFalse(ok);
-            Assert.AreEqual(CameraMoveDenialReason.MovementDisabled, denial.Reason);
+            Assert.IsFalse(condition: ok);
+            Assert.AreEqual(expected: CameraMoveDenialReason.MovementDisabled, actual: denial.Reason);
         }
 
         [Test]
         public void TryResolveMovableCamera_WrongRole_Denied()
         {
-            Camera cam = NewCamera("AnalyzerCam");
-            Mark(cam, "Analyzer", true);
+            Camera cam = NewCamera(name: "AnalyzerCam");
+            Mark(cam: cam, role: "Analyzer", allowMove: true);
             AgentCameraService service = new();
 
-            bool ok = service.TryResolveMovableCamera("AnalyzerCam", Role, out _, out CameraMoveDenial denial);
+            bool ok = service.TryResolveMovableCamera(cameraName: "AnalyzerCam", agentRoleId: Role, camera: out _,
+                denial: out CameraMoveDenial denial);
 
-            Assert.IsFalse(ok);
-            Assert.AreEqual(CameraMoveDenialReason.WrongRole, denial.Reason);
+            Assert.IsFalse(condition: ok);
+            Assert.AreEqual(expected: CameraMoveDenialReason.WrongRole, actual: denial.Reason);
         }
 
         [Test]
         public void TryReserveCapture_RateLimitsPerAgent_UsingInjectedClock()
         {
             double now = 100.0;
-            AgentCameraService service = new(() => now, 1.0);
+            AgentCameraService service = new(() => now, minCaptureIntervalSeconds: 1.0);
 
-            Assert.IsTrue(service.TryReserveCapture(Role, out _), "First capture is allowed.");
+            Assert.IsTrue(condition: service.TryReserveCapture(agentRoleId: Role, retryAfterSeconds: out _),
+                message: "First capture is allowed.");
 
-            bool second = service.TryReserveCapture(Role, out double retryAfter);
-            Assert.IsFalse(second, "A second capture within the interval is rate limited.");
-            Assert.Greater(retryAfter, 0.0);
+            bool second = service.TryReserveCapture(agentRoleId: Role, retryAfterSeconds: out double retryAfter);
+            Assert.IsFalse(condition: second, message: "A second capture within the interval is rate limited.");
+            Assert.Greater(arg1: retryAfter, arg2: 0.0);
 
             now += 1.5; // advance past the interval
-            Assert.IsTrue(service.TryReserveCapture(Role, out _), "Capture allowed again after the interval.");
+            Assert.IsTrue(condition: service.TryReserveCapture(agentRoleId: Role, retryAfterSeconds: out _),
+                message: "Capture allowed again after the interval.");
         }
 
         [Test]
         public void TryReserveCapture_IndependentPerRole()
         {
             double now = 0.0;
-            AgentCameraService service = new(() => now, 1.0);
+            AgentCameraService service = new(() => now, minCaptureIntervalSeconds: 1.0);
 
-            Assert.IsTrue(service.TryReserveCapture("Programmer", out _));
-            Assert.IsTrue(service.TryReserveCapture("Analyzer", out _),
-                "A different agent role has its own rate-limit budget.");
-            Assert.IsFalse(service.TryReserveCapture("Programmer", out _));
+            Assert.IsTrue(condition: service.TryReserveCapture(agentRoleId: "Agent", retryAfterSeconds: out _));
+            Assert.IsTrue(condition: service.TryReserveCapture(agentRoleId: "Analyzer", retryAfterSeconds: out _),
+                message: "A different agent role has its own rate-limit budget.");
+            Assert.IsFalse(condition: service.TryReserveCapture(agentRoleId: "Agent", retryAfterSeconds: out _));
         }
 
         [Test]
         public void ListCameras_ReportsMarkedAndMovableFlags()
         {
-            NewCamera("PlainCam");
-            Camera drone = NewCamera("DroneCam");
-            Mark(drone, "", true);
+            NewCamera(name: "PlainCam");
+            Camera drone = NewCamera(name: "DroneCam");
+            Mark(cam: drone, role: "", allowMove: true);
             AgentCameraService service = new();
 
-            IReadOnlyList<AgentCameraInfo> cameras = service.ListCameras(Role);
+            IReadOnlyList<AgentCameraInfo> cameras = service.ListCameras(agentRoleId: Role);
 
-            AgentCameraInfo plain = Find(cameras, "PlainCam");
-            AgentCameraInfo movable = Find(cameras, "DroneCam");
-            Assert.IsNotNull(plain);
-            Assert.IsFalse(plain.IsMarked);
-            Assert.IsFalse(plain.Movable);
-            Assert.IsNotNull(movable);
-            Assert.IsTrue(movable.IsMarked);
-            Assert.IsTrue(movable.Movable);
+            AgentCameraInfo plain = Find(cameras: cameras, name: "PlainCam");
+            AgentCameraInfo movable = Find(cameras: cameras, name: "DroneCam");
+            Assert.IsNotNull(anObject: plain);
+            Assert.IsFalse(condition: plain.IsMarked);
+            Assert.IsFalse(condition: plain.Movable);
+            Assert.IsNotNull(anObject: movable);
+            Assert.IsTrue(condition: movable.IsMarked);
+            Assert.IsTrue(condition: movable.Movable);
         }
 
         [Test]
         public void ResolveCaptureCamera_EmptyName_PrefersOwnMarkedCamera()
         {
-            NewCamera("PlainCam");
-            Camera drone = NewCamera("OwnedCam");
-            Mark(drone, Role, true);
+            NewCamera(name: "PlainCam");
+            Camera drone = NewCamera(name: "OwnedCam");
+            Mark(cam: drone, role: Role, allowMove: true);
             AgentCameraService service = new();
 
-            Camera resolved = service.ResolveCaptureCamera("", Role, out bool isMain);
+            Camera resolved = service.ResolveCaptureCamera(cameraName: "", agentRoleId: Role, isMain: out bool isMain);
 
-            Assert.AreSame(drone, resolved, "Empty cameraName should default to the agent's own camera.");
-            Assert.IsFalse(isMain);
+            Assert.AreSame(expected: drone, actual: resolved,
+                message: "Empty cameraName should default to the agent's own camera.");
+            Assert.IsFalse(condition: isMain);
         }
 
         [Test]
         public void ResolveCaptureCamera_ExplicitName_ResolvesThatCamera()
         {
-            Camera target = NewCamera("SideCam");
+            Camera target = NewCamera(name: "SideCam");
             AgentCameraService service = new();
 
-            Camera resolved = service.ResolveCaptureCamera("SideCam", Role, out _);
+            Camera resolved = service.ResolveCaptureCamera(cameraName: "SideCam", agentRoleId: Role, isMain: out _);
 
-            Assert.AreSame(target, resolved);
+            Assert.AreSame(expected: target, actual: resolved);
         }
 
         [Test]
         public void ResolveCaptureCamera_ExplicitInactiveName_DoesNotResolveInactiveCamera()
         {
-            Camera inactive = NewCamera("InactiveCaptureCam");
-            inactive.gameObject.SetActive(false);
+            Camera inactive = NewCamera(name: "InactiveCaptureCam");
+            inactive.gameObject.SetActive(value: false);
             AgentCameraService service = new();
 
-            Camera resolved = service.ResolveCaptureCamera("InactiveCaptureCam", Role, out _);
+            Camera resolved =
+                service.ResolveCaptureCamera(cameraName: "InactiveCaptureCam", agentRoleId: Role, isMain: out _);
 
-            Assert.AreNotSame(inactive, resolved);
+            Assert.AreNotSame(expected: inactive, actual: resolved);
         }
 
         [Test]
         public void TryResolveMovableCamera_ExplicitInactiveName_DeniedAsNoCamera()
         {
-            Camera inactive = NewCamera("InactiveMovableCam");
-            Mark(inactive, "", true);
-            inactive.gameObject.SetActive(false);
+            Camera inactive = NewCamera(name: "InactiveMovableCam");
+            Mark(cam: inactive, role: "", allowMove: true);
+            inactive.gameObject.SetActive(value: false);
             AgentCameraService service = new();
 
             bool ok = service.TryResolveMovableCamera(
-                "InactiveMovableCam", Role, out Camera resolved, out CameraMoveDenial denial);
+                cameraName: "InactiveMovableCam", agentRoleId: Role, camera: out Camera resolved,
+                denial: out CameraMoveDenial denial);
 
-            Assert.IsFalse(ok);
-            Assert.IsNull(resolved);
-            Assert.AreEqual(CameraMoveDenialReason.NoCamera, denial.Reason);
+            Assert.IsFalse(condition: ok);
+            Assert.IsNull(anObject: resolved);
+            Assert.AreEqual(expected: CameraMoveDenialReason.NoCamera, actual: denial.Reason);
         }
 
         [Test]
         public void TryApplyLook_SetsPosition_AndRejectsNoChange()
         {
-            Camera cam = NewCamera("MoveCam");
+            Camera cam = NewCamera(name: "MoveCam");
             AgentCameraService service = new();
 
-            bool applied = service.TryApplyLook(cam, 1f, 2f, 3f, null, null, null, null, out string err);
-            Assert.IsTrue(applied);
-            Assert.IsNull(err);
-            Assert.AreEqual(new Vector3(1f, 2f, 3f), cam.transform.position);
+            bool applied = service.TryApplyLook(camera: cam, px: 1f, py: 2f, pz: 3f, rx: null, ry: null, rz: null,
+                lookAtTarget: null, errorCode: out string err);
+            Assert.IsTrue(condition: applied);
+            Assert.IsNull(anObject: err);
+            Assert.AreEqual(expected: new Vector3(x: 1f, y: 2f, z: 3f), actual: cam.transform.position);
 
-            bool noChange = service.TryApplyLook(cam, null, null, null, null, null, null, null, out string err2);
-            Assert.IsFalse(noChange);
-            Assert.AreEqual("no_change", err2);
+            bool noChange = service.TryApplyLook(camera: cam, px: null, py: null, pz: null, rx: null, ry: null,
+                rz: null, lookAtTarget: null, errorCode: out string err2);
+            Assert.IsFalse(condition: noChange);
+            Assert.AreEqual(expected: "no_change", actual: err2);
         }
 
         [Test]
         public void TryApplyLook_ActiveTarget_RotatesFromFinalPosition()
         {
-            Camera cam = NewCamera("LookCamera");
-            GameObject target = NewGameObject("LookTarget");
-            target.transform.position = new Vector3(4f, 2f, 8f);
+            Camera cam = NewCamera(name: "LookCamera");
+            GameObject target = NewGameObject(name: "LookTarget");
+            target.transform.position = new Vector3(x: 4f, y: 2f, z: 8f);
             AgentCameraService service = new();
 
             bool applied = service.TryApplyLook(
-                cam, 1f, 2f, 3f, null, null, null, target.name, out string error);
+                camera: cam, px: 1f, py: 2f, pz: 3f, rx: null, ry: null, rz: null, lookAtTarget: target.name,
+                errorCode: out string error);
 
-            Assert.IsTrue(applied);
-            Assert.IsNull(error);
-            Assert.AreEqual(new Vector3(1f, 2f, 3f), cam.transform.position);
+            Assert.IsTrue(condition: applied);
+            Assert.IsNull(anObject: error);
+            Assert.AreEqual(expected: new Vector3(x: 1f, y: 2f, z: 3f), actual: cam.transform.position);
             Vector3 direction = (target.transform.position - cam.transform.position).normalized;
-            Assert.Greater(Vector3.Dot(cam.transform.forward, direction), 0.999f);
+            Assert.Greater(arg1: Vector3.Dot(lhs: cam.transform.forward, rhs: direction), arg2: 0.999f);
         }
 
         [Test]
         public void TryApplyLook_MissingTarget_RestoresOriginalPosition()
         {
-            Camera cam = NewCamera("RestoreCamera");
-            Vector3 originalPosition = new(9f, 8f, 7f);
+            Camera cam = NewCamera(name: "RestoreCamera");
+            Vector3 originalPosition = new(x: 9f, y: 8f, z: 7f);
             cam.transform.position = originalPosition;
             AgentCameraService service = new();
 
             bool applied = service.TryApplyLook(
-                cam, 1f, 2f, 3f, null, null, null, "MissingLookTarget", out string error);
+                camera: cam, px: 1f, py: 2f, pz: 3f, rx: null, ry: null, rz: null, lookAtTarget: "MissingLookTarget",
+                errorCode: out string error);
 
-            Assert.IsFalse(applied);
-            Assert.AreEqual("target_not_found", error);
-            Assert.AreEqual(originalPosition, cam.transform.position);
+            Assert.IsFalse(condition: applied);
+            Assert.AreEqual(expected: "target_not_found", actual: error);
+            Assert.AreEqual(expected: originalPosition, actual: cam.transform.position);
         }
 
         private static AgentCameraInfo Find(IReadOnlyList<AgentCameraInfo> cameras, string name)
         {
             foreach (AgentCameraInfo info in cameras)
-            {
                 if (info.Name == name)
-                {
                     return info;
-                }
-            }
 
             return null;
         }

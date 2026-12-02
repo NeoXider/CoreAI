@@ -10,7 +10,7 @@ namespace CoreAI.Infrastructure.Prompts
 
         /// <param name="manifest">The manifest value.</param>
         public ManifestAgentSystemPromptProvider(AgentPromptsManifest manifest)
-            : this(manifest != null ? manifest.ToDefinition() : null)
+            : this(definition: manifest != null ? manifest.ToDefinition() : null)
         {
         }
 
@@ -24,22 +24,14 @@ namespace CoreAI.Infrastructure.Prompts
         public bool TryGetSystemPrompt(string roleId, out string systemPrompt)
         {
             systemPrompt = null;
-            if (_definition == null || string.IsNullOrWhiteSpace(roleId))
-            {
-                return false;
-            }
+            if (_definition == null || string.IsNullOrWhiteSpace(value: roleId)) return false;
 
             foreach (AgentPromptEntryDefinition e in _definition.EnumerateEntries())
             {
-                if (e == null || string.IsNullOrWhiteSpace(e.RoleId) || string.IsNullOrWhiteSpace(e.SystemPrompt))
-                {
-                    continue;
-                }
+                if (e == null || string.IsNullOrWhiteSpace(value: e.RoleId) ||
+                    string.IsNullOrWhiteSpace(value: e.SystemPrompt)) continue;
 
-                if (e.RoleId.Trim() != roleId.Trim())
-                {
-                    continue;
-                }
+                if (e.RoleId.Trim() != roleId.Trim()) continue;
 
                 systemPrompt = e.SystemPrompt;
                 return true;
@@ -52,19 +44,13 @@ namespace CoreAI.Infrastructure.Prompts
         public IReadOnlyList<string> GetKnownRoleIds()
         {
             List<string> roleIds = new();
-            if (_definition == null)
-            {
-                return roleIds;
-            }
+            if (_definition == null) return roleIds;
 
             foreach (AgentPromptEntryDefinition entry in _definition.EnumerateEntries())
             {
-                if (entry == null || string.IsNullOrWhiteSpace(entry.RoleId))
-                {
-                    continue;
-                }
+                if (entry == null || string.IsNullOrWhiteSpace(value: entry.RoleId)) continue;
 
-                AddUnique(roleIds, entry.RoleId);
+                AddUnique(values: roleIds, value: entry.RoleId);
             }
 
             return roleIds;
@@ -73,20 +59,13 @@ namespace CoreAI.Infrastructure.Prompts
         private static void AddUnique(List<string> values, string value)
         {
             string trimmed = value?.Trim();
-            if (string.IsNullOrWhiteSpace(trimmed))
-            {
-                return;
-            }
+            if (string.IsNullOrWhiteSpace(value: trimmed)) return;
 
             for (int i = 0; i < values.Count; i++)
-            {
-                if (values[i] == trimmed)
-                {
+                if (values[index: i] == trimmed)
                     return;
-                }
-            }
 
-            values.Add(trimmed);
+            values.Add(item: trimmed);
         }
     }
 }

@@ -73,12 +73,12 @@ namespace CoreAI.Tests.PlayMode
                 new WorldLlmTool(setup.WorldExecutor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
                     GameLoggerUnscopedFallback.Instance)
             };
-            setup.Policy.SetToolsForRole(BuiltInAgentRoleIds.Creator, tools);
+            setup.Policy.SetToolsForRole(ExampleAgentRoleIds.Creator, tools);
 
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(setup.Orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint =
                     "Spawn TestPrefab as an object named test_obj at coordinates x=0, y=0, z=0."
             }, cts.Token));
@@ -119,12 +119,12 @@ namespace CoreAI.Tests.PlayMode
                 new WorldLlmTool(setup.WorldExecutor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
                     GameLoggerUnscopedFallback.Instance)
             };
-            setup.Policy.SetToolsForRole(BuiltInAgentRoleIds.Creator, tools);
+            setup.Policy.SetToolsForRole(ExampleAgentRoleIds.Creator, tools);
 
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(setup.Orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint =
                     "Move the target named 'Player' to coordinates x=10, y=20, z=30."
             }, cts.Token));
@@ -166,12 +166,12 @@ namespace CoreAI.Tests.PlayMode
                 new WorldLlmTool(setup.WorldExecutor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
                     GameLoggerUnscopedFallback.Instance)
             };
-            setup.Policy.SetToolsForRole(BuiltInAgentRoleIds.Creator, tools);
+            setup.Policy.SetToolsForRole(ExampleAgentRoleIds.Creator, tools);
 
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(setup.Orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint =
                     "List all objects currently in the scene."
             }, cts.Token));
@@ -210,12 +210,12 @@ namespace CoreAI.Tests.PlayMode
                 new WorldLlmTool(setup.WorldExecutor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
                     GameLoggerUnscopedFallback.Instance)
             };
-            setup.Policy.SetToolsForRole(BuiltInAgentRoleIds.Creator, tools);
+            setup.Policy.SetToolsForRole(ExampleAgentRoleIds.Creator, tools);
 
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(setup.Orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint =
                     "Play the 'attack' animation on the target named 'Enemy'."
             }, cts.Token));
@@ -254,12 +254,12 @@ namespace CoreAI.Tests.PlayMode
                 new WorldLlmTool(setup.WorldExecutor, ScriptableObject.CreateInstance<CoreAISettingsAsset>(),
                     GameLoggerUnscopedFallback.Instance)
             };
-            setup.Policy.SetToolsForRole(BuiltInAgentRoleIds.Creator, tools);
+            setup.Policy.SetToolsForRole(ExampleAgentRoleIds.Creator, tools);
 
             CancellationTokenSource cts = _requests.CreateCancellation();
             Task task = _requests.Track(setup.Orchestrator.RunTaskAsync(new AiTaskRequest
             {
-                RoleId = BuiltInAgentRoleIds.Creator,
+                RoleId = ExampleAgentRoleIds.Creator,
                 Hint =
                     "List the available animations for the target named 'Enemy'."
             }, cts.Token));

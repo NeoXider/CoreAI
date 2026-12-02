@@ -31,8 +31,8 @@ namespace CoreAI.Tests.PlayMode
     /// effect, not a controller defect, so this check runs on demand rather than in the hermetic gate.
     /// </para>
     /// </summary>
-    [Explicit("Drives a virtual Input System device through a published scene; select it by name.")]
-    [Category("InputDevice")]
+    [Explicit(reason: "Drives a virtual Input System device through a published scene; select it by name.")]
+    [Category(name: "InputDevice")]
     public sealed class MiniRpgMovementInputPlayModeTests : InputTestFixture
     {
         private const string ScenePath = "Assets/CoreAI.Demos/MiniRpg/MiniRpgModsDemo.unity";
@@ -43,92 +43,84 @@ namespace CoreAI.Tests.PlayMode
         [UnityTest]
         public IEnumerator HoldingW_OnAVirtualKeyboard_WalksThePlayerForward()
         {
-            ForceOffline(CoreAISettingsAsset.Instance);
-            foreach (string dependency in AssetDatabase.GetDependencies(ScenePath, true))
-            {
-                if (dependency.EndsWith(".asset", StringComparison.OrdinalIgnoreCase))
-                {
-                    ForceOffline(AssetDatabase.LoadAssetAtPath<CoreAISettingsAsset>(dependency));
-                }
-            }
+            ForceOffline(settings: CoreAISettingsAsset.Instance);
+            foreach (string dependency in AssetDatabase.GetDependencies(pathName: ScenePath, recursive: true))
+                if (dependency.EndsWith(value: ".asset", comparisonType: StringComparison.OrdinalIgnoreCase))
+                    ForceOffline(settings: AssetDatabase.LoadAssetAtPath<CoreAISettingsAsset>(assetPath: dependency));
 
             // WHY: with the optional Mirror install present, loading an unopened demo scene whose Neo
             // controllers carry an un-baked NetworkIdentity makes Mirror stop Play Mode and abort the run;
             // the smoke test's patch gives those identities a scene id for this one load only.
-            CoreAiDemoScenesSmokePlayModeTests.MirrorAutoIdentityPatch.Arm(ScenePath);
+            CoreAiDemoScenesSmokePlayModeTests.MirrorAutoIdentityPatch.Arm(scenePath: ScenePath);
             try
             {
-                Scene scene = EditorSceneManager.LoadSceneInPlayMode(ScenePath, new LoadSceneParameters(LoadSceneMode.Single));
-                Assert.IsTrue(scene.IsValid(), "The published MiniRpg scene must load: " + ScenePath);
+                Scene scene =
+                    EditorSceneManager.LoadSceneInPlayMode(path: ScenePath,
+                        parameters: new LoadSceneParameters(mode: LoadSceneMode.Single));
+                Assert.IsTrue(condition: scene.IsValid(),
+                    message: "The published MiniRpg scene must load: " + ScenePath);
                 MonoBehaviour controller = null;
                 float deadline = Time.realtimeSinceStartup + 5f;
                 while ((controller = FindController()) == null)
                 {
-                    Assert.Less(Time.realtimeSinceStartup, deadline, "The scene's first-person controller did not appear.");
+                    Assert.Less(arg1: Time.realtimeSinceStartup, arg2: deadline,
+                        message: "The scene's first-person controller did not appear.");
                     yield return null;
                 }
 
                 CollapseHubIfPresent();
-                for (int frame = 0; frame < 30; frame++)
-                {
-                    yield return new WaitForFixedUpdate();
-                }
+                for (int frame = 0; frame < 30; frame++) yield return new WaitForFixedUpdate();
 
                 // WHY after the load: loading the scene re-initialises input devices, so a keyboard added
                 // before it loses its state block.
                 Keyboard keyboard = InputSystem.AddDevice<Keyboard>();
                 keyboard.MakeCurrent();
                 yield return null;
-                Assert.AreSame(keyboard, Keyboard.current, "The virtual keyboard must be the current keyboard.");
+                Assert.AreSame(expected: keyboard, actual: Keyboard.current,
+                    message: "The virtual keyboard must be the current keyboard.");
 
                 Transform body = controller.transform;
                 Vector3 start = body.position;
-                Vector3 forward = Vector3.ProjectOnPlane(body.forward, Vector3.up).normalized;
-                Press(keyboard.wKey);
+                Vector3 forward = Vector3.ProjectOnPlane(vector: body.forward, planeNormal: Vector3.up).normalized;
+                Press(button: keyboard.wKey);
                 Vector3 moved = Vector3.zero;
                 for (int frame = 0; frame < 60 && keyboard.added; frame++)
                 {
                     yield return new WaitForFixedUpdate();
-                    moved = Vector3.ProjectOnPlane(body.position - start, Vector3.up);
-                    if (Vector3.Dot(moved, forward) > 0.5f)
-                    {
-                        break;
-                    }
+                    moved = Vector3.ProjectOnPlane(vector: body.position - start, planeNormal: Vector3.up);
+                    if (Vector3.Dot(lhs: moved, rhs: forward) > 0.5f) break;
                 }
 
-                TestContext.WriteLine($"[MiniRpg] moved {moved} along {forward}; device still added: {keyboard.added}");
-                Assert.Greater(Vector3.Dot(moved, forward), 0.5f,
-                    $"Holding W must walk the player forward through the scene's controller (moved {moved}).");
+                TestContext.WriteLine(
+                    value: $"[MiniRpg] moved {moved} along {forward}; device still added: {keyboard.added}");
+                Assert.Greater(arg1: Vector3.Dot(lhs: moved, rhs: forward), arg2: 0.5f,
+                    message: $"Holding W must walk the player forward through the scene's controller (moved {moved}).");
                 if (!keyboard.added)
-                {
-                    Assert.Inconclusive("The walk was observed, but the scene removed the virtual keyboard before release.");
-                }
+                    Assert.Inconclusive(
+                        message: "The walk was observed, but the scene removed the virtual keyboard before release.");
 
                 try
                 {
-                    Release(keyboard.wKey);
+                    Release(button: keyboard.wKey);
                 }
                 catch (ArgumentNullException ex)
                 {
                     // WHY: observed on 2026-10-28; the scene re-initialises input state while the key is held,
                     // so the release event has no state block to write. The walk above is already asserted.
-                    Assert.Inconclusive("The walk was observed, but the scene invalidated the virtual keyboard's " +
-                                        "state before release: " + ex.Message);
+                    Assert.Inconclusive(
+                        message: "The walk was observed, but the scene invalidated the virtual keyboard's " +
+                                 "state before release: " + ex.Message);
                 }
 
-                for (int frame = 0; frame < 10; frame++)
-                {
-                    yield return new WaitForFixedUpdate();
-                }
+                for (int frame = 0; frame < 10; frame++) yield return new WaitForFixedUpdate();
 
                 Vector3 stopped = body.position;
-                for (int frame = 0; frame < 30; frame++)
-                {
-                    yield return new WaitForFixedUpdate();
-                }
+                for (int frame = 0; frame < 30; frame++) yield return new WaitForFixedUpdate();
 
-                Assert.Less(Vector3.ProjectOnPlane(body.position - stopped, Vector3.up).magnitude, 0.3f,
-                    "Releasing W must stop the walk instead of leaving the player moving.");
+                Assert.Less(
+                    arg1: Vector3.ProjectOnPlane(vector: body.position - stopped, planeNormal: Vector3.up).magnitude,
+                    arg2: 0.3f,
+                    message: "Releasing W must stop the walk instead of leaving the player moving.");
             }
             finally
             {
@@ -149,28 +141,24 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         private static void CollapseHubIfPresent()
         {
-            foreach (MonoBehaviour component in Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
+            foreach (MonoBehaviour component in Object.FindObjectsByType<MonoBehaviour>(
+                         sortMode: FindObjectsSortMode.None))
             {
-                if (component == null || component.GetType().Name != "CoreAiHubWindow")
-                {
-                    continue;
-                }
+                if (component == null || component.GetType().Name != "CoreAiHubWindow") continue;
 
-                MethodInfo setCollapsed = component.GetType().GetMethod("SetCollapsed",
-                    BindingFlags.Instance | BindingFlags.Public, null, new[] { typeof(bool) }, null);
-                setCollapsed?.Invoke(component, new object[] { true });
+                MethodInfo setCollapsed = component.GetType().GetMethod(name: "SetCollapsed",
+                    bindingAttr: BindingFlags.Instance | BindingFlags.Public, binder: null,
+                    types: new[] { typeof(bool) }, modifiers: null);
+                setCollapsed?.Invoke(obj: component, parameters: new object[] { true });
             }
         }
 
         private static MonoBehaviour FindController()
         {
-            foreach (MonoBehaviour component in Object.FindObjectsByType<MonoBehaviour>(FindObjectsSortMode.None))
-            {
+            foreach (MonoBehaviour component in Object.FindObjectsByType<MonoBehaviour>(
+                         sortMode: FindObjectsSortMode.None))
                 if (component != null && component.GetType().Name == ControllerTypeName && component.isActiveAndEnabled)
-                {
                     return component;
-                }
-            }
 
             return null;
         }
@@ -181,32 +169,24 @@ namespace CoreAI.Tests.PlayMode
         /// </summary>
         private void ForceOffline(CoreAISettingsAsset settings)
         {
-            if (settings == null || _settingsSnapshots.ContainsKey(settings))
-            {
-                return;
-            }
+            if (settings == null || _settingsSnapshots.ContainsKey(key: settings)) return;
 
-            _settingsSnapshots.Add(settings, EditorJsonUtility.ToJson(settings));
+            _settingsSnapshots.Add(key: settings, value: EditorJsonUtility.ToJson(obj: settings));
             settings.ConfigureOffline();
-            EditorUtility.ClearDirty(settings);
+            EditorUtility.ClearDirty(target: settings);
         }
 
         private void RestoreSettings()
         {
             foreach (KeyValuePair<CoreAISettingsAsset, string> snapshot in _settingsSnapshots)
             {
-                if (snapshot.Key == null)
-                {
-                    continue;
-                }
+                if (snapshot.Key == null) continue;
 
-                EditorJsonUtility.FromJsonOverwrite(snapshot.Value, snapshot.Key);
-                EditorUtility.ClearDirty(snapshot.Key);
-                string assetPath = AssetDatabase.GetAssetPath(snapshot.Key);
-                if (!string.IsNullOrEmpty(assetPath))
-                {
-                    AssetDatabase.ImportAsset(assetPath, ImportAssetOptions.ForceUpdate);
-                }
+                EditorJsonUtility.FromJsonOverwrite(json: snapshot.Value, objectToOverwrite: snapshot.Key);
+                EditorUtility.ClearDirty(target: snapshot.Key);
+                string assetPath = AssetDatabase.GetAssetPath(assetObject: snapshot.Key);
+                if (!string.IsNullOrEmpty(value: assetPath))
+                    AssetDatabase.ImportAsset(path: assetPath, options: ImportAssetOptions.ForceUpdate);
             }
 
             _settingsSnapshots.Clear();

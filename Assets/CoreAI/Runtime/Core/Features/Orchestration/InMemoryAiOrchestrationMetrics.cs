@@ -18,8 +18,8 @@ namespace CoreAI.Ai
         public const int DefaultMaxDenialReasonsPerActor = 32;
 
         private readonly object _lock = new();
-        private readonly Dictionary<string, ActorMetrics> _perActor = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, RoleMetrics> _perRole = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, ActorMetrics> _perActor = new(comparer: StringComparer.Ordinal);
+        private readonly Dictionary<string, RoleMetrics> _perRole = new(comparer: StringComparer.Ordinal);
         private readonly int _maxActors;
         private readonly int _maxRoles;
         private readonly int _maxDenialReasonsPerActor;
@@ -28,7 +28,8 @@ namespace CoreAI.Ai
 
         /// <summary>Creates a collector with the default bounded-retention limits.</summary>
         public InMemoryAiOrchestrationMetrics()
-            : this(DefaultMaxActors, DefaultMaxDenialReasonsPerActor, DefaultMaxRoles)
+            : this(maxActors: DefaultMaxActors, maxDenialReasonsPerActor: DefaultMaxDenialReasonsPerActor,
+                maxRoles: DefaultMaxRoles)
         {
         }
 
@@ -38,20 +39,12 @@ namespace CoreAI.Ai
             int maxDenialReasonsPerActor,
             int maxRoles = DefaultMaxRoles)
         {
-            if (maxActors <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maxActors));
-            }
+            if (maxActors <= 0) throw new ArgumentOutOfRangeException(paramName: nameof(maxActors));
 
             if (maxDenialReasonsPerActor <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maxDenialReasonsPerActor));
-            }
+                throw new ArgumentOutOfRangeException(paramName: nameof(maxDenialReasonsPerActor));
 
-            if (maxRoles <= 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(maxRoles));
-            }
+            if (maxRoles <= 0) throw new ArgumentOutOfRangeException(paramName: nameof(maxRoles));
 
             _maxActors = maxActors;
             _maxDenialReasonsPerActor = maxDenialReasonsPerActor;
@@ -137,11 +130,11 @@ namespace CoreAI.Ai
         public void RecordLlmCompletion(string roleId, string traceId, bool ok, double wallMs)
         {
             RecordLlmCompletion(
-                "",
-                roleId,
-                traceId,
-                ok ? AiLlmCompletionOutcome.Succeeded : AiLlmCompletionOutcome.ProviderFailure,
-                wallMs);
+                actorId: "",
+                roleId: roleId,
+                traceId: traceId,
+                outcome: ok ? AiLlmCompletionOutcome.Succeeded : AiLlmCompletionOutcome.ProviderFailure,
+                wallMs: wallMs);
         }
 
         /// <summary>Records a typed LLM completion without an actor dimension.</summary>
@@ -151,7 +144,7 @@ namespace CoreAI.Ai
             AiLlmCompletionOutcome outcome,
             double wallMs)
         {
-            RecordLlmCompletion("", roleId, traceId, outcome, wallMs);
+            RecordLlmCompletion(actorId: "", roleId: roleId, traceId: traceId, outcome: outcome, wallMs: wallMs);
         }
 
         /// <summary>Records a boolean LLM completion for compatibility with direct collector callers.</summary>
@@ -163,11 +156,11 @@ namespace CoreAI.Ai
             double wallMs)
         {
             RecordLlmCompletion(
-                actorId,
-                roleId,
-                traceId,
-                ok ? AiLlmCompletionOutcome.Succeeded : AiLlmCompletionOutcome.ProviderFailure,
-                wallMs);
+                actorId: actorId,
+                roleId: roleId,
+                traceId: traceId,
+                outcome: ok ? AiLlmCompletionOutcome.Succeeded : AiLlmCompletionOutcome.ProviderFailure,
+                wallMs: wallMs);
         }
 
         /// <inheritdoc />
@@ -204,16 +197,16 @@ namespace CoreAI.Ai
                         break;
                 }
 
-                ActorMetrics actorMetrics = GetOrCreateActor(actorId, roleId);
-                actorMetrics?.RecordCompletion(outcome, wallMs);
-                GetOrCreateRole(roleId).RecordCompletion(outcome, wallMs);
+                ActorMetrics actorMetrics = GetOrCreateActor(actorId: actorId, roleId: roleId);
+                actorMetrics?.RecordCompletion(outcome: outcome, wallMs: wallMs);
+                GetOrCreateRole(roleId: roleId).RecordCompletion(outcome: outcome, wallMs: wallMs);
             }
         }
 
         /// <summary>Records a structured retry without an actor dimension.</summary>
         public void RecordStructuredRetry(string roleId, string traceId, string reason)
         {
-            RecordStructuredRetry("", roleId, traceId, reason);
+            RecordStructuredRetry(actorId: "", roleId: roleId, traceId: traceId, reason: reason);
         }
 
         /// <inheritdoc />
@@ -222,16 +215,16 @@ namespace CoreAI.Ai
             lock (_lock)
             {
                 StructuredRetries++;
-                ActorMetrics actorMetrics = GetOrCreateActor(actorId, roleId);
-                actorMetrics?.RecordStructuredRetry(reason);
-                GetOrCreateRole(roleId).RecordStructuredRetry(reason);
+                ActorMetrics actorMetrics = GetOrCreateActor(actorId: actorId, roleId: roleId);
+                actorMetrics?.RecordStructuredRetry(reason: reason);
+                GetOrCreateRole(roleId: roleId).RecordStructuredRetry(reason: reason);
             }
         }
 
         /// <summary>Records a published command without an actor dimension.</summary>
         public void RecordCommandPublished(string roleId, string traceId)
         {
-            RecordCommandPublished("", roleId, traceId);
+            RecordCommandPublished(actorId: "", roleId: roleId, traceId: traceId);
         }
 
         /// <inheritdoc />
@@ -240,9 +233,9 @@ namespace CoreAI.Ai
             lock (_lock)
             {
                 CommandsPublished++;
-                ActorMetrics actorMetrics = GetOrCreateActor(actorId, roleId);
+                ActorMetrics actorMetrics = GetOrCreateActor(actorId: actorId, roleId: roleId);
                 actorMetrics?.RecordCommandPublished();
-                GetOrCreateRole(roleId).RecordCommandPublished();
+                GetOrCreateRole(roleId: roleId).RecordCommandPublished();
             }
         }
 
@@ -252,16 +245,16 @@ namespace CoreAI.Ai
             lock (_lock)
             {
                 TotalDenials++;
-                ActorMetrics actorMetrics = GetOrCreateActor(actorId, roleId);
-                actorMetrics?.RecordDenial(traceId, reason);
-                GetOrCreateRole(roleId).RecordDenial(reason);
+                ActorMetrics actorMetrics = GetOrCreateActor(actorId: actorId, roleId: roleId);
+                actorMetrics?.RecordDenial(traceId: traceId, reason: reason);
+                GetOrCreateRole(roleId: roleId).RecordDenial(reason: reason);
             }
         }
 
         /// <summary>Records a rejection and retains its reason on the affected actor row.</summary>
         public void RecordRejection(string actorId, string roleId, string traceId, string reason)
         {
-            RecordDenial(actorId, roleId, traceId, reason);
+            RecordDenial(actorId: actorId, roleId: roleId, traceId: traceId, reason: reason);
         }
 
         /// <summary>Returns accumulated orchestration metrics for a single actor.</summary>
@@ -269,7 +262,7 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                return _perActor.TryGetValue(actorId ?? "", out ActorMetrics metrics) ? metrics : null;
+                return _perActor.TryGetValue(key: actorId ?? "", value: out ActorMetrics metrics) ? metrics : null;
             }
         }
 
@@ -278,7 +271,7 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                return new Dictionary<string, ActorMetrics>(_perActor);
+                return new Dictionary<string, ActorMetrics>(dictionary: _perActor);
             }
         }
 
@@ -287,7 +280,7 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                return _perRole.TryGetValue(roleId ?? "", out RoleMetrics metrics) ? metrics : null;
+                return _perRole.TryGetValue(key: roleId ?? "", value: out RoleMetrics metrics) ? metrics : null;
             }
         }
 
@@ -296,7 +289,7 @@ namespace CoreAI.Ai
         {
             lock (_lock)
             {
-                return new Dictionary<string, RoleMetrics>(_perRole);
+                return new Dictionary<string, RoleMetrics>(dictionary: _perRole);
             }
         }
 
@@ -325,43 +318,35 @@ namespace CoreAI.Ai
         private ActorMetrics GetOrCreateActor(string actorId, string roleId)
         {
             string normalizedActorId = actorId ?? "";
-            if (normalizedActorId.Length == 0)
-            {
-                return null;
-            }
+            if (normalizedActorId.Length == 0) return null;
 
-            if (!_perActor.TryGetValue(normalizedActorId, out ActorMetrics metrics))
+            if (!_perActor.TryGetValue(key: normalizedActorId, value: out ActorMetrics metrics))
             {
-                if (_perActor.Count >= _maxActors)
-                {
-                    EvictLeastRecentlyUsedActor();
-                }
+                if (_perActor.Count >= _maxActors) EvictLeastRecentlyUsedActor();
 
-                metrics = new ActorMetrics(normalizedActorId, roleId ?? "", _maxDenialReasonsPerActor);
-                _perActor[normalizedActorId] = metrics;
+                metrics = new ActorMetrics(actorId: normalizedActorId, roleId: roleId ?? "",
+                    maxDenialReasons: _maxDenialReasonsPerActor);
+                _perActor[key: normalizedActorId] = metrics;
             }
 
             _touchOrder++;
-            metrics.Touch(roleId ?? "", _touchOrder);
+            metrics.Touch(roleId: roleId ?? "", touchOrder: _touchOrder);
             return metrics;
         }
 
         private RoleMetrics GetOrCreateRole(string roleId)
         {
             string normalizedRoleId = roleId ?? "";
-            if (!_perRole.TryGetValue(normalizedRoleId, out RoleMetrics metrics))
+            if (!_perRole.TryGetValue(key: normalizedRoleId, value: out RoleMetrics metrics))
             {
-                if (_perRole.Count >= _maxRoles)
-                {
-                    EvictLeastRecentlyUsedRole();
-                }
+                if (_perRole.Count >= _maxRoles) EvictLeastRecentlyUsedRole();
 
-                metrics = new RoleMetrics(normalizedRoleId);
-                _perRole[normalizedRoleId] = metrics;
+                metrics = new RoleMetrics(roleId: normalizedRoleId);
+                _perRole[key: normalizedRoleId] = metrics;
             }
 
             _touchOrder++;
-            metrics.Touch(_touchOrder);
+            metrics.Touch(touchOrder: _touchOrder);
             return metrics;
         }
 
@@ -370,18 +355,13 @@ namespace CoreAI.Ai
             string evictKey = null;
             long oldestTouch = long.MaxValue;
             foreach (KeyValuePair<string, ActorMetrics> pair in _perActor)
-            {
                 if (pair.Value.LastTouchOrder < oldestTouch)
                 {
                     oldestTouch = pair.Value.LastTouchOrder;
                     evictKey = pair.Key;
                 }
-            }
 
-            if (evictKey != null)
-            {
-                _perActor.Remove(evictKey);
-            }
+            if (evictKey != null) _perActor.Remove(key: evictKey);
         }
 
         private void EvictLeastRecentlyUsedRole()
@@ -389,18 +369,13 @@ namespace CoreAI.Ai
             string evictKey = null;
             long oldestTouch = long.MaxValue;
             foreach (KeyValuePair<string, RoleMetrics> pair in _perRole)
-            {
                 if (pair.Value.LastTouchOrder < oldestTouch)
                 {
                     oldestTouch = pair.Value.LastTouchOrder;
                     evictKey = pair.Key;
                 }
-            }
 
-            if (evictKey != null)
-            {
-                _perRole.Remove(evictKey);
-            }
+            if (evictKey != null) _perRole.Remove(key: evictKey);
         }
 
         /// <summary>Mutable counters recorded for one actor identity.</summary>
@@ -533,22 +508,16 @@ namespace CoreAI.Ai
                 Denials++;
                 lock (_denialsLock)
                 {
-                    while (_recentDenials.Count >= _maxDenialReasons)
-                    {
-                        _recentDenials.Dequeue();
-                    }
+                    while (_recentDenials.Count >= _maxDenialReasons) _recentDenials.Dequeue();
 
-                    _recentDenials.Enqueue(new DenialRecord(traceId, reason));
+                    _recentDenials.Enqueue(item: new DenialRecord(traceId: traceId, reason: reason));
                 }
             }
 
             private DenialRecord GetLastDenial()
             {
                 DenialRecord last = default;
-                foreach (DenialRecord denial in _recentDenials)
-                {
-                    last = denial;
-                }
+                foreach (DenialRecord denial in _recentDenials) last = denial;
 
                 return last;
             }

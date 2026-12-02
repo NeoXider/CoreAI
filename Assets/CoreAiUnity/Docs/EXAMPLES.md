@@ -8,7 +8,7 @@ Practical CoreAI examples from simple to advanced scenarios.
 
 - [Choosing tools: `WithAction` vs custom `ILlmTool`](#choosing-tools-withaction-vs-custom-illmtool)
 - [Example 1: Spawning an enemy via AI](#example-1-spawning-an-enemy-via-ai)
-- [Example 2: Weapon crafting (CoreMechanicAI + Programmer)](#example-2-weapon-crafting-coremechanicai--programmer)
+- [Example 2: Weapon crafting (Crafting role + Agent)](#example-2-weapon-crafting-crafting-role--agent)
 - [Example 3: The model repairs its own Lua](#example-3-the-model-repairs-its-own-lua)
 - [Example 4: NPC merchant with inventory](#example-4-npc-merchant-with-inventory)
 - [Example 5: Adaptive difficulty](#example-5-adaptive-difficulty)
@@ -19,22 +19,35 @@ Practical CoreAI examples from simple to advanced scenarios.
 
 ## Choosing tools: `WithAction` vs custom `ILlmTool`
 
-**Default path:** use **`AgentBuilder.WithAction`** (and **`WithEventTool`** when you want a decoupled `CoreAiEvents` bus). Behind the scenes, **Microsoft.Extensions.AI** derives the JSON parameter schema from your delegate signature, so you almost never write raw JSON Schema by hand.
+**Default path:** use **`AgentBuilder.WithAction`** (and **`WithEventTool`** when you want a decoupled `CoreAiEvents`
+bus). Behind the scenes, **Microsoft.Extensions.AI** derives the JSON parameter schema from your delegate signature, so
+you almost never write raw JSON Schema by hand.
 
-**Escape hatch:** write a tool class (usually a `LlmToolBase` subclass) that **implements `IAIFunctionLlmTool`** (or `IAIFunctionsLlmTool` for several functions) when you need bespoke schemas, shared tools across hosts, or logic that cannot be expressed as a single `Delegate`. A class that implements only `ILlmTool` is skipped when the request is built and never reaches the model. Template and checklist: **[TOOL_AUTHORING_GUIDE.md](TOOL_AUTHORING_GUIDE.md)**.
+**Escape hatch:** write a tool class (usually a `LlmToolBase` subclass) that **implements `IAIFunctionLlmTool`** (or
+`IAIFunctionsLlmTool` for several functions) when you need bespoke schemas, shared tools across hosts, or logic that
+cannot be expressed as a single `Delegate`. A class that implements only `ILlmTool` is skipped when the request is built
+and never reaches the model. Template and checklist: **[TOOL_AUTHORING_GUIDE.md](TOOL_AUTHORING_GUIDE.md)**.
 
-Example 7 below uses **`WithAction`** for synchronous game callbacks; **[AGENT_BUILDER.md](../../CoreAI/Docs/AGENT_BUILDER.md)** contrasts all three approaches in detail.
+Example 7 below uses **`WithAction`** for synchronous game callbacks;
+**[AGENT_BUILDER.md](../../CoreAI/Docs/AGENT_BUILDER.md)** contrasts all three approaches in detail.
 
-The samples call the static `CoreAi` facade (namespace `CoreAI`), which finds the scene's `CoreAILifetimeScope`; a plain `MonoBehaviour` needs no dependency injection (an `[Inject]` field on a scene `MonoBehaviour` stays `null` unless its GameObject is in the scope's **Auto Inject Game Objects** list). Built agents need no `ApplyToPolicy` call: `Build()` registers the role when CoreAI is running and the first ask registers it otherwise.
+The samples call the static `CoreAi` facade (namespace `CoreAI`), which finds the scene's `CoreAILifetimeScope`; a plain
+`MonoBehaviour` needs no dependency injection (an `[Inject]` field on a scene `MonoBehaviour` stays `null` unless its
+GameObject is in the scope's **Auto Inject Game Objects** list). Built agents need no `ApplyToPolicy` call: `Build()`
+registers the role when CoreAI is running and the first ask registers it otherwise.
 
 ---
 
 ## Example 1: Spawning an enemy via AI
 
 ### Scenario
-Creator AI reads game state and decides a new enemy should spawn for balance.
+
+Creator AI reads game state and decides a new enemy should spawn for balance. Creator is CoreAI's example role, not a
+built-in one: register it once with `ExampleAgentRoles.Apply(CoreAIAgent.Policy)` (the Roguelite Arena does), or a
+request for `"Creator"` fails with "Unknown agent role 'Creator': nothing registers it. ...".
 
 ### Flow
+
 ```
 Creator AI → World Command Tool → PrefabRegistry → GameObject.Instantiate
 ```
@@ -51,7 +64,7 @@ public class WaveManager : MonoBehaviour
 {
     public async void OnWaveComplete(int waveNumber)
     {
-        // Ask Creator to build the next wave (Creator has world_command by default)
+        // Ask Creator to build the next wave (the example Creator lists the world_command profile)
         await CoreAi.OrchestrateAsync(new AiTaskRequest
         {
             RoleId = "Creator",
@@ -93,6 +106,7 @@ public class WaveManager : MonoBehaviour
 ```
 
 ### Result in Unity (with **Log Tool Calls** on)
+
 ```
 [ToolCall] traceId=… role=Creator tool=world_command status=OK dur=…ms
 [ToolCall] traceId=… role=Creator tool=world_command status=OK dur=…ms
@@ -115,20 +129,49 @@ CoreAILifetimeScope → Add Lua / World Commands Module → CoreAiLuaWorldModule
 
 ---
 
-## Example 2: Weapon crafting (CoreMechanicAI + Programmer)
+## Example 2: Weapon crafting (Crafting role + Agent)
 
 ### Scenario
-The player crafts a weapon from two ingredients. CoreMechanicAI decides the outcome; Programmer creates the item via Lua. `create_item` and `add_effect` are **your game's** Lua functions, not built-ins: the default Programmer API is `report`, `add`, the read-only `coreai_world_find` / `coreai_world_pos` / `coreai_world_exists` queries and the Rbx API. Custom functions are registered on `LuaCsApiRegistry` through `ILuaCsGameRuntimeBindings` or `LuaCsModStackOptions.AdditionalGameplayBindings` (see [DEVELOPER_GUIDE §6](DEVELOPER_GUIDE.md#6-lua-for-the-programmer-agent)); the default `RegisterCoreAiMods` composition does not take custom bindings, so either build your own Lua stack or expose the two operations as C# tools with `AgentBuilder.WithAction` (Example 7).
+
+The player crafts a weapon from two ingredients. The game's own `Crafting` role decides the outcome; the Agent
+creates the item via Lua. `Crafting` is not built in (the built-in roles are Agent, Analyzer, AINpc, PlainChat and
+SmartChat): the game defines it once, and a request for it before that fails with "Unknown agent role 'Crafting':
+nothing registers it. ...". `create_item` and `add_effect` are **your game's** Lua functions, not built-ins: the default Agent API is
+`report`, `add`, the read-only `coreai_world_find` / `coreai_world_pos` / `coreai_world_exists` queries and the Rbx API.
+Custom functions are registered on `LuaCsApiRegistry` through `ILuaCsGameRuntimeBindings` or
+`LuaCsModStackOptions.AdditionalGameplayBindings`
+(see [DEVELOPER_GUIDE §6](DEVELOPER_GUIDE.md#6-lua-for-the-agent)); the default `RegisterCoreAiMods`
+composition does not take custom bindings, so either build your own Lua stack or expose the two operations as C# tools
+with `AgentBuilder.WithAction` (Example 7).
 
 ### Flow
+
 ```
 Player: "Craft Iron + Fire Crystal"
   ↓
-CoreMechanicAI → recipe analysis → JSON result
+Crafting → recipe analysis → JSON result
   ↓
-Programmer → execute_lua → create_item() + add_effect()
+Agent → execute_lua → create_item() + add_effect()
   ↓
 Player gets "Flame Sword" (damage 45, fire 15)
+```
+
+### Defining the Crafting role
+
+```csharp
+// Once, when CoreAI is running (Build() registers the role):
+new AgentBuilder("Crafting")
+    .WithSystemPrompt("You are the crafting agent: numeric outcomes within designer limits. " +
+                      "Answer with a small JSON object with numeric fields. No code.")
+    .WithMode(AgentMode.ToolsAndChat)
+    .WithMemory(MemoryToolAction.Append)
+    .WithTemperature(0.0f)
+    .Build();
+
+// Optional: check that every answer is a JSON object with a number (one retry on failure).
+// Register it where you configure the scope's container:
+container.Resolve<CompositeRoleStructuredResponsePolicy>()
+    .RegisterPolicy("Crafting", new NumericJsonResponsePolicy("Crafting"));
 ```
 
 ### Launch code
@@ -138,20 +181,20 @@ public class CraftingSystem : MonoBehaviour
 {
     public async void OnCraftRequest(string ingredient1, string ingredient2)
     {
-        // Step 1: CoreMechanicAI decides craft outcome
+        // Step 1: the Crafting role decides the craft outcome
         string mechanicResult = await CoreAi.OrchestrateAsync(new AiTaskRequest
         {
-            RoleId = "CoreMechanicAI",
+            RoleId = "Crafting",
             Hint = $"Craft recipe: {ingredient1} + {ingredient2}. " +
                    "Determine the result item, its damage, and special effects. " +
                    "Save the result to memory.",
             Priority = 8
         });
 
-        // Step 2: Programmer creates the item via Lua
+        // Step 2: Agent creates the item via Lua
         await CoreAi.OrchestrateAsync(new AiTaskRequest
         {
-            RoleId = "Programmer",
+            RoleId = "Agent",
             Hint = $"Create the crafted item based on the recipe: {ingredient1} + {ingredient2}. " +
                    "Use execute_lua to call: " +
                    "create_item(name, base_damage) and add_effect(effect_name, value). " +
@@ -162,23 +205,23 @@ public class CraftingSystem : MonoBehaviour
 }
 ```
 
-### What CoreMechanicAI does
+### What the Crafting role does
 
 ```json
-// CoreMechanicAI analyzes and saves to memory:
+// The Crafting role analyzes and saves to memory:
 {"name": "memory", "arguments": {
     "action": "append",
     "content": "Craft#1: Iron + Fire Crystal → Flame Sword | damage:45, fire_damage:15, weight:medium"
 }}
 ```
 
-Then answers in text:
-```
-"Combining Iron with Fire Crystal creates a Flame Sword. 
-Base damage: 45. Special effect: fire_damage +15."
+Then answers with the JSON object the numeric check expects:
+
+```json
+{"item": "Flame Sword", "damage": 45, "fire_damage": 15}
 ```
 
-### What Programmer does
+### What Agent does
 
 ```json
 {"name": "execute_lua", "arguments": {
@@ -187,9 +230,10 @@ Base damage: 45. Special effect: fire_damage +15."
 ```
 
 ### Result (with **Log Tool Calls** on)
+
 ```
-[ToolCall] traceId=… role=CoreMechanicAI tool=memory status=OK dur=…ms
-[ToolCall] traceId=… role=Programmer tool=execute_lua status=OK dur=…ms
+[ToolCall] traceId=… role=Crafting tool=memory status=OK dur=…ms
+[ToolCall] traceId=… role=Agent tool=execute_lua status=OK dur=…ms
 [Lua report] Crafted: Flame Sword, damage=45, fire=15
 ```
 
@@ -198,9 +242,12 @@ Base damage: 45. Special effect: fire_damage +15."
 ## Example 3: The model repairs its own Lua
 
 ### Scenario
-Programmer generates Lua that contains an error. The `execute_lua` tool returns the error as the tool result, so the model can fix the code and call the tool again — all inside one turn.
+
+Agent generates Lua that contains an error. The `execute_lua` tool returns the error as the tool result, so the
+model can fix the code and call the tool again — all inside one turn.
 
 ### Flow
+
 ```
 Roundtrip 1: LLM → execute_lua → ❌ error returned to the model
 Roundtrip 2: LLM (reads the error) → execute_lua → ❌ error returned
@@ -237,36 +284,42 @@ LLM → execute_lua:
 Tool result: success ✅
 ```
 
-The built-in Programmer prompt lists the available globals (`report`, the `coreai_world_find` / `coreai_world_pos` / `coreai_world_exists` queries, the Rbx API via `read_skill('Rbx API')`). If your game adds Lua functions, list them in the prompt too so the model does not invent functions.
+The built-in Agent prompt lists the available globals (`report`, the `coreai_world_find` / `coreai_world_pos` /
+`coreai_world_exists` queries, the Rbx API via `read_skill('Rbx API')`). If your game adds Lua functions, list them in
+the prompt too so the model does not invent functions.
 
 ### Unity console logs (with **Log Tool Calls** / **Log Results** on)
+
 ```
-LLM > traceId=xyz789 role=Programmer backend=…
-[ToolCall] traceId=xyz789 role=Programmer tool=execute_lua status=FAIL dur=…ms result=…attempt to call a nil value…
-[ToolCall] traceId=xyz789 role=Programmer tool=execute_lua status=FAIL dur=…ms result=…
-[ToolCall] traceId=xyz789 role=Programmer tool=execute_lua status=OK dur=…ms
+LLM > traceId=xyz789 role=Agent backend=…
+[ToolCall] traceId=xyz789 role=Agent tool=execute_lua status=FAIL dur=…ms result=…attempt to call a nil value…
+[ToolCall] traceId=xyz789 role=Agent tool=execute_lua status=FAIL dur=…ms result=…
+[ToolCall] traceId=xyz789 role=Agent tool=execute_lua status=OK dur=…ms
 [Lua report] Reward: 150
-LLM < traceId=xyz789 role=Programmer backend=… wallMs=… | …
+LLM < traceId=xyz789 role=Agent backend=… wallMs=… | …
 ```
 
 ### Configuration
 
 On the `CoreAISettings` asset, **Advanced Settings → General → Retry limits**:
 
-| Field | Default | Meaning |
-|---|---|---|
-| **Tool Call Retries** (`maxToolCallRetries`) | 3 | Consecutive all-failed tool batches before the loop stops with a summary turn. |
-| **Lua Repair Retries** (`maxLuaRepairRetries`) | 3 | Repair generations on the opt-in envelope path (`LuaCsAiEnvelopeProcessor`) only. |
+| Field                                          | Default | Meaning                                                                           |
+|------------------------------------------------|---------|-----------------------------------------------------------------------------------|
+| **Tool Call Retries** (`maxToolCallRetries`)   | 3       | Consecutive all-failed tool batches before the loop stops with a summary turn.    |
+| **Lua Repair Retries** (`maxLuaRepairRetries`) | 3       | Repair generations on the opt-in envelope path (`LuaCsAiEnvelopeProcessor`) only. |
 
 Set `maxToolCallRetries` on the `CoreAISettingsAsset` in **Advanced Settings -> General -> Tool Call Retries**.
-For the global tool-roundtrip cap, set **Max Tool Call Roundtrips** or call `settings.SetMaxToolCallRoundtrips(value)`. Portable hosts configure the injected `ICoreAISettings`; these clients do not read static overrides.
+For the global tool-roundtrip cap, set **Max Tool Call Roundtrips** or call `settings.SetMaxToolCallRoundtrips(value)`.
+Portable hosts configure the injected `ICoreAISettings`; these clients do not read static overrides.
 
 ---
 
 ## Example 4: NPC merchant with inventory
 
 ### Scenario
-The player talks to an NPC merchant. The NPC queries inventory and answers with stock in mind.
+
+The player talks to an NPC merchant. The NPC queries inventory and answers with stock in mind. `Merchant` is the
+game's own role, defined here with `AgentBuilder`; CoreAI has no built-in merchant.
 
 ### Code
 
@@ -324,7 +377,8 @@ public class MerchantSetup : MonoBehaviour
 }
 ```
 
-`get_inventory` returns `{"Success":true,"Error":null,"Items":[{"Name":"Iron Sword","Type":"weapon","Quantity":3,"Price":50},…]}`.
+`get_inventory` returns
+`{"Success":true,"Error":null,"Items":[{"Name":"Iron Sword","Type":"weapon","Quantity":3,"Price":50},…]}`.
 
 ### Dialogue
 
@@ -354,12 +408,14 @@ public class MerchantSetup : MonoBehaviour
 ## Example 5: Adaptive difficulty
 
 ### Scenario
+
 Analyzer studies player behavior and recommends Creator adjust difficulty.
 
 ### Code
 
-`game_config` is not attached to any role by default: give it to Creator with
-`GameConfigPolicy.CreateLlmTool(store, "Creator")` as shown in [GAME_CONFIG_GUIDE.md](GAME_CONFIG_GUIDE.md).
+Register the example Creator first (`ExampleAgentRoles.Apply(CoreAIAgent.Policy)`). `game_config` is not attached to
+any role by default: give it to Creator with `GameConfigPolicy.CreateLlmTool(store, "Creator")` as shown in
+[GAME_CONFIG_GUIDE.md](GAME_CONFIG_GUIDE.md).
 
 ```csharp
 using CoreAI;
@@ -442,6 +498,7 @@ public class AdaptiveDifficultySystem : MonoBehaviour
 ## Example 6: Custom storyteller agent
 
 ### Scenario
+
 Build a storyteller agent that describes in-game events in fantasy chronicle style.
 
 ### Code
@@ -463,14 +520,16 @@ storyteller.AskWithCallback("The player defeated the dragon boss",
     (narration) => ShowCinematicText(narration));
 ```
 
-> The callback is marshaled to the caller's `SynchronizationContext` when one exists (for example, the Unity main thread); when called from a thread without a `SynchronizationContext`, the callback may run on a background thread and must not touch `UnityEngine` APIs.
+> The callback is marshaled to the caller's `SynchronizationContext` when one exists (for example, the Unity main
+> thread); when called from a thread without a `SynchronizationContext`, the callback may run on a background thread and
+> must not touch `UnityEngine` APIs.
 
 ### Result
 
 ```
-📜 "And so the blade sang its crimson song — the ancient wyrm, 
-   whose wings had darkened skies for a thousand moons, fell at 
-   last beneath the hero's unwavering resolve. The earth itself 
+📜 "And so the blade sang its crimson song — the ancient wyrm,
+   whose wings had darkened skies for a thousand moons, fell at
+   last beneath the hero's unwavering resolve. The earth itself
    trembled in solemn witness to this deed eternal."
 ```
 
@@ -479,6 +538,7 @@ storyteller.AskWithCallback("The player defeated the dragon boss",
 ## Example 7: NPC with memory and events
 
 ### Scenario
+
 Build a guard who remembers the player, can raise the alarm, and open the gates.
 
 ### Code
@@ -505,7 +565,7 @@ public class GuardSetup : MonoBehaviour
                 "If someone is suspicious, call 'raise_alarm'. " +
                 "If someone shows the king's seal, call 'open_gate'. " +
                 "Remember everyone you meet using memory tool.")
-            
+
             // Custom actions via WithAction (Unity compiles C# 9: wrap the lambda in a delegate type)
             .WithAction("raise_alarm", "Raise the city alarm for intruders",
                 new Action(() => {
@@ -518,10 +578,10 @@ public class GuardSetup : MonoBehaviour
                     _gate.GetComponent<Animator>().SetTrigger("Open");
                     Debug.Log("🚪 Gate opened!");
                 }))
-            
+
             // Event via EventTool (decoupled via CoreAiEvents)
             .WithEventTool("report_crime", "Report a crime to the patrol system")
-            
+
             .WithMemory()
             .WithChatHistory()
             .WithMode(AgentMode.ToolsAndChat)
@@ -546,7 +606,7 @@ public class GuardSetup : MonoBehaviour
 🤖 Guard (internal):
   1. Checks memory → no record of this player
   2. Decision: no proof, do not open
-  
+
 💬 Guard: "An envoy, you say? Every second vagabond claims that.
    Show the royal seal!"
 
@@ -555,10 +615,10 @@ public class GuardSetup : MonoBehaviour
 🤖 Guard (internal):
   1. {"name": "memory", "arguments": {"action": "write", "content": "Player showed king's seal. Authorized."}}
   2. {"name": "open_gate", "arguments": {}}
-  
+
 💬 Guard: "Hmm, genuine… Pardon the suspicion, my lord.
    The gates are open. Welcome to the city!"
-   
+
 🚪 *gates open* ✅
 ```
 
@@ -568,9 +628,9 @@ public class GuardSetup : MonoBehaviour
 🤖 Guard (internal):
   1. {"name": "raise_alarm", "arguments": {}}
   2. {"name": "report_crime", "arguments": {}}
-  
+
 💬 Guard: "GUARDS! An impostor at the gates! Seize him!"
-   
+
 🚨 *alarm sounds* ✅
 ```
 
@@ -578,15 +638,15 @@ public class GuardSetup : MonoBehaviour
 
 ## 📋 Example matrix
 
-| Example | Roles | Tools | Difficulty |
-|--------|------|-------|:---------:|
-| [Enemy spawn](#example-1-spawning-an-enemy-via-ai) | Creator | world_command, memory | ⭐ |
-| [Weapon craft](#example-2-weapon-crafting-coremechanicai--programmer) | CoreMechanicAI + Programmer | memory, execute_lua | ⭐⭐ |
-| [Lua self-repair](#example-3-the-model-repairs-its-own-lua) | Programmer | execute_lua (model retries on the error) | ⭐⭐ |
-| [Merchant](#example-4-npc-merchant-with-inventory) | Merchant (custom) | get_inventory, memory | ⭐ |
-| [Adaptive difficulty](#example-5-adaptive-difficulty) | Analyzer + Creator | memory, game_config, world_command | ⭐⭐⭐ |
-| [Storyteller](#example-6-custom-storyteller-agent) | Storyteller (custom) | (none — ChatOnly) | ⭐ |
-| [Guard](#example-7-npc-with-memory-and-events) | Guard (custom) | WithAction, WithEventTool, memory | ⭐⭐ |
+| Example                                                          | Roles                         | Tools                                    | Difficulty |
+|------------------------------------------------------------------|-------------------------------|------------------------------------------|:----------:|
+| [Enemy spawn](#example-1-spawning-an-enemy-via-ai)               | Creator (example role)        | world_command, memory                    |     ⭐     |
+| [Weapon craft](#example-2-weapon-crafting-crafting-role--agent)  | Crafting (custom) + Agent     | memory, execute_lua                      |    ⭐⭐    |
+| [Lua self-repair](#example-3-the-model-repairs-its-own-lua)      | Agent                         | execute_lua (model retries on the error) |    ⭐⭐    |
+| [Merchant](#example-4-npc-merchant-with-inventory)               | Merchant (custom)             | get_inventory, memory                    |     ⭐     |
+| [Adaptive difficulty](#example-5-adaptive-difficulty)            | Analyzer + Creator (example)  | memory, game_config, world_command       |   ⭐⭐⭐   |
+| [Storyteller](#example-6-custom-storyteller-agent)               | Storyteller (custom)          | (none — ChatOnly)                        |     ⭐     |
+| [Guard](#example-7-npc-with-memory-and-events)                   | Guard (custom)                | WithAction, WithEventTool, memory        |    ⭐⭐    |
 
 ---
 

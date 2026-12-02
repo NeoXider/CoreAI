@@ -54,11 +54,11 @@ Leave it running. In this guide it serves on `http://127.0.0.1:8801/v1`.
 
 In the `CoreAISettings` asset (**CoreAI → Settings**), set:
 
-| Field | Value |
-|---|---|
-| **Base URL** | `http://127.0.0.1:8801/v1` (no trailing `/`) |
-| **API Key** | leave **empty** — the bridge ignores it |
-| **Model** | the model the bridge advertises (the one you started it with, e.g. `sonnet`) |
+| Field        | Value                                                                        |
+|--------------|------------------------------------------------------------------------------|
+| **Base URL** | `http://127.0.0.1:8801/v1` (no trailing `/`)                                 |
+| **API Key**  | leave **empty** — the bridge ignores it                                      |
+| **Model**    | the model the bridge advertises (the one you started it with, e.g. `sonnet`) |
 
 > ⚠️ Do not park a placeholder key here. If this `CoreAISettings` asset sits under a `Resources/`
 > folder, any non-empty `apiKey`/`secondaryApiKey` **aborts the player build** (`Resources` assets ship
@@ -78,32 +78,32 @@ to them. Enter Play Mode and chat.
 A bridge is a **wire-compatible shim over a CLI**, not a low-latency inference API.
 Expect the following (typical for such bridges; check yours):
 
-| Aspect | Behavior | Consequence |
-|---|---|---|
-| **Latency** | Several seconds to first token per call (a full CLI subprocess starts each request) | Unusable for real-time / reactive NPCs |
-| **Concurrency** | A bridge process typically serves **one conversation at a time** (requests are serialized) | No parallel agents / multiplayer against a single bridge |
-| **Streaming** | Depends on the bridge and the CLI behind it | Fine for the chat panel; verify with your bridge |
-| **Tool calling** | **Emulated via prompting** (best-effort), not native function-calling | Tool calls can be missed or malformed; test them |
-| **Token counts** | **Estimates**, not provider-reported usage | Do not use for billing/quota accounting |
+| Aspect           | Behavior                                                                                   | Consequence                                              |
+|------------------|--------------------------------------------------------------------------------------------|----------------------------------------------------------|
+| **Latency**      | Several seconds to first token per call (a full CLI subprocess starts each request)        | Unusable for real-time / reactive NPCs                   |
+| **Concurrency**  | A bridge process typically serves **one conversation at a time** (requests are serialized) | No parallel agents / multiplayer against a single bridge |
+| **Streaming**    | Depends on the bridge and the CLI behind it                                                | Fine for the chat panel; verify with your bridge         |
+| **Tool calling** | **Emulated via prompting** (best-effort), not native function-calling                      | Tool calls can be missed or malformed; test them         |
+| **Token counts** | **Estimates**, not provider-reported usage                                                 | Do not use for billing/quota accounting                  |
 
 Because of these, the bridge is ideal for **development, testing, and single-player
 tinkering**, and **not** for production multiplayer NPCs or anything latency-sensitive.
 
 ## When to use what
 
-| Use case | Choose |
-|---|---|
-| Local dev / prototyping on your own subscription, single conversation | **Subscription bridge** (this doc) |
-| Production, shipped builds, multiplayer, latency-sensitive NPCs, parallel agents | **A real API key** — a proper OpenAI-compatible provider ([COREAI_SETTINGS.md](COREAI_SETTINGS.md), [SHIPPING_PLAYER_MACHINES.md](SHIPPING_PLAYER_MACHINES.md)) |
-| Letting an **external** Claude Code session drive a running game (`execute_lua`, `world_command`, `screenshot`) for AI-in-the-loop testing / CI | **CoreAI MCP server** ([../../CoreAIMcp/README.md](../../CoreAIMcp/README.md)) |
+| Use case                                                                                                                                        | Choose                                                                                                                                                          |
+|-------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Local dev / prototyping on your own subscription, single conversation                                                                           | **Subscription bridge** (this doc)                                                                                                                              |
+| Production, shipped builds, multiplayer, latency-sensitive NPCs, parallel agents                                                                | **A real API key** — a proper OpenAI-compatible provider ([COREAI_SETTINGS.md](COREAI_SETTINGS.md), [SHIPPING_PLAYER_MACHINES.md](SHIPPING_PLAYER_MACHINES.md)) |
+| Letting an **external** Claude Code session drive a running game (`execute_lua`, `world_command`, `screenshot`) for AI-in-the-loop testing / CI | **CoreAI MCP server** ([../../CoreAIMcp/README.md](../../CoreAIMcp/README.md))                                                                                  |
 
 The subscription bridge and the MCP server are **opposite directions** and should not
 be confused:
 
 - **Subscription bridge** — feeds a model **into** the game; it is the game's *brain*
   during development.
-- **MCP server** — lets an external agent **drive** the game from outside; it is a
-  *control / testing channel*, not the game's brain.
+- **MCP server** — lets an external agent **drive** the game from outside; it is a *control / testing channel*, not the
+  game's brain.
 
 ## Troubleshooting
 

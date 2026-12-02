@@ -15,19 +15,19 @@ namespace CoreAI.Messaging
         public InMemoryLlmToolCallHistory(int capacity = 256)
         {
             _capacity = capacity < 1 ? 256 : capacity;
-            _records = new Queue<LlmToolCallRecord>(_capacity);
+            _records = new Queue<LlmToolCallRecord>(capacity: _capacity);
         }
 
         /// <inheritdoc />
         public void RecordStarted(LlmToolCallStarted evt)
         {
-            Add(new LlmToolCallRecord { Info = evt.Info, Status = "started" });
+            Add(record: new LlmToolCallRecord { Info = evt.Info, Status = "started" });
         }
 
         /// <inheritdoc />
         public void RecordCompleted(LlmToolCallCompleted evt)
         {
-            Add(new LlmToolCallRecord
+            Add(record: new LlmToolCallRecord
             {
                 Info = evt.Info,
                 Status = "completed",
@@ -39,7 +39,7 @@ namespace CoreAI.Messaging
         /// <inheritdoc />
         public void RecordFailed(LlmToolCallFailed evt)
         {
-            Add(new LlmToolCallRecord
+            Add(record: new LlmToolCallRecord
             {
                 Info = evt.Info,
                 Status = "failed",
@@ -70,12 +70,9 @@ namespace CoreAI.Messaging
         {
             lock (_gate)
             {
-                while (_records.Count >= _capacity)
-                {
-                    _records.Dequeue();
-                }
+                while (_records.Count >= _capacity) _records.Dequeue();
 
-                _records.Enqueue(record);
+                _records.Enqueue(item: record);
             }
         }
     }

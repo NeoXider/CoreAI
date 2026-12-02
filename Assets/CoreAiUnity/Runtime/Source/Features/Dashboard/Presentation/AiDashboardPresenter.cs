@@ -11,11 +11,11 @@ namespace CoreAI.Presentation.AiDashboard
     /// </summary>
     public sealed class AiDashboardPresenter : MonoBehaviour
     {
-        [Tooltip("Optional role-permission snapshot displayed in the overlay header.")]
+        [Tooltip(tooltip: "Optional role-permission snapshot displayed in the overlay header.")]
         [SerializeField]
         private AiPermissionsAsset permissions;
 
-        [Tooltip("Enable the IMGUI command log overlay.")]
+        [Tooltip(tooltip: "Enable the IMGUI command log overlay.")]
         [SerializeField]
         private bool showGui = true;
 
@@ -52,26 +52,20 @@ namespace CoreAI.Presentation.AiDashboard
         /// <summary>Appends one routed command to the visible tail. Internal so a test can feed commands directly.</summary>
         internal void OnAiCommand(ApplyAiGameCommand cmd)
         {
-            string src = string.IsNullOrWhiteSpace(cmd.SourceTag) ? "" : $" [{cmd.SourceTag}]";
-            _visible.Add($"{cmd.CommandTypeId}{src}: {cmd.JsonPayload}");
-            while (_visible.Count > 48)
-            {
-                _visible.RemoveAt(0);
-            }
+            string src = string.IsNullOrWhiteSpace(value: cmd.SourceTag) ? "" : $" [{cmd.SourceTag}]";
+            _visible.Add(item: $"{cmd.CommandTypeId}{src}: {cmd.JsonPayload}");
+            while (_visible.Count > 48) _visible.RemoveAt(index: 0);
 
             _overlayLinesDirty = true;
         }
 
         private void OnGUI()
         {
-            if (!showGui)
-            {
-                return;
-            }
+            if (!showGui) return;
 
             const float w = 520f;
-            GUI.Box(new Rect(10, 10, w, 220), "CoreAI - live log (MVP)");
-            GUI.Label(new Rect(20, 35, w - 20, 200), BuildOverlayText());
+            GUI.Box(position: new Rect(x: 10, y: 10, width: w, height: 220), text: "CoreAI - live log (MVP)");
+            GUI.Label(position: new Rect(x: 20, y: 35, width: w - 20, height: 200), text: BuildOverlayText());
         }
 
         /// <summary>
@@ -91,14 +85,11 @@ namespace CoreAI.Presentation.AiDashboard
             bool allowCreator = activePermissions != null && activePermissions.AllowCreator;
             bool allowAnalyzer = activePermissions != null && activePermissions.AllowAnalyzer;
             bool allowCoreMechanic = activePermissions != null && activePermissions.AllowCoreMechanic;
-            bool permissionsChanged = !ReferenceEquals(activePermissions, _overlayPermissions) ||
+            bool permissionsChanged = !ReferenceEquals(objA: activePermissions, objB: _overlayPermissions) ||
                                       allowCreator != _overlayAllowCreator ||
                                       allowAnalyzer != _overlayAllowAnalyzer ||
                                       allowCoreMechanic != _overlayAllowCoreMechanic;
-            if (!_overlayLinesDirty && !permissionsChanged)
-            {
-                return _overlayText;
-            }
+            if (!_overlayLinesDirty && !permissionsChanged) return _overlayText;
 
             _overlayPermissions = activePermissions;
             _overlayAllowCreator = allowCreator;
@@ -109,15 +100,10 @@ namespace CoreAI.Presentation.AiDashboard
             StringBuilder sb = _overlayScratch;
             sb.Clear();
             if (activePermissions != null)
-            {
                 sb.AppendLine(
-                    $"AI perms: C={allowCreator} A={allowAnalyzer} M={allowCoreMechanic}");
-            }
+                    value: $"AI perms: C={allowCreator} A={allowAnalyzer} M={allowCoreMechanic}");
 
-            foreach (string line in _visible)
-            {
-                sb.AppendLine(line);
-            }
+            foreach (string line in _visible) sb.AppendLine(value: line);
 
             _overlayText = sb.ToString();
             return _overlayText;

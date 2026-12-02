@@ -44,7 +44,7 @@ namespace CoreAI.Crafting
         {
             return new CompatibilityRule
             {
-                Elements = new List<string>(elements),
+                Elements = new List<string>(collection: elements),
                 Score = score,
                 Reason = reason
             };

@@ -11,21 +11,18 @@ namespace CoreAI.Tests.PlayMode
     /// completion ended, so a gate can report why a turn failed even when the orchestrator swallowed the
     /// client's exception.
     /// <para>
-    /// Only <see cref="CompleteAsync"/> and <see cref="SetTools"/> are forwarded: streaming falls back to the
-    /// interface default over <see cref="CompleteAsync"/>, and the native tool-calling flags keep their
-    /// interface defaults, which is the behaviour the live fixtures using it were written against.
+    /// Only <see cref="CompleteAsync"/> and <see cref="SetTools"/> change the call path: streaming falls back to the
+    /// interface default over <see cref="CompleteAsync"/>. Capability queries are forwarded so the orchestrator sees
+    /// the same native-tool and window behaviour as with the production decorators.
     /// </para>
     /// </summary>
     internal sealed class LiveCapturingLlmClient : ILlmClient
     {
-        // TODO: decide whether to forward SupportsNativeToolCalling*/ResolveContextWindowTokensForRole; the
-        // defaults make the orchestrator add the text tool contract even when the inner client calls tools
-        // natively, which differs from production decorators that forward them.
         private readonly ILlmClient _inner;
 
         public LiveCapturingLlmClient(ILlmClient inner)
         {
-            _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+            _inner = inner ?? throw new ArgumentNullException(paramName: nameof(inner));
         }
 
         public string LastSystemPrompt { get; private set; }
@@ -63,7 +60,7 @@ namespace CoreAI.Tests.PlayMode
             LastException = null;
             try
             {
-                LastResult = await _inner.CompleteAsync(request, cancellationToken);
+                LastResult = await _inner.CompleteAsync(request: request, cancellationToken: cancellationToken);
                 return LastResult;
             }
             catch (Exception ex)
@@ -77,19 +74,48 @@ namespace CoreAI.Tests.PlayMode
         /// <summary>How the last completion ended, for assertion messages.</summary>
         public string DescribeLastOutcome()
         {
-            if (LastResult != null)
-            {
-                return $"{LastResult.ErrorCode} {LastResult.Error}";
-            }
+            if (LastResult != null) return $"{LastResult.ErrorCode} {LastResult.Error}";
 
             return LastException != null
                 ? $"the client threw {LastException.GetBaseException().Message}"
                 : "no completion was captured";
         }
 
+        /// <inheritdoc />
+        public bool SupportsNativeToolCalling => _inner.SupportsNativeToolCalling;
+
+        /// <inheritdoc />
+        public bool SupportsSubAgentTokenBudget => _inner.SupportsSubAgentTokenBudget;
+
+        /// <inheritdoc />
+        public void ResolveRequestSettings(LlmCompletionRequest request)
+        {
+            _inner.ResolveRequestSettings(request: request);
+        }
+
+        /// <inheritdoc />
+        public bool SupportsNativeToolCallingForRole(string agentRoleId)
+        {
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId);
+        }
+
+        /// <inheritdoc />
+        public bool SupportsNativeToolCallingForRole(string agentRoleId, string routingProfileId)
+        {
+            return _inner.SupportsNativeToolCallingForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
+        }
+
+        /// <inheritdoc />
+        public int? ResolveContextWindowTokensForRole(string agentRoleId, string routingProfileId)
+        {
+            return _inner.ResolveContextWindowTokensForRole(agentRoleId: agentRoleId,
+                routingProfileId: routingProfileId);
+        }
+
         public void SetTools(IReadOnlyList<ILlmTool> tools)
         {
-            _inner.SetTools(tools);
+            _inner.SetTools(tools: tools);
         }
     }
 }

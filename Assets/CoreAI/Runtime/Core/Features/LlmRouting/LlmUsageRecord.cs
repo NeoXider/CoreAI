@@ -47,10 +47,7 @@ namespace CoreAI.Ai
         /// <summary>Adds usage counts from another record into this record.</summary>
         public void Add(LlmUsageRecord other)
         {
-            if (other == null)
-            {
-                return;
-            }
+            if (other == null) return;
 
             PromptTokens += other.PromptTokens;
             CompletionTokens += other.CompletionTokens;

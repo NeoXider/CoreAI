@@ -36,7 +36,7 @@ namespace CoreAI.Ai
         public string TopicId { get; }
 
         /// <summary>Default empty scope that preserves role-only memory keys.</summary>
-        public static AgentMemoryScope Empty => new("", "", "", "");
+        public static AgentMemoryScope Empty => new(tenantId: "", userId: "", sessionId: "", topicId: "");
     }
 
     /// <summary>
@@ -52,46 +52,44 @@ namespace CoreAI.Ai
         {
             if (candidate is IAgentMemoryScopeProvider provider) return provider;
             if (candidate is not IAgentMemoryScopeProviderSource source) return null;
-            bool known = source.TryGetMemoryScopeProvider(out IAgentMemoryScopeProvider exposed);
+            bool known = source.TryGetMemoryScopeProvider(provider: out IAgentMemoryScopeProvider exposed);
             if (known != (exposed != null))
-            {
-                throw new InvalidOperationException("The memory scope provider source returned an inconsistent capability.");
-            }
+                throw new InvalidOperationException(
+                    message: "The memory scope provider source returned an inconsistent capability.");
 
             return exposed;
         }
 
-        internal static ActorContext CaptureKnownActorScope(ActorContext actor, IAgentMemoryScopeProvider provider, string roleId)
+        internal static ActorContext CaptureKnownActorScope(ActorContext actor, IAgentMemoryScopeProvider provider,
+            string roleId)
         {
             actor.AssertTrusted();
             if (actor.HasBoundMemoryScope) return actor;
             // WHY: An opaque custom store may own a provider we cannot capture. Preserve its legacy
             // resolution instead of declaring an unrelated empty provider to be an immutable snapshot.
-            if (provider == null && IsEmptyScope(actor.MemoryScope)) return actor;
-            return CaptureActorScope(actor, provider, roleId);
+            if (provider == null && IsEmptyScope(scope: actor.MemoryScope)) return actor;
+            return CaptureActorScope(actor: actor, provider: provider, roleId: roleId);
         }
 
-        internal static ActorContext CaptureActorScope(ActorContext actor, IAgentMemoryScopeProvider provider, string roleId)
+        internal static ActorContext CaptureActorScope(ActorContext actor, IAgentMemoryScopeProvider provider,
+            string roleId)
         {
             if (actor.HasBoundMemoryScope) return actor;
-            AgentMemoryScope scope = IsEmptyScope(actor.MemoryScope)
-                ? ScopeFromProvider(provider, NormalizeRoleId(roleId))
+            AgentMemoryScope scope = IsEmptyScope(scope: actor.MemoryScope)
+                ? ScopeFromProvider(scopeProvider: provider, roleId: NormalizeRoleId(roleId: roleId))
                 : actor.MemoryScope;
-            return actor.BindMemoryScope(scope);
+            return actor.BindMemoryScope(scope: scope);
         }
 
         internal static string Resolve(IAgentMemoryScopeProvider scopeProvider, string roleId)
         {
-            roleId = NormalizeRoleId(roleId);
+            roleId = NormalizeRoleId(roleId: roleId);
             if (AgentMemoryScopeExecutionContext.TryGet(
-                    out AgentMemoryScope captured,
-                    out string actorId,
-                    out bool isBound))
+                    scope: out AgentMemoryScope captured,
+                    actorId: out string actorId,
+                    isBound: out bool isBound))
             {
-                if (string.IsNullOrEmpty(actorId))
-                {
-                    return Resolve(captured, roleId);
-                }
+                if (string.IsNullOrEmpty(value: actorId)) return Resolve(scope: captured, roleId: roleId);
 
                 // WHY: "local" is the anonymous single-player default that every host gets for free
                 // (CoreServicesInstaller.DefaultLocalHostIdentityProvider issues it with an EMPTY memory
@@ -100,66 +98,59 @@ namespace CoreAI.Ai
                 // unscoped bare-role file while hydration and reads outside the turn used the learner's
                 // scope-v1-* file, so a whole lesson fell out of that learner's history and the shared file
                 // silently accumulated every learner's turns. A named actor still wins - see ResolveActorId.
-                if (!isBound && IsDefaultLocalActor(actorId) && IsEmptyScope(captured))
-                {
-                    return ResolveFromProvider(scopeProvider, roleId);
-                }
+                if (!isBound && IsDefaultLocalActor(actorId: actorId) && IsEmptyScope(scope: captured))
+                    return ResolveFromProvider(scopeProvider: scopeProvider, roleId: roleId);
 
                 // WHY: a named actor takes its scope from the turn as well, and falls back to the host
                 // provider when the turn carried none. Otherwise the same class of divergence we fixed
                 // for "local" comes back: inside the turn the key was computed without a scope, outside
                 // it with the provider's scope, and one and the same memory was read under two keys.
-                AgentMemoryScope effectiveScope = !isBound && IsEmptyScope(captured)
-                    ? ScopeFromProvider(scopeProvider, roleId)
+                AgentMemoryScope effectiveScope = !isBound && IsEmptyScope(scope: captured)
+                    ? ScopeFromProvider(scopeProvider: scopeProvider, roleId: roleId)
                     : captured;
 
-                return ResolveActorId(actorId, effectiveScope, roleId);
+                return ResolveActorId(actorId: actorId, scope: effectiveScope, roleId: roleId);
             }
 
-            return ResolveFromProvider(scopeProvider, roleId);
+            return ResolveFromProvider(scopeProvider: scopeProvider, roleId: roleId);
         }
 
         private static AgentMemoryScope ScopeFromProvider(IAgentMemoryScopeProvider scopeProvider, string roleId)
         {
-            return (scopeProvider ?? new DefaultAgentMemoryScopeProvider()).GetScope(roleId);
+            return (scopeProvider ?? new DefaultAgentMemoryScopeProvider()).GetScope(roleId: roleId);
         }
 
         private static string ResolveFromProvider(IAgentMemoryScopeProvider scopeProvider, string roleId)
         {
-            return Resolve(ScopeFromProvider(scopeProvider, roleId), roleId);
+            return Resolve(scope: ScopeFromProvider(scopeProvider: scopeProvider, roleId: roleId), roleId: roleId);
         }
 
         internal static string Resolve(AgentMemoryScope scope, string roleId)
         {
-            roleId = NormalizeRoleId(roleId);
-            if (IsEmptyScope(scope))
-            {
-                return roleId;
-            }
+            roleId = NormalizeRoleId(roleId: roleId);
+            if (IsEmptyScope(scope: scope)) return roleId;
 
             // WHY: Scoped ids commonly contain account/learner PII. Persisting the old readable,
             // length-prefixed mapping exposed those ids in filenames and could collide on a
             // case-insensitive filesystem when two identities differed only by case. A full digest
             // is opaque and turns case differences into unrelated lowercase filenames.
-            StringBuilder canonical = new(128);
-            AppendCanonicalPart(canonical, scope.TenantId);
-            AppendCanonicalPart(canonical, scope.UserId);
-            AppendCanonicalPart(canonical, scope.SessionId);
-            AppendCanonicalPart(canonical, scope.TopicId);
-            AppendCanonicalPart(canonical, roleId);
-            return PrefixedDigest(ScopedKeyPrefix, ScopedKeys, canonical.ToString());
+            StringBuilder canonical = new(capacity: 128);
+            AppendCanonicalPart(sb: canonical, value: scope.TenantId);
+            AppendCanonicalPart(sb: canonical, value: scope.UserId);
+            AppendCanonicalPart(sb: canonical, value: scope.SessionId);
+            AppendCanonicalPart(sb: canonical, value: scope.TopicId);
+            AppendCanonicalPart(sb: canonical, value: roleId);
+            return PrefixedDigest(prefix: ScopedKeyPrefix, cache: ScopedKeys, canonical: canonical.ToString());
         }
 
         private static string ResolveActorId(string actorId, AgentMemoryScope scope, string roleId)
         {
-            if (IsDefaultLocalActor(actorId))
-            {
+            if (IsDefaultLocalActor(actorId: actorId))
                 // WHY: the default local actor carries no identity of its own, so the key is decided by the
                 // scope alone - an empty scope keeps the legacy bare-role file, a declared scope wins.
                 // Returning the bare role id unconditionally discarded the host's scope and merged
                 // every identity into one file.
-                return Resolve(scope, roleId);
-            }
+                return Resolve(scope: scope, roleId: roleId);
 
             // WHY: ActorContext.MemoryScope is promised to be "the tenant, user, session and topic that
             // memory persistence uses". A named actor used to DISCARD those fields: two lessons (topic)
@@ -168,18 +159,18 @@ namespace CoreAI.Ai
             // of already existing named actors without a scope are not orphaned; a non-empty one appends
             // four more parts. The length-prefixed encoding stays injective: the number of parts is
             // recovered unambiguously.
-            StringBuilder canonical = new(160);
-            AppendCanonicalPart(canonical, actorId);
-            if (!IsEmptyScope(scope))
+            StringBuilder canonical = new(capacity: 160);
+            AppendCanonicalPart(sb: canonical, value: actorId);
+            if (!IsEmptyScope(scope: scope))
             {
-                AppendCanonicalPart(canonical, scope.TenantId);
-                AppendCanonicalPart(canonical, scope.UserId);
-                AppendCanonicalPart(canonical, scope.SessionId);
-                AppendCanonicalPart(canonical, scope.TopicId);
+                AppendCanonicalPart(sb: canonical, value: scope.TenantId);
+                AppendCanonicalPart(sb: canonical, value: scope.UserId);
+                AppendCanonicalPart(sb: canonical, value: scope.SessionId);
+                AppendCanonicalPart(sb: canonical, value: scope.TopicId);
             }
 
-            AppendCanonicalPart(canonical, roleId);
-            return PrefixedDigest(ActorKeyPrefix, ActorKeys, canonical.ToString());
+            AppendCanonicalPart(sb: canonical, value: roleId);
+            return PrefixedDigest(prefix: ActorKeyPrefix, cache: ActorKeys, canonical: canonical.ToString());
         }
 
         /// <summary>
@@ -188,20 +179,21 @@ namespace CoreAI.Ai
         /// </summary>
         private static bool IsDefaultLocalActor(string actorId)
         {
-            return string.Equals(actorId, LocalActorIdentityProvider.DefaultActorId, StringComparison.Ordinal);
+            return string.Equals(a: actorId, b: LocalActorIdentityProvider.DefaultActorId,
+                comparisonType: StringComparison.Ordinal);
         }
 
         private static bool IsEmptyScope(AgentMemoryScope scope)
         {
-            return string.IsNullOrEmpty(scope.TenantId) &&
-                   string.IsNullOrEmpty(scope.UserId) &&
-                   string.IsNullOrEmpty(scope.SessionId) &&
-                   string.IsNullOrEmpty(scope.TopicId);
+            return string.IsNullOrEmpty(value: scope.TenantId) &&
+                   string.IsNullOrEmpty(value: scope.UserId) &&
+                   string.IsNullOrEmpty(value: scope.SessionId) &&
+                   string.IsNullOrEmpty(value: scope.TopicId);
         }
 
         private static string NormalizeRoleId(string roleId)
         {
-            return string.IsNullOrWhiteSpace(roleId) ? BuiltInAgentRoleIds.Creator : roleId.Trim();
+            return string.IsNullOrWhiteSpace(value: roleId) ? BuiltInAgentRoleIds.Agent : roleId.Trim();
         }
 
         /// <summary>
@@ -213,15 +205,15 @@ namespace CoreAI.Ai
         private static void AppendCanonicalPart(StringBuilder sb, string value)
         {
             string raw = value ?? "";
-            sb.Append(raw.Length).Append(':').Append(raw).Append(';');
+            sb.Append(value: raw.Length).Append(value: ':').Append(value: raw).Append(value: ';');
         }
 
         /// <summary>Upper bound on memoized keys per prefix; a table is cleared when it reaches this.</summary>
         private const int KeyCacheCapacity = 512;
 
         private static readonly object KeyCacheGate = new();
-        private static readonly Dictionary<string, string> ScopedKeys = new(StringComparer.Ordinal);
-        private static readonly Dictionary<string, string> ActorKeys = new(StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> ScopedKeys = new(comparer: StringComparer.Ordinal);
+        private static readonly Dictionary<string, string> ActorKeys = new(comparer: StringComparer.Ordinal);
 
         /// <summary>
         /// <c>prefix + SHA-256 hex of the canonical tuple</c>, memoized by the tuple text.
@@ -238,21 +230,15 @@ namespace CoreAI.Ai
         {
             lock (KeyCacheGate)
             {
-                if (cache.TryGetValue(canonical, out string cached))
-                {
-                    return cached;
-                }
+                if (cache.TryGetValue(key: canonical, value: out string cached)) return cached;
             }
 
-            string key = prefix + ComputeSha256Hex(canonical);
+            string key = prefix + ComputeSha256Hex(value: canonical);
             lock (KeyCacheGate)
             {
-                if (cache.Count >= KeyCacheCapacity)
-                {
-                    cache.Clear();
-                }
+                if (cache.Count >= KeyCacheCapacity) cache.Clear();
 
-                cache[canonical] = key;
+                cache[key: canonical] = key;
             }
 
             return key;
@@ -261,7 +247,9 @@ namespace CoreAI.Ai
         private static string ComputeSha256Hex(string value)
         {
             using SHA256 sha = SHA256.Create();
-            return CoreAI.Audit.AuditHash.ByteArrayToHex(sha.ComputeHash(new UTF8Encoding(false, true).GetBytes(value)));
+            return Audit.AuditHash.ByteArrayToHex(bytes: sha.ComputeHash(
+                buffer: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true)
+                    .GetBytes(s: value)));
         }
     }
 
@@ -284,26 +272,28 @@ namespace CoreAI.Ai
         /// <exception cref="InvalidOperationException">The context was not issued by an identity provider.</exception>
         public static IDisposable Enter(ActorContext actorContext)
         {
-            return AgentMemoryScopeExecutionContext.Push(actorContext);
+            return AgentMemoryScopeExecutionContext.Push(actorContext: actorContext);
         }
 
         /// <summary>Captures the actor's effective durable scope once for subsequent turns and history operations.</summary>
-        public static ActorContext Bind(ActorContext actorContext, IAgentMemoryScopeProvider scopeProvider, string roleId)
+        public static ActorContext Bind(ActorContext actorContext, IAgentMemoryScopeProvider scopeProvider,
+            string roleId)
         {
             actorContext.AssertTrusted();
-            return AgentMemoryScopeKey.CaptureActorScope(actorContext, scopeProvider, roleId);
+            return AgentMemoryScopeKey.CaptureActorScope(actor: actorContext, provider: scopeProvider, roleId: roleId);
         }
 
         /// <summary>Enters one immutable actor/provider binding for out-of-turn history operations.</summary>
-        public static IDisposable Enter(ActorContext actorContext, IAgentMemoryScopeProvider scopeProvider, string roleId)
+        public static IDisposable Enter(ActorContext actorContext, IAgentMemoryScopeProvider scopeProvider,
+            string roleId)
         {
-            return Enter(Bind(actorContext, scopeProvider, roleId));
+            return Enter(actorContext: Bind(actorContext: actorContext, scopeProvider: scopeProvider, roleId: roleId));
         }
 
         /// <summary>Makes <paramref name="scope"/> current for memory until <c>Dispose()</c> (no actor).</summary>
         public static IDisposable Enter(AgentMemoryScope scope)
         {
-            return AgentMemoryScopeExecutionContext.Push(scope);
+            return AgentMemoryScopeExecutionContext.Push(scope: scope);
         }
     }
 
@@ -317,23 +307,24 @@ namespace CoreAI.Ai
         internal static IDisposable Push(AgentMemoryScope scope)
         {
             Frame previous = Current.Value;
-            Frame frame = new(scope, "", true);
+            Frame frame = new(scope: scope, actorId: "", isBound: true);
             Current.Value = frame;
-            return new Lease(frame, previous);
+            return new Lease(owned: frame, previous: previous);
         }
 
         internal static IDisposable Push(ActorContext actorContext)
         {
             actorContext.AssertTrusted();
             Frame previous = Current.Value;
-            Frame frame = new(actorContext.MemoryScope, actorContext.ActorId, actorContext.HasBoundMemoryScope);
+            Frame frame = new(scope: actorContext.MemoryScope, actorId: actorContext.ActorId,
+                isBound: actorContext.HasBoundMemoryScope);
             Current.Value = frame;
-            return new Lease(frame, previous);
+            return new Lease(owned: frame, previous: previous);
         }
 
         internal static bool TryGet(out AgentMemoryScope scope, out string actorId)
         {
-            return TryGet(out scope, out actorId, out _);
+            return TryGet(scope: out scope, actorId: out actorId, isBound: out _);
         }
 
         internal static bool TryGet(out AgentMemoryScope scope, out string actorId, out bool isBound)
@@ -381,15 +372,9 @@ namespace CoreAI.Ai
 
             public void Dispose()
             {
-                if (Interlocked.Exchange(ref _disposed, 1) != 0)
-                {
-                    return;
-                }
+                if (Interlocked.Exchange(location1: ref _disposed, value: 1) != 0) return;
 
-                if (ReferenceEquals(Current.Value, _owned))
-                {
-                    Current.Value = _previous;
-                }
+                if (ReferenceEquals(objA: Current.Value, objB: _owned)) Current.Value = _previous;
             }
         }
     }

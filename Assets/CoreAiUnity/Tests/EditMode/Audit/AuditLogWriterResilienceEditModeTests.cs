@@ -18,7 +18,7 @@ using UnityEngine.TestTools;
 
 namespace CoreAI.Tests.EditMode.Audit
 {
-    [Category("Audit")]
+    [Category(name: "Audit")]
 #if !UNITY_5_3_OR_NEWER
     // WHY: Portable NUnit supports this attribute; Unity's stripped NUnit runs EditMode tests sequentially.
     [NonParallelizable]
@@ -32,9 +32,9 @@ namespace CoreAI.Tests.EditMode.Audit
         [SetUp]
         public void SetUp()
         {
-            _folder = Path.Combine(Application.temporaryCachePath,
-                "AuditResilience_" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(_folder);
+            _folder = Path.Combine(path1: Application.temporaryCachePath,
+                path2: "AuditResilience_" + Guid.NewGuid().ToString(format: "N"));
+            Directory.CreateDirectory(path: _folder);
         }
 
         [TearDown]
@@ -52,208 +52,220 @@ namespace CoreAI.Tests.EditMode.Audit
             RestoreRememberedQuarantines();
             _writers.Clear();
             _recoveryBackups.Clear();
-            if (Directory.Exists(_folder))
-            {
-                Directory.Delete(_folder, true);
-            }
+            if (Directory.Exists(path: _folder)) Directory.Delete(path: _folder, recursive: true);
         }
 
         [Test]
         public void LockedFileBeforeAppend_RequeuesWithoutQuarantine_ThenRetriesAfterUnlock()
         {
-            AuditLogWriter writer = CreateWriter(QuietOptions());
-            writer.Record(Entry("seed"));
+            AuditLogWriter writer = CreateWriter(options: QuietOptions());
+            writer.Record(entry: Entry(trace: "seed"));
             writer.FlushForTesting();
-            byte[] original = File.ReadAllBytes(writer.FilePath);
+            byte[] original = File.ReadAllBytes(path: writer.FilePath);
             int rollbackAttempts = 0;
-            writer.BeforeRollbackForTesting = () => Interlocked.Increment(ref rollbackAttempts);
-            using (FileStream locked = new(writer.FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            writer.BeforeRollbackForTesting = () => Interlocked.Increment(location: ref rollbackAttempts);
+            using (FileStream locked = new(path: writer.FilePath, mode: FileMode.Open, access: FileAccess.Read,
+                       share: FileShare.Read))
             {
-                writer.Record(Entry("first"));
-                writer.Record(Entry("second"));
-                writer.FlushForTesting(false);
-                Assert.Greater(writer.PendingDiagnosticCount, 0,
-                    "The locked append must exercise the real pre-write failure path.");
-                CollectionAssert.AreEqual(original, File.ReadAllBytes(writer.FilePath));
-                using AuditPathStateRegistry.Lease operation = AuditPathStateRegistry.TryAcquireExisting(writer.FilePath);
+                writer.Record(entry: Entry(trace: "first"));
+                writer.Record(entry: Entry(trace: "second"));
+                writer.FlushForTesting(drainDiagnostics: false);
+                Assert.Greater(arg1: writer.PendingDiagnosticCount, arg2: 0,
+                    message: "The locked append must exercise the real pre-write failure path.");
+                CollectionAssert.AreEqual(expected: original, actual: File.ReadAllBytes(path: writer.FilePath));
+                using AuditPathStateRegistry.Lease operation =
+                    AuditPathStateRegistry.TryAcquireExisting(path: writer.FilePath);
                 lock (operation.SharedState.Gate)
                 {
-                    Assert.IsFalse(operation.SharedState.Quarantined);
+                    Assert.IsFalse(condition: operation.SharedState.Quarantined);
                 }
 
-                Assert.AreEqual(0, rollbackAttempts, "An append that never attempted a write needs no rollback.");
+                Assert.AreEqual(expected: 0, actual: rollbackAttempts,
+                    message: "An append that never attempted a write needs no rollback.");
             }
 
             writer.BeforeRollbackForTesting = null;
             writer.FlushForTesting();
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(writer.FilePath);
-            CollectionAssert.AreEqual(new[] { "seed", "first", "second" },
-                entries.Select(entry => entry.TraceId).ToArray());
-            CollectionAssert.AreEqual(new long[] { 1, 2, 3 }, entries.Select(entry => entry.Seq).ToArray());
-            AssertVerified(writer.FilePath);
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: writer.FilePath);
+            CollectionAssert.AreEqual(expected: new[] { "seed", "first", "second" },
+                actual: entries.Select(entry => entry.TraceId).ToArray());
+            CollectionAssert.AreEqual(expected: new long[] { 1, 2, 3 },
+                actual: entries.Select(entry => entry.Seq).ToArray());
+            AssertVerified(path: writer.FilePath);
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void PartialAppend_RollsBackExactBytesIncludingMissingNewline_ThenRetriesOnce(bool removeNewline)
         {
-            AuditLogWriter writer = CreateWriter(QuietOptions());
-            writer.Record(Entry("seed"));
+            AuditLogWriter writer = CreateWriter(options: QuietOptions());
+            writer.Record(entry: Entry(trace: "seed"));
             writer.FlushForTesting();
-            byte[] original = File.ReadAllBytes(writer.FilePath);
+            byte[] original = File.ReadAllBytes(path: writer.FilePath);
             if (removeNewline)
             {
                 int length = original.Length;
-                while (length > 0 && (original[length - 1] == '\r' || original[length - 1] == '\n'))
-                {
-                    length--;
-                }
+                while (length > 0 && (original[length - 1] == '\r' || original[length - 1] == '\n')) length--;
 
-                Array.Resize(ref original, length);
-                File.WriteAllBytes(writer.FilePath, original);
+                Array.Resize(array: ref original, newSize: length);
+                File.WriteAllBytes(path: writer.FilePath, bytes: original);
             }
 
             long persistedLength = 0;
             writer.AfterFirstLineFlushedForTesting = () =>
             {
-                Interlocked.Exchange(ref persistedLength, new FileInfo(writer.FilePath).Length);
-                throw new IOException("Partial append fault.");
+                Interlocked.Exchange(location1: ref persistedLength,
+                    value: new FileInfo(fileName: writer.FilePath).Length);
+                throw new IOException(message: "Partial append fault.");
             };
-            writer.Record(Entry("first"));
-            writer.Record(Entry("second"));
-            writer.FlushForTesting(false);
-            using (AuditPathStateRegistry.Lease operation = AuditPathStateRegistry.TryAcquireExisting(writer.FilePath))
+            writer.Record(entry: Entry(trace: "first"));
+            writer.Record(entry: Entry(trace: "second"));
+            writer.FlushForTesting(drainDiagnostics: false);
+            using (AuditPathStateRegistry.Lease operation =
+                   AuditPathStateRegistry.TryAcquireExisting(path: writer.FilePath))
             {
                 lock (operation.SharedState.Gate)
                 {
-                    Assert.Greater(Interlocked.Read(ref persistedLength), original.Length,
-                        "The fault must occur after an actual persisted prefix, not before the write.");
-                    CollectionAssert.AreEqual(original, File.ReadAllBytes(writer.FilePath));
-                    Assert.IsFalse(operation.SharedState.Quarantined);
+                    Assert.Greater(arg1: Interlocked.Read(location: ref persistedLength), arg2: original.Length,
+                        message: "The fault must occur after an actual persisted prefix, not before the write.");
+                    CollectionAssert.AreEqual(expected: original, actual: File.ReadAllBytes(path: writer.FilePath));
+                    Assert.IsFalse(condition: operation.SharedState.Quarantined);
                     writer.AfterFirstLineFlushedForTesting = null;
                 }
             }
 
             writer.FlushForTesting();
-            CollectionAssert.AreEqual(new[] { "seed", "first", "second" },
-                AuditLogVerifier.ReadAll(writer.FilePath).Select(entry => entry.TraceId).ToArray());
-            AssertVerified(writer.FilePath);
+            CollectionAssert.AreEqual(expected: new[] { "seed", "first", "second" },
+                actual: AuditLogVerifier.ReadAll(filePath: writer.FilePath).Select(entry => entry.TraceId).ToArray());
+            AssertVerified(path: writer.FilePath);
             writer.Dispose();
-            AuditLogWriter resumed = CreateWriter(QuietOptions());
-            resumed.Record(Entry("reopened"));
+            AuditLogWriter resumed = CreateWriter(options: QuietOptions());
+            resumed.Record(entry: Entry(trace: "reopened"));
             resumed.FlushForTesting();
-            CollectionAssert.AreEqual(new long[] { 1, 2, 3, 4 },
-                AuditLogVerifier.ReadAll(resumed.FilePath).Select(entry => entry.Seq).ToArray());
-            AssertVerified(resumed.FilePath);
+            CollectionAssert.AreEqual(expected: new long[] { 1, 2, 3, 4 },
+                actual: AuditLogVerifier.ReadAll(filePath: resumed.FilePath).Select(entry => entry.Seq).ToArray());
+            AssertVerified(path: resumed.FilePath);
         }
 
         [Test]
         public void PartialRotationMarkerAppend_RollsBackBeforeSharedWriterRetries()
         {
-            AuditLogWriter writer = CreateWriter(QuietOptions());
-            AuditLogWriter peer = CreateWriter(QuietOptions());
-            writer.Record(Entry("seed"));
+            AuditLogWriter writer = CreateWriter(options: QuietOptions());
+            AuditLogWriter peer = CreateWriter(options: QuietOptions());
+            writer.Record(entry: Entry(trace: "seed"));
             writer.FlushForTesting();
-            byte[] original = File.ReadAllBytes(writer.FilePath);
-            writer.AfterFirstLineFlushedForTesting = () => throw new IOException("Partial marker fault.");
+            byte[] original = File.ReadAllBytes(path: writer.FilePath);
+            writer.AfterFirstLineFlushedForTesting = () => throw new IOException(message: "Partial marker fault.");
             Assert.Catch(() => writer.RotateForTesting());
-            CollectionAssert.AreEqual(original, File.ReadAllBytes(writer.FilePath));
+            CollectionAssert.AreEqual(expected: original, actual: File.ReadAllBytes(path: writer.FilePath));
             writer.AfterFirstLineFlushedForTesting = null;
             peer.RotateForTesting();
-            peer.Record(Entry("after-rotation"));
+            peer.Record(entry: Entry(trace: "after-rotation"));
             peer.FlushForTesting();
-            string rotated = Path.Combine(_folder, "audit_0001.jsonl");
-            Assert.AreEqual(1, AuditLogVerifier.ReadAll(rotated)
+            string rotated = Path.Combine(path1: _folder, path2: "audit_0001.jsonl");
+            Assert.AreEqual(expected: 1, actual: AuditLogVerifier.ReadAll(filePath: rotated)
                 .Count(entry => entry.Kind == AuditEntryKind.RotationMarker));
-            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(new[] { rotated, peer.FilePath });
-            Assert.IsTrue(result.Ok, result.Error);
+            AuditVerifyResult result =
+                AuditLogVerifier.VerifyChainedSet(filePathsInChronologicalOrder: new[] { rotated, peer.FilePath });
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
 
         [Test]
         public void RollbackFailure_QuarantinesPeersAndNewWriters_UntilExactVerifiedRepair()
         {
             int baseline = AuditPathStateRegistry.Count;
-            AuditLogWriter writer = CreateWriter(QuietOptions());
-            AuditLogWriter peer = CreateWriter(QuietOptions());
-            writer.Record(Entry("seed"));
+            AuditLogWriter writer = CreateWriter(options: QuietOptions());
+            AuditLogWriter peer = CreateWriter(options: QuietOptions());
+            writer.Record(entry: Entry(trace: "seed"));
             writer.FlushForTesting();
-            byte[] original = RememberOriginalBytes(writer);
+            byte[] original = RememberOriginalBytes(writer: writer);
             int appendFaults = 0;
             writer.AfterFirstLineFlushedForTesting = () =>
             {
-                Interlocked.Increment(ref appendFaults);
-                throw new IOException("Partial append fault.");
+                Interlocked.Increment(location: ref appendFaults);
+                throw new IOException(message: "Partial append fault.");
             };
-            writer.BeforeRollbackForTesting = () => throw new IOException("Rollback fault.");
-            writer.Record(Entry("first"));
-            writer.Record(Entry("second"));
-            writer.FlushForTesting(false);
-            byte[] partial = File.ReadAllBytes(writer.FilePath);
-            Assert.Greater(partial.Length, original.Length);
-            peer.Record(Entry("peer"));
-            peer.FlushForTesting(false);
-            writer.FlushForTesting(false);
+            writer.BeforeRollbackForTesting = () => throw new IOException(message: "Rollback fault.");
+            writer.Record(entry: Entry(trace: "first"));
+            writer.Record(entry: Entry(trace: "second"));
+            writer.FlushForTesting(drainDiagnostics: false);
+            byte[] partial = File.ReadAllBytes(path: writer.FilePath);
+            Assert.Greater(arg1: partial.Length, arg2: original.Length);
+            peer.Record(entry: Entry(trace: "peer"));
+            peer.FlushForTesting(drainDiagnostics: false);
+            writer.FlushForTesting(drainDiagnostics: false);
             Assert.Catch<InvalidOperationException>(() => peer.RotateForTesting());
-            Assert.Catch<InvalidOperationException>(() => new AuditLogWriter(_folder, QuietOptions()));
-            CollectionAssert.AreEqual(partial, File.ReadAllBytes(writer.FilePath));
-            Assert.AreEqual(1, appendFaults, "Quarantine must prevent further append attempts.");
-            Assert.AreEqual(baseline + 1, AuditPathStateRegistry.Count);
+            Assert.Catch<InvalidOperationException>(() => new AuditLogWriter(folder: _folder, options: QuietOptions()));
+            CollectionAssert.AreEqual(expected: partial, actual: File.ReadAllBytes(path: writer.FilePath));
+            Assert.AreEqual(expected: 1, actual: appendFaults,
+                message: "Quarantine must prevent further append attempts.");
+            Assert.AreEqual(expected: baseline + 1, actual: AuditPathStateRegistry.Count);
 
 #if !UNITY_WEBGL
             bool recoveredOnWorker = false;
             string workerError = "";
-            Assert.IsTrue(Task.Run(() => recoveredOnWorker = AuditLogWriter.TryRecoverQuarantinedPath(_folder, out workerError))
+            Assert.IsTrue(Task.Run(() => recoveredOnWorker =
+ AuditLogWriter.TryRecoverQuarantinedPath(_folder, out workerError))
                 .Wait(TimeSpan.FromSeconds(5)));
             Assert.IsFalse(recoveredOnWorker);
             StringAssert.Contains("main thread", workerError);
             CollectionAssert.AreEqual(partial, File.ReadAllBytes(writer.FilePath));
 #endif
 
-            Assert.IsFalse(AuditLogWriter.TryRecoverQuarantinedPath(_folder, out string lengthError));
-            StringAssert.Contains("Partial append fault.", lengthError);
-            StringAssert.Contains("Rollback fault.", lengthError);
-            CollectionAssert.AreEqual(partial, File.ReadAllBytes(writer.FilePath));
+            Assert.IsFalse(
+                condition: AuditLogWriter.TryRecoverQuarantinedPath(folder: _folder, error: out string lengthError));
+            StringAssert.Contains(expected: "Partial append fault.", actual: lengthError);
+            StringAssert.Contains(expected: "Rollback fault.", actual: lengthError);
+            CollectionAssert.AreEqual(expected: partial, actual: File.ReadAllBytes(path: writer.FilePath));
 
             byte[] corrupt = (byte[])original.Clone();
-            int seedOffset = Encoding.UTF8.GetString(corrupt).IndexOf("seed", StringComparison.Ordinal);
-            Assert.GreaterOrEqual(seedOffset, 0);
+            int seedOffset = Encoding.UTF8.GetString(bytes: corrupt)
+                .IndexOf(value: "seed", comparisonType: StringComparison.Ordinal);
+            Assert.GreaterOrEqual(arg1: seedOffset, arg2: 0);
             corrupt[seedOffset] = (byte)'f';
-            File.WriteAllBytes(writer.FilePath, corrupt);
-            Assert.IsFalse(AuditLogWriter.TryRecoverQuarantinedPath(_folder, out string corruptError));
-            StringAssert.Contains("verification failed", corruptError);
-            CollectionAssert.AreEqual(corrupt, File.ReadAllBytes(writer.FilePath));
+            File.WriteAllBytes(path: writer.FilePath, bytes: corrupt);
+            Assert.IsFalse(
+                condition: AuditLogWriter.TryRecoverQuarantinedPath(folder: _folder, error: out string corruptError));
+            StringAssert.Contains(expected: "verification failed", actual: corruptError);
+            CollectionAssert.AreEqual(expected: corrupt, actual: File.ReadAllBytes(path: writer.FilePath));
 
-            byte[] alternate = AlternateValidSeed(original);
-            Assert.AreEqual(original.Length, alternate.Length);
-            File.WriteAllBytes(writer.FilePath, alternate);
-            AssertVerified(writer.FilePath);
-            Assert.IsFalse(AuditLogWriter.TryRecoverQuarantinedPath(_folder, out string headError));
-            StringAssert.Contains("saved pre-append sequence and hash", headError);
-            CollectionAssert.AreEqual(alternate, File.ReadAllBytes(writer.FilePath));
+            byte[] alternate = AlternateValidSeed(originalBytes: original);
+            Assert.AreEqual(expected: original.Length, actual: alternate.Length);
+            File.WriteAllBytes(path: writer.FilePath, bytes: alternate);
+            AssertVerified(path: writer.FilePath);
+            Assert.IsFalse(
+                condition: AuditLogWriter.TryRecoverQuarantinedPath(folder: _folder, error: out string headError));
+            StringAssert.Contains(expected: "saved pre-append sequence and hash", actual: headError);
+            CollectionAssert.AreEqual(expected: alternate, actual: File.ReadAllBytes(path: writer.FilePath));
 
-            File.WriteAllBytes(writer.FilePath, original);
+            File.WriteAllBytes(path: writer.FilePath, bytes: original);
             writer.AfterFirstLineFlushedForTesting = null;
             writer.BeforeRollbackForTesting = null;
-            using (AuditPathStateRegistry.Lease operation = AuditPathStateRegistry.TryAcquireExisting(writer.FilePath))
+            using (AuditPathStateRegistry.Lease operation =
+                   AuditPathStateRegistry.TryAcquireExisting(path: writer.FilePath))
             {
                 lock (operation.SharedState.Gate)
                 {
-                    Assert.IsTrue(AuditLogWriter.TryRecoverQuarantinedPath(_folder, out string error), error);
-                    CollectionAssert.AreEqual(original, File.ReadAllBytes(writer.FilePath));
+                    Assert.IsTrue(
+                        condition: AuditLogWriter.TryRecoverQuarantinedPath(folder: _folder, error: out string error),
+                        message: error);
+                    CollectionAssert.AreEqual(expected: original, actual: File.ReadAllBytes(path: writer.FilePath));
                 }
             }
+
             writer.FlushForTesting();
             peer.FlushForTesting();
-            AuditLogWriter replacement = CreateWriter(QuietOptions());
-            replacement.Record(Entry("replacement"));
+            AuditLogWriter replacement = CreateWriter(options: QuietOptions());
+            replacement.Record(entry: Entry(trace: "replacement"));
             replacement.FlushForTesting();
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(writer.FilePath);
-            CollectionAssert.AreEquivalent(new[] { "seed", "first", "second", "peer", "replacement" },
-                entries.Select(entry => entry.TraceId).ToArray());
-            Assert.Less(entries.FindIndex(entry => entry.TraceId == "first"),
-                entries.FindIndex(entry => entry.TraceId == "second"));
-            CollectionAssert.AreEqual(new long[] { 1, 2, 3, 4, 5 }, entries.Select(entry => entry.Seq).ToArray());
-            AssertVerified(writer.FilePath);
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: writer.FilePath);
+            CollectionAssert.AreEquivalent(expected: new[] { "seed", "first", "second", "peer", "replacement" },
+                actual: entries.Select(entry => entry.TraceId).ToArray());
+            Assert.Less(arg1: entries.FindIndex(entry => entry.TraceId == "first"),
+                arg2: entries.FindIndex(entry => entry.TraceId == "second"));
+            CollectionAssert.AreEqual(expected: new long[] { 1, 2, 3, 4, 5 },
+                actual: entries.Select(entry => entry.Seq).ToArray());
+            AssertVerified(path: writer.FilePath);
         }
 
         [Test]
@@ -266,84 +278,82 @@ namespace CoreAI.Tests.EditMode.Audit
             {
                 for (int i = 0; i < 2; i++)
                 {
-                    string folder = Path.Combine(_folder, "quarantine-" + i);
-                    AuditLogWriter writer = new(folder, QuietOptions());
-                    _writers.Add(writer);
-                    RememberOriginalBytes(writer);
-                    writer.AfterFirstLineFlushedForTesting = () => throw new IOException("Partial append fault.");
-                    writer.BeforeRollbackForTesting = () => throw new IOException("Rollback fault.");
-                    writer.Record(Entry("quarantined"));
-                    writer.FlushForTesting(false);
+                    string folder = Path.Combine(path1: _folder, path2: "quarantine-" + i);
+                    AuditLogWriter writer = new(folder: folder, options: QuietOptions());
+                    _writers.Add(item: writer);
+                    RememberOriginalBytes(writer: writer);
+                    writer.AfterFirstLineFlushedForTesting =
+                        () => throw new IOException(message: "Partial append fault.");
+                    writer.BeforeRollbackForTesting = () => throw new IOException(message: "Rollback fault.");
+                    writer.Record(entry: Entry(trace: "quarantined"));
+                    writer.FlushForTesting(drainDiagnostics: false);
                     writer.Dispose();
-                    Assert.Catch<InvalidOperationException>(() => new AuditLogWriter(folder, QuietOptions()));
+                    Assert.Catch<InvalidOperationException>(() =>
+                        new AuditLogWriter(folder: folder, options: QuietOptions()));
                 }
 
-                Assert.AreEqual(baseline + 2, AuditPathStateRegistry.Count);
+                Assert.AreEqual(expected: baseline + 2, actual: AuditPathStateRegistry.Count);
                 Assert.Throws<ArgumentOutOfRangeException>(() => AuditLogWriter.SharedPathCapacity = 0);
                 Assert.Throws<InvalidOperationException>(() => AuditLogWriter.SharedPathCapacity = baseline + 1);
-                string overflowFolder = Path.Combine(_folder, "over-capacity");
-                Assert.Throws<InvalidOperationException>(() => new AuditLogWriter(overflowFolder, QuietOptions()));
-                Assert.IsFalse(Directory.Exists(overflowFolder));
-                Assert.AreEqual(baseline + 2, AuditPathStateRegistry.Count);
+                string overflowFolder = Path.Combine(path1: _folder, path2: "over-capacity");
+                Assert.Throws<InvalidOperationException>(() =>
+                    new AuditLogWriter(folder: overflowFolder, options: QuietOptions()));
+                Assert.IsFalse(condition: Directory.Exists(path: overflowFolder));
+                Assert.AreEqual(expected: baseline + 2, actual: AuditPathStateRegistry.Count);
                 RestoreRememberedQuarantines();
-                Assert.AreEqual(baseline, AuditPathStateRegistry.Count);
+                Assert.AreEqual(expected: baseline, actual: AuditPathStateRegistry.Count);
             }
             finally
             {
-                foreach (AuditLogWriter writer in _writers)
-                {
-                    writer.Dispose();
-                }
+                foreach (AuditLogWriter writer in _writers) writer.Dispose();
 
                 RestoreRememberedQuarantines();
                 AuditLogWriter.SharedPathCapacity = previousCapacity;
             }
         }
 
-        [TestCase(false)]
-        [TestCase(true)]
+        [TestCase(arg: false)]
+        [TestCase(arg: true)]
         public void PersistenceArmingRefusalAfterCommit_DoesNotReplayAppendOrRotation(bool throwOnCheck)
         {
-            AuditLogWriter writer = CreateWriter(QuietOptions());
+            AuditLogWriter writer = CreateWriter(options: QuietOptions());
             writer.PersistenceArmedForTesting = () =>
             {
-                if (throwOnCheck)
-                {
-                    throw new IOException("Persistence check fault.");
-                }
+                if (throwOnCheck) throw new IOException(message: "Persistence check fault.");
 
                 return false;
             };
-            writer.Record(Entry("first"));
-            writer.Record(Entry("second"));
-            writer.FlushForTesting(false);
-            writer.FlushForTesting(false);
+            writer.Record(entry: Entry(trace: "first"));
+            writer.Record(entry: Entry(trace: "second"));
+            writer.FlushForTesting(drainDiagnostics: false);
+            writer.FlushForTesting(drainDiagnostics: false);
             writer.RotateForTesting();
-            writer.Record(Entry("third"));
-            writer.FlushForTesting(false);
-            writer.FlushForTesting(false);
-            Assert.Greater(writer.PendingDiagnosticCount, 0);
-            string rotated = Path.Combine(_folder, "audit_0001.jsonl");
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(rotated);
-            entries.AddRange(AuditLogVerifier.ReadAll(writer.FilePath));
-            CollectionAssert.AreEqual(new[] { "first", "second", "third" },
-                entries.Where(entry => entry.Kind == AuditEntryKind.ToolCall)
+            writer.Record(entry: Entry(trace: "third"));
+            writer.FlushForTesting(drainDiagnostics: false);
+            writer.FlushForTesting(drainDiagnostics: false);
+            Assert.Greater(arg1: writer.PendingDiagnosticCount, arg2: 0);
+            string rotated = Path.Combine(path1: _folder, path2: "audit_0001.jsonl");
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: rotated);
+            entries.AddRange(collection: AuditLogVerifier.ReadAll(filePath: writer.FilePath));
+            CollectionAssert.AreEqual(expected: new[] { "first", "second", "third" },
+                actual: entries.Where(entry => entry.Kind == AuditEntryKind.ToolCall)
                     .Select(entry => entry.TraceId).ToArray());
-            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(new[] { rotated, writer.FilePath });
-            Assert.IsTrue(result.Ok, result.Error);
+            AuditVerifyResult result =
+                AuditLogVerifier.VerifyChainedSet(filePathsInChronologicalOrder: new[] { rotated, writer.FilePath });
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
             writer.Dispose();
-            AuditLogWriter resumed = CreateWriter(QuietOptions());
-            resumed.Record(Entry("fourth"));
+            AuditLogWriter resumed = CreateWriter(options: QuietOptions());
+            resumed.Record(entry: Entry(trace: "fourth"));
             resumed.FlushForTesting();
-            CollectionAssert.AreEqual(new long[] { 0, 1, 2 },
-                AuditLogVerifier.ReadAll(resumed.FilePath).Select(entry => entry.Seq).ToArray());
-            AssertVerified(resumed.FilePath);
+            CollectionAssert.AreEqual(expected: new long[] { 0, 1, 2 },
+                actual: AuditLogVerifier.ReadAll(filePath: resumed.FilePath).Select(entry => entry.Seq).ToArray());
+            AssertVerified(path: resumed.FilePath);
         }
 
-        [TestCase("DiagnosticQueueCapacity")]
-        [TestCase("MaxDiagnosticsPerPump")]
-        [TestCase("MaxFileSizeBytes")]
-        [TestCase("MaxRetainedRotatedFiles")]
+        [TestCase(arg: "DiagnosticQueueCapacity")]
+        [TestCase(arg: "MaxDiagnosticsPerPump")]
+        [TestCase(arg: "MaxFileSizeBytes")]
+        [TestCase(arg: "MaxRetainedRotatedFiles")]
         public void NonpositiveOptions_RejectBeforeRetainingPath(string property)
         {
             int baseline = AuditPathStateRegistry.Count;
@@ -356,8 +366,8 @@ namespace CoreAI.Tests.EditMode.Audit
                 case "MaxRetainedRotatedFiles": options.MaxRetainedRotatedFiles = 0; break;
             }
 
-            Assert.Throws<ArgumentOutOfRangeException>(() => new AuditLogWriter(_folder, options));
-            Assert.AreEqual(baseline, AuditPathStateRegistry.Count);
+            Assert.Throws<ArgumentOutOfRangeException>(() => new AuditLogWriter(folder: _folder, options: options));
+            Assert.AreEqual(expected: baseline, actual: AuditPathStateRegistry.Count);
         }
 
         [Test]
@@ -367,36 +377,33 @@ namespace CoreAI.Tests.EditMode.Audit
             AuditLogWriterOptions options = QuietOptions();
             options.DiagnosticQueueCapacity = 3;
             options.MaxDiagnosticsPerPump = 2;
-            options.DiagnosticSink = (level, message) => delivered.Add(message);
-            AuditLogWriter writer = CreateWriter(options);
+            options.DiagnosticSink = (level, message) => delivered.Add(item: message);
+            AuditLogWriter writer = CreateWriter(options: options);
             int failures = 0;
             writer.SimulateWriteFailureForTesting = () =>
             {
-                Interlocked.Increment(ref failures);
+                Interlocked.Increment(location: ref failures);
                 return true;
             };
-            writer.Record(Entry("first"));
-            writer.Record(Entry("second"));
-            for (int i = 0; i < 64; i++)
-            {
-                writer.FlushForTesting(false);
-            }
+            writer.Record(entry: Entry(trace: "first"));
+            writer.Record(entry: Entry(trace: "second"));
+            for (int i = 0; i < 64; i++) writer.FlushForTesting(drainDiagnostics: false);
 
             writer.SimulateWriteFailureForTesting = null;
-            writer.FlushForTesting(false);
-            Assert.AreEqual(3, writer.PendingDiagnosticCount);
-            Assert.AreEqual(failures - 3, writer.DroppedDiagnosticCount);
-            Assert.IsEmpty(delivered, "File flushing must only enqueue diagnostics.");
+            writer.FlushForTesting(drainDiagnostics: false);
+            Assert.AreEqual(expected: 3, actual: writer.PendingDiagnosticCount);
+            Assert.AreEqual(expected: failures - 3, actual: writer.DroppedDiagnosticCount);
+            Assert.IsEmpty(collection: delivered, message: "File flushing must only enqueue diagnostics.");
 
-            Assert.IsTrue(writer.DiagnosticPumpForTesting.MoveNext());
-            Assert.AreEqual(2, delivered.Count);
-            Assert.AreEqual(1, writer.PendingDiagnosticCount);
+            Assert.IsTrue(condition: writer.DiagnosticPumpForTesting.MoveNext());
+            Assert.AreEqual(expected: 2, actual: delivered.Count);
+            Assert.AreEqual(expected: 1, actual: writer.PendingDiagnosticCount);
             writer.DiagnosticPumpForTesting.MoveNext();
-            Assert.AreEqual(3, delivered.Count);
-            Assert.AreEqual(0, writer.PendingDiagnosticCount);
-            CollectionAssert.AreEqual(new[] { "first", "second" },
-                AuditLogVerifier.ReadAll(writer.FilePath).Select(entry => entry.TraceId).ToArray());
-            AssertVerified(writer.FilePath);
+            Assert.AreEqual(expected: 3, actual: delivered.Count);
+            Assert.AreEqual(expected: 0, actual: writer.PendingDiagnosticCount);
+            CollectionAssert.AreEqual(expected: new[] { "first", "second" },
+                actual: AuditLogVerifier.ReadAll(filePath: writer.FilePath).Select(entry => entry.TraceId).ToArray());
+            AssertVerified(path: writer.FilePath);
         }
 
         [Test]
@@ -409,25 +416,25 @@ namespace CoreAI.Tests.EditMode.Audit
             options.MaxDiagnosticsPerPump = 2;
             options.DiagnosticSink = (level, message) =>
             {
-                delivered.Add(message);
+                delivered.Add(item: message);
                 if (message == "second")
                 {
-                    buffer.Enqueue(LogType.Warning, "reentrant");
+                    buffer.Enqueue(level: LogType.Warning, message: "reentrant");
                     buffer.Drain();
                 }
             };
-            buffer = new AuditDiagnosticBuffer(options);
-            buffer.Enqueue(LogType.Warning, "first");
-            buffer.Enqueue(LogType.Warning, "second");
-            buffer.Enqueue(LogType.Warning, "third");
-            buffer.Enqueue(LogType.Warning, "fourth");
+            buffer = new AuditDiagnosticBuffer(options: options);
+            buffer.Enqueue(level: LogType.Warning, message: "first");
+            buffer.Enqueue(level: LogType.Warning, message: "second");
+            buffer.Enqueue(level: LogType.Warning, message: "third");
+            buffer.Enqueue(level: LogType.Warning, message: "fourth");
             buffer.Drain();
 
-            CollectionAssert.AreEqual(new[] { "second", "third" }, delivered);
-            Assert.AreEqual(1, buffer.DroppedCount);
-            Assert.AreEqual(2, buffer.Count);
+            CollectionAssert.AreEqual(expected: new[] { "second", "third" }, actual: delivered);
+            Assert.AreEqual(expected: 1, actual: buffer.DroppedCount);
+            Assert.AreEqual(expected: 2, actual: buffer.Count);
             buffer.Drain();
-            CollectionAssert.AreEqual(new[] { "second", "third", "fourth", "reentrant" }, delivered);
+            CollectionAssert.AreEqual(expected: new[] { "second", "third", "fourth", "reentrant" }, actual: delivered);
             buffer.Close();
         }
 
@@ -437,24 +444,23 @@ namespace CoreAI.Tests.EditMode.Audit
             int mainThread = Thread.CurrentThread.ManagedThreadId;
             List<int> callbackThreads = new();
             AuditLogWriterOptions options = QuietOptions();
-            options.DiagnosticSink = (level, message) => callbackThreads.Add(Thread.CurrentThread.ManagedThreadId);
-            AuditLogWriter writer = CreateWriter(options);
+            options.DiagnosticSink =
+                (level, message) => callbackThreads.Add(item: Thread.CurrentThread.ManagedThreadId);
+            AuditLogWriter writer = CreateWriter(options: options);
             writer.SimulateWriteFailureForTesting = () => true;
-            writer.Record(Entry("pump"));
-            writer.FlushForTesting(false);
+            writer.Record(entry: Entry(trace: "pump"));
+            writer.FlushForTesting(drainDiagnostics: false);
             writer.SimulateWriteFailureForTesting = null;
-            writer.FlushForTesting(false);
+            writer.FlushForTesting(drainDiagnostics: false);
 
-            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
-            while (callbackThreads.Count == 0 && DateTime.UtcNow < deadline)
-            {
-                yield return null;
-            }
+            DateTime deadline = DateTime.UtcNow + TimeSpan.FromSeconds(value: 3);
+            while (callbackThreads.Count == 0 && DateTime.UtcNow < deadline) yield return null;
 
-            Assert.IsNotEmpty(callbackThreads, "The registered production pump must deliver without a test drain.");
-            Assert.IsTrue(callbackThreads.All(thread => thread == mainThread));
+            Assert.IsNotEmpty(collection: callbackThreads,
+                message: "The registered production pump must deliver without a test drain.");
+            Assert.IsTrue(condition: callbackThreads.All(thread => thread == mainThread));
             writer.Dispose();
-            Assert.IsFalse(writer.DiagnosticPumpForTesting.MoveNext());
+            Assert.IsFalse(condition: writer.DiagnosticPumpForTesting.MoveNext());
         }
 
         [Test]
@@ -464,29 +470,27 @@ namespace CoreAI.Tests.EditMode.Audit
             AuditLogWriterOptions options = QuietOptions();
             options.DiagnosticQueueCapacity = 8;
             options.MaxDiagnosticsPerPump = 2;
-            options.DiagnosticSink = (level, message) => throw new InvalidOperationException("Rejected diagnostic.");
-            AuditLogWriter writer = CreateWriter(options);
+            options.DiagnosticSink = (level, message) =>
+                throw new InvalidOperationException(message: "Rejected diagnostic.");
+            AuditLogWriter writer = CreateWriter(options: options);
             int failures = 0;
             writer.SimulateWriteFailureForTesting = () =>
             {
-                Interlocked.Increment(ref failures);
+                Interlocked.Increment(location: ref failures);
                 return true;
             };
-            writer.Record(Entry("throwing-sink"));
-            for (int i = 0; i < 6; i++)
-            {
-                writer.FlushForTesting(false);
-            }
+            writer.Record(entry: Entry(trace: "throwing-sink"));
+            for (int i = 0; i < 6; i++) writer.FlushForTesting(drainDiagnostics: false);
 
             writer.SimulateWriteFailureForTesting = null;
-            writer.FlushForTesting(false);
-            Assert.DoesNotThrow(writer.Dispose);
-            Assert.AreEqual(2, writer.DiagnosticDeliveryFailureCount);
-            Assert.AreEqual(failures - 2, writer.DroppedDiagnosticCount);
-            Assert.AreEqual(0, writer.PendingDiagnosticCount);
-            Assert.IsFalse(writer.DiagnosticPumpForTesting.IsAttached);
-            Assert.AreEqual(baseline, AuditPathStateRegistry.Count);
-            Assert.DoesNotThrow(writer.Dispose);
+            writer.FlushForTesting(drainDiagnostics: false);
+            Assert.DoesNotThrow(code: writer.Dispose);
+            Assert.AreEqual(expected: 2, actual: writer.DiagnosticDeliveryFailureCount);
+            Assert.AreEqual(expected: failures - 2, actual: writer.DroppedDiagnosticCount);
+            Assert.AreEqual(expected: 0, actual: writer.PendingDiagnosticCount);
+            Assert.IsFalse(condition: writer.DiagnosticPumpForTesting.IsAttached);
+            Assert.AreEqual(expected: baseline, actual: AuditPathStateRegistry.Count);
+            Assert.DoesNotThrow(code: writer.Dispose);
         }
 
         [Test]
@@ -500,44 +504,44 @@ namespace CoreAI.Tests.EditMode.Audit
             {
                 deliveries++;
                 writer.Dispose();
-                throw new InvalidOperationException("Rejected after disposal.");
+                throw new InvalidOperationException(message: "Rejected after disposal.");
             };
-            writer = CreateWriter(options);
+            writer = CreateWriter(options: options);
             writer.SimulateWriteFailureForTesting = () => true;
-            writer.Record(Entry("reentrant-sink"));
-            writer.FlushForTesting(false);
+            writer.Record(entry: Entry(trace: "reentrant-sink"));
+            writer.FlushForTesting(drainDiagnostics: false);
             writer.SimulateWriteFailureForTesting = null;
-            writer.FlushForTesting(false);
+            writer.FlushForTesting(drainDiagnostics: false);
 
-            Assert.IsFalse(writer.DiagnosticPumpForTesting.MoveNext());
-            Assert.AreEqual(1, deliveries);
-            Assert.AreEqual(1, writer.DiagnosticDeliveryFailureCount);
-            Assert.AreEqual(0, writer.PendingDiagnosticCount);
-            Assert.AreEqual(baseline, AuditPathStateRegistry.Count);
-            Assert.IsFalse(writer.DiagnosticPumpForTesting.MoveNext());
-            Assert.AreEqual(1, deliveries);
+            Assert.IsFalse(condition: writer.DiagnosticPumpForTesting.MoveNext());
+            Assert.AreEqual(expected: 1, actual: deliveries);
+            Assert.AreEqual(expected: 1, actual: writer.DiagnosticDeliveryFailureCount);
+            Assert.AreEqual(expected: 0, actual: writer.PendingDiagnosticCount);
+            Assert.AreEqual(expected: baseline, actual: AuditPathStateRegistry.Count);
+            Assert.IsFalse(condition: writer.DiagnosticPumpForTesting.MoveNext());
+            Assert.AreEqual(expected: 1, actual: deliveries);
 
             AuditLogWriterOptions replacementOptions = QuietOptions();
             replacementOptions.MaxRetainedRotatedFiles = 1;
-            AuditLogWriter replacement = CreateWriter(replacementOptions);
-            replacement.Record(Entry("replacement"));
+            AuditLogWriter replacement = CreateWriter(options: replacementOptions);
+            replacement.Record(entry: Entry(trace: "replacement"));
             replacement.FlushForTesting();
-            AssertVerified(replacement.FilePath);
+            AssertVerified(path: replacement.FilePath);
         }
 
         [Test]
         public void ConflictingSharedStorageLimits_RejectWithoutRetainingAnotherOwner()
         {
             int baseline = AuditPathStateRegistry.Count;
-            AuditLogWriter first = CreateWriter(QuietOptions());
+            AuditLogWriter first = CreateWriter(options: QuietOptions());
             AuditLogWriterOptions incompatible = QuietOptions();
             incompatible.MaxRetainedRotatedFiles = 1;
-            Assert.Throws<InvalidOperationException>(() => new AuditLogWriter(_folder, incompatible));
-            Assert.AreEqual(baseline + 1, AuditPathStateRegistry.Count);
-            first.Record(Entry("still-usable"));
+            Assert.Throws<InvalidOperationException>(() => new AuditLogWriter(folder: _folder, options: incompatible));
+            Assert.AreEqual(expected: baseline + 1, actual: AuditPathStateRegistry.Count);
+            first.Record(entry: Entry(trace: "still-usable"));
             first.FlushForTesting();
             first.Dispose();
-            Assert.AreEqual(baseline, AuditPathStateRegistry.Count);
+            Assert.AreEqual(expected: baseline, actual: AuditPathStateRegistry.Count);
         }
 
         [Test]
@@ -549,55 +553,54 @@ namespace CoreAI.Tests.EditMode.Audit
                 "audit_0001.jsonl.backup", "AUDIT_0500.JSONL", "audit_0042.jsonl"
             };
             foreach (string name in unrelatedNames)
-            {
-                File.WriteAllText(Path.Combine(_folder, name), "Unrelated bytes: " + name);
-            }
+                File.WriteAllText(path: Path.Combine(path1: _folder, path2: name),
+                    contents: "Unrelated bytes: " + name);
 
-            string reservedDirectory = Path.Combine(_folder, "audit_0043.jsonl");
-            Directory.CreateDirectory(reservedDirectory);
-            string nestedFile = Path.Combine(reservedDirectory, "audit_0001.jsonl");
-            File.WriteAllText(nestedFile, "Nested unrelated bytes.");
+            string reservedDirectory = Path.Combine(path1: _folder, path2: "audit_0043.jsonl");
+            Directory.CreateDirectory(path: reservedDirectory);
+            string nestedFile = Path.Combine(path1: reservedDirectory, path2: "audit_0001.jsonl");
+            File.WriteAllText(path: nestedFile, contents: "Nested unrelated bytes.");
 
             AuditLogWriterOptions options = QuietOptions();
             options.MaxRetainedRotatedFiles = 2;
-            AuditLogWriter writer = CreateWriter(options);
+            AuditLogWriter writer = CreateWriter(options: options);
             for (int i = 0; i < 5; i++)
             {
-                writer.Record(Entry("rotation-" + i));
+                writer.Record(entry: Entry(trace: "rotation-" + i));
                 writer.FlushForTesting();
                 writer.RotateForTesting();
             }
 
-            Assert.IsFalse(File.Exists(Path.Combine(_folder, "audit_0044.jsonl")));
-            Assert.IsFalse(File.Exists(Path.Combine(_folder, "audit_0045.jsonl")));
-            Assert.IsFalse(File.Exists(Path.Combine(_folder, "audit_0046.jsonl")));
-            Assert.IsTrue(File.Exists(Path.Combine(_folder, "audit_0047.jsonl")));
-            Assert.IsTrue(File.Exists(Path.Combine(_folder, "audit_0048.jsonl")));
-            writer.Record(Entry("before-restart"));
+            Assert.IsFalse(condition: File.Exists(path: Path.Combine(path1: _folder, path2: "audit_0044.jsonl")));
+            Assert.IsFalse(condition: File.Exists(path: Path.Combine(path1: _folder, path2: "audit_0045.jsonl")));
+            Assert.IsFalse(condition: File.Exists(path: Path.Combine(path1: _folder, path2: "audit_0046.jsonl")));
+            Assert.IsTrue(condition: File.Exists(path: Path.Combine(path1: _folder, path2: "audit_0047.jsonl")));
+            Assert.IsTrue(condition: File.Exists(path: Path.Combine(path1: _folder, path2: "audit_0048.jsonl")));
+            writer.Record(entry: Entry(trace: "before-restart"));
             writer.FlushForTesting();
             writer.Dispose();
 
-            AuditLogWriter resumed = CreateWriter(options);
-            resumed.Record(Entry("after-restart"));
+            AuditLogWriter resumed = CreateWriter(options: options);
+            resumed.Record(entry: Entry(trace: "after-restart"));
             resumed.FlushForTesting();
-            List<AuditEntry> entries = AuditLogVerifier.ReadAll(resumed.FilePath);
-            CollectionAssert.AreEqual(new long[] { 0, 1, 2 }, entries.Select(entry => entry.Seq).ToArray(),
-                "Resume must use the stored tail sequence, excluding the anchor from line-count arithmetic.");
+            List<AuditEntry> entries = AuditLogVerifier.ReadAll(filePath: resumed.FilePath);
+            CollectionAssert.AreEqual(expected: new long[] { 0, 1, 2 },
+                actual: entries.Select(entry => entry.Seq).ToArray(),
+                message: "Resume must use the stored tail sequence, excluding the anchor from line-count arithmetic.");
             resumed.RotateForTesting();
-            Assert.IsFalse(File.Exists(Path.Combine(_folder, "audit_0047.jsonl")));
-            Assert.IsTrue(File.Exists(Path.Combine(_folder, "audit_0049.jsonl")));
-            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(new[]
+            Assert.IsFalse(condition: File.Exists(path: Path.Combine(path1: _folder, path2: "audit_0047.jsonl")));
+            Assert.IsTrue(condition: File.Exists(path: Path.Combine(path1: _folder, path2: "audit_0049.jsonl")));
+            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(filePathsInChronologicalOrder: new[]
             {
-                Path.Combine(_folder, "audit_0048.jsonl"),
-                Path.Combine(_folder, "audit_0049.jsonl"), resumed.FilePath
+                Path.Combine(path1: _folder, path2: "audit_0048.jsonl"),
+                Path.Combine(path1: _folder, path2: "audit_0049.jsonl"), resumed.FilePath
             });
-            Assert.IsTrue(result.Ok, result.Error);
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
             foreach (string name in unrelatedNames)
-            {
-                Assert.AreEqual("Unrelated bytes: " + name, File.ReadAllText(Path.Combine(_folder, name)));
-            }
+                Assert.AreEqual(expected: "Unrelated bytes: " + name,
+                    actual: File.ReadAllText(path: Path.Combine(path1: _folder, path2: name)));
 
-            Assert.AreEqual("Nested unrelated bytes.", File.ReadAllText(nestedFile));
+            Assert.AreEqual(expected: "Nested unrelated bytes.", actual: File.ReadAllText(path: nestedFile));
         }
 
         [Test]
@@ -605,16 +608,19 @@ namespace CoreAI.Tests.EditMode.Audit
         {
             AuditLogWriterOptions options = QuietOptions();
             options.MaxFileSizeBytes = 1;
-            AuditLogWriter writer = CreateWriter(options);
-            writer.Record(Entry("first"));
+            AuditLogWriter writer = CreateWriter(options: options);
+            writer.Record(entry: Entry(trace: "first"));
             writer.FlushForTesting();
-            writer.Record(Entry("second"));
+            writer.Record(entry: Entry(trace: "second"));
             writer.FlushForTesting();
-            string rotatedPath = Path.Combine(_folder, "audit_0001.jsonl");
-            Assert.IsTrue(File.Exists(rotatedPath));
-            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(new[] { rotatedPath, writer.FilePath });
-            Assert.IsTrue(result.Ok, result.Error);
-            Assert.AreEqual("second", AuditLogVerifier.ReadAll(writer.FilePath).Last().TraceId);
+            string rotatedPath = Path.Combine(path1: _folder, path2: "audit_0001.jsonl");
+            Assert.IsTrue(condition: File.Exists(path: rotatedPath));
+            AuditVerifyResult result =
+                AuditLogVerifier.VerifyChainedSet(filePathsInChronologicalOrder: new[]
+                    { rotatedPath, writer.FilePath });
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
+            Assert.AreEqual(expected: "second",
+                actual: AuditLogVerifier.ReadAll(filePath: writer.FilePath).Last().TraceId);
         }
 
         [Test]
@@ -622,75 +628,78 @@ namespace CoreAI.Tests.EditMode.Audit
         {
             AuditLogWriterOptions options = QuietOptions();
             options.MaxRetainedRotatedFiles = 1;
-            AuditLogWriter first = CreateWriter(options);
-            AuditLogWriter second = CreateWriter(options);
-            first.Record(Entry("before-rotation"));
+            AuditLogWriter first = CreateWriter(options: options);
+            AuditLogWriter second = CreateWriter(options: options);
+            first.Record(entry: Entry(trace: "before-rotation"));
             first.FlushForTesting();
             second.RotateForTesting();
-            second.Record(Entry("second-after-rotation"));
+            second.Record(entry: Entry(trace: "second-after-rotation"));
             second.FlushForTesting();
-            first.Record(Entry("first-after-rotation"));
+            first.Record(entry: Entry(trace: "first-after-rotation"));
             first.FlushForTesting();
-            CollectionAssert.AreEqual(new long[] { 0, 1, 2 },
-                AuditLogVerifier.ReadAll(first.FilePath).Select(entry => entry.Seq).ToArray());
-            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(new[]
+            CollectionAssert.AreEqual(expected: new long[] { 0, 1, 2 },
+                actual: AuditLogVerifier.ReadAll(filePath: first.FilePath).Select(entry => entry.Seq).ToArray());
+            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(filePathsInChronologicalOrder: new[]
             {
-                Path.Combine(_folder, "audit_0001.jsonl"), first.FilePath
+                Path.Combine(path1: _folder, path2: "audit_0001.jsonl"), first.FilePath
             });
-            Assert.IsTrue(result.Ok, result.Error);
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
 
         [Test]
         public void RotationReplacementFailure_SharedWriterRetriesOneMarkerAndRequeuesBatch()
         {
-            AuditLogWriter first = CreateWriter(QuietOptions());
-            AuditLogWriter second = CreateWriter(QuietOptions());
-            first.Record(Entry("before-failed-rotation"));
+            AuditLogWriter first = CreateWriter(options: QuietOptions());
+            AuditLogWriter second = CreateWriter(options: QuietOptions());
+            first.Record(entry: Entry(trace: "before-failed-rotation"));
             first.FlushForTesting();
             string blockedAnchor = first.FilePath + ".rotation.tmp";
-            Directory.CreateDirectory(blockedAnchor);
+            Directory.CreateDirectory(path: blockedAnchor);
             Assert.Catch(() => first.RotateForTesting());
-            second.Record(Entry("after-failed-rotation"));
-            second.FlushForTesting(false);
-            Assert.AreEqual(1, AuditLogVerifier.ReadAll(first.FilePath)
+            second.Record(entry: Entry(trace: "after-failed-rotation"));
+            second.FlushForTesting(drainDiagnostics: false);
+            Assert.AreEqual(expected: 1, actual: AuditLogVerifier.ReadAll(filePath: first.FilePath)
                 .Count(entry => entry.Kind == AuditEntryKind.RotationMarker));
-            Directory.Delete(blockedAnchor);
+            Directory.Delete(path: blockedAnchor);
             second.FlushForTesting();
-            first.Record(Entry("after-recovery"));
+            first.Record(entry: Entry(trace: "after-recovery"));
             first.FlushForTesting();
 
-            string rotated = Path.Combine(_folder, "audit_0001.jsonl");
-            Assert.AreEqual(1, AuditLogVerifier.ReadAll(rotated)
+            string rotated = Path.Combine(path1: _folder, path2: "audit_0001.jsonl");
+            Assert.AreEqual(expected: 1, actual: AuditLogVerifier.ReadAll(filePath: rotated)
                 .Count(entry => entry.Kind == AuditEntryKind.RotationMarker));
-            CollectionAssert.AreEqual(new[] { "after-failed-rotation", "after-recovery" },
-                AuditLogVerifier.ReadAll(first.FilePath).Where(entry => entry.Kind == AuditEntryKind.ToolCall)
+            CollectionAssert.AreEqual(expected: new[] { "after-failed-rotation", "after-recovery" },
+                actual: AuditLogVerifier.ReadAll(filePath: first.FilePath)
+                    .Where(entry => entry.Kind == AuditEntryKind.ToolCall)
                     .Select(entry => entry.TraceId).ToArray());
-            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(new[] { rotated, first.FilePath });
-            Assert.IsTrue(result.Ok, result.Error);
+            AuditVerifyResult result =
+                AuditLogVerifier.VerifyChainedSet(filePathsInChronologicalOrder: new[] { rotated, first.FilePath });
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
 
         [Test]
         public void RestartAfterRotationReplacementFailure_ReusesPersistedMarker()
         {
-            AuditLogWriter first = CreateWriter(QuietOptions());
-            first.Record(Entry("before-restart"));
+            AuditLogWriter first = CreateWriter(options: QuietOptions());
+            first.Record(entry: Entry(trace: "before-restart"));
             first.FlushForTesting();
             string blockedAnchor = first.FilePath + ".rotation.tmp";
-            Directory.CreateDirectory(blockedAnchor);
+            Directory.CreateDirectory(path: blockedAnchor);
             Assert.Catch(() => first.RotateForTesting());
             first.Dispose();
-            Directory.Delete(blockedAnchor);
+            Directory.Delete(path: blockedAnchor);
 
-            AuditLogWriter resumed = CreateWriter(QuietOptions());
-            resumed.Record(Entry("after-restart"));
+            AuditLogWriter resumed = CreateWriter(options: QuietOptions());
+            resumed.Record(entry: Entry(trace: "after-restart"));
             resumed.FlushForTesting();
-            string rotated = Path.Combine(_folder, "audit_0001.jsonl");
-            Assert.AreEqual(1, AuditLogVerifier.ReadAll(rotated)
+            string rotated = Path.Combine(path1: _folder, path2: "audit_0001.jsonl");
+            Assert.AreEqual(expected: 1, actual: AuditLogVerifier.ReadAll(filePath: rotated)
                 .Count(entry => entry.Kind == AuditEntryKind.RotationMarker));
-            CollectionAssert.AreEqual(new long[] { 0, 1 },
-                AuditLogVerifier.ReadAll(resumed.FilePath).Select(entry => entry.Seq).ToArray());
-            AuditVerifyResult result = AuditLogVerifier.VerifyChainedSet(new[] { rotated, resumed.FilePath });
-            Assert.IsTrue(result.Ok, result.Error);
+            CollectionAssert.AreEqual(expected: new long[] { 0, 1 },
+                actual: AuditLogVerifier.ReadAll(filePath: resumed.FilePath).Select(entry => entry.Seq).ToArray());
+            AuditVerifyResult result =
+                AuditLogVerifier.VerifyChainedSet(filePathsInChronologicalOrder: new[] { rotated, resumed.FilePath });
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
 
 #if !UNITY_WEBGL
@@ -875,43 +884,34 @@ namespace CoreAI.Tests.EditMode.Audit
         [Test]
         public void UnpairedSurrogateDiagnostic_DoesNotPoisonFlush()
         {
-            AuditLogWriter writer = CreateWriter(QuietOptions());
+            AuditLogWriter writer = CreateWriter(options: QuietOptions());
             string poisonResult = "prefix" + "\ud83d" + "suffix";
-            AuditEntry poison = AuditEntry.ForToolCall(0, "surrogate", "actor", "model", "prompt", "tool", "{}",
-                "allowed", "ok", poisonResult, 1);
-            writer.Record(poison);
-            writer.Record(Entry("healthy"));
+            AuditEntry poison = AuditEntry.ForToolCall(seq: 0, traceId: "surrogate", actor: "actor", model: "model",
+                promptHash: "prompt", toolName: "tool", args: "{}",
+                policyDecision: "allowed", result: "ok", resultDetail: poisonResult, durationMs: 1);
+            writer.Record(entry: poison);
+            writer.Record(entry: Entry(trace: "healthy"));
             writer.FlushForTesting();
-            List<AuditEntry> persisted = AuditLogVerifier.ReadAll(writer.FilePath);
-            CollectionAssert.AreEqual(new[] { "surrogate", "healthy" },
-                persisted.Select(entry => entry.TraceId).ToArray());
-            Assert.IsTrue(IsWellFormedUnicode(persisted.First(entry => entry.TraceId == "surrogate").ResultDetail));
-            AssertVerified(writer.FilePath);
+            List<AuditEntry> persisted = AuditLogVerifier.ReadAll(filePath: writer.FilePath);
+            CollectionAssert.AreEqual(expected: new[] { "surrogate", "healthy" },
+                actual: persisted.Select(entry => entry.TraceId).ToArray());
+            Assert.IsTrue(
+                condition: IsWellFormedUnicode(
+                    text: persisted.First(entry => entry.TraceId == "surrogate").ResultDetail));
+            AssertVerified(path: writer.FilePath);
         }
 
         private static bool IsWellFormedUnicode(string text)
         {
-            if (text == null)
-            {
-                return true;
-            }
+            if (text == null) return true;
 
             for (int index = 0; index < text.Length; index++)
             {
-                if (char.IsLowSurrogate(text[index]))
-                {
-                    return false;
-                }
+                if (char.IsLowSurrogate(c: text[index: index])) return false;
 
-                if (!char.IsHighSurrogate(text[index]))
-                {
-                    continue;
-                }
+                if (!char.IsHighSurrogate(c: text[index: index])) continue;
 
-                if (index + 1 >= text.Length || !char.IsLowSurrogate(text[++index]))
-                {
-                    return false;
-                }
+                if (index + 1 >= text.Length || !char.IsLowSurrogate(c: text[index: ++index])) return false;
             }
 
             return true;
@@ -919,16 +919,16 @@ namespace CoreAI.Tests.EditMode.Audit
 
         private AuditLogWriter CreateWriter(AuditLogWriterOptions options)
         {
-            AuditLogWriter writer = new(_folder, options);
-            _writers.Add(writer);
+            AuditLogWriter writer = new(folder: _folder, options: options);
+            _writers.Add(item: writer);
             return writer;
         }
 
         private byte[] RememberOriginalBytes(AuditLogWriter writer)
         {
-            bool existed = File.Exists(writer.FilePath);
-            byte[] bytes = existed ? File.ReadAllBytes(writer.FilePath) : Array.Empty<byte>();
-            _recoveryBackups.Add((Path.GetDirectoryName(writer.FilePath), bytes, existed));
+            bool existed = File.Exists(path: writer.FilePath);
+            byte[] bytes = existed ? File.ReadAllBytes(path: writer.FilePath) : Array.Empty<byte>();
+            _recoveryBackups.Add(item: (Path.GetDirectoryName(path: writer.FilePath), bytes, existed));
             return bytes;
         }
 
@@ -936,47 +936,36 @@ namespace CoreAI.Tests.EditMode.Audit
         {
             foreach ((string Folder, byte[] Bytes, bool Existed) backup in _recoveryBackups)
             {
-                string path = Path.Combine(backup.Folder, "audit.jsonl");
-                using AuditPathStateRegistry.Lease operation = AuditPathStateRegistry.TryAcquireExisting(path);
-                if (operation == null)
-                {
-                    continue;
-                }
+                string path = Path.Combine(path1: backup.Folder, path2: "audit.jsonl");
+                using AuditPathStateRegistry.Lease operation = AuditPathStateRegistry.TryAcquireExisting(path: path);
+                if (operation == null) continue;
 
                 lock (operation.SharedState.Gate)
                 {
-                    if (!operation.SharedState.Quarantined)
-                    {
-                        continue;
-                    }
+                    if (!operation.SharedState.Quarantined) continue;
 
                     if (backup.Existed)
-                    {
-                        File.WriteAllBytes(path, backup.Bytes);
-                    }
-                    else if (File.Exists(path))
-                    {
-                        File.Delete(path);
-                    }
+                        File.WriteAllBytes(path: path, bytes: backup.Bytes);
+                    else if (File.Exists(path: path)) File.Delete(path: path);
 
-                    if (!AuditLogWriter.TryRecoverQuarantinedPath(backup.Folder, out string error))
-                    {
-                        throw new InvalidOperationException("Quarantine cleanup could not verify recovery: " + error);
-                    }
+                    if (!AuditLogWriter.TryRecoverQuarantinedPath(folder: backup.Folder, error: out string error))
+                        throw new InvalidOperationException(message: "Quarantine cleanup could not verify recovery: " +
+                                                                     error);
                 }
             }
         }
 
         private static byte[] AlternateValidSeed(byte[] originalBytes)
         {
-            using StringReader reader = new(Encoding.UTF8.GetString(originalBytes).TrimEnd('\r', '\n'));
-            using JsonTextReader json = new(reader) { DateParseHandling = DateParseHandling.None };
-            JObject entry = JObject.Load(json);
-            entry["TraceId"] = "fake";
-            entry["hash"] = "";
-            string preimage = entry.ToString(Formatting.None);
-            entry["hash"] = AuditHash.Chain((string)entry["prevHash"] ?? "", preimage);
-            return Encoding.UTF8.GetBytes(entry.ToString(Formatting.None) + Environment.NewLine);
+            using StringReader reader = new(s: Encoding.UTF8.GetString(bytes: originalBytes).TrimEnd('\r', '\n'));
+            using JsonTextReader json = new(reader: reader) { DateParseHandling = DateParseHandling.None };
+            JObject entry = JObject.Load(reader: json);
+            entry[propertyName: "TraceId"] = "fake";
+            entry[propertyName: "hash"] = "";
+            string preimage = entry.ToString(formatting: Formatting.None);
+            entry[propertyName: "hash"] = AuditHash.Chain(prevHash: (string)entry[propertyName: "prevHash"] ?? "",
+                jsonLine: preimage);
+            return Encoding.UTF8.GetBytes(s: entry.ToString(formatting: Formatting.None) + Environment.NewLine);
         }
 
         private static AuditLogWriterOptions QuietOptions()
@@ -986,14 +975,15 @@ namespace CoreAI.Tests.EditMode.Audit
 
         private static AuditEntry Entry(string trace)
         {
-            return AuditEntry.ForToolCall(0, trace, "actor", "model", "prompt", "tool", "{}",
-                "allowed", "ok", "", 1);
+            return AuditEntry.ForToolCall(seq: 0, traceId: trace, actor: "actor", model: "model", promptHash: "prompt",
+                toolName: "tool", args: "{}",
+                policyDecision: "allowed", result: "ok", resultDetail: "", durationMs: 1);
         }
 
         private static void AssertVerified(string path)
         {
-            AuditVerifyResult result = AuditLogVerifier.Verify(path);
-            Assert.IsTrue(result.Ok, result.Error);
+            AuditVerifyResult result = AuditLogVerifier.Verify(filePath: path);
+            Assert.IsTrue(condition: result.Ok, message: result.Error);
         }
     }
 }

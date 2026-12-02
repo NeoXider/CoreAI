@@ -27,11 +27,17 @@ namespace CoreAI.Features.Audit
 
         internal int Count
         {
-            get { lock (_gate) return _queue.Count; }
+            get
+            {
+                lock (_gate)
+                {
+                    return _queue.Count;
+                }
+            }
         }
 
-        internal long DroppedCount => Interlocked.Read(ref _droppedCount);
-        internal long DeliveryFailureCount => Interlocked.Read(ref _deliveryFailureCount);
+        internal long DroppedCount => Interlocked.Read(location: ref _droppedCount);
+        internal long DeliveryFailureCount => Interlocked.Read(location: ref _deliveryFailureCount);
 
         internal void Enqueue(LogType level, string message)
         {
@@ -39,33 +45,31 @@ namespace CoreAI.Features.Audit
             {
                 if (_closed)
                 {
-                    Interlocked.Increment(ref _droppedCount);
+                    Interlocked.Increment(location: ref _droppedCount);
                     return;
                 }
 
                 if (_queue.Count == _capacity)
                 {
                     _queue.Dequeue();
-                    Interlocked.Increment(ref _droppedCount);
+                    Interlocked.Increment(location: ref _droppedCount);
                 }
 
-                _queue.Enqueue((level, message));
+                _queue.Enqueue(item: (level, message));
             }
         }
 
         internal void Drain()
         {
-            if (!PlayerLoopHelper.IsMainThread || Interlocked.CompareExchange(ref _draining, 1, 0) != 0)
-            {
-                return;
-            }
+            if (!PlayerLoopHelper.IsMainThread ||
+                Interlocked.CompareExchange(location1: ref _draining, value: 1, comparand: 0) != 0) return;
 
             try
             {
                 int count;
                 lock (_gate)
                 {
-                    count = Math.Min(_queue.Count, _deliveryBudget);
+                    count = Math.Min(val1: _queue.Count, val2: _deliveryBudget);
                 }
 
                 for (int i = 0; i < count; i++)
@@ -73,27 +77,24 @@ namespace CoreAI.Features.Audit
                     (LogType Level, string Message) diagnostic;
                     lock (_gate)
                     {
-                        if (_queue.Count == 0)
-                        {
-                            break;
-                        }
+                        if (_queue.Count == 0) break;
 
                         diagnostic = _queue.Dequeue();
                     }
 
                     try
                     {
-                        _sink(diagnostic.Level, diagnostic.Message);
+                        _sink(arg1: diagnostic.Level, arg2: diagnostic.Message);
                     }
                     catch (Exception)
                     {
-                        Interlocked.Increment(ref _deliveryFailureCount);
+                        Interlocked.Increment(location: ref _deliveryFailureCount);
                     }
                 }
             }
             finally
             {
-                Volatile.Write(ref _draining, 0);
+                Volatile.Write(location: ref _draining, value: 0);
             }
         }
 
@@ -102,7 +103,7 @@ namespace CoreAI.Features.Audit
             lock (_gate)
             {
                 _closed = true;
-                Interlocked.Add(ref _droppedCount, _queue.Count);
+                Interlocked.Add(location1: ref _droppedCount, value: _queue.Count);
                 _queue.Clear();
             }
         }
@@ -112,15 +113,15 @@ namespace CoreAI.Features.Audit
             switch (level)
             {
                 case LogType.Warning:
-                    Debug.LogWarning(message);
+                    Debug.LogWarning(message: message);
                     break;
                 case LogType.Error:
                 case LogType.Exception:
                 case LogType.Assert:
-                    Debug.LogError(message);
+                    Debug.LogError(message: message);
                     break;
                 default:
-                    Debug.Log(message);
+                    Debug.Log(message: message);
                     break;
             }
         }
@@ -135,23 +136,20 @@ namespace CoreAI.Features.Audit
             _buffer = buffer;
         }
 
-        internal bool IsAttached => Volatile.Read(ref _buffer) != null;
+        internal bool IsAttached => Volatile.Read(location: ref _buffer) != null;
 
         public bool MoveNext()
         {
-            AuditDiagnosticBuffer buffer = Volatile.Read(ref _buffer);
-            if (buffer == null)
-            {
-                return false;
-            }
+            AuditDiagnosticBuffer buffer = Volatile.Read(location: ref _buffer);
+            if (buffer == null) return false;
 
             buffer.Drain();
-            return Volatile.Read(ref _buffer) != null;
+            return Volatile.Read(location: ref _buffer) != null;
         }
 
         public void Dispose()
         {
-            Interlocked.Exchange(ref _buffer, null);
+            Interlocked.Exchange(location1: ref _buffer, value: null);
         }
     }
 }

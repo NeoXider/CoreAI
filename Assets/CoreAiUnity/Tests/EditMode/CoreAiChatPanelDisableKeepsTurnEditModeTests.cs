@@ -48,42 +48,49 @@ namespace CoreAI.Tests.EditMode
         public async Task PanelKeepingTurnAlive_DisabledMidStream_ReplyReachesHistory()
         {
             using PanelCtx<KeepTurnAlivePanel> ctx = NewPanel<KeepTurnAlivePanel>();
-            ScrollView oldScroll = AttachScroll(ctx.Panel);
+            ScrollView oldScroll = AttachScroll(panel: ctx.Panel);
             GatedStreamingLlmClient llm = new();
             RecordingMemoryStore memory = new();
-            ctx.Panel.ChatService = NewChatService(llm, memory);
+            ctx.Panel.ChatService = NewChatService(llm: llm, memory: memory);
 
             Task<string> turn = ctx.Panel.SubmitMessageFromExternalAsync(
-                "что больше?",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-            await WaitFor(llm.SecondChunkRequested, "the model produced the first chunk");
+                messageText: "что больше?",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+            await WaitFor(task: llm.SecondChunkRequested, operation: "the model produced the first chunk");
             int generationBeforeDisable = ctx.Panel.CurrentTurnGeneration;
 
             ctx.Panel.SimulateDisable();
 
-            Assert.AreEqual(generationBeforeDisable, ctx.Panel.CurrentTurnGeneration,
+            Assert.AreEqual(expected: generationBeforeDisable, actual: ctx.Panel.CurrentTurnGeneration,
+                message:
                 "A turn nobody interrupted must stay the CURRENT one: bumping the generation is what loses the answer.");
-            Assert.IsTrue(ctx.Panel.IsBusy,
-                "While the teacher is still speaking the panel is busy, so a new message cannot cut in.");
-            Assert.IsFalse(RequestCancelled(ctx.Panel), "No cancellation on the request: the host asked to play the turn out.");
+            Assert.IsTrue(condition: ctx.Panel.IsBusy,
+                message: "While the teacher is still speaking the panel is busy, so a new message cannot cut in.");
+            Assert.IsFalse(condition: RequestCancelled(panel: ctx.Panel),
+                message: "No cancellation on the request: the host asked to play the turn out.");
 
             llm.Release();
-            string reply = await WaitFor(turn, "the turn after the panel was disabled");
+            string reply = await WaitFor(task: turn, operation: "the turn after the panel was disabled");
 
-            Assert.AreEqual(FullReply, reply, "The turn must return the full answer instead of breaking off on disable.");
-            CollectionAssert.AreEqual(new[] { "user", "assistant" }, memory.Appended.Select(m => m.Role).ToArray(),
+            Assert.AreEqual(expected: FullReply, actual: reply,
+                message: "The turn must return the full answer instead of breaking off on disable.");
+            CollectionAssert.AreEqual(expected: new[] { "user", "assistant" },
+                actual: memory.Appended.Select(m => m.Role).ToArray(),
+                message:
                 "The child came back, so the model must remember that it answered: the assistant message is in the history.");
-            Assert.AreEqual(FullReply, memory.Appended[1].Content);
-            CollectionAssert.AreEqual(new[] { FullReply }, ctx.Panel.ReceivedResponses,
-                "The host receives the answer through OnResponseReceived exactly once and in full.");
-            Assert.IsFalse(ctx.Panel.IsBusy, "A turn played to the end clears busy itself, in its own finally.");
+            Assert.AreEqual(expected: FullReply, actual: memory.Appended[index: 1].Content);
+            CollectionAssert.AreEqual(expected: new[] { FullReply }, actual: ctx.Panel.ReceivedResponses,
+                message: "The host receives the answer through OnResponseReceived exactly once and in full.");
+            Assert.IsFalse(condition: ctx.Panel.IsBusy,
+                message: "A turn played to the end clears busy itself, in its own finally.");
 
-            foreach (Label label in AiLabels(oldScroll))
+            foreach (Label label in AiLabels(scroll: oldScroll))
             {
-                Assert.IsFalse(label.text.Contains(SecondPart),
+                Assert.IsFalse(condition: label.text.Contains(value: SecondPart),
+                    message:
                     "The tree of the disabled panel is let go: the tail of the answer is not appended to a dead bubble.");
-                Assert.IsFalse(label.ClassListContains(CoreAiChatPanel.StreamingActiveUssClassName),
-                    "A bubble in a disabled tree must not look alive.");
+                Assert.IsFalse(condition: label.ClassListContains(cls: CoreAiChatPanel.StreamingActiveUssClassName),
+                    message: "A bubble in a disabled tree must not look alive.");
             }
         }
 
@@ -95,31 +102,33 @@ namespace CoreAI.Tests.EditMode
         public async Task PanelKeepingTurnAlive_ReboundMidStream_ContinuesInNewTreeFromSegmentStart()
         {
             using PanelCtx<KeepTurnAlivePanel> ctx = NewPanel<KeepTurnAlivePanel>();
-            AttachScroll(ctx.Panel);
+            AttachScroll(panel: ctx.Panel);
             GatedStreamingLlmClient llm = new();
             RecordingMemoryStore memory = new();
-            ctx.Panel.ChatService = NewChatService(llm, memory);
+            ctx.Panel.ChatService = NewChatService(llm: llm, memory: memory);
 
             Task<string> turn = ctx.Panel.SubmitMessageFromExternalAsync(
-                "что больше?",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-            await WaitFor(llm.SecondChunkRequested, "the model produced the first chunk");
+                messageText: "что больше?",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+            await WaitFor(task: llm.SecondChunkRequested, operation: "the model produced the first chunk");
 
             ctx.Panel.SimulateDisable();
             // Re-enabling: a new tree is attached and the lifecycle is active again. The turn is still the same one,
             // because the generation never moved.
-            ScrollView newScroll = AttachScroll(ctx.Panel);
-            SetField(ctx.Panel, "_lifecycleActive", true);
+            ScrollView newScroll = AttachScroll(panel: ctx.Panel);
+            SetField(panel: ctx.Panel, fieldName: "_lifecycleActive", value: true);
 
             llm.Release();
-            string reply = await WaitFor(turn, "the turn after the panel was enabled again");
+            string reply = await WaitFor(task: turn, operation: "the turn after the panel was enabled again");
 
-            Assert.AreEqual(FullReply, reply);
-            List<Label> labels = AiLabels(newScroll);
-            Assert.AreEqual(1, labels.Count, "The answer segment continues inside one bubble of the new tree.");
-            Assert.AreEqual(FullReply, labels[0].text,
+            Assert.AreEqual(expected: FullReply, actual: reply);
+            List<Label> labels = AiLabels(scroll: newScroll);
+            Assert.AreEqual(expected: 1, actual: labels.Count,
+                message: "The answer segment continues inside one bubble of the new tree.");
+            Assert.AreEqual(expected: FullReply, actual: labels[index: 0].text,
+                message:
                 "The bubble in the new tree starts at the start of the segment, not at the tail left after the disable.");
-            Assert.AreEqual(FullReply, memory.Appended.Single(m => m.Role == "assistant").Content);
+            Assert.AreEqual(expected: FullReply, actual: memory.Appended.Single(m => m.Role == "assistant").Content);
         }
 
         /// <summary>
@@ -131,37 +140,39 @@ namespace CoreAI.Tests.EditMode
         public async Task DefaultPanel_DisabledMidStream_TurnIsAbandonedAndOnlyUserTurnIsRecorded()
         {
             using PanelCtx<DefaultDisablePanel> ctx = NewPanel<DefaultDisablePanel>();
-            AttachScroll(ctx.Panel);
+            AttachScroll(panel: ctx.Panel);
             GatedStreamingLlmClient llm = new();
             RecordingMemoryStore memory = new();
-            ctx.Panel.ChatService = NewChatService(llm, memory);
+            ctx.Panel.ChatService = NewChatService(llm: llm, memory: memory);
 
             Task<string> turn = ctx.Panel.SubmitMessageFromExternalAsync(
-                "что больше?",
-                new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
-            await WaitFor(llm.SecondChunkRequested, "the model produced the first chunk");
+                messageText: "что больше?",
+                options: new CoreAiChatExternalSubmitOptions { AppendUserMessageToChat = false });
+            await WaitFor(task: llm.SecondChunkRequested, operation: "the model produced the first chunk");
             int generationBeforeDisable = ctx.Panel.CurrentTurnGeneration;
 
             ctx.Panel.SimulateDisable();
 
-            Assert.AreEqual(generationBeforeDisable + 1, ctx.Panel.CurrentTurnGeneration,
-                "By default disabling makes the turn stale.");
-            Assert.IsFalse(ctx.Panel.IsBusy, "By default busy is cleared right inside OnDisable.");
-            Assert.IsTrue(RequestCancelled(ctx.Panel), "By default the request is cancelled.");
+            Assert.AreEqual(expected: generationBeforeDisable + 1, actual: ctx.Panel.CurrentTurnGeneration,
+                message: "By default disabling makes the turn stale.");
+            Assert.IsFalse(condition: ctx.Panel.IsBusy, message: "By default busy is cleared right inside OnDisable.");
+            Assert.IsTrue(condition: RequestCancelled(panel: ctx.Panel),
+                message: "By default the request is cancelled.");
 
             llm.Release();
-            string reply = await WaitFor(turn, "the abandoned turn");
+            string reply = await WaitFor(task: turn, operation: "the abandoned turn");
 
-            Assert.IsNull(reply, "An abandoned turn returns no answer.");
-            CollectionAssert.AreEqual(new[] { "user" }, memory.Appended.Select(m => m.Role).ToArray(),
+            Assert.IsNull(anObject: reply, message: "An abandoned turn returns no answer.");
+            CollectionAssert.AreEqual(expected: new[] { "user" }, actual: memory.Appended.Select(m => m.Role).ToArray(),
+                message:
                 "An abandoned turn leaves only the learner message in the history, which is exactly how the answer was lost with false.");
-            CollectionAssert.IsEmpty(ctx.Panel.ReceivedResponses);
+            CollectionAssert.IsEmpty(collection: ctx.Panel.ReceivedResponses);
         }
 
         // ---------- panels ----------
 
         /// <summary>
-        /// A host whose history lives outside the panel (in RedoSchool that is the briefing chat): disabling the
+        /// A host whose history lives outside the panel (such as a briefing chat): disabling the
         /// panel means no more than "the person moved their focus elsewhere".
         /// </summary>
         private sealed class KeepTurnAlivePanel : CoreAiChatPanel, IDisableSimulatingPanel
@@ -180,7 +191,7 @@ namespace CoreAI.Tests.EditMode
 
             protected override void OnResponseReceived(string fullResponse)
             {
-                ReceivedResponses.Add(fullResponse);
+                ReceivedResponses.Add(item: fullResponse);
             }
         }
 
@@ -198,7 +209,7 @@ namespace CoreAI.Tests.EditMode
 
             protected override void OnResponseReceived(string fullResponse)
             {
-                ReceivedResponses.Add(fullResponse);
+                ReceivedResponses.Add(item: fullResponse);
             }
         }
 
@@ -215,14 +226,16 @@ namespace CoreAI.Tests.EditMode
 
         private static async Task<T> WaitFor<T>(Task<T> task, string operation)
         {
-            await WaitFor((Task)task, operation);
+            await WaitFor(task: (Task)task, operation: operation);
             return task.Result;
         }
 
         private static async Task WaitFor(Task task, string operation)
         {
-            Task finished = await Task.WhenAny(task, Task.Delay(System.TimeSpan.FromSeconds(TurnTimeoutSeconds)));
-            Assert.AreSame(task, finished, $"{operation}: did not arrive within {TurnTimeoutSeconds:F0} s.");
+            Task finished = await Task.WhenAny(task,
+                Task.Delay(delay: System.TimeSpan.FromSeconds(value: TurnTimeoutSeconds)));
+            Assert.AreSame(expected: task, actual: finished,
+                message: $"{operation}: did not arrive within {TurnTimeoutSeconds:F0} s.");
             await task;
         }
 
@@ -231,35 +244,39 @@ namespace CoreAI.Tests.EditMode
             // A real ScrollView (with no panel): bubbles are created and available for inspection, and the scheduler
             // safely accepts work without a live panel.
             ScrollView scroll = new();
-            SetField(panel, "MessageScroll", scroll);
-            SetField(panel, "ChatContainer", scroll);
+            SetField(panel: panel, fieldName: "MessageScroll", value: scroll);
+            SetField(panel: panel, fieldName: "ChatContainer", value: scroll);
             return scroll;
         }
 
         private static List<Label> AiLabels(VisualElement scroll)
         {
-            return scroll.Query<Label>().Class("coreai-ai-message").ToList();
+            return scroll.Query<Label>().Class(classname: "coreai-ai-message").ToList();
         }
 
         private static bool RequestCancelled(CoreAiChatPanel panel)
         {
-            CancellationTokenSource cts = GetField<CancellationTokenSource>(panel, "_activeRequestCts");
+            CancellationTokenSource cts =
+                GetField<CancellationTokenSource>(panel: panel, fieldName: "_activeRequestCts");
             return cts == null || cts.IsCancellationRequested;
         }
 
         private static CoreAiChatService NewChatService(ILlmClient llm, IAgentMemoryStore memory)
         {
             AgentMemoryPolicy policy = new();
-            policy.ConfigureChatHistory(RoleId, true, 8192, false, 10);
-            policy.DisableMemoryTool(RoleId);
-            policy.SetToolsForRole(RoleId, System.Array.Empty<ILlmTool>());
+            policy.ConfigureChatHistory(roleId: RoleId, enabled: true, tokens: 8192, persist: false,
+                maxChatHistoryMessages: 10);
+            policy.DisableMemoryTool(roleId: RoleId);
+            policy.SetToolsForRole(roleId: RoleId, tools: System.Array.Empty<ILlmTool>());
             StubSettings settings = new();
             AiOrchestrator orchestrator = new(
-                new TestAuthority(), llm, new TestSink(), new TestTelemetry(),
-                new AiPromptComposer(new NullSys(), new NullUsr(), null, null, policy, settings),
-                memory, policy, null, null, settings,
-                new LocalActorIdentityProvider("disable-keeps-turn-test"));
-            return new CoreAiChatService(orchestrator, policy, settings, memory);
+                authority: new TestAuthority(), llm: llm, commandSink: new TestSink(), telemetry: new TestTelemetry(),
+                promptComposer: new AiPromptComposer(systemPrompts: new NullSys(), userTemplates: new NullUsr(),
+                    luaScriptVersions: null, dataOverlayVersions: null, memoryPolicy: policy, settings: settings),
+                memoryStore: memory, memoryPolicy: policy, structuredPolicy: null, metrics: null, settings: settings,
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "disable-keeps-turn-test"));
+            return new CoreAiChatService(orchestrator: orchestrator, memoryPolicy: policy, settings: settings,
+                memoryStore: memory);
         }
 
         private readonly struct PanelCtx<TPanel> : System.IDisposable
@@ -276,35 +293,36 @@ namespace CoreAI.Tests.EditMode
 
             public void Dispose()
             {
-                Object.DestroyImmediate(Go);
+                Object.DestroyImmediate(obj: Go);
             }
         }
 
         private static PanelCtx<TPanel> NewPanel<TPanel>()
             where TPanel : CoreAiChatPanel, IDisableSimulatingPanel
         {
-            GameObject go = new("CoreAiChatPanel_DisableKeepsTurn_Test");
+            GameObject go = new(name: "CoreAiChatPanel_DisableKeepsTurn_Test");
             TPanel panel = go.AddComponent<TPanel>();
-            panel.SetRuntimeOptions(new CoreAiChatOptions { RoleId = RoleId, EnableStreaming = true });
-            panel.SetActorIdentityProvider(new LocalActorIdentityProvider("disable-keeps-turn-test"));
+            panel.SetRuntimeOptions(options: new CoreAiChatOptions { RoleId = RoleId, EnableStreaming = true });
+            panel.SetActorIdentityProvider(
+                actorIdentityProvider: new LocalActorIdentityProvider(actorId: "disable-keeps-turn-test"));
             // WHY: EditMode does not fire MonoBehaviour lifecycle callbacks, so "the panel is enabled" is modelled
             // explicitly, without weakening the production lifecycle guard.
-            SetField(panel, "_lifecycleActive", true);
-            return new PanelCtx<TPanel>(go, panel);
+            SetField(panel: panel, fieldName: "_lifecycleActive", value: true);
+            return new PanelCtx<TPanel>(go: go, panel: panel);
         }
 
         private static void SetField(CoreAiChatPanel panel, string fieldName, object value)
         {
             typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .SetValue(panel, value);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(obj: panel, value: value);
         }
 
         private static T GetField<T>(CoreAiChatPanel panel, string fieldName)
         {
             return (T)typeof(CoreAiChatPanel)
-                .GetField(fieldName, BindingFlags.Instance | BindingFlags.NonPublic)!
-                .GetValue(panel);
+                .GetField(name: fieldName, bindingAttr: BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(obj: panel);
         }
 
         // ---------- fakes ----------
@@ -316,24 +334,24 @@ namespace CoreAI.Tests.EditMode
         private sealed class GatedStreamingLlmClient : ILlmClient
         {
             private readonly TaskCompletionSource<bool> _secondChunkRequested =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             private readonly TaskCompletionSource<bool> _release =
-                new(TaskCreationOptions.RunContinuationsAsynchronously);
+                new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
             /// <summary>Completes when the pipeline asked for the SECOND chunk, so the first has already gone through the panel.</summary>
             public Task SecondChunkRequested => _secondChunkRequested.Task;
 
             public void Release()
             {
-                _release.TrySetResult(true);
+                _release.TrySetResult(result: true);
             }
 
             public Task<LlmCompletionResult> CompleteAsync(
                 LlmCompletionRequest request,
                 CancellationToken cancellationToken = default)
             {
-                return Task.FromResult(new LlmCompletionResult { Ok = true, Content = FullReply });
+                return Task.FromResult(result: new LlmCompletionResult { Ok = true, Content = FullReply });
             }
 
             public async IAsyncEnumerable<LlmStreamChunk> CompleteStreamingAsync(
@@ -342,7 +360,7 @@ namespace CoreAI.Tests.EditMode
                 CancellationToken cancellationToken = default)
             {
                 yield return new LlmStreamChunk { Text = FirstPart };
-                _secondChunkRequested.TrySetResult(true);
+                _secondChunkRequested.TrySetResult(result: true);
                 // WHY: cancellation is deliberately ignored here, so that the difference between an abandoned and a
                 // played-out turn comes from the panel alone, not from an obedient model.
                 await _release.Task;
@@ -352,7 +370,7 @@ namespace CoreAI.Tests.EditMode
 
         private sealed class RecordingMemoryStore : IAgentMemoryStore
         {
-            private readonly List<Ai.ChatMessage> _history = new();
+            private readonly List<ChatMessage> _history = new();
 
             public List<(string Role, string Content)> Appended { get; } = new();
 
@@ -378,11 +396,11 @@ namespace CoreAI.Tests.EditMode
 
             public void AppendChatMessage(string roleId, string role, string content, bool persistToDisk = true)
             {
-                Appended.Add((role, content));
-                _history.Add(new Ai.ChatMessage(role, content));
+                Appended.Add(item: (role, content));
+                _history.Add(item: new ChatMessage(role: role, content: content));
             }
 
-            public Ai.ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
+            public ChatMessage[] GetChatHistory(string roleId, int maxMessages = 0)
             {
                 return _history.ToArray();
             }
